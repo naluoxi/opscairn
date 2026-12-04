@@ -1,0 +1,35 @@
+# Hosts and remote access
+
+[Docs](README.md) · [简体中文](zh-CN/hosts.md)
+
+Add hosts under **Assets**. A host can have an Agent, several SSH connections, and RDP and VNC connections. Its page shows only the tools that its connections, its operating system and your grants allow.
+
+## Connect a host
+
+- **Agent:** on the host's **Agent** tab, generate an install command and run it on the host. See [Agents](agents.md).
+- **SSH:** save a password or private key under **Credentials**, then add a connection on the host's **SSH** tab. The Panel records the host key when you add the connection. If the key changes later, the connection is blocked until an admin compares the old and new fingerprints and trusts the new key.
+
+## Monitoring
+
+**Monitoring overview** lists every host you can see with its latest CPU, memory, disk and network figures. Open a host for system details and charts covering anything from the last hour to the last 30 days. The Panel keeps raw samples for 24 hours, 1-minute averages for 7 days and 5-minute averages for 30 days.
+
+![Monitoring overview with six hosts](assets/en/monitoring.webp)
+
+![Host details with system information and resource history](assets/en/host.webp)
+
+**Disk health.** Turn on **Collect disk health** when editing the host. The Agent reads SMART data with smartmontools 7 or later (7.3 or later for ATA disks) on Linux, Windows and macOS. On macOS it can only read built-in NVMe drives.
+
+![Disk health table with the health, temperature and reference lifespan of three disks](assets/en/smart.webp)
+
+**Alerts.** Admins enable rules under **Settings → Alert settings**: Agent data timeout, CPU, memory and root disk usage, and SMART health. Every rule starts disabled, and each one can be overridden per host. Notifications go to a webhook with a JSON body you define and a shared token in the `X-OpsCairn-Token` header. A failed delivery is retried twice. Before planned work, put the host into **Maintenance** for 30 minutes, an hour or until a time you choose. Alerts are still recorded, but no notifications are sent.
+
+**Public status page.** Under **Settings → Public monitoring**, an admin can publish selected hosts under public names. Visitors open `/status` without signing in and see each host's state, resource usage, uptime and traffic.
+
+## Remote access
+
+- **Terminal.** Through the Agent (a shell on Linux and macOS, PowerShell or cmd on Windows) or through SSH. Select some output and press Ctrl+Shift+L to ask Copilot about it.
+- **Files.** Browse, upload, download and edit files through the Agent or SFTP. Uploads can be up to 1 GiB, and text files up to 1 MiB open in the editor. Files can also be copied between hosts and your personal space.
+- **Desktops.** VNC works in the browser without extra setup. RDP is off by default: set `rdp.enabled: true` in `config.yaml` and restart the Panel, which then starts its bundled guacd. The RDP server's certificate is pinned on the first connection.
+- **Docker.** Available on Linux and macOS hosts whose Agent can reach the Docker socket. Viewing containers, reading their logs and starting, stopping or restarting them are separate grants.
+- **Gateway.** SSH, database, VNC and RDP connections can go through an Agent host or an SSH host to reach a TCP service that only that host can see. A gateway is a single hop, and the target must be an IP address.
+- **Personal space.** Each user gets a folder on the Panel's volume with a soft quota, 10 GiB by default. It is off until you set `personal_space.enabled: true`. Once **Allow Linux / macOS terminal to mount personal space** is on for a host, users can mount the folder from a terminal on Linux hosts with `mount.cifs` and on macOS hosts. In RDP sessions it appears as `\\tsclient\OpsCairn`.

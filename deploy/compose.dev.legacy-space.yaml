@@ -1,0 +1,10 @@
+# 与 compose.dev.yaml 一起使用，直接挂接已有个人空间卷。
+services:
+  controlplane:
+    volumes:
+      - legacy-personal-space:/var/lib/opscairn/personal-space
+
+volumes:
+  legacy-personal-space:
+    external: true
+    name: ${OPSCAIRN_LEGACY_SPACE_VOLUME:?set the existing personal space volume name}

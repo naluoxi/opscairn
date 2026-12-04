@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { createSSRTestServer } from './ssr-test-server.mjs'
+import { ref } from 'vue'
+import { createMemoryHistory } from 'vue-router'
+
+// 使用真实路由表和守卫；仅替换页面渲染，避免测试连接终端或依赖浏览器。
+const server = await createSSRTestServer()
+try {
+  const { tr } = await server.ssrLoadModule('/src/i18n/index.ts')
+  const { createConsoleRouter, loginDestination } = await server.ssrLoadModule('/src/router.ts')
+  const { vncWorkspaceURL, workspaceURL } = await server.ssrLoadModule('/src/workspace.ts')
+  const user = ref(null)
+  const router = createConsoleRouter(createMemoryHistory(), { user, init: async () => {} })
+  for (const route of router.getRoutes()) {
+    if (route.components) route.components.default = { template: '<div />' }
+  }
+  const at = async (path, name) => {
+    await router.push(path)
+    assert.equal(router.currentRoute.value.name, name, path)
+  }
+
+  await at('/status', 'public-monitor')
+  await at('/status/public-key', 'public-monitor')
+  await at('/settings/public-monitor', 'login')
+  await at('/users', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/users')
+  await at('/settings', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/settings')
+  await at('/personal-space', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/personal-space')
+  await at('/alerts', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/alerts')
+  await at('/memories/personal', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/memories/personal')
+  const vncPath = vncWorkspaceURL('2111318984589451264')
+  await at(vncPath, 'login')
+  assert.equal(router.currentRoute.value.query.redirect, vncPath)
+  user.value = { id: '1', username: 'operator', role: 'user', enabled: true }
+  await at('/users', 'forbidden')
+  await at('/?view=users', 'forbidden')
+  await at('/', 'dashboard')
+  await at('/unknown-page', 'not-found')
+  await at(workspaceURL('2111318984589451264'), 'workspace')
+  assert.equal(router.currentRoute.value.params.hostId, '2111318984589451264')
+  assert.equal(router.currentRoute.value.meta.workspace, true)
+  await at('/?workspace=1&host=2111318984589451264', 'workspace')
+  assert.equal(router.currentRoute.value.fullPath, '/workspace/2111318984589451264')
+  await at('/workspace', 'workspace')
+  await at(vncPath, 'workspace-vnc')
+  assert.equal(router.currentRoute.value.params.hostId, '2111318984589451264')
+  assert.equal(router.currentRoute.value.meta.workspace, true)
+
+  await at('/docker', 'docker')
+  assert.equal(tr(router.currentRoute.value.meta.sectionKey), '资源管理')
+  await at('/assets', 'assets')
+  const assetsLayout = router.currentRoute.value.matched[0]
+  await at('/assets/hosts', 'assets')
+  assert.equal(router.currentRoute.value.matched[0], assetsLayout)
+  await at('/databases', 'databases')
+  assert.equal(router.currentRoute.value.matched[0], assetsLayout)
+  await at('/alerts', 'alerts')
+  await at('/settings/alerts', 'forbidden')
+  await at('/personal-space', 'personal-space')
+  assert.equal(tr(router.currentRoute.value.meta.titleKey), '个人空间')
+  await at('/memories', 'personal-memories')
+  await at('/memories/personal', 'personal-memories')
+  assert.equal(router.currentRoute.value.meta.memoryKind, 'personal')
+  await at('/memories/environment', 'environment-memories')
+  assert.equal(router.currentRoute.value.meta.memoryKind, 'environment')
+  await at('/assets/2111318984589451264/memories', 'machine-memories')
+  assert.equal(router.currentRoute.value.meta.memoryKind, 'machine')
+  assert.equal(router.currentRoute.value.params.hostId, '2111318984589451264')
+  await at('/workspace/database/123', 'workspace-database')
+  assert.equal(router.currentRoute.value.params.databaseId, '123')
+  await at('/database-workspace/123', 'workspace-database')
+  assert.equal(router.currentRoute.value.meta.workspace, true)
+  await at('/ai', 'ai-chat')
+  assert.equal(router.currentRoute.value.fullPath, '/ai/new')
+  const conversation = '2111318984589451264'
+  await at(`/ai/${conversation}`, 'ai-chat')
+  assert.equal(router.currentRoute.value.params.conversationId, conversation)
+  await at(`/ai?conversation=${conversation}&source=history#response`, 'ai-chat')
+  assert.equal(router.currentRoute.value.fullPath, `/ai/${conversation}?source=history#response`)
+  await at('/ai?alert_event=123', 'ai-chat')
+  assert.equal(router.currentRoute.value.fullPath, '/ai/new?alert_event=123')
+  await at('/ai/models', 'forbidden')
+  await at('/credentials', 'forbidden')
+  await at('/settings', 'account-security')
+  await at('/account/security', 'account-security')
+  await at('/settings/appearance', 'appearance-settings')
+  await at('/settings/terminal', 'terminal-settings')
+  await at('/settings/models', 'forbidden')
+  await at('/audit-logs', 'forbidden')
+  await at('/workspace/123/ssh/456', 'workspace-ssh')
+  assert.equal(router.currentRoute.value.params.connectionId, '456')
+  user.value = { ...user.value, role: 'admin' }
+  await at('/ai/models', 'ai-models')
+  await at('/credentials', 'credentials')
+  await at('/settings/models', 'ai-models')
+  assert.equal(tr(router.currentRoute.value.meta.sectionKey), '设置')
+  await at('/settings/alerts', 'alert-settings')
+  await at('/audit-logs', 'audit-logs')
+  assert.equal(tr(router.currentRoute.value.meta.titleKey), '操作审计')
+  await at('/settings', 'account-security')
+  assert.equal(tr(router.currentRoute.value.meta.titleKey), '账号安全')
+  await at('/users', 'users')
+  assert.equal(tr(router.currentRoute.value.meta.titleKey), '用户与授权')
+  await at('/?view=users', 'users')
+  assert.equal(router.currentRoute.value.fullPath, '/users')
+  await at('/login?redirect=/users', 'users')
+  await at('/assets', 'assets')
+  const travel = (navigate) => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      remove()
+      reject(new Error('History navigation timed out'))
+    }, 2000)
+    const remove = router.afterEach(() => {
+      clearTimeout(timeout)
+      remove()
+      resolve()
+    })
+    navigate()
+  })
+  await travel(() => router.back())
+  assert.equal(router.currentRoute.value.name, 'users')
+  await travel(() => router.forward())
+  assert.equal(router.currentRoute.value.name, 'assets')
+  user.value = { ...user.value, id: '0' }
+  await at('/assets', 'assets')
+  await at('/users', 'forbidden')
+  await at('/settings', 'forbidden')
+  await at('/settings/alerts', 'forbidden')
+  await at('/audit-logs', 'forbidden')
+  user.value = null
+  await at('/workspace/123', 'login')
+  assert.equal(router.currentRoute.value.query.redirect, '/workspace/123')
+
+  for (const path of ['https://example.com', '//example.com', '/\\example.com', '/login', '/login?redirect=/users', null, ['users']]) {
+    assert.equal(loginDestination(path), '/assets')
+  }
+  assert.equal(loginDestination('/workspace/123'), '/workspace/123')
+  assert.equal(router.resolve('/assets').href, '/assets')
+  assert.equal(router.resolve('/users').href, '/users')
+  assert.equal(router.resolve('/settings').href, '/settings')
+  console.log('Router checks passed: page matching, role guards, login return, legacy links, workspace and 404.')
+} finally {
+  await server.close()
+}

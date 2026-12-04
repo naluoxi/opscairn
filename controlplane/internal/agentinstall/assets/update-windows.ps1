@@ -1,0 +1,251 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^https?://')]
+    [string]$PackageUri,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-f]{64}$')]
+    [string]$PackageSha256,
+
+    [Parameter(Mandatory)]
+    [Guid]$ExpectedAgentId,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
+    [string]$FromVersion,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
+    [string]$ToVersion,
+
+    [Parameter(Mandatory)]
+    [ValidateSet('amd64', 'arm64')]
+    [string]$Architecture,
+
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
+    [string]$ServiceName = 'OpsCairnAgent'
+)
+
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion -lt [Version]'5.1' -or -not [Environment]::Is64BitProcess) {
+    throw 'Run this command in native 64-bit Windows PowerShell 5.1.'
+}
+$operatorIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($operatorIdentity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Open an elevated Windows PowerShell window to update the OpsCairn Agent.'
+}
+if ($ExpectedAgentId -eq [Guid]::Empty -or [Version]$ToVersion.Substring(1) -le [Version]$FromVersion.Substring(1)) {
+    throw 'The update requires an Agent ID and a newer release.'
+}
+$processor = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
+if (($Architecture -eq 'amd64' -and $processor.Architecture -ne 9) -or
+    ($Architecture -eq 'arm64' -and $processor.Architecture -ne 12)) {
+    throw 'The update architecture does not match this Windows host.'
+}
+
+function Get-PlainItem([string]$Path, [bool]$Directory) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer -ne $Directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected file type or reparse point at $Path."
+    }
+    return $item
+}
+
+function Assert-ProtectedProgramPath([string]$Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    $trusted = @('S-1-5-18', 'S-1-5-32-544')
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    # Older installers let Windows use the installing administrator as owner.
+    # Only that same elevated administrator may update such a legacy layout.
+    if ($owner -notin $trusted -and $owner -ne $operatorIdentity.User.Value) {
+        throw "The program path is not owned by Administrators, SYSTEM, or the current administrator: $Path."
+    }
+    $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
+            ($rule.FileSystemRights -band $write)) {
+            throw "The program path grants write access outside Administrators and SYSTEM: $Path."
+        }
+    }
+}
+
+function Get-ExpectedService {
+    $entry = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'"
+    if (-not $entry -or $entry.StartName -ine 'NT AUTHORITY\LocalService' -or $entry.ServiceType -ne 'Own Process') {
+        throw 'The expected LocalService installation was not found. Use the original deployment method for custom installations.'
+    }
+    $endpointPattern = '(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.%]+\]):[0-9]{1,5}'
+    $pattern = '^"' + [Regex]::Escape($agent) + '" -windows-service ' + [Regex]::Escape($ServiceName) +
+        ' -endpoint "' + $endpointPattern + '" -state "' + [Regex]::Escape($state) + '"$'
+    if ($entry.PathName -inotmatch $pattern) {
+        throw 'The service command line or installation directory differs from the standard layout.'
+    }
+    return $entry
+}
+
+function Assert-LocalIdentity {
+    [void](Get-PlainItem $stateDirectory $true)
+    foreach ($name in @('agent-state.json', 'agent-state-client-cert.pem', 'agent-state-client-key.pem', 'agent-state-ca.pem')) {
+        $item = Get-PlainItem (Join-Path $stateDirectory $name) $false
+        if ($item.Length -lt 1 -or $item.Length -gt 1MB) {
+            throw 'The local Agent identity is incomplete or invalid.'
+        }
+    }
+    try {
+        $identity = [IO.File]::ReadAllText($state) | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw 'Could not read the local Agent identity.'
+    }
+    if ($identity.agent_id -cne $ExpectedAgentId.ToString() -or -not $identity.credential) {
+        throw 'The local identity does not match the Agent selected in Panel.'
+    }
+}
+
+function Assert-AgentVersion([string]$Path, [string]$Expected) {
+    Push-Location -LiteralPath $PSHOME
+    try {
+        $actual = & $Path '-version'
+        if ($LASTEXITCODE -ne 0 -or @($actual).Count -ne 1 -or $actual -cne $Expected) {
+            throw 'The Agent executable version differs from the version selected in Panel.'
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
+function Start-CheckedService {
+    $service.Refresh()
+    if ($service.Status -ne 'Running') {
+        Start-Service -InputObject $service
+        $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
+    }
+    $processId = (Get-ExpectedService).ProcessId
+    Start-Sleep -Seconds 2
+    $entry = Get-ExpectedService
+    if (-not $processId -or $entry.ProcessId -ne $processId -or $entry.State -ne 'Running') {
+        throw 'The Agent service did not remain running after startup.'
+    }
+}
+
+$programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+$directory = Join-Path $programFiles $ServiceName
+$agent = Join-Path $directory 'opscairn-agent.exe'
+$stateDirectory = Join-Path $directory 'state'
+$state = Join-Path $stateDirectory 'agent-state.json'
+[void](Get-PlainItem $programFiles $true)
+[void](Get-PlainItem $directory $true)
+[void](Get-PlainItem $agent $false)
+Assert-ProtectedProgramPath $directory
+Assert-ProtectedProgramPath $agent
+$oldEntry = Get-ExpectedService
+if ($oldEntry.State -ne 'Running') {
+    throw 'The original Agent service must be running to update it.'
+}
+
+$lockPath = Join-Path $directory '.opscairn-update.lock'
+# The empty lock file may outlive PowerShell. The exclusive handle, rather
+# than creating or deleting the path, serializes updates and releases on exit.
+if (Test-Path -LiteralPath $lockPath) {
+    [void](Get-PlainItem $lockPath $false)
+}
+$lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'Write', 'None')
+$suffix = [Guid]::NewGuid().ToString('N')
+$stage = Join-Path $directory ("opscairn-update-" + $suffix + '.exe')
+$backup = Join-Path $directory ("opscairn-backup-" + $suffix + '.exe')
+$service = Get-Service -Name $ServiceName
+$stopAttempted = $false
+$committed = $false
+try {
+    Assert-LocalIdentity
+    Assert-AgentVersion $agent $FromVersion
+    $oldHash = (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash
+
+    $response = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $PackageUri
+    $archiveStream = $response.RawContentStream
+    $archiveStream.Position = 0
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash($archiveStream)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    if ($digest -ine $PackageSha256) {
+        throw 'Agent update package SHA-256 mismatch.'
+    }
+
+    Add-Type -AssemblyName System.IO.Compression
+    $archiveStream.Position = 0
+    $archive = [IO.Compression.ZipArchive]::new($archiveStream, 'Read')
+    try {
+        $entries = @($archive.Entries | Where-Object { $_.FullName -ceq 'opscairn-agent.exe' })
+        if ($entries.Count -ne 1 -or $entries[0].Length -lt 1 -or $entries[0].Length -gt 128MB) {
+            throw 'The verified ZIP does not contain exactly one supported Agent executable.'
+        }
+        $inputStream = $entries[0].Open()
+        try {
+            $outputStream = [IO.File]::Open($stage, 'CreateNew', 'Write', 'None')
+            try {
+                $inputStream.CopyTo($outputStream)
+                $outputStream.Flush($true)
+            } finally {
+                $outputStream.Dispose()
+            }
+        } finally {
+            $inputStream.Dispose()
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    Assert-AgentVersion $stage $ToVersion
+
+    $entry = Get-ExpectedService
+    if ($entry.State -ne 'Running' -or $entry.ProcessId -ne $oldEntry.ProcessId -or $entry.PathName -cne $oldEntry.PathName -or
+        (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ne $oldHash) {
+        throw 'The original Agent service changed during validation.'
+    }
+    Assert-LocalIdentity
+    $stopAttempted = $true
+    Stop-Service -InputObject $service
+    $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    [IO.File]::Replace($stage, $agent, $backup)
+    Start-CheckedService
+    $committed = $true
+    Write-Output "Updated $ServiceName to $ToVersion. Verify the same Agent is online in OpsCairn."
+} catch {
+    if ($stopAttempted) {
+        try {
+            if (Test-Path -LiteralPath $backup -PathType Leaf) {
+                $service.Refresh()
+                if ($service.Status -ne 'Stopped') {
+                    Stop-Service -InputObject $service
+                    $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+                }
+                if (Test-Path -LiteralPath $agent -PathType Leaf) {
+                    [IO.File]::Replace($backup, $agent, [NullString]::Value)
+                } else {
+                    [IO.File]::Move($backup, $agent)
+                }
+            }
+            if ((Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ne $oldHash) {
+                throw 'The old executable could not be confirmed.'
+            }
+            Start-CheckedService
+        } catch {
+            throw "Agent update failed and rollback could not be confirmed. Inspect the service and protected directory: $directory."
+        }
+    }
+    throw
+} finally {
+    try {
+        if ($committed -and (Test-Path -LiteralPath $backup)) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction Continue
+        }
+        if (Test-Path -LiteralPath $stage) {
+            Remove-Item -LiteralPath $stage -Force -ErrorAction Continue
+        }
+    } finally {
+        $lock.Dispose()
+    }
+}

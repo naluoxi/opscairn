@@ -1,0 +1,31 @@
+diff --git a/core/rfb.js b/core/rfb.js
+index 80011e4a10203806f14df1ffc3b8425861a965a7..6988053412ecd41f0a4e66baab98bcd0092c4f60 100644
+--- a/core/rfb.js
++++ b/core/rfb.js
+@@ -1143,7 +1143,9 @@ export default class RFB extends EventTargetMixin {
+                         this._sendMouse(pos.x, pos.y,  this._mouseButtonMask);
+                     }
+                 }
+-                if (down) {
++                // Synthetic touchpad clicks already deliver both events to
++                // the canvas, so capturing the whole page would trap later touches.
++                if (down && ev.isTrusted) {
+                     setCapture(this._canvas);
+                 }
+                 this._handleMouseButton(pos.x, pos.y, bmask);
+diff --git a/core/util/browser.js b/core/util/browser.js
+index 63596d211bc3f2ac0c1853d58488dcbb18bd8949..48ee7abb10439bfdb2dcd6ce0aad07236e67c483 100644
+--- a/core/util/browser.js
++++ b/core/util/browser.js
+@@ -149,7 +149,10 @@ async function _checkWebCodecsH264DecodeSupport() {
+ 
+     return true;
+ }
+-supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();
++// Keep the optional codec probe asynchronous for bundlers targeting older browsers.
++_checkWebCodecsH264DecodeSupport().then(supported => {
++    supportsWebCodecsH264Decode = supported;
++}).catch(() => {});
+ 
+ /*
+  * The functions for detection of platforms and browsers below are exported

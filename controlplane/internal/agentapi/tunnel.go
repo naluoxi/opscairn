@@ -1,0 +1,295 @@
+package agentapi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"net"
+	"time"
+
+	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"github.com/naluoxi/opscairn/proto/filemanagement"
+	"github.com/naluoxi/opscairn/proto/tcpstream"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const TunnelCapability = "tcp-forward-v1"
+
+// A pending stream belongs to a specific authenticated Connect generation.
+// It remains registered until the owner closes the resulting connection.
+type pendingTunnel struct {
+	agent     *agentConn
+	token     string
+	ready     chan *tcpstream.Conn
+	ctx       context.Context
+	cancel    context.CancelFunc
+	claimed   bool
+	files     bool
+	execution bool
+	personal  bool
+	docker    bool
+	smart     bool
+}
+
+func (h *Hub) SupportsTunnel(agentID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	c := h.conns[agentID]
+	return c != nil && c.tunnelCapable
+}
+
+// DialTCP is internal plumbing. Callers must authorize a saved target before
+// invoking it; no browser-facing arbitrary-address endpoint exposes this API.
+func (h *Hub) DialTCP(ctx context.Context, agentID, address string, port int) (net.Conn, error) {
+	if net.ParseIP(address) == nil || port < 1 || port > 65535 {
+		return nil, errors.New("网关目标必须是明确的 IP 和端口")
+	}
+	return h.openDataStream(ctx, agentID, address, port, false)
+}
+
+const FilesCapability = "files-v1"
+
+func (h *Hub) OpenFiles(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStream(ctx, agentID, "", 0, true)
+}
+
+func (h *Hub) OpenNativeFiles(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{files: true, native: true})
+}
+
+func (h *Hub) OpenNativeText(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{files: true, native: true, text: true})
+}
+
+func (h *Hub) NativeTextSupport(agentID string) (online, supported bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	agent := h.conns[agentID]
+	return agent != nil, agent != nil && agent.filesCapable && (agent.nativeFilesCapable || agent.nativeTextCapable)
+}
+
+func (h *Hub) OpenNativeUpload(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{files: true, native: true, upload: true})
+}
+
+const NativeFilesCapability = filemanagement.Capability
+
+type dataStreamOptions struct{ files, execution, native, upload, text, docker, smart bool }
+
+func (h *Hub) openDataStream(ctx context.Context, agentID, address string, port int, files bool) (net.Conn, error) {
+	return h.openDataStreamKind(ctx, agentID, address, port, files, false)
+}
+
+func (h *Hub) openDataStreamKind(ctx context.Context, agentID, address string, port int, files, execution bool) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, address, port, dataStreamOptions{files: files, execution: execution})
+}
+
+func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string, port int, options dataStreamOptions) (net.Conn, error) {
+	files, execution := options.files, options.execution
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	id := hex.EncodeToString(nonce[:16])
+	token := hex.EncodeToString(nonce[16:])
+	lifetime, cancel := context.WithCancel(ctx)
+	message := &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_TunnelOpen{TunnelOpen: &agentv1.TunnelOpen{
+		SessionId: id, Token: token, Address: address, Port: uint32(port),
+	}}}
+	if files {
+		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_FileOpen{FileOpen: &agentv1.FileOpen{SessionId: id, Token: token, NativeOperations: options.native}}}
+	}
+	if options.smart {
+		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_SmartOpen{SmartOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
+	}
+	if options.docker {
+		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_DockerOpen{DockerOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
+	}
+	if execution {
+		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_ExecutionOpen{ExecutionOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
+	}
+	var agent *agentConn
+	var pending *pendingTunnel
+	admitCtx, stopAdmission := context.WithTimeout(lifetime, 3*time.Second)
+	err := h.withActiveAgent(admitCtx, agentID, func() error {
+		h.mu.Lock()
+		agent = h.conns[agentID]
+		if agent == nil || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) || len(h.tunnels) >= 64 {
+			h.mu.Unlock()
+			return errors.New("Agent 离线、不支持 TCP 转发或通道已满")
+		}
+		count := 0
+		for _, other := range h.tunnels {
+			if other.agent == agent {
+				count++
+			}
+		}
+		if count >= 16 {
+			h.mu.Unlock()
+			return errors.New("Agent TCP 通道已满")
+		}
+		pending = &pendingTunnel{agent: agent, token: token, ready: make(chan *tcpstream.Conn, 1), ctx: lifetime, cancel: cancel, files: files, execution: execution, docker: options.docker, smart: options.smart}
+		h.tunnels[id] = pending
+		h.mu.Unlock()
+		go func() {
+			<-lifetime.Done()
+			h.mu.Lock()
+			delete(h.tunnels, id)
+			h.mu.Unlock()
+		}()
+		return agent.sendCtrlContext(admitCtx, message)
+	})
+	stopAdmission()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	openCtx, openCancel := context.WithTimeout(lifetime, 10*time.Second)
+	defer openCancel()
+	select {
+	case conn := <-pending.ready:
+		return conn, nil
+	case <-agent.stop:
+		cancel()
+		return nil, errors.New("Agent 已断开")
+	case <-openCtx.Done():
+		cancel()
+		return nil, openCtx.Err()
+	}
+}
+
+func (s *Server) Tunnel(stream agentv1.AgentChannel_TunnelServer) error {
+	return s.acceptDataStream(stream, false)
+}
+
+func (s *Server) Files(stream agentv1.AgentChannel_FilesServer) error {
+	return s.acceptDataStream(stream, true)
+}
+
+type dataServer interface {
+	tcpstream.Stream
+	Context() context.Context
+}
+
+func (s *Server) acceptDataStream(stream dataServer, files bool) error {
+	return s.acceptDataStreamKind(stream, files, false)
+}
+
+func (s *Server) Execution(stream agentv1.AgentChannel_ExecutionServer) error {
+	return s.acceptDataStreamKind(stream, false, true)
+}
+
+func (s *Server) acceptDataStreamKind(stream dataServer, files, execution bool) error {
+	return s.acceptDataStreamOptions(stream, files, execution, false, false)
+}
+
+func (s *Server) acceptDataStreamOptions(stream dataServer, files, execution, docker, smart bool) error {
+	agent := agentFromContext(stream.Context())
+	if agent == nil {
+		return status.Error(codes.Unauthenticated, "缺少 Agent 身份")
+	}
+	// Bound authenticated streams that never send their admission frame.
+	s.hub.mu.Lock()
+	if s.hub.admissions[agent.ID] >= 16 {
+		s.hub.mu.Unlock()
+		return status.Error(codes.ResourceExhausted, "TCP 通道已满")
+	}
+	s.hub.admissions[agent.ID]++
+	s.hub.mu.Unlock()
+	defer func() {
+		s.hub.mu.Lock()
+		s.hub.admissions[agent.ID]--
+		if s.hub.admissions[agent.ID] == 0 {
+			delete(s.hub.admissions, agent.ID)
+		}
+		s.hub.mu.Unlock()
+	}()
+	type admission struct {
+		frame *agentv1.TunnelFrame
+		err   error
+	}
+	first := make(chan admission, 1)
+	go func() {
+		frame, err := stream.Recv()
+		first <- admission{frame, err}
+	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	var frame *agentv1.TunnelFrame
+	select {
+	case result := <-first:
+		if result.err != nil {
+			return result.err
+		}
+		frame = result.frame
+	case <-timer.C:
+		return status.Error(codes.DeadlineExceeded, "TCP 通道认证超时")
+	case <-stream.Context().Done():
+		return stream.Context().Err()
+	}
+	if frame.GetMountId() != "" || !frame.GetOpened() || frame.GetEof() || len(frame.GetData()) != 0 {
+		return status.Error(codes.InvalidArgument, "无效的 TCP 通道首帧")
+	}
+	var pending *pendingTunnel
+	admitCtx, stopAdmission := context.WithTimeout(stream.Context(), 3*time.Second)
+	err := s.hub.withActiveAgent(admitCtx, agent.ID, func() error {
+		s.hub.mu.Lock()
+		defer s.hub.mu.Unlock()
+		pending = s.hub.tunnels[frame.GetSessionId()]
+		if pending == nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent.agentID != agent.ID ||
+			s.hub.conns[agent.ID] != pending.agent || subtle.ConstantTimeCompare([]byte(frame.GetToken()), []byte(pending.token)) != 1 {
+			return status.Error(codes.PermissionDenied, "TCP 通道身份不匹配或令牌已消费")
+		}
+		pending.claimed = true
+		return nil
+	})
+	stopAdmission()
+	if err != nil {
+		return status.Error(codes.PermissionDenied, "TCP 通道身份已失效或令牌已消费")
+	}
+	conn := tcpstream.New(pending.ctx, pending.cancel, stream)
+	defer conn.Close()
+	pending.ready <- conn
+	select {
+	case <-conn.Done():
+	case <-stream.Context().Done():
+	case <-pending.agent.stop:
+	}
+	return nil
+}
+
+func (h *Hub) NativeMoveSupport(agentID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	agent := h.conns[agentID]
+	return agent != nil && agent.filesCapable && agent.nativeFilesCapable && agent.nativeMoveCapable
+}
+
+func (h *Hub) SupportsDocker(agentID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	agent := h.conns[agentID]
+	return agent != nil && agent.dockerCapable
+}
+func (h *Hub) SupportsDockerRead(agentID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	agent := h.conns[agentID]
+	return agent != nil && agent.dockerCapable && agent.dockerQueryCapable
+}
+func (h *Hub) OpenDocker(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{docker: true})
+}
+func (s *Server) Docker(stream agentv1.AgentChannel_DockerServer) error {
+	return s.acceptDataStreamOptions(stream, false, false, true, false)
+}
+
+func (h *Hub) OpenSmart(ctx context.Context, agentID string) (net.Conn, error) {
+	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{smart: true})
+}
+func (s *Server) Smart(stream agentv1.AgentChannel_SmartServer) error {
+	return s.acceptDataStreamOptions(stream, false, false, false, true)
+}

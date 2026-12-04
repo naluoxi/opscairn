@@ -1,0 +1,64 @@
+# 自包含开发环境：PostgreSQL + 内置个人空间和 guacd 的 Panel。
+# 接管旧个人空间卷时，叠加 compose.dev.legacy-space.yaml。
+#
+# 使用外部库时，设置 DATABASE_HOST、DATABASE_PASSWORD，并按需配置端口和 TLS；
+# 用 up --no-deps controlplane 跳过示例 postgres。
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: opscairn
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-opscairn-dev-only}
+      POSTGRES_DB: opscairn
+    ports:
+      - "5432:5432"
+    volumes:
+      - opscairn-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "opscairn", "-d", "opscairn"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  controlplane:
+    platform: linux/amd64
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-}
+        RELEASE_VERSION: ${RELEASE_VERSION:-}
+    environment:
+      DATABASE_HOST: ${DATABASE_HOST:-postgres}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-opscairn-dev-only}
+      RDP_ENABLED: ${RDP_ENABLED:-true}
+    init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - ../config.yaml:/etc/opscairn/config.yaml:ro
+      - opscairn-workspace:/var/lib/opscairn
+
+volumes:
+  opscairn-pgdata:
+  opscairn-workspace:

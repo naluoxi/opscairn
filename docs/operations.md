@@ -1,0 +1,99 @@
+# Operations
+
+[Docs](README.md) · [简体中文](zh-CN/operations.md)
+
+Run the commands below in the deployment directory. Docker Compose names containers and volumes after that directory, so starting the stack from a different directory creates a new, empty Panel.
+
+## Back up
+
+A complete backup has four parts:
+
+| Part | Contains |
+| --- | --- |
+| PostgreSQL database | Accounts, grants, assets, encrypted credentials, the audit log, monitoring history, memory, and the Agent certificate authority with its private key |
+| `panel-data` volume | Downloaded JDBC drivers, and personal space files and accounts |
+| `compose.yaml` and `config.yaml` | The deployment itself |
+| `.env` | `CREDENTIALS_MASTER_KEY` and the database password |
+
+`.env` does not change after installation. Store it once, apart from the regular backups, for example in a password manager. Anyone who has both the database dump and the key can decrypt every stored credential.
+
+This script stops the Panel briefly so that the database dump and the volume archive match. PostgreSQL keeps running.
+
+```sh
+#!/bin/sh
+set -eu
+umask 077
+dir="backup-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir "$dir"
+cp compose.yaml config.yaml "$dir/"
+docker compose stop controlplane
+trap 'docker compose start controlplane' EXIT
+docker compose exec -T postgres pg_dump -U opscairn -d opscairn -Fc > "$dir/opscairn.dump"
+docker compose run --rm --no-deps -T --entrypoint tar controlplane \
+  --acls --xattrs --numeric-owner -C /var/lib/opscairn -cpf - . > "$dir/panel-data.tar"
+docker compose exec -T postgres pg_restore --list < "$dir/opscairn.dump" > /dev/null
+echo "Backup written to $dir"
+```
+
+The dump contains the Agent CA's private key unencrypted, so keep backups as private as `.env`. Agents keep their own identity on each host ([where](agents.md#files-and-logs)); back that up too if you want to restore a host without enrolling it again.
+
+## Restore
+
+Restore into a new deployment directory, before the Panel has started there:
+
+1. Copy `compose.yaml`, `config.yaml` and the original `.env` into the directory. Keep `OPSCAIRN_IMAGE` at the version that made the backup, or a newer one.
+2. Start only PostgreSQL and load the dump:
+
+   ```sh
+   docker compose up -d --wait postgres
+   docker compose exec -T postgres pg_restore -U opscairn -d opscairn --single-transaction < backup/opscairn.dump
+   ```
+
+3. Restore the volume:
+
+   ```sh
+   docker compose run --rm --no-deps -T --entrypoint tar controlplane \
+     --acls --xattrs --numeric-owner -C /var/lib/opscairn -xpf - < backup/panel-data.tar
+   ```
+
+4. Run `docker compose up -d`, sign in with an existing account and check that the hosts come back online.
+
+If the Panel starts before the restore, it creates an empty schema and `pg_restore` fails. In that case, run `docker compose down -v` in the new directory to remove its volumes, and start again from step 2.
+
+Test restores regularly on a separate machine to confirm that the backups are usable.
+
+## Upgrade
+
+1. Back up.
+2. Change the tag in `OPSCAIRN_IMAGE` in `.env`, then pull the image and recreate the Panel:
+
+   ```sh
+   docker compose pull controlplane
+   docker compose up -d controlplane
+   ```
+
+3. The Panel applies database migrations when it starts. Check `docker compose logs controlplane` and `/api/healthz`, then sign in.
+4. When a host's **Agent** tab offers **View update command**, run that command on the host.
+
+There is no downgrade. To go back, restore the pre-upgrade backup with the previous image.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `/api/healthz` does not return `ok` | `docker compose ps` and the logs of both services. A common cause is a `DATABASE_PASSWORD` that changed after PostgreSQL was first initialized. |
+| The installer downloads, but the host stays offline | From the host, check that it can reach `agent_endpoint` on port 9091 and that this address is in `agent.tls_sans`. Then read the [Agent log](agents.md#files-and-logs). |
+| After recreating the containers, the Panel is empty and prints a new admin password | Compose ran under a different project name and created new volumes. Start it from the original directory, and look for the old volumes with `docker volume ls`. |
+| Saved credentials cannot be decrypted | `CREDENTIALS_MASTER_KEY` is not the key that encrypted them. |
+| Memory search only finds keyword matches | Check that the `vector` extension exists in the Panel's database and that a memory vector model is configured. |
+| The admin password is lost | Another admin can reset it under **Users and grants**. If there is no other admin, create one and sign in with the password it prints: `docker compose exec controlplane controlplane user add -config /etc/opscairn/config.yaml -name rescue -role admin` |
+
+These commands show the state and recent logs:
+
+```sh
+docker compose ps
+docker compose logs --tail 100 controlplane
+docker compose logs --tail 100 postgres
+```
+
+The log from the first start contains the initial admin password. Before sharing logs, remove the password and any addresses that should not be published.

@@ -1,0 +1,170 @@
+package aichat
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+)
+
+var webValueToken = regexp.MustCompile(`[\pL\pN_.-]+`)
+
+// Check only data in the proposed outbound argument. Conversation metadata
+// identifies which local values to compare, without making the turn private.
+func (r *Run) checkWebDisclosure(argument string) error {
+	text := disclosureText(argument)
+	if decoded, err := url.QueryUnescape(argument); err == nil && decoded != argument {
+		if webSecrets.MatchString(decoded) {
+			return errWebRejected
+		}
+		text += "\n" + disclosureText(decoded)
+	}
+	// Check configured target addresses even if the model has not listed assets.
+	// Match full address tokens, so an incidental word cannot match part of a host.
+	var addresses []string
+	for _, token := range webValueToken.FindAllString(text, -1) {
+		if value := strings.Trim(token, "."); value != "" {
+			addresses = append(addresses, value)
+		}
+	}
+	slices.Sort(addresses)
+	addresses = slices.Compact(addresses)
+	var privateAddress bool
+	err := r.service.db.QueryRowContext(r.ctx, `SELECT EXISTS (
+		SELECT 1 FROM hosts WHERE lower(rtrim(address, '.'))=ANY($1) OR (name LIKE '%.%' AND lower(rtrim(name, '.'))=ANY($1))
+		UNION ALL SELECT 1 FROM ssh_connections WHERE lower(rtrim(address, '.'))=ANY($1)
+		UNION ALL SELECT 1 FROM database_connections WHERE lower(rtrim(address, '.'))=ANY($1)
+		UNION ALL SELECT 1 FROM rdp_desktops WHERE lower(rtrim(address, '.'))=ANY($1)
+	)`, addresses).Scan(&privateAddress)
+	if err != nil {
+		return err
+	}
+	if privateAddress {
+		return errWebRejected
+	}
+
+	rows, err := r.service.db.QueryContext(r.ctx, `WITH turns AS (
+		SELECT id,workspace_references FROM ai_turns WHERE conversation_id=$1
+	)
+	SELECT 0::bigint, workspace_references, NULL::bytea FROM turns WHERE workspace_references<>'[]'::jsonb
+	UNION ALL SELECT 0::bigint,m.workspace_references,NULL::bytea FROM ai_user_messages m JOIN turns t ON t.id=m.applied_turn_id
+		WHERE m.status='included' AND m.workspace_references<>'[]'::jsonb
+	UNION ALL SELECT c.id,c.resource_refs,c.encrypted_result FROM ai_tool_calls c JOIN turns t ON t.id=c.turn_id
+		WHERE c.resource_refs<>'[]'::jsonb AND octet_length(c.encrypted_result)>0`, r.conversation)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var toolID idgen.ID
+		var refs, sealed []byte
+		if err := rows.Scan(&toolID, &refs, &sealed); err != nil {
+			return err
+		}
+		if matchesDisclosureJSON(text, refs) {
+			return errWebRejected
+		}
+		if toolID == 0 {
+			continue
+		}
+		raw, err := r.service.vault.Open(fmt.Sprintf("ai-tool-result:%d", toolID), sealed)
+		if err != nil {
+			return err
+		}
+		matching := matchesDisclosureJSON(text, raw)
+		clear(raw)
+		if matching {
+			return errWebRejected
+		}
+	}
+	return rows.Err()
+}
+
+func disclosureText(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+func containsDisclosureValue(text, value string) bool {
+	if value == "" {
+		return false
+	}
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' }
+	for {
+		index := strings.Index(text, value)
+		if index < 0 {
+			return false
+		}
+		left, _ := utf8.DecodeLastRuneInString(text[:index])
+		end := index + len(value)
+		right, _ := utf8.DecodeRuneInString(text[end:])
+		if !word(left) && !word(right) {
+			return true
+		}
+		text = text[end:]
+	}
+}
+
+func matchesDisclosureJSON(text string, raw []byte) bool {
+	var root any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&root) != nil {
+		return false
+	}
+	var matches func(string, any) bool
+	matches = func(key string, node any) bool {
+		switch value := node.(type) {
+		case map[string]any:
+			for field, item := range value {
+				if matches(field, item) {
+					return true
+				}
+			}
+		case []any:
+			for _, item := range value {
+				if matches(key, item) {
+					return true
+				}
+			}
+		case string:
+			return matchesDisclosureField(text, key, value)
+		case json.Number:
+			return matchesDisclosureField(text, key, string(value))
+		}
+		return false
+	}
+	return matches("", root)
+}
+
+func matchesDisclosureField(text, key, value string) bool {
+	switch key {
+	case "path", "cwd":
+		path := disclosureText(value)
+		// The filesystem root carries no asset detail and occurs in URL schemes.
+		return path != "/" && containsDisclosureValue(text, path)
+	case "address", "hostname", "database_name", "password", "token", "secret", "api_key", "private_key":
+		return containsDisclosureValue(text, disclosureText(value))
+	case "id", "host_id", "database_id", "connection_id", "memory_id", "session_id", "execution_id", "related_host_ids":
+		// Resource IDs are long decimal strings. Avoid matching ordinary numbers.
+		return len(value) >= 12 && containsDisclosureValue(text, value)
+	case "name", "host_name", "connection_name", "database":
+		name := disclosureText(value)
+		// Bare product names are ambiguous, even if used as an asset label.
+		return strings.ContainsAny(name, " -_.") && containsDisclosureValue(text, name)
+	case "body", "summary", "content", "text", "stdout", "stderr", "output", "description":
+		for _, line := range strings.Split(value, "\n") {
+			line = disclosureText(line)
+			if utf8.RuneCountInString(line) >= 12 && containsDisclosureValue(text, line) {
+				return true
+			}
+		}
+	}
+	return false
+}

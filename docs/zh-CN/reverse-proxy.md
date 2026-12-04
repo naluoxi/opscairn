@@ -1,0 +1,83 @@
+# HTTPS 与反向代理
+
+[文档](README.md) · [English](../reverse-proxy.md)
+
+控制台、API、WebSocket 会话和 Agent 安装文件均通过 Panel 的 HTTP 端口提供。Agent 连接使用另一个端口上的双向 TLS，这部分流量必须原样转发到 Panel。以下示例使用 NGINX，请将 `panel.example.com` 和 `192.168.1.20` 替换为实际的域名和 Panel 地址。
+
+## 为控制台配置 HTTPS
+
+准备一张浏览器和受管主机都信任的证书，在 `http` 块中加入：
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name panel.example.com;
+
+    ssl_certificate     /etc/nginx/tls/panel.fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/panel.key;
+
+    client_max_body_size 0;        # 上传大小由 Panel 自行限制
+    proxy_request_buffering off;   # 直接转发大文件，不先写入磁盘
+
+    location / {
+        proxy_pass http://192.168.1.20:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+- `Host` 请求头必须原样传给 Panel，Panel 会检查每个请求的 `Origin` 是否与其一致。
+- 终端、远程桌面和数据库会话使用 WebSocket，需要设置 `Upgrade` 和 `Connection` 请求头。关闭缓冲并延长读取超时，可以避免 AI 的流式回复和空闲会话被中断。
+- 控制台必须部署在域名的根路径下，不支持子路径。
+
+在 `config.yaml` 中将 `auth.cookie_secure` 设为 `true`，并将 `enrollment.public_url` 改为 HTTPS 地址。也可以删除 `public_url`，此时 Panel 使用浏览器访问时的地址。然后重载 NGINX、重启 Panel 并检查结果：
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+docker compose restart controlplane
+curl -fsS https://panel.example.com/api/healthz
+```
+
+认证限流允许每个地址每 5 分钟请求 120 次。默认情况下，同一代理后的客户端共用额度。如需按客户端分别计数，在 `config.yaml` 中填写 Panel 实际看到的代理源 IP，然后重启 Panel。下例假设 NGINX 从 `192.0.2.10` 连接。
+
+```yaml
+server:
+  trusted_proxies: ["192.0.2.10"]
+```
+
+上面的 NGINX 示例会用连接它的客户端地址覆盖 `X-Forwarded-For`。列表只应包含由你管理的代理 IP 或代理专用 CIDR。对端不在列表内或未提供有效转发地址时，Panel 按 TCP 对端地址计数。
+
+## Passkey 与 GitHub 登录
+
+两者都需要 HTTPS 和 `auth.cookie_secure: true`，由管理员在**设置 → 登录认证配置**中设置。
+
+- **Passkey**：RP ID 为控制台的域名，例如 `panel.example.com`；Origin 为对应的 HTTPS 地址，例如 `https://panel.example.com`。
+- **GitHub**：创建 GitHub OAuth App，回调地址设为 `https://panel.example.com/api/auth/github/callback`。用户需要先在**设置 → 账号安全**中**绑定 GitHub**，之后才能使用 GitHub 登录。
+
+## 通过代理转发 Agent 连接
+
+局域网内的 Agent 可以继续直接连接 `192.168.1.20:9091`。对于外部的 Agent，代理需要进行四层 TCP 转发，不能终止 TLS，因为 Panel 需要自行校验每个 Agent 的客户端证书。以下配置需要 NGINX 的 `stream` 模块，并写在 `nginx.conf` 的顶层：
+
+```nginx
+stream {
+    server {
+        listen 19091;
+        proxy_pass 192.168.1.20:9091;
+        proxy_connect_timeout 5s;
+        proxy_timeout 1h;
+    }
+}
+```
+
+将 `enrollment.agent_endpoint` 设为这些 Agent 使用的地址，例如 `agent.example.com:19091`，将 `agent.example.com` 加入 `agent.tls_sans`，然后重启 Panel。新生成的安装命令会使用新地址。已安装的 Agent 仍连接原地址，因此原地址需要保持可达并保留在 `tls_sans` 中，或者[重新注册这些 Agent](agents.md#修改-panel-地址)。

@@ -1,0 +1,24 @@
+# OpsCairn 文档
+
+[项目首页](../../README.zh-CN.md) · [English](../README.md)
+
+初次部署请从[安装](install.md)开始：启动 Panel 并接入第一台主机，然后接入模型并使用 [AI 助手](ai.md)。
+
+| 指南 | 内容 |
+| --- | --- |
+| [安装](install.md) | Docker Compose 部署、接入第一台主机、从源码构建、离线安装 |
+| [Agent](agents.md) | 支持的平台，安装、更新、退役、卸载，文件和日志位置 |
+| [AI 助手](ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
+| [主机与远程访问](hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关、个人空间 |
+| [数据库工作区](databases.md) | 连接与驱动、访问级别、事务、AI 助手执行 SQL 的方式 |
+| [配置](configuration.md) | 配置项与环境变量、密钥、使用已有的 PostgreSQL |
+| [HTTPS 与反向代理](reverse-proxy.md) | 使用 NGINX 代理控制台和 Agent 连接，Passkey 与 GitHub 登录 |
+| [运维](operations.md) | 备份、恢复、升级、故障排查 |
+
+## 组件关系
+
+- **Panel** 以单个容器运行，提供 Web 控制台和 API，数据保存在独立的 PostgreSQL 数据库中，并调用管理员配置的模型服务。
+- **Agent** 运行在每台受管主机上，通过双向 TLS 主动连接 Panel，负责上报指标，并承载终端会话、文件传输和已批准的命令。
+- 未安装 Agent 的主机可通过 **SSH** 管理。业务**数据库**作为独立连接添加，使用各自的数据库账号。
+
+修改代码或报告问题，请参阅[贡献指南](contributing.md)。

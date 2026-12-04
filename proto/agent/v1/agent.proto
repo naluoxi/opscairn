@@ -1,0 +1,403 @@
+syntax = "proto3";
+
+// opscairn.agent.v1 是 Agent 与控制端之间的唯一协议 schema（D028）。
+//
+// 通信规则：
+//   - 注册用有限用途令牌，自报信息仅是登记参考，不是身份证据
+//     （不能按自报 IP/名称接管 Host 身份）；
+//   - 运行认证、心跳、重连的语义在 Connect 长连接上表达；
+//   - 版本与能力在连接建立时协商，不只比较版本字符串。
+//
+// 兼容性契约（演进时务必遵守）：字段编号即线上语义，只能新增、
+// 不能改含义、不能复用已移除的编号；unknown fields 由旧端忽略。
+// 未识别的可选信息可按定义忽略，但影响认证/授权的必需信息
+// 不能被旧端忽略后继续执行。
+package opscairn.agent.v1;
+
+option go_package = "github.com/naluoxi/opscairn/proto/agent/v1;agentv1";
+
+// AgentChannel 是 Agent 主动连接控制端的通道。
+service AgentChannel {
+  // Enroll 用一次性注册令牌登记 Agent 并取得运行凭据。
+  // 运行凭据的具体形式（证书或令牌，Q010）待定，响应字段先占位。
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+
+  // Requires a currently valid mTLS identity; never accepts enrollment tokens.
+  // Reissues the authenticated public key without exporting a private key.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+
+  // Connect 是运行期长连接：Agent 首条消息必须是 Hello（版本/能力
+  // 协商），之后双向流承载心跳与指标。PTY 与隧道数据流在后续版本
+  // 以独立消息类型加入，不复用本文件的字段编号。
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+
+  // Agent-initiated data stream, bound to one pending request on Connect.
+  rpc Tunnel(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Authenticated file stream, separate from TCP forwarding and heartbeats.
+  rpc Files(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Bounded human Docker requests, isolated from files and execution.
+  rpc Docker(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Read-only SMART raw output for an Agent-discovered device.
+  rpc Smart(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Bounded execution exchange, admitted by a one-use Connect token.
+  rpc Execution(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Agent-initiated SMB stream for one registered temporary personal mount.
+  // The destination is resolved by the control plane, never supplied by Agent.
+  rpc SpaceTunnel(stream TunnelFrame) returns (stream TunnelFrame);
+}
+
+// ---------- 注册 ----------
+
+message EnrollRequest {
+  string enrollment_token = 1;
+  // 以下自报字段仅作登记参考，控制端不得凭它们认定身份。
+  string reported_hostname = 2;
+  string reported_os = 3;
+  string reported_arch = 4;
+  string agent_version = 5;
+}
+
+message EnrollResponse {
+  string agent_id = 1;
+  // 运行凭据的令牌形式（Phase 1 实验前的过渡路径，保留兼容）。
+  string runtime_credential = 2;
+  // 控制端支持的协议版本与能力范围，供 Agent 判断兼容性。
+  ServerHello server_hello = 3;
+  // 运行凭据的证书形式（mTLS 传输，Phase 1 选型验证；D028/D040）。
+  // 验证结束后与 runtime_credential 的去留一并定夺（Q010）。
+  string client_cert_pem = 4;
+  string client_key_pem = 5;
+  string ca_cert_pem = 6;
+}
+
+message RenewCertificateRequest {
+  // Acknowledge only after atomically persisting the received trust bundle.
+  int64 trusted_revision = 1;
+}
+
+message RenewCertificateResponse {
+  string client_cert_pem = 1;
+  string ca_bundle_pem = 2;
+  int64 trust_revision = 3;
+}
+
+// ---------- 运行期长连接 ----------
+
+// AgentMessage 是 Agent 侧 envelope。sequence 用于关联：
+// 控制端的响应回带同一编号，迟到/重复消息不得只按最新连接匹配
+// （请求与响应应可分别关联）。
+message AgentMessage {
+  int64 sequence = 1;
+  oneof payload {
+    AgentHello hello = 2;
+    Heartbeat heartbeat = 3;
+    HostMetrics metrics = 4;
+    TerminalOutput terminal_output = 5;
+    TerminalClosed terminal_closed = 6;
+    TerminalProbe terminal_probe = 7;
+    PersonalMountStatus personal_mount_status = 8;
+    bytes smart_snapshot_json = 9;
+    SmartPolicyState smart_policy_state = 10;
+    SmartLeaseRequest smart_lease_request = 11;
+  }
+}
+
+message ControlMessage {
+  // 回带对应 AgentMessage 的 sequence；0 表示无需关联（如服务端主动推送，预留）。
+  int64 sequence = 1;
+  oneof payload {
+    ServerHello server_hello = 2;
+    Ack ack = 3;
+    TerminalOpen terminal_open = 4;
+    TerminalInput terminal_input = 5;
+    TerminalResize terminal_resize = 6;
+    TerminalClose terminal_close = 7;
+    TunnelOpen tunnel_open = 8;
+    FileOpen file_open = 9;
+    TerminalProbe terminal_probe = 10;
+    FileOpen execution_open = 11;
+    PersonalMountCommand personal_mount = 12;
+    FileOpen docker_open = 13;
+    FileOpen smart_open = 14;
+    SmartPolicy smart_policy = 15;
+    SmartLease smart_lease = 16;
+  }
+}
+
+// AgentHello 必须是 Connect 的第一条消息：协商版本与能力。
+// 自报能力还受控制端允许范围约束，不能因自报即获得执行权限。
+message AgentHello {
+  string agent_id = 1;
+  string agent_version = 2;
+  // 具体版本协商格式与能力清单待 Phase 1 验证后固化（Q014）。
+  repeated string capabilities = 3;
+  int64 unix_time = 4;
+  // Changes on Agent process restart, not on transport reconnect.
+  string execution_instance = 5;
+  // Informational platform and install method, never authorization claims.
+  string os = 6;
+  string arch = 7;
+  string install_method = 8;
+}
+
+// Heartbeat 只表达认证通道存活与健康信息，不代表目标服务健康，
+// 也不代表操作成功。
+message Heartbeat {
+  string agent_id = 1;
+  int64 unix_time = 2;
+}
+
+// HostMetrics 是 Agent 上报的主机指标快照。首版指标集合最小可用，
+// 后续只增字段不改含义。百分比取值 0–100（gopsutil 原生量纲）。
+message HostMetrics {
+  string agent_id = 1;
+  int64 unix_time = 2;
+  double cpu_usage = 3;
+  double memory_usage = 4;
+  double disk_usage = 5;
+  int64 uptime_seconds = 6;
+  HostDetails details = 7;
+}
+
+// 扩展监控采用有类型的可选消息；缺省值表示未采集，不能当成零。
+message HostDetails {
+  SystemInfo system = 1;
+  MemoryStats memory = 2;
+  MemoryStats swap = 3;
+  repeated DiskStats disks = 4;
+  repeated NetworkStats networks = 5;
+  LoadStats load = 6;
+  optional uint32 connection_count = 7;
+  optional uint32 process_count = 8;
+  repeated string unavailable = 9;
+  repeated double cpu_core_usage = 10;
+  NetworkUplinkStats network_uplinks = 11;
+}
+
+message SystemInfo {
+  string hostname = 1;
+  string os = 2;
+  string platform = 3;
+  string platform_version = 4;
+  string kernel_version = 5;
+  string architecture = 6;
+  string virtualization_system = 7;
+  string virtualization_role = 8;
+  string cpu_model = 9;
+  uint32 logical_cpus = 10;
+  uint32 physical_cpus = 11;
+}
+
+message MemoryStats {
+  uint64 total = 1;
+  uint64 used = 2;
+  double used_percent = 3;
+  optional uint64 free = 4;
+  optional uint64 cached = 5;
+}
+
+message DiskStats {
+  string mountpoint = 1;
+  string filesystem = 2;
+  uint64 total = 3;
+  uint64 used = 4;
+  double used_percent = 5;
+}
+
+message NetworkStats {
+  string name = 1;
+  repeated string addresses = 2;
+  uint64 bytes_sent = 3;
+  uint64 bytes_recv = 4;
+  optional double send_rate = 5;
+  optional double recv_rate = 6;
+  uint64 packets_sent = 7;
+  uint64 packets_recv = 8;
+  bool loopback = 9;
+  NetworkRole role = 10;
+  string master = 11;
+}
+
+enum NetworkRole {
+  NETWORK_ROLE_UNSPECIFIED = 0;
+  NETWORK_ROLE_UPLINK = 1;
+  NETWORK_ROLE_LOGICAL = 2;
+  NETWORK_ROLE_INTERNAL = 3;
+  NETWORK_ROLE_UNKNOWN = 4;
+}
+
+// Host-boundary counters, computed before the interface diagnostics row cap.
+// Absent if no uplinks can be confirmed; rates need a valid previous sample.
+message NetworkUplinkStats {
+  uint64 bytes_sent = 1;
+  uint64 bytes_recv = 2;
+  optional double send_rate = 3;
+  optional double recv_rate = 4;
+}
+
+message LoadStats {
+  double load1 = 1;
+  double load5 = 2;
+  double load15 = 3;
+}
+
+// ServerHello 表达控制端版本与允许的能力范围。版本差异在兼容范围内
+// 可限制能力运行；不能安全解释认证/授权语义时拒绝相应操作。
+message ServerHello {
+  string server_version = 1;
+  string min_agent_version = 2;
+  repeated string allowed_capabilities = 3;
+}
+
+// Ack 确认收到某条 AgentMessage，只表示传输层接收，不表示执行结果。
+message Ack {
+  int64 sequence = 1;
+  bool accepted = 2;
+  // 拒绝原因（不泄露凭据，保留可定位的关联信息）。
+  string reason = 3;
+}
+
+// ---------- 远程终端（PTY 数据流；D041） ----------
+//
+// 终端是双向字节流：用户输入与控制端指令下行，PTY 输出上行。
+// 会话以 session_id 关联（控制端生成），一个 Connect 连接可承载
+// 多个并发会话；session_id 只在该连接内唯一。
+
+// TerminalOpen 由控制端下发：打开一个 PTY 会话。
+message TerminalOpen {
+  string session_id = 1;
+  int32 cols = 2;
+  int32 rows = 3;
+  // shell 可指定；留空由 Agent 取 $SHELL，再回退 /bin/sh。
+  string shell = 4;
+  bool private_mount_namespace = 5;
+}
+
+// TerminalInput 是控制端下行的用户输入字节。
+message TerminalInput {
+  string session_id = 1;
+  bytes data = 2;
+}
+
+// TerminalResize 调整会话窗口大小。
+message TerminalResize {
+  string session_id = 1;
+  int32 cols = 2;
+  int32 rows = 3;
+}
+
+// TerminalClose 由控制端下发：主动结束会话。
+message TerminalClose {
+  string session_id = 1;
+  string reason = 2;
+}
+
+// TerminalOutput 是 Agent 上行的 PTY 输出字节。
+message TerminalOutput {
+  string session_id = 1;
+  bytes data = 2;
+}
+
+// TerminalClosed 是 Agent 上行的会话终结通知（PTY 退出即发）。
+message TerminalClosed {
+  string session_id = 1;
+  int32 exit_code = 2;
+  string reason = 3;
+}
+
+// Target is an explicit literal IP, not an Agent-chosen destination. The token
+// is single-use and scoped to the authenticated Connect generation.
+message TunnelOpen {
+  string session_id = 1;
+  string token = 2;
+  string address = 3;
+  uint32 port = 4;
+}
+
+message TunnelFrame {
+  string session_id = 1;
+  string token = 2;
+  bool opened = 3;
+  bytes data = 4;
+  bool eof = 5;
+  // SpaceTunnel admission only; subsequent frames contain only data or EOF.
+  string mount_id = 6;
+}
+
+enum PersonalMountAction {
+  PERSONAL_MOUNT_ACTION_UNSPECIFIED = 0;
+  PERSONAL_MOUNT_ACTION_START = 1;
+  PERSONAL_MOUNT_ACTION_RENEW = 2;
+  PERSONAL_MOUNT_ACTION_STOP = 3;
+  PERSONAL_MOUNT_ACTION_STATUS = 4;
+}
+
+// Connect control only. Secrets are never copied into status or diagnostic text.
+message PersonalMountCommand {
+  string request_id = 1;
+  string mount_id = 2;
+  PersonalMountAction action = 3;
+  string token = 4;
+  string share = 5;
+  string username = 6;
+  string password = 7;
+  // Remaining lifetime, bounded to 600 seconds; Agent uses its own clock.
+  uint32 lease_seconds = 8;
+  string terminal_session_id = 9;
+}
+
+message PersonalMountStatus {
+  string request_id = 1;
+  string mount_id = 2;
+  string state = 3;
+  string path = 4;
+  string code = 5;
+  // Informational Agent-local time. Control plane retains its own deadline.
+  int64 expires_at_unix = 6;
+}
+
+// Single-use admission for the SFTP byte stream; no local listening port.
+message FileOpen {
+  string session_id = 1;
+  string token = 2;
+  // Human file operations; requires file-management-v1. False keeps SFTP.
+  bool native_operations = 3;
+}
+
+// Echoed only for an existing PTY session; never passed to the shell.
+message TerminalProbe {
+  string session_id = 1;
+  uint32 nonce = 2;
+}
+
+// Asset-scoped, short-lived permission. Absence/expiry never authorizes reads.
+message SmartPolicy {
+  bool enabled = 1;
+  int64 revision = 2;
+  int64 expires_at_unix_ms = 3;
+  int64 issued_at_unix_ms = 4;
+}
+
+// Sent after local readers have been cancelled and drained on disable.
+message SmartPolicyState {
+  bool enabled = 1;
+  int64 revision = 2;
+}
+
+// An opaque Agent-generated ID, unique across Connect generations.
+message SmartLeaseRequest {
+  string request_id = 1;
+}
+
+// TTL starts when the Agent sends the matching request, in Agent monotonic time.
+message SmartLease {
+  string request_id = 1;
+  bool enabled = 2;
+  int64 revision = 3;
+  uint32 ttl_ms = 4;
+}

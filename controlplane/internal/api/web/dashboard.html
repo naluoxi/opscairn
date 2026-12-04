@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpsCairn · 主机总览</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 24px; color: #1f2328; }
+  h1 { font-size: 18px; font-weight: 600; }
+  .hint { color: #6a737d; font-size: 12px; margin: 4px 0 16px; }
+  table { border-collapse: collapse; width: 100%; max-width: 1080px; }
+  th, td { border: 1px solid #d8dee4; padding: 8px 12px; text-align: left; }
+  th { background: #f6f8fa; font-weight: 500; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .on { background: #2da44e; }
+  .off { background: #afb8c1; }
+  .num { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>OpsCairn · 主机总览</h1>
+<p class="hint">开发版 dashboard：数据来自 GET /api/hosts，每 5 秒刷新。用户体系与认证在 Phase 2 落地。</p>
+<table>
+  <thead>
+    <tr><th>资产</th><th>状态</th><th>Agent 版本</th><th>CPU</th><th>内存</th><th>磁盘</th><th>运行时长</th><th>最近心跳</th></tr>
+  </thead>
+  <tbody id="rows"><tr><td colspan="8">加载中…</td></tr></tbody>
+</table>
+<script>
+function fmtPct(v) { return v == null ? "—" : v.toFixed(1) + "%"; }
+function fmtDur(s) {
+  if (s == null) return "—";
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d > 0 ? d + "天 " : "") + h + "时 " + m + "分";
+}
+function fmtAgo(iso) {
+  if (!iso) return "—";
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return sec + " 秒前";
+  if (sec < 3600) return Math.floor(sec / 60) + " 分前";
+  return Math.floor(sec / 3600) + " 时前";
+}
+async function refresh() {
+  let hosts;
+  try {
+    const res = await fetch("/api/hosts");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    hosts = await res.json();
+  } catch (e) {
+    document.getElementById("rows").innerHTML = '<tr><td colspan="8">拉取失败：' + e.message + "</td></tr>";
+    return;
+  }
+  document.getElementById("rows").innerHTML = hosts.map(h => {
+    const m = h.latest_metric;
+    return "<tr>" +
+      "<td>" + h.name + "</td>" +
+      '<td><span class="dot ' + (h.online ? "on" : "off") + '"></span>' + (h.online ? "在线" : "离线") + "</td>" +
+      "<td>" + (h.agent_version || "—") + "</td>" +
+      '<td class="num">' + fmtPct(m && m.cpu_usage) + "</td>" +
+      '<td class="num">' + fmtPct(m && m.memory_usage) + "</td>" +
+      '<td class="num">' + fmtPct(m && m.disk_usage) + "</td>" +
+      '<td class="num">' + fmtDur(m && m.uptime_seconds) + "</td>" +
+      "<td>" + fmtAgo(h.last_seen_at) + "</td>" +
+    "</tr>";
+  }).join("");
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

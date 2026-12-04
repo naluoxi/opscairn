@@ -1,0 +1,1828 @@
+CREATE FUNCTION invalidate_account_authentication() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.password_hash IS DISTINCT FROM OLD.password_hash OR NEW.enabled IS DISTINCT FROM OLD.enabled THEN
+        NEW.security_version := OLD.security_version + 1;
+        NEW.security_changed_at := clock_timestamp();
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION monitor_mount_usage(details jsonb) RETURNS TABLE(used_bytes numeric, total_bytes numeric, percent double precision)
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$
+    SELECT sum(used), sum(capacity), (100 * sum(used) / nullif(sum(capacity), 0))::double precision
+    FROM (
+        SELECT CASE WHEN d->>'total' ~ '^[0-9]{1,20}$' THEN (d->>'total')::numeric END AS capacity,
+               CASE WHEN d->>'used' IS NULL THEN 0
+                    WHEN d->>'used' ~ '^[0-9]{1,20}$' THEN (d->>'used')::numeric END AS used
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(details->'disks') = 'array'
+                                       THEN details->'disks' ELSE '[]'::jsonb END) d
+    ) sizes
+    WHERE capacity > 0 AND used BETWEEN 0 AND capacity
+$_$;
+
+CREATE FUNCTION monitor_mount_percent(details jsonb) RETURNS double precision
+    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    AS $$
+    SELECT percent FROM monitor_mount_usage(details)
+$$;
+
+CREATE TABLE account_github (
+    github_id text NOT NULL,
+    user_id bigint NOT NULL,
+    login text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+CREATE TABLE account_passkeys (
+    id text NOT NULL,
+    user_id bigint NOT NULL,
+    name text NOT NULL,
+    rp_id text NOT NULL,
+    credential jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    last_used_at timestamp with time zone,
+    CONSTRAINT account_passkeys_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64)))
+);
+
+CREATE TABLE agent_certificate_renewals (
+    agent_id text NOT NULL,
+    previous_fingerprint text NOT NULL,
+    signing_ca_id bigint NOT NULL,
+    certificate_pem text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE agent_certificate_status (
+    agent_id text NOT NULL,
+    trust_revision bigint DEFAULT 0 NOT NULL,
+    certificate_ca_id bigint,
+    certificate_fingerprint text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_certificate_status_trust_revision_check CHECK ((trust_revision >= 0))
+);
+
+CREATE TABLE agent_disk_health_latest (
+    agent_id text NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    snapshot jsonb NOT NULL,
+    stream_generation bigint
+);
+
+CREATE TABLE agent_metric_latest (
+    agent_id text NOT NULL,
+    sampled_at timestamp with time zone NOT NULL,
+    cpu_usage double precision NOT NULL,
+    memory_usage double precision NOT NULL,
+    disk_usage double precision NOT NULL,
+    uptime_seconds bigint NOT NULL,
+    details jsonb
+);
+
+CREATE TABLE agent_metrics (
+    id bigint NOT NULL,
+    agent_id text NOT NULL,
+    sampled_at timestamp with time zone DEFAULT now() NOT NULL,
+    cpu_usage double precision NOT NULL,
+    memory_usage double precision NOT NULL,
+    disk_usage double precision NOT NULL,
+    uptime_seconds bigint NOT NULL,
+    details jsonb,
+    summary jsonb DEFAULT '{}'::jsonb NOT NULL
+);
+
+CREATE TABLE agent_smart_streams (
+    agent_id text NOT NULL,
+    generation bigint NOT NULL,
+    last_sequence bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_smart_streams_generation_check CHECK ((generation > 0)),
+    CONSTRAINT agent_smart_streams_last_sequence_check CHECK ((last_sequence >= 0))
+);
+
+CREATE TABLE agents (
+    id text NOT NULL,
+    host_id bigint NOT NULL,
+    credential_hash text NOT NULL,
+    agent_version text DEFAULT ''::text NOT NULL,
+    agent_os text DEFAULT ''::text NOT NULL,
+    agent_arch text DEFAULT ''::text NOT NULL,
+    agent_install_method text DEFAULT ''::text NOT NULL,
+    agent_hello_at timestamp with time zone,
+    last_seen_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE ai_context_checkpoints (
+    id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    through_turn_id bigint NOT NULL,
+    model_id bigint NOT NULL,
+    encrypted_summary bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    is_manual boolean,
+    manual_duration_ms integer,
+    CONSTRAINT ai_context_checkpoints_check CHECK (((manual_duration_ms IS NULL) OR ((is_manual IS TRUE) AND (manual_duration_ms > 0))))
+);
+
+CREATE TABLE ai_conversations (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    model_id bigint NOT NULL,
+    model_version bigint NOT NULL,
+    title text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    tool_version integer DEFAULT 0 NOT NULL,
+    reasoning text DEFAULT ''::text NOT NULL,
+    thinking_budget integer DEFAULT 0 NOT NULL,
+    archived boolean DEFAULT false NOT NULL,
+    title_generated boolean DEFAULT false NOT NULL,
+    execution_mode text DEFAULT 'request'::text NOT NULL,
+    execution_policy_version bigint DEFAULT 1 NOT NULL,
+    execution_auto_resume boolean DEFAULT true NOT NULL,
+    compaction_usage jsonb DEFAULT '{}'::jsonb NOT NULL,
+    CONSTRAINT ai_conversations_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['request'::text, 'review'::text, 'full'::text])))
+);
+
+CREATE TABLE ai_execution_notifications (
+    execution_id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    status text NOT NULL,
+    turn_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_execution_notifications_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'pending'::text, 'delivered'::text, 'cancelled'::text])))
+);
+
+CREATE TABLE ai_images (
+    id bigint NOT NULL,
+    turn_id bigint NOT NULL,
+    media_type text NOT NULL,
+    encrypted_data bytea NOT NULL,
+    CONSTRAINT ai_images_media_type_check CHECK ((media_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
+);
+
+CREATE TABLE ai_models (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    protocol text NOT NULL,
+    base_url text NOT NULL,
+    model text NOT NULL,
+    system_prompt text NOT NULL,
+    chat_token_limit text DEFAULT 'max_completion_tokens'::text NOT NULL,
+    max_output_tokens integer NOT NULL,
+    reasoning text DEFAULT ''::text NOT NULL,
+    thinking_budget integer DEFAULT 0 NOT NULL,
+    cache_mode text NOT NULL,
+    encrypted_key bytea NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    max_context_tokens integer DEFAULT 0 NOT NULL,
+    effort_format text DEFAULT 'named'::text NOT NULL,
+    supports_images boolean DEFAULT false NOT NULL,
+    reasoning_capabilities jsonb,
+    encrypted_proxy bytea,
+    CONSTRAINT ai_models_cache_mode_check CHECK ((cache_mode = ANY (ARRAY['default'::text, 'anthropic-auto'::text]))),
+    CONSTRAINT ai_models_chat_token_limit_check CHECK ((chat_token_limit = ANY (ARRAY['max_completion_tokens'::text, 'max_tokens'::text]))),
+    CONSTRAINT ai_models_effort_format_check CHECK ((effort_format = ANY (ARRAY['named'::text, 'numeric'::text]))),
+    CONSTRAINT ai_models_max_context_tokens_check CHECK ((max_context_tokens >= 0)),
+    CONSTRAINT ai_models_max_output_tokens_check CHECK ((max_output_tokens > 0)),
+    CONSTRAINT ai_models_protocol_check CHECK ((protocol = ANY (ARRAY['responses'::text, 'chat-completions'::text, 'anthropic'::text]))),
+    CONSTRAINT ai_models_reasoning_capabilities_object CHECK (((reasoning_capabilities IS NULL) OR (jsonb_typeof(reasoning_capabilities) = 'object'::text)))
+);
+
+CREATE TABLE ai_personal_access_requests (
+    tool_id bigint NOT NULL,
+    session_hash text NOT NULL,
+    decision text DEFAULT 'pending'::text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT ai_personal_access_requests_decision_check CHECK ((decision = ANY (ARRAY['pending'::text, 'allowed'::text, 'denied'::text, 'cancelled'::text])))
+);
+
+CREATE TABLE ai_personal_file_grants (
+    conversation_id bigint NOT NULL,
+    path text NOT NULL,
+    version text NOT NULL,
+    directory boolean NOT NULL
+);
+
+CREATE TABLE ai_personal_memory_snapshots (
+    conversation_id bigint NOT NULL,
+    encrypted_snapshot bytea NOT NULL
+);
+
+CREATE TABLE ai_tool_calls (
+    id bigint NOT NULL,
+    turn_id bigint NOT NULL,
+    call_id text NOT NULL,
+    name text NOT NULL,
+    status text NOT NULL,
+    encrypted_arguments bytea NOT NULL,
+    encrypted_result bytea,
+    resource_refs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    steering_through_id bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ai_tool_calls_status_check CHECK ((status = ANY (ARRAY['running'::text, 'completed'::text, 'failed'::text, 'interrupted'::text])))
+);
+
+CREATE TABLE ai_turns (
+    id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    input text NOT NULL,
+    output text DEFAULT ''::text NOT NULL,
+    reasoning_summary text DEFAULT ''::text NOT NULL,
+    status text NOT NULL,
+    encrypted_native bytea,
+    usage jsonb DEFAULT '{}'::jsonb NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    segments jsonb DEFAULT '[]'::jsonb NOT NULL,
+    model_id bigint,
+    model_version bigint,
+    source text DEFAULT 'user'::text NOT NULL,
+    trigger_execution_id bigint,
+    accepting_inputs boolean DEFAULT true NOT NULL,
+    execution_mode text,
+    execution_mode_version bigint,
+    workspace_references jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT ai_turns_execution_policy_check CHECK ((((execution_mode IS NULL) AND (execution_mode_version IS NULL)) OR ((execution_mode IS NOT NULL) AND (execution_mode = ANY (ARRAY['request'::text, 'review'::text, 'full'::text])) AND (execution_mode_version IS NOT NULL) AND (execution_mode_version > 0)))),
+    CONSTRAINT ai_turns_source_check CHECK ((source = ANY (ARRAY['user'::text, 'execution'::text]))),
+    CONSTRAINT ai_turns_status_check CHECK ((status = ANY (ARRAY['running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'interrupted'::text]))),
+    CONSTRAINT ai_turns_workspace_references_check CHECK ((jsonb_typeof(workspace_references) = 'array'::text))
+);
+
+CREATE TABLE ai_user_messages (
+    id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    session_hash text NOT NULL,
+    request_id text NOT NULL,
+    request_hash text NOT NULL,
+    target_turn_id bigint NOT NULL,
+    applied_turn_id bigint,
+    mode text NOT NULL,
+    content text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    included_at timestamp with time zone,
+    queued_execution_mode text,
+    queued_execution_mode_version bigint,
+    workspace_references jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT ai_user_messages_check CHECK (((status <> 'included'::text) OR ((applied_turn_id IS NOT NULL) AND (included_at IS NOT NULL)))),
+    CONSTRAINT ai_user_messages_content_check CHECK (((octet_length(content) <= 65536) AND ((length(btrim(content)) > 0) OR (jsonb_array_length(workspace_references) > 0)))),
+    CONSTRAINT ai_user_messages_execution_policy_check CHECK ((((queued_execution_mode IS NULL) AND (queued_execution_mode_version IS NULL)) OR ((mode = 'queue'::text) AND (queued_execution_mode IS NOT NULL) AND (queued_execution_mode = ANY (ARRAY['request'::text, 'review'::text, 'full'::text])) AND (queued_execution_mode_version IS NOT NULL) AND (queued_execution_mode_version > 0)))),
+    CONSTRAINT ai_user_messages_mode_check CHECK ((mode = ANY (ARRAY['steer'::text, 'queue'::text]))),
+    CONSTRAINT ai_user_messages_request_hash_check CHECK ((length(request_hash) = 64)),
+    CONSTRAINT ai_user_messages_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'included'::text, 'cancelled'::text, 'interrupted'::text]))),
+    CONSTRAINT ai_user_messages_workspace_references_check CHECK ((jsonb_typeof(workspace_references) = 'array'::text))
+);
+
+CREATE TABLE alert_webhook_config (
+    singleton boolean DEFAULT true NOT NULL,
+    enabled boolean NOT NULL,
+    encrypted_config bytea NOT NULL,
+    version bigint NOT NULL,
+    updated_by bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT alert_webhook_config_singleton_check CHECK (singleton),
+    CONSTRAINT alert_webhook_config_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE alert_webhook_deliveries (
+    event_id bigint NOT NULL,
+    config_version bigint NOT NULL,
+    payload bytea NOT NULL,
+    status text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    code text DEFAULT 'pending'::text NOT NULL,
+    http_status integer,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_token text DEFAULT ''::text NOT NULL,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    delivered_at timestamp with time zone,
+    CONSTRAINT alert_webhook_deliveries_attempts_check CHECK (((attempts >= 0) AND (attempts <= 3))),
+    CONSTRAINT alert_webhook_deliveries_config_version_check CHECK ((config_version > 0)),
+    CONSTRAINT alert_webhook_deliveries_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),
+    CONSTRAINT alert_webhook_deliveries_payload_check CHECK (((octet_length(payload) >= 1) AND (octet_length(payload) <= 65536))),
+    CONSTRAINT alert_webhook_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sending'::text, 'delivered'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+CREATE TABLE asset_groups (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    parent_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT asset_groups_check CHECK (((parent_id IS NULL) OR (parent_id <> id)))
+);
+
+CREATE TABLE audit_logs (
+    id bigint NOT NULL,
+    actor text NOT NULL,
+    action text NOT NULL,
+    target text DEFAULT ''::text NOT NULL,
+    detail jsonb DEFAULT '{"outcome": "unknown", "version": 1}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audit_logs_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 131072) AND (detail ? 'version'::text) AND ((detail -> 'version'::text) = '1'::jsonb) AND (detail ? 'outcome'::text) AND (jsonb_typeof((detail -> 'outcome'::text)) = 'string'::text) AND ((detail ->> 'outcome'::text) = ANY (ARRAY['requested'::text, 'dispatched'::text, 'succeeded'::text, 'failed'::text, 'denied'::text, 'unknown'::text]))))
+);
+
+CREATE TABLE auth_flows (
+    id text NOT NULL,
+    purpose text NOT NULL,
+    user_id bigint,
+    security_version bigint DEFAULT 0 NOT NULL,
+    session_id text DEFAULT ''::text NOT NULL,
+    payload bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+CREATE TABLE auth_login_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    value jsonb NOT NULL,
+    github_secret bytea,
+    version bigint NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT auth_login_settings_singleton_check CHECK (singleton),
+    CONSTRAINT auth_login_settings_value_check CHECK ((jsonb_typeof(value) = 'object'::text)),
+    CONSTRAINT auth_login_settings_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE auth_rate_limits (
+    id text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    attempts integer NOT NULL
+);
+
+CREATE TABLE certificate_authorities (
+    id integer NOT NULL,
+    cert_pem text NOT NULL,
+    key_pem text NOT NULL,
+    revoked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE certificate_authority_lifecycle (
+    singleton boolean DEFAULT true NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    phase text DEFAULT 'stable'::text NOT NULL,
+    active_ca_id bigint,
+    next_ca_id bigint,
+    previous_ca_id bigint,
+    CONSTRAINT certificate_authority_lifecycle_phase_check CHECK ((phase = ANY (ARRAY['stable'::text, 'preparing'::text, 'transition'::text, 'retiring'::text]))),
+    CONSTRAINT certificate_authority_lifecycle_revision_check CHECK ((revision > 0)),
+    CONSTRAINT certificate_authority_lifecycle_singleton_check CHECK (singleton),
+    CONSTRAINT certificate_authority_phase_check CHECK ((((phase = 'stable'::text) AND (next_ca_id IS NULL) AND (previous_ca_id IS NULL)) OR ((phase = 'preparing'::text) AND (active_ca_id IS NOT NULL) AND (next_ca_id IS NOT NULL) AND (previous_ca_id IS NULL)) OR ((phase = ANY (ARRAY['transition'::text, 'retiring'::text])) AND (active_ca_id IS NOT NULL) AND (next_ca_id IS NULL) AND (previous_ca_id IS NOT NULL))))
+);
+
+CREATE TABLE credentials (
+    id bigint NOT NULL,
+    name text DEFAULT ''::text NOT NULL,
+    username text DEFAULT ''::text NOT NULL,
+    kind text NOT NULL,
+    ciphertext bytea NOT NULL,
+    shared boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT credentials_kind_check CHECK ((kind = ANY (ARRAY['ssh_password'::text, 'ssh_private_key'::text])))
+);
+
+CREATE TABLE database_connections (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    engine text NOT NULL,
+    address text NOT NULL,
+    port integer NOT NULL,
+    database_name text NOT NULL,
+    username text NOT NULL,
+    tls_mode text NOT NULL,
+    credential_id bigint NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    archived boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    oracle_mode text DEFAULT ''::text NOT NULL,
+    oracle_client_profile text DEFAULT ''::text NOT NULL,
+    jdbc_driver_id text DEFAULT ''::text NOT NULL,
+    CONSTRAINT database_connections_engine_check CHECK ((engine = ANY (ARRAY['postgres'::text, 'mysql'::text, 'mariadb'::text, 'oracle'::text]))),
+    CONSTRAINT database_connections_jdbc_driver_check CHECK ((length(jdbc_driver_id) <= 128)),
+    CONSTRAINT database_connections_oracle_check CHECK ((((engine <> 'oracle'::text) AND (oracle_mode = ''::text) AND (oracle_client_profile = ''::text)) OR ((engine = 'oracle'::text) AND (((oracle_mode = 'thin'::text) AND (oracle_client_profile = ''::text)) OR ((oracle_mode = 'thick'::text) AND (oracle_client_profile <> ''::text)))))),
+    CONSTRAINT database_connections_port_check CHECK (((port >= 1) AND (port <= 65535))),
+    CONSTRAINT database_connections_tls_mode_check CHECK ((tls_mode = ANY (ARRAY['verify-full'::text, 'require'::text, 'disable'::text])))
+);
+
+CREATE TABLE database_credentials (
+    id bigint NOT NULL,
+    ciphertext bytea NOT NULL
+);
+
+CREATE TABLE database_executions (
+    id bigint NOT NULL,
+    connection_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    session_hash text NOT NULL,
+    connection_version bigint NOT NULL,
+    sql_ciphertext bytea NOT NULL,
+    sql_sha256 text NOT NULL,
+    status text DEFAULT 'prepared'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:05:00'::interval) NOT NULL,
+    finished_at timestamp with time zone,
+    result_summary jsonb,
+    dispatched_at timestamp with time zone,
+    guarded_query boolean DEFAULT false NOT NULL,
+    CONSTRAINT database_executions_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'unknown'::text, 'expired'::text])))
+);
+
+CREATE TABLE database_grants (
+    connection_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    execute_sql boolean DEFAULT false NOT NULL
+);
+
+CREATE TABLE database_query_workspaces (
+    user_id bigint NOT NULL,
+    connection_id bigint NOT NULL,
+    revision bigint NOT NULL,
+    ciphertext bytea NOT NULL,
+    CONSTRAINT database_query_workspaces_revision_check CHECK ((revision > 0))
+);
+
+CREATE TABLE disk_health_samples (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    agent_id text NOT NULL,
+    device_id text NOT NULL,
+    policy_revision bigint NOT NULL,
+    family text NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    received_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    disk jsonb NOT NULL,
+    stream_generation bigint,
+    sample_sequence bigint,
+    CONSTRAINT disk_health_samples_check CHECK ((expires_at > observed_at)),
+    CONSTRAINT disk_health_samples_device_id_check CHECK ((device_id ~ '^[a-f0-9]{64}$'::text)),
+    CONSTRAINT disk_health_samples_family_check CHECK ((family = ANY (ARRAY['full'::text, 'temperature'::text, 'gap'::text, 'temperature_gap'::text]))),
+    CONSTRAINT disk_health_samples_policy_revision_check CHECK ((policy_revision > 0)),
+    CONSTRAINT disk_health_samples_sequence_check CHECK ((((stream_generation IS NULL) OR (stream_generation > 0)) AND ((sample_sequence IS NULL) OR ((stream_generation IS NOT NULL) AND (sample_sequence > 0)))))
+);
+
+CREATE TABLE enrollment_tokens (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    token_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    revoked_at timestamp with time zone
+);
+
+CREATE TABLE execution_operations (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    session_hash text NOT NULL,
+    conversation_id bigint,
+    tool_id bigint,
+    execution_session_id bigint,
+    action text NOT NULL,
+    encrypted_request bytea NOT NULL,
+    request_sha256 text NOT NULL,
+    mode text NOT NULL,
+    policy_version bigint NOT NULL,
+    session_revision bigint DEFAULT 0 NOT NULL,
+    requires_approval boolean NOT NULL,
+    mandatory boolean NOT NULL,
+    reason text NOT NULL,
+    decision text NOT NULL,
+    status text NOT NULL,
+    encrypted_result bytea,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    undo_of_operation_id bigint,
+    undo_request_id uuid,
+    stop_requested_by text DEFAULT ''::text NOT NULL,
+    stop_reported_status text DEFAULT ''::text NOT NULL,
+    CONSTRAINT execution_operations_decision_check CHECK ((decision = ANY (ARRAY['pending'::text, 'allowed'::text, 'denied'::text, 'expired'::text, 'cancelled'::text]))),
+    CONSTRAINT execution_operations_mode_check CHECK ((mode = ANY (ARRAY['request'::text, 'review'::text, 'full'::text]))),
+    CONSTRAINT execution_operations_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'running'::text, 'completed'::text, 'failed'::text, 'unknown'::text, 'cancelled'::text]))),
+    CONSTRAINT execution_operations_stop_requested_by_check CHECK ((stop_requested_by = ANY (ARRAY[''::text, 'user'::text, 'model'::text])))
+);
+
+CREATE TABLE execution_reviews (
+    operation_id bigint NOT NULL,
+    model_id bigint,
+    model_version bigint DEFAULT 0 NOT NULL,
+    settings_version bigint DEFAULT 0 NOT NULL,
+    status text NOT NULL,
+    risk text DEFAULT 'unknown'::text NOT NULL,
+    encrypted_result bytea,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT execution_reviews_risk_check CHECK ((risk = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'unknown'::text]))),
+    CONSTRAINT execution_reviews_status_check CHECK ((status = ANY (ARRAY['reviewing'::text, 'approved'::text, 'ask'::text, 'failed'::text, 'unconfigured'::text])))
+);
+
+CREATE TABLE execution_sessions (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    session_hash text NOT NULL,
+    conversation_id bigint,
+    transport text NOT NULL,
+    resource_kind text NOT NULL,
+    resource_id bigint NOT NULL,
+    encrypted_binding bytea NOT NULL,
+    state text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT execution_sessions_resource_kind_check CHECK ((resource_kind = ANY (ARRAY['host'::text, 'database'::text]))),
+    CONSTRAINT execution_sessions_state_check CHECK ((state = ANY (ARRAY['opening'::text, 'active'::text, 'lost'::text, 'closed'::text]))),
+    CONSTRAINT execution_sessions_transport_check CHECK ((transport = ANY (ARRAY['agent'::text, 'ssh'::text, 'database'::text])))
+);
+
+CREATE TABLE gateway_paths (
+    ssh_target_id bigint,
+    database_target_id bigint,
+    ssh_gateway_id bigint,
+    agent_gateway_host_id bigint,
+    CONSTRAINT gateway_paths_check CHECK ((num_nonnulls(ssh_target_id, database_target_id) = 1)),
+    CONSTRAINT gateway_paths_check1 CHECK ((num_nonnulls(ssh_gateway_id, agent_gateway_host_id) = 1)),
+    CONSTRAINT gateway_paths_check2 CHECK (((ssh_target_id IS NULL) OR (ssh_gateway_id IS NULL) OR (ssh_target_id <> ssh_gateway_id)))
+);
+
+CREATE TABLE host_grants (
+    user_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    agent_terminal boolean DEFAULT false NOT NULL,
+    vnc_desktop boolean DEFAULT false NOT NULL,
+    rdp_desktop boolean DEFAULT false NOT NULL,
+    docker_view boolean DEFAULT false NOT NULL,
+    docker_logs boolean DEFAULT false NOT NULL,
+    docker_control boolean DEFAULT false NOT NULL
+);
+
+CREATE TABLE hosts (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    group_id bigint,
+    address text DEFAULT ''::text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    icon_key text DEFAULT ''::text NOT NULL,
+    allow_personal_space_mount boolean DEFAULT false NOT NULL,
+    smart_enabled boolean DEFAULT false NOT NULL,
+    smart_revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    removed_at timestamp with time zone
+);
+
+CREATE TABLE jdbc_download_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    repository text NOT NULL,
+    encrypted_proxy bytea,
+    version bigint NOT NULL,
+    updated_by bigint NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT jdbc_download_settings_singleton_check CHECK (singleton),
+    CONSTRAINT jdbc_download_settings_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE memory_embedding_indexes (
+    entry_id bigint NOT NULL,
+    entry_version bigint NOT NULL,
+    config_version bigint NOT NULL,
+    status text NOT NULL,
+    embedding text,
+    dimensions integer,
+    claim bigint,
+    lease_until timestamp with time zone,
+    failure_reason text,
+    CONSTRAINT memory_embedding_indexes_check CHECK (((embedding IS NULL) = (dimensions IS NULL))),
+    CONSTRAINT memory_embedding_indexes_check1 CHECK (((status = 'processing'::text) = ((claim IS NOT NULL) AND (lease_until IS NOT NULL)))),
+    CONSTRAINT memory_embedding_indexes_check2 CHECK (((status <> 'ready'::text) OR (embedding IS NOT NULL))),
+    CONSTRAINT memory_embedding_indexes_check3 CHECK ((((status = 'failed'::text) AND (failure_reason = ANY (ARRAY['provider_failed'::text, 'dimension_mismatch'::text]))) OR (failure_reason IS NULL))),
+    CONSTRAINT memory_embedding_indexes_config_version_check CHECK ((config_version > 0)),
+    CONSTRAINT memory_embedding_indexes_entry_version_check CHECK ((entry_version > 0)),
+    CONSTRAINT memory_embedding_indexes_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'failed'::text])))
+);
+
+CREATE TABLE memory_embedding_rebuild_targets (
+    entry_id bigint NOT NULL,
+    entry_version bigint NOT NULL,
+    config_version bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    outcome text,
+    CONSTRAINT memory_embedding_rebuild_targets_batch_id_check CHECK ((batch_id > 0)),
+    CONSTRAINT memory_embedding_rebuild_targets_config_version_check CHECK ((config_version > 0)),
+    CONSTRAINT memory_embedding_rebuild_targets_entry_version_check CHECK ((entry_version > 0)),
+    CONSTRAINT memory_embedding_rebuild_targets_outcome_check CHECK ((outcome = ANY (ARRAY['ready'::text, 'provider_failed'::text, 'dimension_mismatch'::text])))
+);
+
+CREATE TABLE memory_entries (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    owner_id bigint NOT NULL,
+    host_id bigint,
+    summary text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    fact_type text DEFAULT 'fact'::text NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    source jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT memory_entries_body_check CHECK ((octet_length(body) <= 16384)),
+    CONSTRAINT memory_entries_check CHECK ((((kind = 'machine'::text) AND (host_id IS NOT NULL)) OR ((kind <> 'machine'::text) AND (host_id IS NULL)))),
+    CONSTRAINT memory_entries_fact_type_check CHECK ((fact_type = ANY (ARRAY['fact'::text, 'historical'::text, 'hypothesis'::text]))),
+    CONSTRAINT memory_entries_kind_check CHECK ((kind = ANY (ARRAY['machine'::text, 'personal'::text, 'environment'::text]))),
+    CONSTRAINT memory_entries_source_check CHECK ((jsonb_typeof(source) = 'object'::text)),
+    CONSTRAINT memory_entries_summary_check CHECK (((length(btrim(summary)) > 0) AND (octet_length(summary) <= 1024))),
+    CONSTRAINT memory_entries_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE memory_entry_hosts (
+    entry_id bigint NOT NULL,
+    host_id bigint NOT NULL
+);
+
+CREATE TABLE memory_entry_versions (
+    entry_id bigint NOT NULL,
+    version bigint NOT NULL,
+    action text NOT NULL,
+    actor_id bigint,
+    actor_name text NOT NULL,
+    snapshot jsonb NOT NULL,
+    source_kind text NOT NULL,
+    conversation_id bigint,
+    turn_id bigint,
+    tool_call_id text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT memory_entry_versions_action_check CHECK ((action = ANY (ARRAY['created'::text, 'updated'::text, 'deleted'::text, 'restored'::text, 'shared'::text]))),
+    CONSTRAINT memory_entry_versions_check CHECK ((((source_kind = 'manual'::text) AND (conversation_id IS NULL) AND (turn_id IS NULL) AND (tool_call_id = ''::text)) OR ((source_kind = 'ai'::text) AND (conversation_id IS NOT NULL) AND (turn_id IS NOT NULL) AND (tool_call_id <> ''::text)))),
+    CONSTRAINT memory_entry_versions_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
+    CONSTRAINT memory_entry_versions_source_kind_check CHECK ((source_kind = ANY (ARRAY['manual'::text, 'ai'::text]))),
+    CONSTRAINT memory_entry_versions_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE memory_mutations (
+    actor_id bigint NOT NULL,
+    request_key text NOT NULL,
+    request_hash text NOT NULL,
+    entry_id bigint NOT NULL,
+    result jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT memory_mutations_request_hash_check CHECK ((length(request_hash) = 64)),
+    CONSTRAINT memory_mutations_result_check CHECK ((jsonb_typeof(result) = 'object'::text))
+);
+
+CREATE TABLE memory_readers (
+    entry_id bigint NOT NULL,
+    user_id bigint NOT NULL
+);
+
+CREATE TABLE metric_rollups (
+    agent_id text NOT NULL,
+    bucket_at timestamp with time zone NOT NULL,
+    resolution integer NOT NULL,
+    stats jsonb NOT NULL,
+    CONSTRAINT metric_rollups_resolution_check CHECK ((resolution = ANY (ARRAY[60, 300])))
+);
+
+CREATE TABLE monitor_alert_events (
+    id bigint NOT NULL,
+    incident_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    host_name text NOT NULL,
+    agent_id text NOT NULL,
+    kind text NOT NULL,
+    phase text NOT NULL,
+    reason text NOT NULL,
+    value double precision,
+    threshold double precision NOT NULL,
+    recovery_threshold double precision NOT NULL,
+    hold_seconds integer NOT NULL,
+    rule_version bigint NOT NULL,
+    sampled_at timestamp with time zone,
+    occurred_at timestamp with time zone NOT NULL,
+    notification_suppressed boolean DEFAULT false NOT NULL,
+    maintenance_version bigint,
+    device_id text DEFAULT ''::text NOT NULL,
+    exact_value text,
+    unit text DEFAULT ''::text NOT NULL,
+    CONSTRAINT monitor_alert_events_check CHECK ((((phase = 'firing'::text) AND (reason = ANY (ARRAY['threshold_exceeded'::text, 'data_timeout'::text, 'maintenance_ended'::text]))) OR ((phase = 'recovered'::text) AND (reason = 'recovered'::text)) OR ((phase = 'closed'::text) AND (reason = ANY (ARRAY['policy_changed'::text, 'source_changed'::text, 'source_removed'::text]))))),
+    CONSTRAINT monitor_alert_events_maintenance_version_check CHECK ((maintenance_version > 0)),
+    CONSTRAINT monitor_alert_events_phase_check CHECK ((phase = ANY (ARRAY['firing'::text, 'recovered'::text, 'closed'::text]))),
+    CONSTRAINT monitor_alert_events_reason_check CHECK ((reason = ANY (ARRAY['threshold_exceeded'::text, 'data_timeout'::text, 'recovered'::text, 'policy_changed'::text, 'source_changed'::text, 'source_removed'::text, 'maintenance_ended'::text])))
+);
+
+CREATE TABLE monitor_alert_host_rules (
+    host_id bigint NOT NULL,
+    kind text NOT NULL,
+    version bigint NOT NULL,
+    inherited boolean DEFAULT false NOT NULL,
+    enabled boolean NOT NULL,
+    threshold double precision NOT NULL,
+    recovery_threshold double precision NOT NULL,
+    hold_seconds integer NOT NULL,
+    updated_by bigint,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT monitor_alert_host_rules_check CHECK ((((kind = 'agent_data_timeout'::text) AND ((threshold >= (10)::double precision) AND (threshold <= (3600)::double precision)) AND (recovery_threshold >= (1)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['cpu'::text, 'memory'::text, 'root_disk'::text])) AND (threshold > (0)::double precision) AND (threshold <= (100)::double precision) AND (recovery_threshold >= (0)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['smart_health'::text, 'smart_self_test'::text])) AND (threshold = (1)::double precision) AND (recovery_threshold = (0)::double precision)) OR ((kind = 'smart_temperature'::text) AND (threshold > (0)::double precision) AND (threshold <= (200)::double precision) AND (recovery_threshold >= (0)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['smart_life'::text, 'smart_spare'::text])) AND (threshold >= (0)::double precision) AND (threshold < (100)::double precision) AND (recovery_threshold > threshold) AND (recovery_threshold <= (100)::double precision)) OR ((kind = ANY (ARRAY['smart_media_errors'::text, 'smart_reallocated'::text, 'smart_pending_sectors'::text, 'smart_uncorrectable'::text, 'smart_crc'::text])) AND ((threshold >= (1)::double precision) AND (threshold <= (1000000000)::double precision)) AND (threshold = (trunc((threshold)::numeric))::double precision) AND (recovery_threshold = (0)::double precision)))),
+    CONSTRAINT monitor_alert_host_rules_hold_seconds_check CHECK (((hold_seconds >= 0) AND (hold_seconds <= 3600))),
+    CONSTRAINT monitor_alert_host_rules_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE monitor_alert_incidents (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    host_name text NOT NULL,
+    agent_id text NOT NULL,
+    kind text NOT NULL,
+    rule_version bigint NOT NULL,
+    threshold double precision NOT NULL,
+    recovery_threshold double precision NOT NULL,
+    hold_seconds integer NOT NULL,
+    state text NOT NULL,
+    opened_at timestamp with time zone NOT NULL,
+    closed_at timestamp with time zone,
+    close_reason text,
+    device_id text DEFAULT ''::text NOT NULL,
+    CONSTRAINT monitor_alert_incidents_check CHECK ((((state = 'active'::text) AND (closed_at IS NULL) AND (close_reason IS NULL)) OR ((state <> 'active'::text) AND (closed_at IS NOT NULL) AND (close_reason IS NOT NULL)))),
+    CONSTRAINT monitor_alert_incidents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'recovered'::text, 'closed'::text])))
+);
+
+CREATE TABLE monitor_alert_maintenance (
+    host_id bigint NOT NULL,
+    version bigint NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    started_by bigint,
+    operator_name text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    resume_pending boolean DEFAULT true NOT NULL,
+    CONSTRAINT monitor_alert_maintenance_check CHECK ((ends_at > started_at)),
+    CONSTRAINT monitor_alert_maintenance_check1 CHECK (((ended_at IS NULL) OR (ended_at >= started_at))),
+    CONSTRAINT monitor_alert_maintenance_reason_check CHECK ((char_length(reason) <= 240)),
+    CONSTRAINT monitor_alert_maintenance_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE monitor_alert_rules (
+    kind text NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    threshold double precision NOT NULL,
+    recovery_threshold double precision NOT NULL,
+    hold_seconds integer NOT NULL,
+    updated_by bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT monitor_alert_rules_check CHECK ((((kind = 'agent_data_timeout'::text) AND ((threshold >= (10)::double precision) AND (threshold <= (3600)::double precision)) AND (recovery_threshold >= (1)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['cpu'::text, 'memory'::text, 'root_disk'::text])) AND (threshold > (0)::double precision) AND (threshold <= (100)::double precision) AND (recovery_threshold >= (0)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['smart_health'::text, 'smart_self_test'::text])) AND (threshold = (1)::double precision) AND (recovery_threshold = (0)::double precision)) OR ((kind = 'smart_temperature'::text) AND (threshold > (0)::double precision) AND (threshold <= (200)::double precision) AND (recovery_threshold >= (0)::double precision) AND (recovery_threshold < threshold)) OR ((kind = ANY (ARRAY['smart_life'::text, 'smart_spare'::text])) AND (threshold >= (0)::double precision) AND (threshold < (100)::double precision) AND (recovery_threshold > threshold) AND (recovery_threshold <= (100)::double precision)) OR ((kind = ANY (ARRAY['smart_media_errors'::text, 'smart_reallocated'::text, 'smart_pending_sectors'::text, 'smart_uncorrectable'::text, 'smart_crc'::text])) AND ((threshold >= (1)::double precision) AND (threshold <= (1000000000)::double precision)) AND (threshold = (trunc((threshold)::numeric))::double precision) AND (recovery_threshold = (0)::double precision)))),
+    CONSTRAINT monitor_alert_rules_hold_seconds_check CHECK (((hold_seconds >= 0) AND (hold_seconds <= 3600))),
+    CONSTRAINT monitor_alert_rules_kind_check CHECK ((kind = ANY (ARRAY['agent_data_timeout'::text, 'cpu'::text, 'memory'::text, 'root_disk'::text, 'smart_health'::text, 'smart_temperature'::text, 'smart_media_errors'::text, 'smart_reallocated'::text, 'smart_pending_sectors'::text, 'smart_uncorrectable'::text, 'smart_crc'::text, 'smart_life'::text, 'smart_spare'::text, 'smart_self_test'::text]))),
+    CONSTRAINT monitor_alert_rules_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE monitor_alert_states (
+    host_id bigint NOT NULL,
+    kind text NOT NULL,
+    agent_id text NOT NULL,
+    rule_version bigint NOT NULL,
+    pending_since timestamp with time zone,
+    last_sample_at timestamp with time zone,
+    last_metric_id bigint DEFAULT 0 NOT NULL,
+    last_value double precision,
+    incident_id bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    device_id text DEFAULT ''::text NOT NULL,
+    smart_data jsonb
+);
+
+CREATE TABLE personal_space_mounts (
+    id text NOT NULL,
+    user_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    agent_id text NOT NULL,
+    node_id integer NOT NULL,
+    state text NOT NULL,
+    path text DEFAULT ''::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT personal_space_mounts_node_id_check CHECK (((node_id >= 0) AND (node_id <= 1023))),
+    CONSTRAINT personal_space_mounts_state_check CHECK ((state = ANY (ARRAY['mounting'::text, 'mounted'::text, 'unmounting'::text, 'unmounted'::text, 'busy'::text, 'failed'::text])))
+);
+
+CREATE TABLE personal_spaces (
+    user_id bigint NOT NULL,
+    capacity_bytes bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT personal_spaces_capacity_bytes_check CHECK (((capacity_bytes >= 268435456) AND (capacity_bytes <= '17592186044416'::bigint)))
+);
+
+CREATE TABLE public_monitor_nodes (
+    host_id bigint NOT NULL,
+    public_key text NOT NULL,
+    public_name text NOT NULL,
+    "position" integer NOT NULL,
+    CONSTRAINT public_monitor_nodes_position_check CHECK (("position" >= 0))
+);
+
+CREATE TABLE public_monitor_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT public_monitor_settings_singleton_check CHECK (singleton)
+);
+
+CREATE TABLE public_monitor_wallpapers (
+    slot text NOT NULL,
+    media_id text NOT NULL,
+    media_type text NOT NULL,
+    content bytea NOT NULL,
+    CONSTRAINT public_monitor_wallpapers_slot_check CHECK ((slot = ANY (ARRAY['desktop'::text, 'mobile'::text])))
+);
+
+CREATE TABLE rdp_connection_grants (
+    user_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    connection_id bigint NOT NULL
+);
+
+CREATE TABLE rdp_desktops (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    name text DEFAULT 'RDP'::text NOT NULL,
+    address text NOT NULL,
+    port integer NOT NULL,
+    username text NOT NULL,
+    domain text DEFAULT ''::text NOT NULL,
+    password_ciphertext bytea NOT NULL,
+    certificate_sha256 text NOT NULL,
+    ssh_gateway_id bigint,
+    agent_gateway_host_id bigint,
+    version uuid NOT NULL,
+    CONSTRAINT rdp_desktops_certificate_sha256_check CHECK (((certificate_sha256 = ''::text) OR (certificate_sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT rdp_desktops_check CHECK ((num_nonnulls(ssh_gateway_id, agent_gateway_host_id) <= 1)),
+    CONSTRAINT rdp_desktops_port_check CHECK (((port >= 1) AND (port <= 65535)))
+);
+
+CREATE TABLE sessions (
+    id text NOT NULL,
+    user_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    revoked_at timestamp with time zone
+);
+
+CREATE TABLE ssh_connection_grants (
+    user_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    connection_id bigint NOT NULL
+);
+
+CREATE TABLE ssh_connections (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    name text NOT NULL,
+    address text NOT NULL,
+    port integer NOT NULL,
+    username text NOT NULL,
+    credential_id bigint NOT NULL,
+    host_key_sha256 text NOT NULL,
+    host_key_algorithm text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    trust_version uuid DEFAULT gen_random_uuid() NOT NULL,
+    CONSTRAINT ssh_connections_port_check CHECK (((port >= 1) AND (port <= 65535)))
+);
+
+CREATE TABLE system_settings (
+    key text NOT NULL,
+    value jsonb NOT NULL,
+    version bigint NOT NULL,
+    updated_by bigint NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT system_settings_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE user_ai_preferences (
+    user_id bigint NOT NULL,
+    running_input_mode text DEFAULT 'steer'::text NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT user_ai_preferences_running_input_mode_check CHECK ((running_input_mode = ANY (ARRAY['steer'::text, 'queue'::text]))),
+    CONSTRAINT user_ai_preferences_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE user_appearance (
+    user_id bigint NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    page_mask_opacity integer DEFAULT 80 NOT NULL,
+    workspace_mask_opacity integer DEFAULT 80 NOT NULL,
+    terminal_mask_opacity integer DEFAULT 80 NOT NULL,
+    page_text_opacity integer DEFAULT 100 NOT NULL,
+    workspace_text_opacity integer DEFAULT 100 NOT NULL,
+    terminal_text_opacity integer DEFAULT 100 NOT NULL,
+    primary_color text DEFAULT ''::text NOT NULL,
+    mobile_page_mask_opacity integer DEFAULT 80 NOT NULL,
+    mobile_workspace_mask_opacity integer DEFAULT 80 NOT NULL,
+    mobile_terminal_mask_opacity integer DEFAULT 80 NOT NULL,
+    mobile_page_text_opacity integer DEFAULT 100 NOT NULL,
+    mobile_workspace_text_opacity integer DEFAULT 100 NOT NULL,
+    mobile_terminal_text_opacity integer DEFAULT 100 NOT NULL,
+    CONSTRAINT user_appearance_mobile_page_mask_opacity_check CHECK (((mobile_page_mask_opacity >= 0) AND (mobile_page_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_mobile_page_text_opacity_check CHECK (((mobile_page_text_opacity >= 0) AND (mobile_page_text_opacity <= 100))),
+    CONSTRAINT user_appearance_mobile_terminal_mask_opacity_check CHECK (((mobile_terminal_mask_opacity >= 0) AND (mobile_terminal_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_mobile_terminal_text_opacity_check CHECK (((mobile_terminal_text_opacity >= 0) AND (mobile_terminal_text_opacity <= 100))),
+    CONSTRAINT user_appearance_mobile_workspace_mask_opacity_check CHECK (((mobile_workspace_mask_opacity >= 0) AND (mobile_workspace_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_mobile_workspace_text_opacity_check CHECK (((mobile_workspace_text_opacity >= 0) AND (mobile_workspace_text_opacity <= 100))),
+    CONSTRAINT user_appearance_page_mask_opacity_check CHECK (((page_mask_opacity >= 0) AND (page_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_page_text_opacity_check CHECK (((page_text_opacity >= 0) AND (page_text_opacity <= 100))),
+    CONSTRAINT user_appearance_primary_color_check CHECK (((primary_color = ''::text) OR (primary_color ~ '^#[0-9a-f]{6}$'::text))),
+    CONSTRAINT user_appearance_terminal_mask_opacity_check CHECK (((terminal_mask_opacity >= 0) AND (terminal_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_terminal_text_opacity_check CHECK (((terminal_text_opacity >= 0) AND (terminal_text_opacity <= 100))),
+    CONSTRAINT user_appearance_version_check CHECK ((version > 0)),
+    CONSTRAINT user_appearance_workspace_mask_opacity_check CHECK (((workspace_mask_opacity >= 0) AND (workspace_mask_opacity <= 100))),
+    CONSTRAINT user_appearance_workspace_text_opacity_check CHECK (((workspace_text_opacity >= 0) AND (workspace_text_opacity <= 100)))
+);
+
+CREATE TABLE user_appearance_media (
+    user_id bigint NOT NULL,
+    slot text NOT NULL,
+    id uuid NOT NULL,
+    media_type text NOT NULL,
+    width integer NOT NULL,
+    height integer NOT NULL,
+    data bytea NOT NULL,
+    CONSTRAINT user_appearance_media_check CHECK ((((width)::bigint * height) <= 4000000)),
+    CONSTRAINT user_appearance_media_check1 CHECK (((slot <> 'avatar'::text) OR ((width <= 512) AND (height <= 512) AND (media_type = 'image/png'::text)))),
+    CONSTRAINT user_appearance_media_check2 CHECK (((octet_length(data) >= 1) AND (octet_length(data) <=
+CASE
+    WHEN (slot = 'avatar'::text) THEN 1048576
+    ELSE 3145728
+END))),
+    CONSTRAINT user_appearance_media_height_check CHECK (((height >= 1) AND (height <= 2560))),
+    CONSTRAINT user_appearance_media_media_type_check CHECK ((media_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text]))),
+    CONSTRAINT user_appearance_media_slot_check CHECK ((slot = ANY (ARRAY['avatar'::text, 'page'::text, 'workspace'::text, 'terminal'::text, 'mobile_page'::text, 'mobile_workspace'::text, 'mobile_terminal'::text]))),
+    CONSTRAINT user_appearance_media_width_check CHECK (((width >= 1) AND (width <= 2560)))
+);
+
+CREATE TABLE user_locale_preferences (
+    user_id bigint NOT NULL,
+    locale text NOT NULL,
+    CONSTRAINT user_locale_preferences_locale_check CHECK ((locale = ANY (ARRAY['zh-CN'::text, 'en-US'::text, 'zh-TW'::text, 'ja-JP'::text, 'ko-KR'::text, 'es-ES'::text, 'pt-BR'::text, 'fr-FR'::text, 'de-DE'::text])))
+);
+
+CREATE TABLE user_preferences (
+    user_id bigint NOT NULL,
+    terminal_font_family text DEFAULT 'hack'::text NOT NULL,
+    terminal_font_size integer DEFAULT 13 NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT user_preferences_terminal_font_family_check CHECK ((terminal_font_family = ANY (ARRAY['hack'::text, 'fira-code'::text, 'jetbrains-mono'::text]))),
+    CONSTRAINT user_preferences_terminal_font_size_check CHECK (((terminal_font_size >= 10) AND (terminal_font_size <= 32))),
+    CONSTRAINT user_preferences_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE users (
+    id bigint NOT NULL,
+    username text NOT NULL,
+    nickname text DEFAULT ''::text NOT NULL,
+    password_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    role text DEFAULT 'user'::text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    security_version bigint DEFAULT 0 NOT NULL,
+    security_changed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    totp_secret bytea,
+    totp_last_step bigint DEFAULT '-1'::integer NOT NULL,
+    webauthn_handle bytea DEFAULT decode(replace((gen_random_uuid())::text, '-'::text, ''::text), 'hex'::text) NOT NULL,
+    removed_at timestamp with time zone,
+    CONSTRAINT users_nickname_check CHECK ((char_length(nickname) <= 64)),
+    CONSTRAINT users_removed_disabled_check CHECK (((removed_at IS NULL) OR (NOT enabled))),
+    CONSTRAINT users_role_check CHECK ((role = ANY (ARRAY['admin'::text, 'user'::text])))
+);
+
+CREATE TABLE vnc_connection_grants (
+    user_id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    connection_id bigint NOT NULL
+);
+
+CREATE TABLE vnc_desktops (
+    id bigint NOT NULL,
+    host_id bigint NOT NULL,
+    name text DEFAULT 'VNC'::text NOT NULL,
+    address text NOT NULL,
+    port integer NOT NULL,
+    password_ciphertext bytea,
+    ssh_gateway_id bigint,
+    agent_gateway_host_id bigint,
+    version uuid NOT NULL,
+    CONSTRAINT vnc_desktops_gateway_check CHECK ((num_nonnulls(ssh_gateway_id, agent_gateway_host_id) <= 1)),
+    CONSTRAINT vnc_desktops_port_check CHECK (((port >= 1) AND (port <= 65535)))
+);
+
+ALTER TABLE ONLY account_github
+    ADD CONSTRAINT account_github_pkey PRIMARY KEY (github_id);
+
+ALTER TABLE ONLY account_github
+    ADD CONSTRAINT account_github_user_id_key UNIQUE (user_id);
+
+ALTER TABLE ONLY account_passkeys
+    ADD CONSTRAINT account_passkeys_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY agent_certificate_renewals
+    ADD CONSTRAINT agent_certificate_renewals_pkey PRIMARY KEY (agent_id, previous_fingerprint, signing_ca_id);
+
+ALTER TABLE ONLY agent_certificate_status
+    ADD CONSTRAINT agent_certificate_status_pkey PRIMARY KEY (agent_id);
+
+ALTER TABLE ONLY agent_disk_health_latest
+    ADD CONSTRAINT agent_disk_health_latest_pkey PRIMARY KEY (agent_id);
+
+ALTER TABLE ONLY agent_metric_latest
+    ADD CONSTRAINT agent_metric_latest_pkey PRIMARY KEY (agent_id);
+
+ALTER TABLE ONLY agent_metrics
+    ADD CONSTRAINT agent_metrics_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY agent_smart_streams
+    ADD CONSTRAINT agent_smart_streams_pkey PRIMARY KEY (agent_id);
+
+ALTER TABLE ONLY agents
+    ADD CONSTRAINT agents_credential_hash_key UNIQUE (credential_hash);
+
+ALTER TABLE ONLY agents
+    ADD CONSTRAINT agents_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_context_checkpoints
+    ADD CONSTRAINT ai_context_checkpoints_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_conversations
+    ADD CONSTRAINT ai_conversations_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_execution_notifications
+    ADD CONSTRAINT ai_execution_notifications_pkey PRIMARY KEY (execution_id);
+
+ALTER TABLE ONLY ai_images
+    ADD CONSTRAINT ai_images_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_models
+    ADD CONSTRAINT ai_models_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_personal_access_requests
+    ADD CONSTRAINT ai_personal_access_requests_pkey PRIMARY KEY (tool_id);
+
+ALTER TABLE ONLY ai_personal_file_grants
+    ADD CONSTRAINT ai_personal_file_grants_pkey PRIMARY KEY (conversation_id, path);
+
+ALTER TABLE ONLY ai_personal_memory_snapshots
+    ADD CONSTRAINT ai_personal_memory_snapshots_pkey PRIMARY KEY (conversation_id);
+
+ALTER TABLE ONLY ai_tool_calls
+    ADD CONSTRAINT ai_tool_calls_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_tool_calls
+    ADD CONSTRAINT ai_tool_calls_turn_id_call_id_key UNIQUE (turn_id, call_id);
+
+ALTER TABLE ONLY ai_turns
+    ADD CONSTRAINT ai_turns_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_user_id_request_id_key UNIQUE (user_id, request_id);
+
+ALTER TABLE ONLY alert_webhook_config
+    ADD CONSTRAINT alert_webhook_config_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY alert_webhook_deliveries
+    ADD CONSTRAINT alert_webhook_deliveries_pkey PRIMARY KEY (event_id);
+
+ALTER TABLE ONLY asset_groups
+    ADD CONSTRAINT asset_groups_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY audit_logs
+    ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY auth_flows
+    ADD CONSTRAINT auth_flows_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY auth_login_settings
+    ADD CONSTRAINT auth_login_settings_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY auth_rate_limits
+    ADD CONSTRAINT auth_rate_limits_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY certificate_authorities
+    ADD CONSTRAINT certificate_authorities_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY certificate_authority_lifecycle
+    ADD CONSTRAINT certificate_authority_lifecycle_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY credentials
+    ADD CONSTRAINT credentials_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY database_connections
+    ADD CONSTRAINT database_connections_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY database_credentials
+    ADD CONSTRAINT database_credentials_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY database_executions
+    ADD CONSTRAINT database_executions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY database_grants
+    ADD CONSTRAINT database_grants_pkey PRIMARY KEY (connection_id, user_id);
+
+ALTER TABLE ONLY database_query_workspaces
+    ADD CONSTRAINT database_query_workspaces_pkey PRIMARY KEY (user_id, connection_id);
+
+ALTER TABLE ONLY disk_health_samples
+    ADD CONSTRAINT disk_health_samples_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY enrollment_tokens
+    ADD CONSTRAINT enrollment_tokens_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY enrollment_tokens
+    ADD CONSTRAINT enrollment_tokens_token_hash_key UNIQUE (token_hash);
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_tool_id_key UNIQUE (tool_id);
+
+ALTER TABLE ONLY execution_reviews
+    ADD CONSTRAINT execution_reviews_pkey PRIMARY KEY (operation_id);
+
+ALTER TABLE ONLY execution_sessions
+    ADD CONSTRAINT execution_sessions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_database_target_id_key UNIQUE (database_target_id);
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_ssh_target_id_key UNIQUE (ssh_target_id);
+
+ALTER TABLE ONLY host_grants
+    ADD CONSTRAINT host_grants_pkey PRIMARY KEY (user_id, host_id);
+
+ALTER TABLE ONLY hosts
+    ADD CONSTRAINT hosts_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY jdbc_download_settings
+    ADD CONSTRAINT jdbc_download_settings_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY memory_embedding_indexes
+    ADD CONSTRAINT memory_embedding_indexes_pkey PRIMARY KEY (entry_id);
+
+ALTER TABLE ONLY memory_embedding_rebuild_targets
+    ADD CONSTRAINT memory_embedding_rebuild_targets_pkey PRIMARY KEY (entry_id);
+
+ALTER TABLE ONLY memory_entries
+    ADD CONSTRAINT memory_entries_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY memory_entry_hosts
+    ADD CONSTRAINT memory_entry_hosts_pkey PRIMARY KEY (entry_id, host_id);
+
+ALTER TABLE ONLY memory_entry_versions
+    ADD CONSTRAINT memory_entry_versions_pkey PRIMARY KEY (entry_id, version);
+
+ALTER TABLE ONLY memory_mutations
+    ADD CONSTRAINT memory_mutations_pkey PRIMARY KEY (actor_id, request_key);
+
+ALTER TABLE ONLY memory_readers
+    ADD CONSTRAINT memory_readers_pkey PRIMARY KEY (entry_id, user_id);
+
+ALTER TABLE ONLY metric_rollups
+    ADD CONSTRAINT metric_rollups_pkey PRIMARY KEY (agent_id, bucket_at, resolution);
+
+ALTER TABLE ONLY monitor_alert_events
+    ADD CONSTRAINT monitor_alert_events_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY monitor_alert_host_rules
+    ADD CONSTRAINT monitor_alert_host_rules_pkey PRIMARY KEY (host_id, kind);
+
+ALTER TABLE ONLY monitor_alert_incidents
+    ADD CONSTRAINT monitor_alert_incidents_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY monitor_alert_maintenance
+    ADD CONSTRAINT monitor_alert_maintenance_pkey PRIMARY KEY (host_id);
+
+ALTER TABLE ONLY monitor_alert_rules
+    ADD CONSTRAINT monitor_alert_rules_pkey PRIMARY KEY (kind);
+
+ALTER TABLE ONLY monitor_alert_states
+    ADD CONSTRAINT monitor_alert_states_pkey PRIMARY KEY (host_id, kind, device_id);
+
+ALTER TABLE ONLY personal_space_mounts
+    ADD CONSTRAINT personal_space_mounts_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY personal_spaces
+    ADD CONSTRAINT personal_spaces_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY public_monitor_nodes
+    ADD CONSTRAINT public_monitor_nodes_pkey PRIMARY KEY (host_id);
+
+ALTER TABLE ONLY public_monitor_nodes
+    ADD CONSTRAINT public_monitor_nodes_public_key_key UNIQUE (public_key);
+
+ALTER TABLE ONLY public_monitor_settings
+    ADD CONSTRAINT public_monitor_settings_pkey PRIMARY KEY (singleton);
+
+ALTER TABLE ONLY public_monitor_wallpapers
+    ADD CONSTRAINT public_monitor_wallpapers_media_id_key UNIQUE (media_id);
+
+ALTER TABLE ONLY public_monitor_wallpapers
+    ADD CONSTRAINT public_monitor_wallpapers_pkey PRIMARY KEY (slot);
+
+ALTER TABLE ONLY rdp_connection_grants
+    ADD CONSTRAINT rdp_connection_grants_pkey PRIMARY KEY (user_id, host_id, connection_id);
+
+ALTER TABLE ONLY rdp_desktops
+    ADD CONSTRAINT rdp_desktops_host_id_id_key UNIQUE (host_id, id);
+
+ALTER TABLE ONLY rdp_desktops
+    ADD CONSTRAINT rdp_desktops_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY sessions
+    ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY ssh_connection_grants
+    ADD CONSTRAINT ssh_connection_grants_pkey PRIMARY KEY (user_id, host_id, connection_id);
+
+ALTER TABLE ONLY ssh_connections
+    ADD CONSTRAINT ssh_connections_host_id_id_key UNIQUE (host_id, id);
+
+ALTER TABLE ONLY ssh_connections
+    ADD CONSTRAINT ssh_connections_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY system_settings
+    ADD CONSTRAINT system_settings_pkey PRIMARY KEY (key);
+
+ALTER TABLE ONLY user_ai_preferences
+    ADD CONSTRAINT user_ai_preferences_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY user_appearance_media
+    ADD CONSTRAINT user_appearance_media_id_key UNIQUE (id);
+
+ALTER TABLE ONLY user_appearance_media
+    ADD CONSTRAINT user_appearance_media_pkey PRIMARY KEY (user_id, slot);
+
+ALTER TABLE ONLY user_appearance
+    ADD CONSTRAINT user_appearance_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY user_locale_preferences
+    ADD CONSTRAINT user_locale_preferences_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY user_preferences
+    ADD CONSTRAINT user_preferences_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY users
+    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY users
+    ADD CONSTRAINT users_username_key UNIQUE (username);
+
+ALTER TABLE ONLY vnc_connection_grants
+    ADD CONSTRAINT vnc_connection_grants_pkey PRIMARY KEY (user_id, host_id, connection_id);
+
+ALTER TABLE ONLY vnc_desktops
+    ADD CONSTRAINT vnc_desktops_host_id_id_key UNIQUE (host_id, id);
+
+ALTER TABLE ONLY vnc_desktops
+    ADD CONSTRAINT vnc_desktops_pkey PRIMARY KEY (id);
+
+CREATE INDEX ai_context_checkpoints_conversation ON ai_context_checkpoints USING btree (conversation_id, id DESC);
+
+CREATE INDEX ai_conversations_active_owner ON ai_conversations USING btree (user_id, updated_at DESC) WHERE (NOT archived);
+
+CREATE INDEX ai_conversations_owner ON ai_conversations USING btree (user_id, updated_at DESC);
+
+CREATE INDEX ai_conversations_owner_archive ON ai_conversations USING btree (user_id, archived, updated_at DESC);
+
+CREATE INDEX ai_execution_notifications_pending ON ai_execution_notifications USING btree (conversation_id, execution_id) WHERE (status = 'pending'::text);
+
+CREATE INDEX ai_images_turn ON ai_images USING btree (turn_id, id);
+
+CREATE UNIQUE INDEX ai_one_running_turn_per_user ON ai_turns USING btree (user_id) WHERE (status = 'running'::text);
+
+CREATE INDEX ai_tool_calls_turn ON ai_tool_calls USING btree (turn_id, id);
+
+CREATE INDEX ai_turns_conversation ON ai_turns USING btree (conversation_id, id);
+
+CREATE INDEX ai_user_messages_applied ON ai_user_messages USING btree (applied_turn_id, id) WHERE (status = 'included'::text);
+
+CREATE INDEX ai_user_messages_conversation ON ai_user_messages USING btree (conversation_id, id);
+
+CREATE INDEX ai_user_messages_pending ON ai_user_messages USING btree (conversation_id, mode, id) WHERE (status = 'pending'::text);
+
+CREATE INDEX alert_webhook_delivery_history ON alert_webhook_deliveries USING btree (created_at DESC, event_id DESC);
+
+CREATE INDEX alert_webhook_delivery_pending ON alert_webhook_deliveries USING btree (next_attempt_at, event_id) WHERE (status = ANY (ARRAY['pending'::text, 'sending'::text]));
+
+CREATE INDEX disk_health_samples_history ON disk_health_samples USING btree (host_id, device_id, received_at DESC, id DESC);
+
+CREATE UNIQUE INDEX disk_health_samples_legacy_observation ON disk_health_samples USING btree (agent_id, device_id, policy_revision, family, observed_at) WHERE (sample_sequence IS NULL);
+
+CREATE INDEX disk_health_samples_retention ON disk_health_samples USING btree (received_at);
+
+CREATE UNIQUE INDEX disk_health_samples_sequenced_observation ON disk_health_samples USING btree (agent_id, device_id, stream_generation, sample_sequence, family) WHERE (sample_sequence IS NOT NULL);
+
+CREATE INDEX disk_health_samples_source ON disk_health_samples USING btree (agent_id, device_id, policy_revision, family, observed_at);
+
+CREATE UNIQUE INDEX execution_file_undo_request ON execution_operations USING btree (user_id, conversation_id, undo_request_id) WHERE (undo_request_id IS NOT NULL);
+
+CREATE UNIQUE INDEX execution_file_undo_source ON execution_operations USING btree (undo_of_operation_id) WHERE ((undo_of_operation_id IS NOT NULL) AND (status = ANY (ARRAY['prepared'::text, 'running'::text, 'unknown'::text, 'completed'::text])));
+
+CREATE INDEX execution_operations_conversation ON execution_operations USING btree (conversation_id, id);
+
+CREATE INDEX execution_sessions_owner ON execution_sessions USING btree (user_id, conversation_id);
+
+CREATE INDEX idx_account_passkeys_user ON account_passkeys USING btree (user_id);
+
+CREATE INDEX idx_agent_metrics_agent_time ON agent_metrics USING btree (agent_id, sampled_at DESC);
+
+CREATE INDEX idx_agent_metrics_time ON agent_metrics USING btree (sampled_at);
+
+CREATE INDEX idx_agents_host ON agents USING btree (host_id);
+
+CREATE UNIQUE INDEX idx_asset_groups_sibling_name ON asset_groups USING btree (COALESCE(parent_id, (0)::bigint), name);
+
+CREATE INDEX idx_audit_logs_actor_time ON audit_logs USING btree (actor, created_at DESC);
+
+CREATE INDEX idx_audit_logs_time ON audit_logs USING btree (created_at DESC, id DESC);
+
+CREATE INDEX idx_auth_flows_expiry ON auth_flows USING btree (expires_at);
+
+CREATE INDEX idx_auth_flows_user ON auth_flows USING btree (user_id);
+
+CREATE INDEX idx_database_execution_actor ON database_executions USING btree (user_id, created_at DESC);
+
+CREATE INDEX idx_database_execution_history ON database_executions USING btree (user_id, connection_id, COALESCE(dispatched_at, created_at) DESC, id DESC) WHERE (status <> 'prepared'::text);
+
+CREATE INDEX idx_enrollment_tokens_host ON enrollment_tokens USING btree (host_id);
+
+CREATE INDEX idx_gateway_paths_agent ON gateway_paths USING btree (agent_gateway_host_id);
+
+CREATE INDEX idx_gateway_paths_ssh ON gateway_paths USING btree (ssh_gateway_id);
+
+CREATE INDEX idx_host_grants_host ON host_grants USING btree (host_id);
+
+CREATE UNIQUE INDEX idx_hosts_active_name ON hosts USING btree (name) WHERE (removed_at IS NULL);
+
+CREATE INDEX idx_hosts_group ON hosts USING btree (group_id);
+
+CREATE INDEX idx_metric_rollups_time ON metric_rollups USING btree (bucket_at);
+
+CREATE INDEX idx_rdp_connection_grants_connection ON rdp_connection_grants USING btree (host_id, connection_id);
+
+CREATE INDEX idx_rdp_desktops_agent ON rdp_desktops USING btree (agent_gateway_host_id);
+
+CREATE INDEX idx_rdp_desktops_ssh ON rdp_desktops USING btree (ssh_gateway_id);
+
+CREATE INDEX idx_sessions_user ON sessions USING btree (user_id);
+
+CREATE INDEX idx_ssh_connection_grants_connection ON ssh_connection_grants USING btree (host_id, connection_id);
+
+CREATE INDEX idx_ssh_connections_credential ON ssh_connections USING btree (credential_id);
+
+CREATE INDEX idx_ssh_connections_host ON ssh_connections USING btree (host_id);
+
+CREATE UNIQUE INDEX idx_users_webauthn_handle ON users USING btree (webauthn_handle);
+
+CREATE INDEX idx_vnc_connection_grants_connection ON vnc_connection_grants USING btree (host_id, connection_id);
+
+CREATE INDEX idx_vnc_desktops_agent ON vnc_desktops USING btree (agent_gateway_host_id);
+
+CREATE INDEX idx_vnc_desktops_ssh ON vnc_desktops USING btree (ssh_gateway_id);
+
+CREATE INDEX memory_entries_kind ON memory_entries USING btree (kind, deleted_at, updated_at DESC, id DESC);
+
+CREATE INDEX memory_entries_machine ON memory_entries USING btree (host_id, deleted_at, updated_at DESC, id DESC) WHERE (kind = 'machine'::text);
+
+CREATE INDEX memory_entries_personal ON memory_entries USING btree (owner_id, deleted_at, updated_at DESC, id DESC) WHERE (kind = 'personal'::text);
+
+CREATE INDEX memory_entry_versions_turn ON memory_entry_versions USING btree (conversation_id, turn_id, actor_id, entry_id, version) WHERE (source_kind = 'ai'::text);
+
+CREATE INDEX memory_readers_user ON memory_readers USING btree (user_id, entry_id);
+
+CREATE UNIQUE INDEX monitor_alert_events_ended ON monitor_alert_events USING btree (incident_id) WHERE (phase <> 'firing'::text);
+
+CREATE INDEX monitor_alert_events_host ON monitor_alert_events USING btree (host_id, id DESC);
+
+CREATE UNIQUE INDEX monitor_alert_events_initial_phase ON monitor_alert_events USING btree (incident_id, phase) WHERE (maintenance_version IS NULL);
+
+CREATE UNIQUE INDEX monitor_alert_events_resumption ON monitor_alert_events USING btree (incident_id, maintenance_version) WHERE (maintenance_version IS NOT NULL);
+
+CREATE UNIQUE INDEX monitor_alert_incidents_active ON monitor_alert_incidents USING btree (host_id, kind, device_id) WHERE (state = 'active'::text);
+
+CREATE INDEX monitor_alert_incidents_host ON monitor_alert_incidents USING btree (host_id, id DESC);
+
+CREATE INDEX personal_space_mount_cleanup ON personal_space_mounts USING btree (node_id, state, expires_at);
+
+CREATE TRIGGER users_authentication_changed BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION invalidate_account_authentication();
+
+ALTER TABLE ONLY account_github
+    ADD CONSTRAINT account_github_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY account_passkeys
+    ADD CONSTRAINT account_passkeys_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY agent_certificate_renewals
+    ADD CONSTRAINT agent_certificate_renewals_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY agent_certificate_renewals
+    ADD CONSTRAINT agent_certificate_renewals_signing_ca_id_fkey FOREIGN KEY (signing_ca_id) REFERENCES certificate_authorities(id);
+
+ALTER TABLE ONLY agent_certificate_status
+    ADD CONSTRAINT agent_certificate_status_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY agent_certificate_status
+    ADD CONSTRAINT agent_certificate_status_certificate_ca_id_fkey FOREIGN KEY (certificate_ca_id) REFERENCES certificate_authorities(id);
+
+ALTER TABLE ONLY agent_disk_health_latest
+    ADD CONSTRAINT agent_disk_health_latest_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY agent_metric_latest
+    ADD CONSTRAINT agent_metric_latest_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
+
+ALTER TABLE ONLY agent_metrics
+    ADD CONSTRAINT agent_metrics_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
+
+ALTER TABLE ONLY agent_smart_streams
+    ADD CONSTRAINT agent_smart_streams_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY agents
+    ADD CONSTRAINT agents_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY ai_context_checkpoints
+    ADD CONSTRAINT ai_context_checkpoints_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_context_checkpoints
+    ADD CONSTRAINT ai_context_checkpoints_model_id_fkey FOREIGN KEY (model_id) REFERENCES ai_models(id);
+
+ALTER TABLE ONLY ai_context_checkpoints
+    ADD CONSTRAINT ai_context_checkpoints_through_turn_id_fkey FOREIGN KEY (through_turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_conversations
+    ADD CONSTRAINT ai_conversations_model_id_fkey FOREIGN KEY (model_id) REFERENCES ai_models(id);
+
+ALTER TABLE ONLY ai_conversations
+    ADD CONSTRAINT ai_conversations_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY ai_execution_notifications
+    ADD CONSTRAINT ai_execution_notifications_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_execution_notifications
+    ADD CONSTRAINT ai_execution_notifications_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES execution_operations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_execution_notifications
+    ADD CONSTRAINT ai_execution_notifications_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES ai_turns(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY ai_execution_notifications
+    ADD CONSTRAINT ai_execution_notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY ai_images
+    ADD CONSTRAINT ai_images_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_personal_access_requests
+    ADD CONSTRAINT ai_personal_access_requests_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES ai_tool_calls(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_personal_file_grants
+    ADD CONSTRAINT ai_personal_file_grants_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_personal_memory_snapshots
+    ADD CONSTRAINT ai_personal_memory_snapshots_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_tool_calls
+    ADD CONSTRAINT ai_tool_calls_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_turns
+    ADD CONSTRAINT ai_turns_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_turns
+    ADD CONSTRAINT ai_turns_model_id_fkey FOREIGN KEY (model_id) REFERENCES ai_models(id);
+
+ALTER TABLE ONLY ai_turns
+    ADD CONSTRAINT ai_turns_trigger_execution_id_fkey FOREIGN KEY (trigger_execution_id) REFERENCES execution_operations(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY ai_turns
+    ADD CONSTRAINT ai_turns_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_applied_turn_id_fkey FOREIGN KEY (applied_turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_target_turn_id_fkey FOREIGN KEY (target_turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ai_user_messages
+    ADD CONSTRAINT ai_user_messages_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY alert_webhook_config
+    ADD CONSTRAINT alert_webhook_config_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY alert_webhook_deliveries
+    ADD CONSTRAINT alert_webhook_deliveries_event_id_fkey FOREIGN KEY (event_id) REFERENCES monitor_alert_events(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY asset_groups
+    ADD CONSTRAINT asset_groups_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES asset_groups(id);
+
+ALTER TABLE ONLY auth_flows
+    ADD CONSTRAINT auth_flows_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY certificate_authority_lifecycle
+    ADD CONSTRAINT certificate_authority_lifecycle_active_ca_id_fkey FOREIGN KEY (active_ca_id) REFERENCES certificate_authorities(id);
+
+ALTER TABLE ONLY certificate_authority_lifecycle
+    ADD CONSTRAINT certificate_authority_lifecycle_next_ca_id_fkey FOREIGN KEY (next_ca_id) REFERENCES certificate_authorities(id);
+
+ALTER TABLE ONLY certificate_authority_lifecycle
+    ADD CONSTRAINT certificate_authority_lifecycle_previous_ca_id_fkey FOREIGN KEY (previous_ca_id) REFERENCES certificate_authorities(id);
+
+ALTER TABLE ONLY database_connections
+    ADD CONSTRAINT database_connections_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES database_credentials(id);
+
+ALTER TABLE ONLY database_executions
+    ADD CONSTRAINT database_executions_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES database_connections(id);
+
+ALTER TABLE ONLY database_executions
+    ADD CONSTRAINT database_executions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY database_grants
+    ADD CONSTRAINT database_grants_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES database_connections(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY database_grants
+    ADD CONSTRAINT database_grants_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY database_query_workspaces
+    ADD CONSTRAINT database_query_workspaces_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES database_connections(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY database_query_workspaces
+    ADD CONSTRAINT database_query_workspaces_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY disk_health_samples
+    ADD CONSTRAINT disk_health_samples_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
+
+ALTER TABLE ONLY disk_health_samples
+    ADD CONSTRAINT disk_health_samples_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY enrollment_tokens
+    ADD CONSTRAINT enrollment_tokens_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_execution_session_id_fkey FOREIGN KEY (execution_session_id) REFERENCES execution_sessions(id);
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES ai_tool_calls(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_undo_of_operation_id_fkey FOREIGN KEY (undo_of_operation_id) REFERENCES execution_operations(id);
+
+ALTER TABLE ONLY execution_operations
+    ADD CONSTRAINT execution_operations_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY execution_reviews
+    ADD CONSTRAINT execution_reviews_model_id_fkey FOREIGN KEY (model_id) REFERENCES ai_models(id);
+
+ALTER TABLE ONLY execution_reviews
+    ADD CONSTRAINT execution_reviews_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES execution_operations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY execution_sessions
+    ADD CONSTRAINT execution_sessions_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY execution_sessions
+    ADD CONSTRAINT execution_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_agent_gateway_host_id_fkey FOREIGN KEY (agent_gateway_host_id) REFERENCES hosts(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_database_target_id_fkey FOREIGN KEY (database_target_id) REFERENCES database_connections(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_ssh_gateway_id_fkey FOREIGN KEY (ssh_gateway_id) REFERENCES ssh_connections(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY gateway_paths
+    ADD CONSTRAINT gateway_paths_ssh_target_id_fkey FOREIGN KEY (ssh_target_id) REFERENCES ssh_connections(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY host_grants
+    ADD CONSTRAINT host_grants_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY host_grants
+    ADD CONSTRAINT host_grants_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY hosts
+    ADD CONSTRAINT hosts_group_id_fkey FOREIGN KEY (group_id) REFERENCES asset_groups(id);
+
+ALTER TABLE ONLY jdbc_download_settings
+    ADD CONSTRAINT jdbc_download_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id);
+
+ALTER TABLE ONLY memory_embedding_indexes
+    ADD CONSTRAINT memory_embedding_indexes_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_embedding_rebuild_targets
+    ADD CONSTRAINT memory_embedding_rebuild_targets_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_entries
+    ADD CONSTRAINT memory_entries_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_entries
+    ADD CONSTRAINT memory_entries_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_entry_hosts
+    ADD CONSTRAINT memory_entry_hosts_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_entry_hosts
+    ADD CONSTRAINT memory_entry_hosts_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_entry_versions
+    ADD CONSTRAINT memory_entry_versions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY memory_entry_versions
+    ADD CONSTRAINT memory_entry_versions_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_mutations
+    ADD CONSTRAINT memory_mutations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_mutations
+    ADD CONSTRAINT memory_mutations_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_readers
+    ADD CONSTRAINT memory_readers_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES memory_entries(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY memory_readers
+    ADD CONSTRAINT memory_readers_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY metric_rollups
+    ADD CONSTRAINT metric_rollups_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
+
+ALTER TABLE ONLY monitor_alert_events
+    ADD CONSTRAINT monitor_alert_events_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY monitor_alert_events
+    ADD CONSTRAINT monitor_alert_events_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES monitor_alert_incidents(id);
+
+ALTER TABLE ONLY monitor_alert_events
+    ADD CONSTRAINT monitor_alert_events_kind_fkey FOREIGN KEY (kind) REFERENCES monitor_alert_rules(kind);
+
+ALTER TABLE ONLY monitor_alert_host_rules
+    ADD CONSTRAINT monitor_alert_host_rules_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY monitor_alert_host_rules
+    ADD CONSTRAINT monitor_alert_host_rules_kind_fkey FOREIGN KEY (kind) REFERENCES monitor_alert_rules(kind);
+
+ALTER TABLE ONLY monitor_alert_host_rules
+    ADD CONSTRAINT monitor_alert_host_rules_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY monitor_alert_incidents
+    ADD CONSTRAINT monitor_alert_incidents_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY monitor_alert_incidents
+    ADD CONSTRAINT monitor_alert_incidents_kind_fkey FOREIGN KEY (kind) REFERENCES monitor_alert_rules(kind);
+
+ALTER TABLE ONLY monitor_alert_maintenance
+    ADD CONSTRAINT monitor_alert_maintenance_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY monitor_alert_maintenance
+    ADD CONSTRAINT monitor_alert_maintenance_started_by_fkey FOREIGN KEY (started_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY monitor_alert_rules
+    ADD CONSTRAINT monitor_alert_rules_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY monitor_alert_states
+    ADD CONSTRAINT monitor_alert_states_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY monitor_alert_states
+    ADD CONSTRAINT monitor_alert_states_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES monitor_alert_incidents(id);
+
+ALTER TABLE ONLY monitor_alert_states
+    ADD CONSTRAINT monitor_alert_states_kind_fkey FOREIGN KEY (kind) REFERENCES monitor_alert_rules(kind);
+
+ALTER TABLE ONLY personal_space_mounts
+    ADD CONSTRAINT personal_space_mounts_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY personal_space_mounts
+    ADD CONSTRAINT personal_space_mounts_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY personal_space_mounts
+    ADD CONSTRAINT personal_space_mounts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY personal_spaces
+    ADD CONSTRAINT personal_spaces_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public_monitor_nodes
+    ADD CONSTRAINT public_monitor_nodes_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY rdp_connection_grants
+    ADD CONSTRAINT rdp_connection_grants_host_id_connection_id_fkey FOREIGN KEY (host_id, connection_id) REFERENCES rdp_desktops(host_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY rdp_connection_grants
+    ADD CONSTRAINT rdp_connection_grants_user_id_host_id_fkey FOREIGN KEY (user_id, host_id) REFERENCES host_grants(user_id, host_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY rdp_desktops
+    ADD CONSTRAINT rdp_desktops_agent_gateway_host_id_fkey FOREIGN KEY (agent_gateway_host_id) REFERENCES hosts(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY rdp_desktops
+    ADD CONSTRAINT rdp_desktops_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY rdp_desktops
+    ADD CONSTRAINT rdp_desktops_ssh_gateway_id_fkey FOREIGN KEY (ssh_gateway_id) REFERENCES ssh_connections(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY sessions
+    ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ssh_connection_grants
+    ADD CONSTRAINT ssh_connection_grants_host_id_connection_id_fkey FOREIGN KEY (host_id, connection_id) REFERENCES ssh_connections(host_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ssh_connection_grants
+    ADD CONSTRAINT ssh_connection_grants_user_id_host_id_fkey FOREIGN KEY (user_id, host_id) REFERENCES host_grants(user_id, host_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY ssh_connections
+    ADD CONSTRAINT ssh_connections_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES credentials(id);
+
+ALTER TABLE ONLY ssh_connections
+    ADD CONSTRAINT ssh_connections_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
+
+ALTER TABLE ONLY system_settings
+    ADD CONSTRAINT system_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id);
+
+ALTER TABLE ONLY user_ai_preferences
+    ADD CONSTRAINT user_ai_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY user_appearance_media
+    ADD CONSTRAINT user_appearance_media_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_appearance(user_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY user_appearance
+    ADD CONSTRAINT user_appearance_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY user_locale_preferences
+    ADD CONSTRAINT user_locale_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY user_preferences
+    ADD CONSTRAINT user_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY vnc_connection_grants
+    ADD CONSTRAINT vnc_connection_grants_host_id_connection_id_fkey FOREIGN KEY (host_id, connection_id) REFERENCES vnc_desktops(host_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY vnc_connection_grants
+    ADD CONSTRAINT vnc_connection_grants_user_id_host_id_fkey FOREIGN KEY (user_id, host_id) REFERENCES host_grants(user_id, host_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY vnc_desktops
+    ADD CONSTRAINT vnc_desktops_agent_gateway_host_id_fkey FOREIGN KEY (agent_gateway_host_id) REFERENCES hosts(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY vnc_desktops
+    ADD CONSTRAINT vnc_desktops_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY vnc_desktops
+    ADD CONSTRAINT vnc_desktops_ssh_gateway_id_fkey FOREIGN KEY (ssh_gateway_id) REFERENCES ssh_connections(id) ON DELETE RESTRICT;
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('agent_data_timeout', 1, false, 60, 15, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('cpu', 1, false, 90, 80, 60, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('memory', 1, false, 90, 80, 60, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('root_disk', 1, false, 90, 80, 60, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_health', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_temperature', 1, false, 60, 55, 120, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_media_errors', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_reallocated', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_pending_sectors', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_uncorrectable', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_crc', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_life', 1, false, 20, 25, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_spare', 1, false, 10, 15, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_threshold, hold_seconds, updated_by, updated_at) VALUES ('smart_self_test', 1, false, 1, 0, 0, NULL, '1970-01-01 00:00:00+00');
+
+INSERT INTO certificate_authority_lifecycle (singleton, revision, phase, active_ca_id, next_ca_id, previous_ca_id) VALUES (true, 1, 'stable', NULL, NULL, NULL);
+
+INSERT INTO public_monitor_settings (singleton, enabled, version) VALUES (true, false, 0);

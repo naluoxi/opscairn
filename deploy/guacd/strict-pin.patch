@@ -1,0 +1,36 @@
+--- a/src/protocols/rdp/rdp.c
++++ b/src/protocols/rdp/rdp.c
+@@ -163,6 +163,13 @@
+  *     Returns FALSE if an error occurs during the initialization of the
+  *     FreeRDP GDI system.
+  */
++/* FreeRDP accepts an explicit matching fingerprint before this callback.
++ * Reject every fallback to PKI or TOFU when Panel supplies a pin. */
++static int rdp_reject_unpinned_x509(freerdp* instance, const BYTE* data,
++        size_t length, const char* host, UINT16 port, DWORD flags) {
++    return -1;
++}
++
+ static BOOL rdp_freerdp_pre_connect(freerdp* instance) {
+ 
+     rdpContext* context = GUAC_RDP_CONTEXT(instance);
+@@ -174,6 +181,11 @@
+ 
+     /* Push desired settings to FreeRDP */
+     guac_rdp_push_settings(client, settings, instance);
++    if (settings->certificate_fingerprints != NULL &&
++            !freerdp_settings_set_bool(GUAC_RDP_CONTEXT(instance)->settings,
++                FreeRDP_ExternalCertificateManagement, TRUE))
++        return FALSE;
++
+ 
+     /* Init FreeRDP add-in provider */
+     freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0);
+@@ -550,6 +562,7 @@
+     #endif
+     rdp_inst->PreConnect = rdp_freerdp_pre_connect;
+     rdp_inst->Authenticate = rdp_freerdp_authenticate;
++    rdp_inst->VerifyX509Certificate = rdp_reject_unpinned_x509;
+ 
+ #ifdef HAVE_FREERDP_VERIFYCERTIFICATEEX
+     rdp_inst->VerifyCertificateEx = rdp_freerdp_verify_certificate;

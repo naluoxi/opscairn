@@ -1,0 +1,186 @@
+--- a/src/protocols/rdp/fs.c
++++ b/src/protocols/rdp/fs.c
+@@ -210,6 +210,67 @@
+ 
+ }
+ 
++/*
++ * The same process serves multiple drives. Resolve parent directories below
++ * this drive, without following host-side links. The files directory and its
++ * ancestors are provisioned by Panel and are not renameable through RDP.
++ */
++static int drive_parent(guac_rdp_fs* fs, const char* real_path,
++        char name[GUAC_RDP_FS_MAX_PATH]) {
++    size_t prefix = strlen(fs->drive_path);
++    if (strlen(real_path) < prefix || real_path[prefix] != '/') {
++        errno = EINVAL;
++        return -1;
++    }
++    const char* component = real_path + prefix + 1;
++    int fd = open(fs->drive_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0)
++        return -1;
++
++    for (;;) {
++        const char* slash = strchr(component, '/');
++        size_t length = slash ? (size_t)(slash - component) : strlen(component);
++        if (!length) {
++            if (!slash) {
++                strcpy(name, ".");
++                return fd;
++            }
++            component = slash + 1;
++            continue;
++        }
++        memcpy(name, component, length);
++        name[length] = '\0';
++        if (!strcmp(name, "..") || !strcmp(name, ".")) {
++            close(fd);
++            errno = EACCES;
++            return -1;
++        }
++        if (!slash)
++            return fd;
++        int next = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++        int error = errno;
++        close(fd);
++        if (next < 0) {
++            errno = error;
++            return -1;
++        }
++        fd = next;
++        component = slash + 1;
++    }
++}
++
++static int drive_unlink(guac_rdp_fs* fs, const char* path, int flags) {
++    char name[GUAC_RDP_FS_MAX_PATH];
++    int parent = drive_parent(fs, path, name);
++    if (parent < 0)
++        return -1;
++    int result = unlinkat(parent, name, flags);
++    int error = errno;
++    close(parent);
++    errno = error;
++    return result;
++}
++
+ int guac_rdp_fs_open(guac_rdp_fs* fs, const char* path,
+         int access, int file_attributes, int create_disposition,
+         int create_options) {
+@@ -312,7 +373,7 @@
+ 
+         /* Supersede (replace) if exists, otherwise create */
+         case FILE_SUPERSEDE:
+-            unlink(real_path);
++            drive_unlink(fs, real_path, 0);
+             flags |= O_CREAT | O_TRUNC;
+             break;
+ 
+@@ -322,16 +383,24 @@
+ 
+     }
+ 
++    char name[GUAC_RDP_FS_MAX_PATH];
++    int parent = drive_parent(fs, real_path, name);
++    if (parent < 0)
++        return guac_rdp_fs_get_errorcode(errno);
++    flags |= O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
++
+     /* Create directory first, if necessary */
+     if ((create_options & FILE_DIRECTORY_FILE) && (flags & O_CREAT)) {
+ 
+         /* Create directory */
+-        if (mkdir(real_path, S_IRWXU)) {
++        if (mkdirat(parent, name, 0770)) {
+             if (errno != EEXIST || (flags & O_EXCL)) {
++                int error = errno;
++                close(parent);
+                 guac_client_log(fs->client, GUAC_LOG_DEBUG,
+                         "%s: mkdir() failed: %s",
+-                        __func__, strerror(errno));
+-                return guac_rdp_fs_get_errorcode(errno);
++                        __func__, strerror(error));
++                return guac_rdp_fs_get_errorcode(error);
+             }
+         }
+ 
+@@ -345,19 +414,25 @@
+             __func__, real_path, flags);
+ 
+     /* Open file */
+-    fd = open(real_path, flags, S_IRUSR | S_IWUSR);
++    fd = openat(parent, name, flags, 0660);
+ 
+     /* If file open failed as we're trying to write a dir, retry as read-only */
+     if (fd == -1 && errno == EISDIR) {
+         flags &= ~(O_WRONLY | O_RDWR);
+         flags |= O_RDONLY;
+-        fd = open(real_path, flags, S_IRUSR | S_IWUSR);
++        fd = openat(parent, name, flags, 0660);
+     }
+ 
++    int error = errno;
++    close(parent);
+     if (fd == -1) {
+         guac_client_log(fs->client, GUAC_LOG_DEBUG,
+-                "%s: open() failed: %s", __func__, strerror(errno));
+-        return guac_rdp_fs_get_errorcode(errno);
++                "%s: open() failed: %s", __func__, strerror(error));
++        return guac_rdp_fs_get_errorcode(error);
++    }
++    if (fstat(fd, &file_stat) || (!S_ISREG(file_stat.st_mode) && !S_ISDIR(file_stat.st_mode))) {
++        close(fd);
++        return GUAC_RDP_FS_EACCES;
+     }
+ 
+     /* Get file ID, init file */
+@@ -488,13 +563,28 @@
+             __func__, file->real_path, real_path);
+ 
+     /* Perform rename */
+-    if (rename(file->real_path, real_path)) {
++    char old_name[GUAC_RDP_FS_MAX_PATH];
++    char new_name[GUAC_RDP_FS_MAX_PATH];
++    int old_parent = drive_parent(fs, file->real_path, old_name);
++    if (old_parent < 0)
++        return guac_rdp_fs_get_errorcode(errno);
++    int new_parent = drive_parent(fs, real_path, new_name);
++    int result = new_parent < 0 ? -1 : renameat(old_parent, old_name, new_parent, new_name);
++    int error = errno;
++    if (new_parent >= 0)
++        close(new_parent);
++    close(old_parent);
++    if (result) {
+         guac_client_log(fs->client, GUAC_LOG_DEBUG,
+                 "%s: rename() failed: \"%s\" -> \"%s\"",
+                 __func__, file->real_path, real_path);
+-        return guac_rdp_fs_get_errorcode(errno);
++        return guac_rdp_fs_get_errorcode(error);
+     }
+ 
++    guac_mem_free(file->real_path);
++    guac_mem_free(file->absolute_path);
++    file->real_path = guac_strdup(real_path);
++    file->absolute_path = guac_strdup(normalized_path);
+     return 0;
+ 
+ }
+@@ -511,7 +601,7 @@
+ 
+     /* If directory, attempt removal */
+     if (file->attributes & FILE_ATTRIBUTE_DIRECTORY) {
+-        if (rmdir(file->real_path)) {
++        if (drive_unlink(fs, file->real_path, AT_REMOVEDIR)) {
+             guac_client_log(fs->client, GUAC_LOG_DEBUG,
+                     "%s: rmdir() failed: \"%s\"", __func__, file->real_path);
+             return guac_rdp_fs_get_errorcode(errno);
+@@ -519,7 +609,7 @@
+     }
+ 
+     /* Otherwise, attempt deletion */
+-    else if (unlink(file->real_path)) {
++    else if (drive_unlink(fs, file->real_path, 0)) {
+         guac_client_log(fs->client, GUAC_LOG_DEBUG,
+                 "%s: unlink() failed: \"%s\"", __func__, file->real_path);
+         return guac_rdp_fs_get_errorcode(errno);

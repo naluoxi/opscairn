@@ -1,0 +1,224 @@
+// Package agentinstall serves only version-bound Agent artifacts. It never
+// downloads from a mirror, derives addresses from HTTP headers or stores tokens.
+package agentinstall
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/config"
+)
+
+//go:embed assets/*.json assets/install.sh assets/linux-services.sh
+var assets embed.FS
+
+// Set by the build pipeline alongside the generated, embedded manifest.
+var buildCommit string
+
+var ErrUnavailable = errors.New("Agent 安装产物未就绪")
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+type Target struct {
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
+	Filename string `json:"filename"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+}
+
+type Manifest struct {
+	FormatVersion int      `json:"format_version"`
+	Version       string   `json:"version"`
+	Commit        string   `json:"commit"`
+	Targets       []Target `json:"targets"`
+}
+
+type Service struct {
+	settings config.Enrollment
+	manifest Manifest
+}
+
+func New(settings config.Enrollment) (*Service, error) {
+	if settings.ArtifactsDir == "" || settings.ValidateAgentEndpoint() != nil {
+		return nil, nil
+	}
+	content, err := assets.ReadFile("assets/release-manifest.json")
+	if os.IsNotExist(err) {
+		content, err = assets.ReadFile("assets/manifest.json")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var manifest Manifest
+	if json.Unmarshal(content, &manifest) != nil || manifest.FormatVersion != 1 || !safeName.MatchString(manifest.Version) || buildCommit == "" || manifest.Commit != buildCommit || len(manifest.Targets) == 0 || len(manifest.Targets) > 7 {
+		return nil, errors.New("the Panel build does not have a matching Agent manifest; use artifacts from the same build")
+	}
+	seen := map[string]bool{}
+	for _, target := range manifest.Targets {
+		platform := target.OS + "-" + target.Arch
+		if seen[platform] || !safeName.MatchString(target.Filename) || !digestPattern.MatchString(target.SHA256) || target.Size <= 0 || target.Size > 128*1024*1024 {
+			return nil, ErrUnavailable
+		}
+		seen[platform] = true
+		switch platform {
+		case "linux-amd64", "linux-arm64", "linux-armv7", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64":
+		default:
+			return nil, ErrUnavailable
+		}
+	}
+	return &Service{settings: settings, manifest: manifest}, nil
+}
+
+func (s *Service) Manifest() Manifest { return s.manifest }
+
+func (s *Service) OpenArtifact(name string) (*os.File, Target, error) {
+	if s == nil || !safeName.MatchString(name) || filepath.Base(name) != name {
+		return nil, Target{}, os.ErrNotExist
+	}
+	var target Target
+	for _, candidate := range s.manifest.Targets {
+		if candidate.Filename == name {
+			target = candidate
+			break
+		}
+	}
+	if target.Filename == "" {
+		return nil, target, os.ErrNotExist
+	}
+	file, err := os.Open(filepath.Join(s.settings.ArtifactsDir, name))
+	if err != nil {
+		return nil, target, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != target.Size {
+		file.Close()
+		return nil, target, ErrUnavailable
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		file.Close()
+		return nil, target, ErrUnavailable
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != target.SHA256 {
+		file.Close()
+		return nil, target, ErrUnavailable
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		file.Close()
+		return nil, target, ErrUnavailable
+	}
+	return file, target, nil
+}
+
+// Available is a cheap status hint. Download and issuance still verify bytes.
+func (s *Service) Available(target Target) bool {
+	info, err := os.Stat(filepath.Join(s.settings.ArtifactsDir, target.Filename))
+	return err == nil && info.Mode().IsRegular() && info.Size() == target.Size
+}
+
+func (s *Service) Ready() bool {
+	for _, target := range s.manifest.Targets {
+		if target.OS != "linux" {
+			continue
+		}
+		file, _, err := s.OpenArtifact(target.Filename)
+		if err == nil {
+			file.Close()
+			return true
+		}
+	}
+	return false
+}
+
+func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+
+func (s *Service) Script() ([]byte, error) {
+	template, err := assets.ReadFile("assets/install.sh")
+	if err != nil {
+		return nil, err
+	}
+	var choices strings.Builder
+	for _, target := range s.manifest.Targets {
+		if target.OS != "linux" {
+			continue
+		}
+		pattern := ""
+		switch target.Arch {
+		case "amd64":
+			pattern = "x86_64|amd64"
+		case "arm64":
+			pattern = "aarch64|arm64"
+		case "armv7":
+			pattern = "armv7l|armv7"
+		}
+		fmt.Fprintf(&choices, "    %s) asset=%s; expected=%s; package_arch=%s ;;\n", pattern, shellQuote(target.Filename), shellQuote(target.SHA256), shellQuote(target.Arch))
+	}
+	services, err := assets.ReadFile("assets/linux-services.sh")
+	if err != nil {
+		return nil, err
+	}
+	content := strings.ReplaceAll(string(template), "# @LINUX_SERVICES@", string(services))
+	content = strings.ReplaceAll(content, "# @AGENT_TARGETS@", choices.String())
+	content = strings.ReplaceAll(content, "# @AGENT_VERSION@", shellQuote(s.manifest.Version))
+	return []byte(content), nil
+}
+
+func (s *Service) Command(publicURL, token, caSHA256 string) string {
+	return s.installationCommand(publicURL, token, caSHA256, "")
+}
+
+func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string) string {
+	scriptURL, _ := url.JoinPath(publicURL, "api/agent/install.sh")
+	// Preparation and installation belong to the downloaded script. All values
+	// remain individually quoted; the registration token is never a URL value.
+	arguments := "--server " + shellQuote(publicURL) +
+		" --endpoint " + shellQuote(s.settings.AgentEndpoint) + " --token " + shellQuote(token)
+	if caSHA256 != "" {
+		arguments += " --ca-sha256 " + shellQuote(caSHA256)
+	}
+	arguments += suffix
+	if strings.HasPrefix(publicURL, "http://") {
+		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败，未执行 / Agent installer download or SHA-256 verification failed. The installer was not run.")
+	}
+	return "curl --disable -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 " + shellQuote(scriptURL) +
+		" | sudo bash -s -- " + arguments
+}
+
+// Pin the exact rendered script before executing it as root, including the
+// version and per-architecture package digests in that script.
+func (s *Service) pinnedScriptCommand(scriptURL, arguments string, allowHTTP bool, failure string) string {
+	script, _ := s.Script() // The build requires the embedded install.sh.
+	digest := fmt.Sprintf("%x", sha256.Sum256(script))
+	protocols := "=https"
+	if allowHTTP {
+		protocols = "=http,https"
+		arguments = "--allow-http true " + arguments
+	}
+	return `installer=$(mktemp) && (trap 'rm -f -- "$installer"' EXIT; ` +
+		`if curl --disable -fsSL --proto ` + shellQuote(protocols) + ` --proto-redir '=https' --tlsv1.2 --output "$installer" ` + shellQuote(scriptURL) +
+		` && printf '%s  %s\n' ` + shellQuote(digest) + ` "$installer" | sha256sum --check --status; ` +
+		`then sudo bash "$installer" ` + arguments +
+		`; else printf '%s\n' ` + shellQuote(failure) + ` >&2; exit 1; fi)`
+}
+
+// ReplacementCommand is used only after the enrollment service has confirmed
+// permanent retirement of this exact Agent ID on the original Host.
+func (s *Service) ReplacementCommand(publicURL, token, caSHA256, expectedOldAgentID string) (string, error) {
+	id, err := uuid.Parse(expectedOldAgentID)
+	if err != nil || id.String() != expectedOldAgentID || id == uuid.Nil {
+		return "", errors.New("待替换 Agent 身份无效")
+	}
+	return s.installationCommand(publicURL, token, caSHA256, " --replace-agent "+shellQuote(expectedOldAgentID)), nil
+}

@@ -1,0 +1,17 @@
+.git
+.forgejo/
+.agents/
+docs/
+assets/
+**/.env
+**/agent-state.json
+config.yaml
+work/
+dist/
+web/node_modules/
+**/__pycache__/
+**/*.tsbuildinfo
+web/dist/
+controlplane/internal/api/webconsole/*
+!controlplane/internal/api/webconsole/.gitkeep
+controlplane/internal/agentinstall/assets/release-manifest.json

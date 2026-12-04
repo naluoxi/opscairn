@@ -1,0 +1,53 @@
+# Local document-generation helpers and temporary output
+*.py
+!/scripts/ci/*.py
+*.pyc
+__pycache__/
+.venv/
+/work/
+/tmp/
+
+# Editor and document lock files
+.DS_Store
+~$*
+.~lock.*#
+*.tmp
+*.bak
+
+# 本地配置（含秘密，绝不入库）
+/config.yaml
+/.env
+
+# Agent 本地运行身份（含运行凭据秘密）
+agent-state.json
+
+# Go 构建产物
+/controlplane/controlplane
+/agent/agent
+*.exe
+/dist/
+
+# 前端
+web/node_modules/
+web/dist/
+
+# Generated trusted Agent manifest, present only while packaging a panel.
+/controlplane/internal/agentinstall/assets/release-manifest.json
+
+# 内嵌 Vue 构建产物（D109）：构建前由 scripts/ci/web_assets.py 同步，
+# 只有占位文件入库，保证 //go:embed 在未打包时也能编译。
+/controlplane/internal/api/webconsole/*
+!/controlplane/internal/api/webconsole/.gitkeep
+
+# IDE
+.idea/
+.vscode/
+
+# 日志
+*.log
+
+# TypeScript 增量构建缓存
+*.tsbuildinfo
+
+# 本地代理工作数据（记忆等），不入库
+.workbuddy-ai/

@@ -1,0 +1,98 @@
+# OpsCairn Panel configuration.
+#
+# Copy this template to config.yaml (ignored by Git) and adjust it for your deployment.
+# The process environment takes precedence over .env, then config.yaml, then built-in defaults.
+# Keep secrets in .env for local installs or pass them through the container environment.
+# Environment names use uppercase and underscores, for example DATABASE_PASSWORD for database.password.
+
+server:
+  addr: ":8080"
+  # Trust X-Forwarded-For for authentication rate limiting only from these proxy IPs or CIDRs.
+  # An empty list uses the TCP peer address.
+  trusted_proxies: []
+  # Assign each running Panel a distinct Snowflake node ID (0-1023) to avoid ID collisions.
+  # SERVER_NODE_ID overrides this value.
+  node_id: 1
+  # By default, the access log includes 4xx and 5xx responses and slow requests.
+  # Enable full access logging for troubleshooting.
+  access_log_all: false
+  access_log_slow_threshold: "1s"
+
+# Maximum runtime per AI shell command, independent of the five-minute foreground
+# wait and Agent lease renewals.
+ai_execution:
+  shell_max_duration: 24h
+
+workspace:
+  # The Panel image includes the JRE and JDBC worker for its architecture.
+  # Outside the image, set the worker JAR path and place its build-generated .sha256 file
+  # alongside it. JDBC SQL requires a configured worker.
+  # jdbc_worker_jar: "/usr/local/share/opscairn/jdbc/worker.jar"
+  # java: "java"
+  # An administrator can approve JDBC driver downloads to this persistent directory.
+  # An empty path disables downloads. The Panel does not fetch drivers at startup.
+  data_dir: ""
+
+# The Panel provides personal file storage and Samba. Use persistent storage for data_dir
+# before enabling this feature. Quotas are soft limits. Each Agent mounts on its own host.
+personal_space:
+  enabled: false
+  data_dir: /var/lib/opscairn/personal-space
+  # Used until an administrator saves a global quota in Settings.
+  default_capacity_bytes: 10737418240
+  disconnect_grace_seconds: 60
+
+# Agent gRPC listeners. Port 9090 uses plaintext for development. Port 9091 uses mTLS
+# for production connections.
+agent:
+  listen: ":9090"
+  tls_listen: ":9091"
+  # Include every IP address or DNS name that Agents use to reach the Panel in the
+  # certificate's subject alternative names so Agents can verify the server.
+  tls_sans: ["localhost", "127.0.0.1"]
+  # The host list considers an Agent online if its last heartbeat falls within this window.
+  online_threshold_seconds: 30
+
+# Lifetime of an Agent enrollment token.
+enrollment:
+  token_ttl_hours: 24
+  # Set the Agent endpoint separately. Downloads use public_url when set, or the
+  # validated HTTP(S) origin of the current page.
+  # public_url: "https://panel.example"
+  # agent_endpoint: "panel.example:9091"
+  # Outside the image, set an absolute artifacts path. The Panel image includes matching
+  # packages. Set this option in the image only to use an external directory.
+  # artifacts_dir: "/var/lib/opscairn/agent-artifacts"
+
+# User authentication and sessions.
+auth:
+  session_ttl_hours: 72
+  bcrypt_cost: 12
+  # Set to true for HTTPS so session cookies carry the Secure flag. Use false for local HTTP.
+  cookie_secure: false
+  # Development only. When true, requests use the dev identity without signing in.
+  # Keep authentication enabled in production. AUTH_DISABLED=true also works in a local .env.
+  disabled: false
+  # Administrators configure Passkey and GitHub sign-in under Settings →
+  # Sign-in authentication configuration. Both require HTTPS and cookie_secure: true.
+
+# The credential master key encrypts all credentials stored in the Panel's vault,
+# including SSH and database passwords, remote desktop credentials and API keys.
+# Generate a Base64-encoded random 32-byte key with controlplane credential-key.
+# Set CREDENTIALS_MASTER_KEY in the process environment or .env and back it up separately.
+# The Panel cannot decrypt stored credentials without the original key. Agents can still
+# connect via mTLS when the key is unset.
+
+database:
+  host: "127.0.0.1"
+  port: 5432
+  name: "opscairn"
+  user: "opscairn"
+  # Supply DATABASE_PASSWORD through .env for local installs or through the container environment.
+  # disable uses plaintext. require encrypts the connection. Configure a trusted CA for
+  # verify-ca or verify-full. verify-full also checks the database hostname.
+  sslmode: "require"
+
+# Enable guacd in the Panel container for browser-based RDP sessions.
+rdp:
+  enabled: false

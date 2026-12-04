@@ -1,0 +1,85 @@
+:root {
+  --oc-scrollbar-thumb: rgb(92 108 130 / 55%);
+  --oc-scrollbar-hover: rgb(77 95 120 / 85%);
+}
+:root.workspace-theme {
+  --oc-scrollbar-thumb: rgb(171 183 201 / 47%);
+  --oc-scrollbar-hover: rgb(192 202 218 / 80%);
+}
+
+.oc-overlay-scrollbars,
+.oc-overlay-scrollbars * {
+  scrollbar-width: none;
+}
+.oc-overlay-scrollbars::-webkit-scrollbar,
+.oc-overlay-scrollbars *::-webkit-scrollbar {
+  display: none;
+}
+
+.oc-scrollbar-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  pointer-events: none;
+}
+.oc-scrollbar-thumb {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 150ms ease;
+}
+.oc-scrollbar-thumb.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.oc-scrollbar-thumb-y {
+  width: 9px;
+  height: var(--oc-thumb-length);
+}
+.oc-scrollbar-thumb-x {
+  width: var(--oc-thumb-length);
+  height: 9px;
+}
+.oc-scrollbar-thumb::before {
+  position: absolute;
+  border-radius: 99px;
+  background: var(--oc-scrollbar-thumb);
+  content: '';
+}
+.oc-scrollbar-thumb-y::before {
+  inset: 0 2px 0 3px;
+}
+.oc-scrollbar-thumb-x::before {
+  inset: 3px 0 2px;
+}
+.oc-scrollbar-thumb-y:is(:hover, .is-dragging)::before {
+  left: 1px;
+}
+.oc-scrollbar-thumb-x:is(:hover, .is-dragging)::before {
+  top: 1px;
+}
+.oc-scrollbar-thumb:is(:hover, .is-dragging)::before,
+.el-scrollbar__thumb:hover {
+  background: var(--oc-scrollbar-hover);
+}
+.el-scrollbar__thumb {
+  background: var(--oc-scrollbar-thumb);
+}
+
+@media (forced-colors: active) {
+  :root,
+  :root.workspace-theme {
+    --oc-scrollbar-thumb: CanvasText;
+    --oc-scrollbar-hover: CanvasText;
+  }
+  .oc-scrollbar-thumb::before {
+    forced-color-adjust: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-scrollbar-thumb {
+    transition: none;
+  }
+}

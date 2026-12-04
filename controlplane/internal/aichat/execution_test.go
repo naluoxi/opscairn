@@ -1,0 +1,57 @@
+package aichat
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestExecutionToolResultOmitsLegacyPolicyReason(t *testing.T) {
+	raw := json.RawMessage(`{"denied":true,"reason":"internal policy detail"}`)
+	if got := executionToolResult(3, "execute_shell", raw); string(got) != `{"denied":true}` {
+		t.Fatalf("policy reason exposed: %s", got)
+	}
+	if got := executionToolResult(12, "asset_execute_shell", raw); string(got) != `{"denied":true}` {
+		t.Fatalf("versioned policy reason exposed: %s", got)
+	}
+	if got := executionToolResult(11, "execution_open_session", raw); string(got) != `{"denied":true}` {
+		t.Fatalf("historical opening tool exposed policy reason: %s", got)
+	}
+	for _, item := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"list_assets", raw},
+		{"execute_shell", json.RawMessage(`{"denied":true,"code":"shell_delete"}`)},
+		{"execute_sql", json.RawMessage(`{"result":{"columns":["reason"],"rows":[["customer data"]]}}`)},
+		{"database_query_sql", json.RawMessage(`{"result":{"columns":["reason"],"rows":[["customer data"]]}}`)},
+		{"execute_shell", json.RawMessage(`{"result":{"stderr":"permission denied","exit_code":1}}`)},
+	} {
+		if got := executionToolResult(12, item.name, item.raw); string(got) != string(item.raw) {
+			t.Fatalf("actual tool data changed: %s", got)
+		}
+	}
+}
+
+func TestCopyCatalogIsInteractive(t *testing.T) {
+	for _, tc := range []struct {
+		version int
+		source  string
+		want    bool
+	}{
+		{latestExecutionToolVersion, "user", true}, {latestExecutionToolVersion, "execution", false}, {9, "user", false},
+	} {
+		run := Run{toolVersion: tc.version, turn: Turn{Source: tc.source, Input: "把今天的报表复制到测试机"}}
+		found := 0
+		for _, def := range run.executionDefinitions() {
+			if interactiveCopyTool(def.Name) {
+				found++
+			}
+		}
+		if tc.want && found != 4 || !tc.want && found != 0 {
+			t.Fatalf("%+v: found %d", tc, found)
+		}
+	}
+	if copyWorkflowTool("asset_execute_shell") || copyWorkflowTool("asset_edit_file") || !copyWorkflowTool("asset_list_execution_targets") {
+		t.Fatal("invalid discovery scope")
+	}
+}

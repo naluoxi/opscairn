@@ -1,0 +1,59 @@
+package filemanager
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"testing"
+
+	"github.com/naluoxi/opscairn/proto/filemanagement"
+	"golang.org/x/sys/unix"
+)
+
+func TestDarwinNativeTextPreservesModesAndRejectsUnconfirmedChanges(t *testing.T) {
+	manager := New()
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "fixture.txt")
+	if err := os.WriteFile(filename, []byte("before\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	read := func() filemanagement.Response {
+		result, err := manager.Handle(t.Context(), filemanagement.Request{Operation: "read_text", Path: filename})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	current := read()
+	request := filemanagement.Request{Operation: "save_text", Path: filename, Version: current.Version, Content: "after\n"}
+	updated, err := manager.Handle(t.Context(), request)
+	if err != nil || updated.Content != request.Content || updated.Version == current.Version || updated.Permissions != 0640 {
+		t.Fatalf("save returned %+v: %v", updated, err)
+	}
+	if _, err := manager.Handle(t.Context(), request); !errors.Is(err, errChanged) {
+		t.Fatalf("stale version returned %v", err)
+	}
+	if err := unix.Setxattr(filename, "com.opscairn.fixture", []byte("test"), 0); err != nil {
+		t.Fatal(err)
+	}
+	request.Version = read().Version
+	if _, err := manager.Handle(t.Context(), request); !errors.Is(err, errMetadata) {
+		t.Fatalf("file with xattr returned %v", err)
+	}
+	if err := unix.Removexattr(filename, "com.opscairn.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("/bin/chmod", "+a", account.Username+" allow read", filename).CombinedOutput(); err != nil {
+		t.Fatalf("could not put ACL on temporary fixture: %s: %v", out, err)
+	}
+	request.Version = read().Version
+	if _, err := manager.Handle(t.Context(), request); !errors.Is(err, errMetadata) {
+		t.Fatalf("file with ACL returned %v", err)
+	}
+}

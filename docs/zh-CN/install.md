@@ -1,0 +1,128 @@
+# 安装
+
+[文档](README.md) · [English](../install.md)
+
+本文介绍如何使用 Docker Compose 在一台主机上运行 Panel 及其 PostgreSQL 数据库，并通过 Agent 接入第一台受管主机。
+
+## 环境要求
+
+| 位置 | 要求 |
+| --- | --- |
+| Panel 主机 | x86-64 Linux，安装 Docker Engine、Docker Compose v2、curl 和 OpenSSL，具有固定的局域网地址 |
+| 受管主机 | Linux、macOS 或 Windows，各平台的要求见 [Agent](agents.md) |
+| 网络 | 浏览器和受管主机可以访问 Panel 的 TCP 8080 端口，受管主机还需要能访问 TCP 9091 端口 |
+
+8080 端口以明文 HTTP 提供控制台、API 和 Agent 安装文件，仅适用于可信的局域网。9091 端口承载 Agent 的双向 TLS 连接。如需通过域名或公网访问控制台，请先按 [HTTPS 与反向代理](reverse-proxy.md) 配置 HTTPS。
+
+## 1. 下载 Compose 文件
+
+```sh
+mkdir opscairn && cd opscairn
+curl -fsSL -o compose.yaml \
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.0/deploy/compose.yaml
+```
+
+该文件定义了两个服务：`postgres`（包含 pgvector 扩展的 PostgreSQL 17）和 `controlplane`（Panel）。两个端口仅发布在下一步设置的地址上。
+
+## 2. 生成 `.env` 和 `config.yaml`
+
+将 `PANEL_IP` 改为 Panel 主机的局域网地址，在同一目录中执行：
+
+```sh
+PANEL_IP=192.168.1.20
+(
+  set -eC   # 不覆盖已有的 .env 和 config.yaml
+  umask 077
+  cat > .env <<EOF
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.0
+OPSCAIRN_LAN_IP=$PANEL_IP
+DATABASE_PASSWORD=$(openssl rand -hex 32)
+CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
+EOF
+  cat > config.yaml <<EOF
+agent:
+  listen: "127.0.0.1:9090"
+  tls_sans: ["$PANEL_IP"]
+enrollment:
+  public_url: "http://$PANEL_IP:8080"
+  agent_endpoint: "$PANEL_IP:9091"
+database:
+  name: opscairn
+  user: opscairn
+EOF
+)
+```
+
+`.env` 由 Docker Compose 读取：
+
+- `OPSCAIRN_IMAGE`：Panel 镜像。升级时修改此处的版本号。
+- `OPSCAIRN_LAN_IP`：8080 和 9091 端口的发布地址。
+- `DATABASE_PASSWORD`：Panel 数据库账号的密码。
+- `CREDENTIALS_MASTER_KEY`：加密 Panel 保存的全部机密，包括 SSH 和数据库密码、模型 API Key、TOTP 密钥等。**请将其备份到 Panel 主机以外的位置。** 缺少原密钥时，恢复后的 Panel 无法解密这些数据。
+
+`config.yaml` 由 Panel 读取：
+
+- `agent.tls_sans`：写入 Panel TLS 证书的地址。Agent 会校验该证书，因此 Agent 连接 Panel 时使用的每个 IP 地址或域名都必须列出。
+- `enrollment.public_url`：受管主机下载安装文件的地址。`enrollment.agent_endpoint`：Agent 的连接地址。
+- `agent.listen`：开发用的明文 Agent 监听地址，此处限定为容器内的回环地址。
+
+`set -C` 使命令在文件已存在时终止，不会覆盖已有文件，因此重复执行不会替换已生成的密钥。其他配置项见[配置](configuration.md)。
+
+## 3. 启动 Panel
+
+```sh
+docker compose up -d
+curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
+```
+
+返回 `ok` 表示 Panel 已启动并能连接数据库。首次启动时，Panel 会创建数据库表和 `admin` 账号，并在日志中输出一次该账号的密码：
+
+```sh
+docker compose logs controlplane | grep -A1 admin
+```
+
+在浏览器中打开 `http://<PANEL_IP>:8080`，以 `admin` 登录，然后在右上角的账号菜单中修改密码。
+
+## 4. 接入第一台主机
+
+1. 打开**资产管理**，添加主机，进入该主机的 **Agent** 页。
+2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。该命令从 8080 端口下载安装文件并校验 SHA-256，然后通过 9091 端口完成注册。
+3. 数秒后主机显示为在线，**监控总览**中开始显示其指标。
+
+如果安装文件可以下载但主机始终离线，请确认目标主机能够访问 `agent_endpoint`，且该地址已列入 `tls_sans`。在 Linux 上可通过 `sudo journalctl -u opscairn-agent -n 50` 查看 Agent 日志。
+
+## 后续步骤
+
+- 在**设置 → AI 模型**中接入模型，然后使用 [AI 助手](ai.md)。
+- 在局域网以外开放控制台之前，先配置 [HTTPS](reverse-proxy.md)。
+- 启用记忆的语义检索。随附的 PostgreSQL 镜像已包含 pgvector，在 Panel 数据库中启用该扩展后，在**设置 → 记忆向量模型**中配置嵌入模型：
+
+  ```sh
+  docker compose exec postgres psql -U opscairn -d opscairn -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+  ```
+
+- 配置[备份](operations.md#备份)。
+
+## 从源码构建镜像
+
+在仓库根目录执行：
+
+```sh
+docker buildx build --platform linux/amd64 --load \
+  --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" \
+  -f deploy/Dockerfile -t opscairn:local .
+```
+
+然后在 `.env` 中设置 `OPSCAIRN_IMAGE=opscairn:local`。`SOURCE_REVISION` 必须是完整的提交哈希。未指定 `--build-arg RELEASE_VERSION=vX.Y.Z` 时，构建结果为开发版本（`v0.0.1-dev-` 加提交号），通过开发版本安装的 Agent 不会收到原地更新。
+
+## 离线安装
+
+在可以联网的机器上拉取并导出两个镜像：
+
+```sh
+docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.1.0
+docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
+docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.1.0 pgvector/pgvector:0.8.7-pg17-bookworm
+```
+
+将 `opscairn-images.tar` 和 `compose.yaml` 复制到 Panel 主机，执行 `docker image load -i opscairn-images.tar`，然后按第 2、3 步操作，启动时使用 `docker compose up -d --pull never`。

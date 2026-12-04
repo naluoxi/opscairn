@@ -1,0 +1,61 @@
+# AI assistant
+
+[Docs](README.md) · [简体中文](zh-CN/ai.md)
+
+The **AI assistant** page is for investigations that span hosts and databases. **Copilot** sits next to a terminal or SQL editor: select some output or a query, press Ctrl+Shift+L (⌘+Shift+L on macOS) and ask about it. Both use the same models, tools and permissions.
+
+![The assistant compares the sales brief with the order ledger and lists the two orders the brief left out](assets/en/ai-assistant.webp)
+
+## Connect a model
+
+An administrator adds models under **Settings → AI model**. Each model needs:
+
+- the API type: OpenAI Chat Completions, OpenAI Responses or Anthropic Messages;
+- the base URL, the model ID and an API key;
+- optionally, its context size, reasoning options, image input support and an HTTP or SOCKS5 proxy.
+
+Choose a model that supports tool calls. Users pick the model, and the reasoning effort where the model offers one, in the message box. The same settings page has a **Review model** card for the **Approve for me** mode, and a field for a Tavily API key that turns on web search.
+
+## What the provider receives
+
+The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Use a provider that is permitted to process this data. Do not paste passwords into conversations; store them as credentials or in database connections.
+
+## Execution modes
+
+Choose a mode in the message box. A change takes effect on the next turn.
+
+| Mode | What happens |
+| --- | --- |
+| **Request approval** (default) | Shell commands, SQL executed in a database session and file edits wait for you to approve or reject them. |
+| **Approve for me** | The review model checks each request. It approves routine ones and sends risky or unclear ones to you with its reasoning. Without a review model, every request comes to you. |
+| **Full access permission** | The assistant runs commands and SQL directly with the target account's permissions. You confirm once when you turn it on. |
+
+In every mode the assistant can only reach the hosts and databases your account has been granted, and its actions are recorded in the audit log.
+
+![A command waiting for approval, with Deny and Allow once buttons](assets/en/ai-approval.webp)
+
+## Working with the assistant
+
+- **Long commands.** The assistant waits up to five minutes for a command. After that the command keeps running in the background, for up to 24 hours by default, and the assistant can check its output or cancel it.
+- **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
+- **Images.** Attach up to four PNG, JPEG or WebP images per message, 10 MiB each, if the model is marked as supporting image input.
+- **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
+- **Long conversations.** The conversation is compacted automatically when it reaches 90% of the model's context size. Type `/compact` to compact it yourself.
+
+## Memory
+
+| Scope | Readable by | Editable by | Typical content |
+| --- | --- | --- | --- |
+| Personal | Only you | You | Your preferences and habits |
+| Machine | Admins, and users who can view the host | Admins | Paths, services and notes about one host |
+| Environment | Admins, and the users an entry is shared with | Admins | Facts that span systems, such as which database a service reads from |
+
+Manage entries under **Memory**. The assistant can search and save entries within the same permissions. Each entry has a summary, an optional body and a nature: **Fact**, **Historical conclusion** or **Speculation pending verification**. Earlier versions are kept.
+
+Keyword search works out of the box. For semantic search, enable the `vector` extension in the Panel's database ([see Installation](install.md#next-steps)) and configure an OpenAI-compatible embedding model under **Settings → Memory vector model**. The embedding provider receives the memory text and your search queries.
+
+## Examples
+
+**A report that does not match the orders.** The screenshot at the top of this page comes from a demo bookstore. An environment memory entry records that the sales report lives on the Bookshop Reports host and reads from the bookstore's PostgreSQL database. Asked why the report counted 43 books when the orders added up to 56, the assistant read the report's configuration and found that its order cutoff was two days before the campaign ended. It then confirmed the two missing orders with a read-only query and left the report unchanged.
+
+**A Forgejo upgrade.** Asked to upgrade a Forgejo server running in a Proxmox container, the assistant stopped the service, backed up its PostgreSQL database online and took a container backup. It installed the new release after checking its GPG signature, then verified the service state, the version API, the health endpoint, the login page, the database migration version and the runner heartbeat. The output of every command stays in the conversation.

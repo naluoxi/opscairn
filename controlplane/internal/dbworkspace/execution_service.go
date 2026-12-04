@@ -1,0 +1,222 @@
+package dbworkspace
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/authz"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+)
+
+// ExecutionSession is separate from browser-owned workspace transactions.
+// Operation owns the handle; each action still needs its sealed policy decision.
+type ExecutionSession struct {
+	ID         idgen.ID
+	service    *Service
+	actor      *auth.User
+	login      string
+	connection Connection
+	core       *executionDatabaseSession
+	ctx        context.Context
+	cancel     context.CancelFunc
+	live       atomic.Bool
+	once       sync.Once
+	initialize sync.Mutex
+	release    func()
+}
+
+func (s *Service) OpenExecutionSession(ctx context.Context, actor *auth.User, token string, connection idgen.ID) (*ExecutionSession, error) {
+	return s.OpenExecutionSessionAtVersion(ctx, actor, token, connection, 0)
+}
+
+// OpenExecutionSessionAtVersion binds an Operation's saved engine and target to
+// the exact connection version sealed before its open approval/dispatch.
+func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth.User, token string, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
+	// The persistent session can execute writes and own a read-write transaction.
+	// Standalone reads run through QueryReadOnly.
+	c, err := s.connection(ctx, actor, connection, true)
+	if err != nil {
+		return nil, err
+	}
+	if expectedVersion != 0 && c.Version != expectedVersion {
+		return nil, ErrConflict
+	}
+	if c.JDBCDriverID != "" && c.Engine != "postgres" && !isMySQL(c.Engine) && c.Engine != "oracle" {
+		return nil, ErrJDBCAdmission
+	}
+	if c.Engine != "postgres" && !((isMySQL(c.Engine) || c.Engine == "oracle") && c.JDBCDriverID != "") {
+		return nil, ErrQueryCapability
+	}
+	login := secrets.Hash(token)
+	c.sessionHash = login
+	if token == "" || !s.valid(ctx, actor, connection, c.Version, login, true) {
+		return nil, authz.ErrDenied
+	}
+	release, err := s.slot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	item := &ExecutionSession{ID: s.ids.NewID(), service: s, actor: actor, login: login, connection: c, ctx: lifetime, cancel: cancel, release: release}
+	item.live.Store(true)
+	item.initialize.Lock()
+	s.mu.Lock()
+	if s.userDatabaseUsageLocked(actor.ID) >= 2 {
+		s.mu.Unlock()
+		release()
+		cancel()
+		item.initialize.Unlock()
+		return nil, ErrBusy
+	}
+	s.executionSessions[item.ID] = item
+	s.mu.Unlock()
+	fail := func(err error) (*ExecutionSession, error) {
+		item.initialize.Unlock()
+		item.Close()
+		return nil, err
+	}
+	if err := s.audit.Audit(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), fmt.Sprint(connection)); err != nil {
+		return fail(err)
+	}
+	db, err := s.open(lifetime, c)
+	if err != nil {
+		return fail(ErrRemote)
+	}
+	item.core, err = openExecutionDatabaseSessionForEngine(lifetime, db, c.Engine)
+	if err != nil {
+		db.Close()
+		return fail(err)
+	}
+	item.initialize.Unlock()
+	go func() {
+		defer db.Close()
+		defer item.Close()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-lifetime.Done():
+				return
+			case <-ticker.C:
+				checkCtx, stop := context.WithTimeout(lifetime, 3*time.Second)
+				valid := item.valid(checkCtx, actor, token)
+				stop()
+				if !valid {
+					return
+				}
+			}
+		}
+	}()
+	return item, nil
+}
+
+func (s *ExecutionSession) valid(ctx context.Context, actor *auth.User, token string) bool {
+	return s.live.Load() && actor != nil && s.actor.ID == actor.ID && secrets.Hash(token) == s.login && s.service.valid(ctx, actor, s.connection.ID, s.connection.Version, s.login, true)
+}
+
+func (s *ExecutionSession) Snapshot() (uint64, string) {
+	s.core.op.Lock()
+	defer s.core.op.Unlock()
+	state := "active"
+	if !s.core.valid() {
+		state = "lost"
+	} else if s.core.failed {
+		state = "failed"
+	} else if s.core.tx != nil || s.core.mysql != nil && s.core.mysql.manual || s.core.oracle != nil && s.core.oracle.connection.manual {
+		state = "transaction"
+	}
+	return s.core.revision, state
+}
+
+func (s *ExecutionSession) Apply(ctx context.Context, actor *auth.User, token, action, statement string, revision uint64) (Result, uint64, string, error) {
+	return s.applyWithSQLFacts(ctx, actor, token, action, statement, revision, "", false)
+}
+
+// ApplyFullAccessSQL is selected only by the server after consuming a Full
+// access Operation. It has no request flag and retains the same saved-resource
+// authorization, login, pinned connection, revision and audit checks.
+func (s *ExecutionSession) ApplyFullAccessSQL(ctx context.Context, actor *auth.User, token, statement string, revision uint64) (Result, uint64, string, error) {
+	return s.applyWithSQLFacts(ctx, actor, token, "execute", statement, revision, "", true)
+}
+
+// ApplyWithSQLFacts is the AI execution entry point after Operation admission.
+// A SQL fingerprint is mandatory for execute and cannot authorize another SQL.
+func (s *ExecutionSession) ApplyWithSQLFacts(ctx context.Context, actor *auth.User, token, action, statement string, revision uint64, fingerprint string) (Result, uint64, string, error) {
+	if action == "execute" && fingerprint == "" {
+		return Result{}, revision, "", ErrConflict
+	}
+	return s.applyWithSQLFacts(ctx, actor, token, action, statement, revision, fingerprint, false)
+}
+
+func (s *ExecutionSession) applyWithSQLFacts(ctx context.Context, actor *auth.User, token, action, statement string, revision uint64, fingerprint string, fullAccess bool) (Result, uint64, string, error) {
+	var result Result
+	if !s.valid(ctx, actor, token) {
+		s.Close()
+		return result, 0, "lost", authz.ErrDenied
+	}
+	if action == "execute" && s.connection.Engine == "postgres" {
+		if err := postgresWorkspaceAdmission(s.connection, statement); err != nil {
+			revision, state := s.Snapshot()
+			return result, revision, state, err
+		}
+	}
+	if err := s.service.audit.Audit(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), ""); err != nil {
+		return result, 0, "", err
+	}
+	var err error
+	var state string
+	switch action {
+	case "execute":
+		if fullAccess {
+			result, revision, err = s.core.executeFullAccess(ctx, statement, revision)
+		} else if fingerprint != "" {
+			result, revision, err = s.core.executeWithSQLFacts(ctx, statement, fingerprint)
+		} else {
+			result, revision, err = s.core.execute(ctx, statement)
+		}
+	case "begin":
+		revision, err = s.core.begin(ctx)
+	case "commit", "rollback":
+		state, err = s.core.end(ctx, revision, action == "commit")
+	default:
+		err = ErrInvalid
+	}
+	if state == "" {
+		revision, state = s.Snapshot()
+	}
+	return result, revision, state, err
+}
+
+func (s *ExecutionSession) Close() {
+	s.cancel()
+	s.once.Do(func() {
+		s.initialize.Lock()
+		defer s.initialize.Unlock()
+		s.live.Store(false)
+		s.cancel()
+		if s.core != nil {
+			s.core.close()
+		}
+		s.release()
+		s.service.mu.Lock()
+		delete(s.service.executionSessions, s.ID)
+		s.service.mu.Unlock()
+	})
+}
+
+func (s *Service) closeExecutionSessions() {
+	s.mu.Lock()
+	items := make([]*ExecutionSession, 0, len(s.executionSessions))
+	for _, item := range s.executionSessions {
+		items = append(items, item)
+	}
+	s.mu.Unlock()
+	for _, item := range items {
+		item.Close()
+	}
+}

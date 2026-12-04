@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: opscairn
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
+      POSTGRES_DB: opscairn
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "opscairn", "-d", "opscairn"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  controlplane:
+    image: ${OPSCAIRN_IMAGE:?Set OPSCAIRN_IMAGE in .env}
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
+      CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:?Set CREDENTIALS_MASTER_KEY in .env}
+    init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${OPSCAIRN_LAN_IP:?Set OPSCAIRN_LAN_IP in .env}:8080:8080"
+      - "${OPSCAIRN_LAN_IP:?Set OPSCAIRN_LAN_IP in .env}:9091:9091"
+    volumes:
+      - type: bind
+        source: ./config.yaml
+        target: /etc/opscairn/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - panel-data:/var/lib/opscairn
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  db-data:
+  panel-data:

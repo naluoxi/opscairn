@@ -1,0 +1,1134 @@
+@font-face {
+  font-family: "Hack Nerd Font Mono";
+  src: url('../assets/fonts/HackNerdFontMono-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Hack Nerd Font Mono";
+  src: url('../assets/fonts/HackNerdFontMono-Bold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Code";
+  src: url('../assets/fonts/FiraCode-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Code";
+  src: url('../assets/fonts/FiraCode-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url('../assets/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url('../assets/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --page-wallpaper-base: #f2f5f8;
+  --personal-text-alpha: 100%;
+  color-scheme: light;
+  --oc-bg: #f5f7fa;
+  --oc-surface: #ffffff;
+  --oc-terminal: #181818;
+  --oc-text: #253247;
+  --oc-secondary: #57657a;
+  --oc-muted: #667389;
+  --oc-border: #e4e8ef;
+  --oc-hover: #f1f4f8;
+  --oc-selected: #edf3fc;
+  --oc-primary: #326bc0;
+  --oc-success: #2c9272;
+  --oc-danger: #b64545;
+  --oc-button-bg: #edf0f4;
+  --oc-button-hover-bg: #e2e7ed;
+  --oc-button-active-bg: #d6dde5;
+  --oc-button-disabled-bg: #f5f6f8;
+  --oc-button-disabled-ink: #929aa6;
+  --oc-primary-on-fill: #ffffff;
+  --oc-action-ink: color-mix(in srgb, var(--oc-primary) 65%, var(--oc-text));
+  --oc-danger-ink: #923737;
+  --oc-danger-bg: #fbdede;
+  --oc-danger-hover-bg: #f5cccc;
+  --oc-radius-control: 7px;
+  --oc-radius-dialog: 12px;
+  --oc-space-field: 20px;
+  /* Monotone fit to a critically damped spring with an initial push. */
+  --oc-sidebar-duration: 200ms;
+  --oc-sidebar-motion: var(--oc-sidebar-duration) cubic-bezier(0.28, 0.77, 0.26, 1);
+  --oc-sidebar-fade: calc(var(--oc-sidebar-duration) * 0.45) ease-out;
+  --oc-mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --el-color-primary: var(--oc-primary);
+  --el-color-primary-light-3: #7097d3;
+  --el-color-primary-light-5: #98b5e0;
+  --el-color-primary-light-7: #c1d3ed;
+  --el-color-primary-light-9: #edf3fc;
+  --el-color-primary-dark-2: #28569a;
+  --el-color-success: var(--oc-success);
+  --el-color-danger: var(--oc-danger);
+  --el-color-danger-light-3: #cc7d7d;
+  --el-color-danger-light-5: #daa2a2;
+  --el-color-danger-light-7: #e9c7c7;
+  --el-color-danger-light-9: #f8eded;
+  --el-color-danger-dark-2: #923737;
+  --el-text-color-primary: var(--oc-text);
+  --el-text-color-regular: var(--oc-secondary);
+  --el-border-color: var(--oc-border);
+  --el-border-radius-base: var(--oc-radius-control);
+  --el-font-size-base: 13px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--oc-text);
+  font-synthesis: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --oc-sidebar-duration: 0ms;
+  }
+}
+
+/* Keep the inside of a docked panel at its target width during width transitions. */
+.workspace-panel-viewport {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+
+.workspace-panel-viewport > * {
+  min-width: var(--workspace-panel-width, 0px);
+}
+
+.workspace-dock-enter-active,
+.workspace-dock-leave-active {
+  transition: width var(--oc-sidebar-motion);
+}
+
+.workspace-dock-enter-from,
+.workspace-dock-leave-to {
+  --workspace-visible-width: 0px;
+}
+
+.workspace-slide-left-enter-active,
+.workspace-slide-left-leave-active,
+.workspace-slide-right-enter-active,
+.workspace-slide-right-leave-active {
+  transition: transform var(--oc-sidebar-motion);
+}
+
+.workspace-slide-left-enter-from,
+.workspace-slide-left-leave-to {
+  transform: translateX(-100%);
+}
+
+.workspace-slide-right-enter-from,
+.workspace-slide-right-leave-to {
+  transform: translateX(calc(100% + 24px));
+}
+
+.workspace-backdrop-enter-active,
+.workspace-backdrop-leave-active {
+  transition: opacity var(--oc-sidebar-motion);
+}
+
+.workspace-backdrop-enter-from,
+.workspace-backdrop-leave-to {
+  opacity: 0;
+}
+
+.workspace-dock-leave-active,
+.workspace-slide-left-leave-active,
+.workspace-slide-right-leave-active,
+.workspace-backdrop-leave-active {
+  pointer-events: none;
+}
+
+/* Resolve currentColor on each element so semantic button and status colors
+   keep their hue. Terminal glyphs have their own independent setting. */
+html.personal-text-opacity :is(.app-shell, .standalone-workspace, .el-overlay, .el-popper, .app-dropdown-menu),
+html.personal-text-opacity :is(.app-shell, .standalone-workspace, .el-overlay, .el-popper, .app-dropdown-menu) :where(*):not(.session-terminal, .session-terminal *) {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor var(--personal-text-alpha), transparent);
+  text-decoration-color: color-mix(in srgb, currentColor var(--personal-text-alpha), transparent);
+}
+
+html.personal-text-opacity :is(.app-shell, .standalone-workspace, .el-overlay, .el-popper) input::placeholder,
+html.personal-text-opacity :is(.app-shell, .standalone-workspace, .el-overlay, .el-popper) textarea::placeholder {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor var(--personal-text-alpha), transparent);
+}
+
+html.personal-text-opacity .app-shell .metric-chart svg text {
+  /* SVG text ignores text-fill-color; only its glyphs gain alpha. */
+  opacity: var(--personal-text-alpha);
+}
+
+[data-settings-section="appearance-settings"],
+.personal-appearance-settings,
+html.personal-appearance-open .settings-navigation,
+html.personal-appearance-open .settings-compact-navigation,
+.personal-appearance-color-popper,
+html.personal-appearance-open .oc-confirm-dialog {
+  --personal-text-alpha: 100%;
+}
+
+/* Match each filled button's edge to its surface to preserve control sizing. */
+.el-button:not(.is-link, .is-text, .is-dashed) {
+  --el-button-border-color: var(--el-button-bg-color);
+  --el-button-hover-border-color: var(--el-button-hover-bg-color);
+  --el-button-active-border-color: var(--el-button-active-bg-color);
+}
+
+.el-button:not(
+  .el-button--primary, .el-button--danger, .el-button--success,
+  .el-button--warning, .el-button--info, .el-button--text, .is-dashed
+) {
+  --el-button-bg-color: var(--oc-button-bg);
+  --el-button-text-color: var(--oc-secondary);
+  --el-button-hover-bg-color: var(--oc-button-hover-bg);
+  --el-button-hover-text-color: var(--oc-text);
+  --el-button-active-bg-color: var(--oc-button-active-bg);
+  --el-button-active-text-color: var(--oc-text);
+  --el-button-hover-link-text-color: var(--oc-text);
+  --el-button-active-color: var(--oc-text);
+}
+
+.el-button--primary:not(.is-plain, .is-text, .is-link, .is-dashed) {
+  --el-button-bg-color: var(--wallpaper-primary-fill, var(--personal-primary-fill, var(--oc-primary)));
+  --el-button-text-color: var(--wallpaper-primary-ink, var(--personal-primary-foreground, var(--oc-primary-on-fill)));
+  --el-button-border-color: var(--personal-primary-edge, var(--el-button-bg-color));
+  --el-button-hover-bg-color: var(--wallpaper-primary-hover, var(--personal-primary-hover-fill, color-mix(in srgb, var(--oc-primary) 85%, var(--oc-text))));
+  --el-button-hover-text-color: var(--personal-primary-hover-foreground, var(--oc-primary-on-fill));
+  --el-button-active-bg-color: var(--wallpaper-primary-active, var(--personal-primary-active-fill, color-mix(in srgb, var(--oc-primary) 70%, var(--oc-text))));
+  --el-button-active-text-color: var(--personal-primary-active-foreground, var(--oc-primary-on-fill));
+}
+
+.el-button--primary:is(.is-text, .is-link, .is-plain) {
+  --el-button-text-color: var(--oc-action-ink);
+  --el-button-hover-link-text-color: var(--oc-primary);
+  --el-button-active-color: var(--oc-action-ink);
+  --el-button-hover-text-color: var(--oc-action-ink);
+  --el-button-active-text-color: var(--oc-action-ink);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--oc-primary) 15%, var(--oc-surface));
+  --el-button-active-bg-color: color-mix(in srgb, var(--oc-primary) 22%, var(--oc-surface));
+}
+
+.el-button.el-button--danger {
+  --el-button-bg-color: var(--oc-danger-bg);
+  --el-button-text-color: var(--oc-danger-ink);
+  --el-button-hover-bg-color: var(--oc-danger-hover-bg);
+  --el-button-hover-text-color: var(--oc-danger-ink);
+  --el-button-active-bg-color: color-mix(in srgb, var(--oc-danger-hover-bg) 90%, var(--oc-danger-ink));
+  --el-button-active-text-color: var(--oc-danger-ink);
+  --el-button-hover-link-text-color: var(--oc-danger-ink);
+  --el-button-active-color: var(--oc-danger-ink);
+}
+
+.el-button--danger.is-text:not(.is-disabled):hover {
+  background-color: var(--oc-danger-bg);
+}
+
+.el-button.is-link:not(.is-disabled):hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.el-button:is(.is-link, .is-text) {
+  --oc-button-disabled-bg: transparent;
+}
+
+/* Element Plus sets literal colors on disabled plain, link and text variants. */
+.el-button.is-disabled:not(.is-dashed),
+.el-button.is-disabled:not(.is-dashed):is(:hover, :focus, :active) {
+  color: var(--oc-button-disabled-ink);
+  background-color: var(--oc-button-disabled-bg);
+  border-color: var(--oc-button-disabled-bg);
+}
+
+.el-button {
+  --el-button-outline-color: var(--oc-primary);
+}
+
+/* The scrollable settings column clips an outer ring on its first action. */
+.settings-form-actions .el-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.el-button--primary:not(.is-plain, .is-text, .is-link, .is-dashed):focus-visible {
+  outline-color: var(--el-button-text-color);
+  outline-offset: -4px;
+}
+
+.oc-action-danger:not(:disabled, .is-disabled) {
+  color: var(--oc-danger-ink);
+}
+
+.oc-action-danger:not(:disabled, .is-disabled):is(:hover, :focus-visible) {
+  color: var(--oc-danger-ink);
+  background-color: var(--oc-danger-bg);
+}
+
+html.personal-primary-color .oc-confirm-dialog {
+  --confirm-primary: var(--oc-primary);
+  --confirm-primary-bg: var(--el-color-primary-light-9);
+  --confirm-primary-hover: var(--el-color-primary-light-8);
+}
+
+html.personal-primary-color .session-action:hover,
+html.personal-primary-color .session-action.selected {
+  color: var(--oc-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--oc-bg);
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--oc-primary);
+  outline-offset: 2px;
+}
+
+.el-card {
+  --el-card-border-radius: 8px;
+}
+
+.el-table {
+  --el-table-header-bg-color: #f8fafc;
+  --el-table-header-text-color: var(--oc-secondary);
+  --el-table-border-color: var(--oc-border);
+  font-size: 12px;
+}
+
+.el-table th.el-table__cell {
+  height: 42px;
+  font-weight: 500;
+}
+
+.el-table td.el-table__cell {
+  height: 54px;
+}
+
+.el-dialog {
+  max-width: calc(100vw - 32px);
+  border-radius: 10px;
+  padding: 24px;
+}
+
+.el-dialog__header {
+  margin-bottom: 8px;
+}
+
+.el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .oc-dialog-fade-enter-active,
+  .oc-dialog-fade-leave-active {
+    transition: opacity 180ms ease;
+  }
+
+  .oc-dialog-fade-enter-from,
+  .oc-dialog-fade-leave-to {
+    opacity: 0;
+  }
+}
+
+html.workspace-theme {
+  color-scheme: dark;
+  --oc-radius-control: 5px;
+  --oc-bg: #111111;
+  --oc-surface: #191919;
+  --oc-text: #d7dce4;
+  --oc-secondary: #aeb7c5;
+  --oc-muted: #7d8999;
+  --oc-border: #2c2c2c;
+  --oc-hover: #252525;
+  --oc-selected: #253348;
+  --oc-primary: #82acf0;
+  --oc-success: #5cb997;
+  --oc-danger: #f09090;
+  --oc-button-bg: #303338;
+  --oc-button-hover-bg: #3b3f45;
+  --oc-button-active-bg: #464b52;
+  --oc-button-disabled-bg: #242629;
+  --oc-button-disabled-ink: #737983;
+  --oc-primary-on-fill: #172337;
+  --oc-danger-ink: #f5abab;
+  --oc-danger-bg: #492c30;
+  --oc-danger-hover-bg: #593438;
+  --el-bg-color: var(--oc-surface);
+  --el-bg-color-overlay: #202020;
+  --el-fill-color-blank: var(--oc-surface);
+  --el-color-primary-light-9: #253348;
+  --el-color-danger-light-3: #b96b6b;
+  --el-color-danger-light-5: #825050;
+  --el-color-danger-light-7: #4d3232;
+  --el-color-danger-light-9: #302222;
+  --el-color-danger-dark-2: #f5a8a8;
+  --el-mask-color: rgba(0, 0, 0, 0.65);
+  --el-table-header-bg-color: var(--oc-surface);
+}
+
+html.workspace-theme .el-table {
+  --el-table-header-bg-color: #202020;
+}
+
+/* All three surface responses reach zero and one together with the canvas mask. */
+html:is(.personal-page-wallpaper, .personal-workspace-wallpaper) {
+  --wallpaper-soft: calc(var(--wallpaper-mask) * (0.6 + 0.4 * var(--wallpaper-mask)) * 100%);
+  --wallpaper-medium: calc(var(--wallpaper-mask) * (1.4 - 0.4 * var(--wallpaper-mask)) * 100%);
+  --wallpaper-strong: calc((1 - (1 - var(--wallpaper-mask)) * (1 - var(--wallpaper-mask))) * 100%);
+  --wallpaper-reading-surface: color-mix(in srgb, var(--wallpaper-paper) var(--wallpaper-medium), transparent);
+  --wallpaper-navigation-surface: color-mix(in srgb, var(--wallpaper-base) var(--wallpaper-soft), transparent);
+  --wallpaper-control-surface: color-mix(in srgb, var(--wallpaper-paper) var(--wallpaper-strong), transparent);
+  --wallpaper-accent-ink: clamp(0%, (var(--wallpaper-mask) - 0.25) * 400%, 100%);
+  /* Preserve the active theme before the in-page surfaces change its fills. */
+  --theme-oc-surface: var(--oc-surface);
+  --theme-oc-bg: var(--oc-bg);
+  --theme-oc-hover: var(--oc-hover);
+  --theme-oc-selected: var(--oc-selected);
+  --theme-oc-button-bg: var(--oc-button-bg);
+  --theme-el-fill-color-blank: var(--el-fill-color-blank);
+  --theme-el-bg-color: var(--el-bg-color);
+  --theme-el-fill-color: var(--el-fill-color);
+  --theme-el-fill-color-light: var(--el-fill-color-light);
+  --theme-oc-button-disabled-bg: var(--oc-button-disabled-bg);
+  --theme-oc-muted: var(--oc-muted);
+}
+
+html.personal-page-wallpaper .app-shell,
+html.personal-workspace-wallpaper .standalone-workspace {
+  --oc-surface: var(--wallpaper-reading-surface);
+  --oc-bg: var(--wallpaper-navigation-surface);
+  --oc-hover: color-mix(in srgb, var(--wallpaper-hover) var(--wallpaper-medium), transparent);
+  --oc-selected: color-mix(in srgb, var(--wallpaper-selected) var(--wallpaper-strong), transparent);
+  --oc-button-bg: color-mix(in srgb, var(--wallpaper-hover) var(--wallpaper-strong), transparent);
+  --el-fill-color-blank: var(--wallpaper-control-surface);
+  --el-bg-color: var(--wallpaper-reading-surface);
+  --el-fill-color: var(--oc-hover);
+  --el-fill-color-light: var(--wallpaper-navigation-surface);
+  --oc-button-disabled-bg: var(--wallpaper-control-surface);
+  --wallpaper-primary-fill: color-mix(in srgb, var(--personal-primary-fill, var(--oc-primary)) var(--wallpaper-strong), transparent);
+  --wallpaper-primary-hover: color-mix(in srgb, var(--personal-primary-hover-fill, var(--oc-primary)) var(--wallpaper-strong), transparent);
+  --wallpaper-primary-active: color-mix(in srgb, var(--personal-primary-active-fill, var(--oc-primary)) var(--wallpaper-strong), transparent);
+  --wallpaper-primary-ink: color-mix(in srgb, var(--personal-primary-foreground, var(--oc-primary-on-fill)) var(--wallpaper-accent-ink), var(--oc-text));
+}
+
+html.personal-page-wallpaper {
+  --wallpaper-paper: #fff;
+  --wallpaper-base: var(--page-wallpaper-base);
+  --wallpaper-hover: #e6edf5;
+  --wallpaper-selected: #d8e8fa;
+}
+
+html.personal-workspace-wallpaper {
+  --wallpaper-paper: #191919;
+  --wallpaper-base: #111;
+  --wallpaper-hover: #252525;
+  --wallpaper-selected: #253348;
+}
+
+html.personal-workspace-wallpaper .standalone-workspace {
+  --oc-muted: var(--oc-secondary);
+  background-image: var(--workspace-wallpaper-mask), var(--workspace-wallpaper-image);
+}
+
+/* Keep the wallpaper on one canvas. Only the mask is split for a shared terminal. */
+html.personal-workspace-wallpaper .standalone-workspace:has(.session-terminal--workspace-wallpaper) {
+  background-image: var(--workspace-wallpaper-image);
+}
+
+html.personal-workspace-wallpaper .standalone-workspace:has(.session-terminal--workspace-wallpaper) :is(
+  .resource-panel:not([role="dialog"]), .session-header, .personal-space-state,
+  .status-panel:not(.overlay), .workspace-copilot:not(.overlay), .terminal-keys
+) {
+  background-image: linear-gradient(var(--workspace-panel-tint, transparent), var(--workspace-panel-tint, transparent)),
+    var(--workspace-wallpaper-mask);
+  background-color: transparent;
+}
+
+html.personal-workspace-wallpaper .resource-panel {
+  --workspace-panel-tint: var(--wallpaper-navigation-surface);
+}
+
+html.personal-workspace-wallpaper :is(.session-header, .terminal-keys) {
+  --workspace-panel-tint: var(--wallpaper-reading-surface);
+}
+
+html.personal-workspace-wallpaper .status-panel {
+  --workspace-panel-tint: var(--oc-bg);
+}
+
+html.personal-workspace-wallpaper .workspace-copilot {
+  --workspace-panel-tint: var(--copilot-surface);
+}
+
+html.personal-page-wallpaper .app-shell,
+html.personal-workspace-wallpaper .standalone-workspace {
+  background-color: var(--wallpaper-base);
+}
+
+html.personal-page-wallpaper .app-shell :is(.app-main, .ai-workbench),
+html.personal-workspace-wallpaper .standalone-workspace :is(.session-panels, .rdp-session, .vnc-session) {
+  background: transparent;
+}
+
+/* Keep the remote framebuffer's matte inside its viewport so a docked
+   tool panel can reveal the workspace wallpaper beside it. */
+html.personal-workspace-wallpaper .standalone-workspace :is(.rdp-display, .vnc-display) {
+  background-color: var(--oc-terminal);
+}
+
+html.personal-page-wallpaper .app-shell :is(.app-header, .app-sidebar:not([role="dialog"])),
+html.personal-workspace-wallpaper .standalone-workspace :is(.session-header, .sql-tabs, .query-toolbar, .result-toolbar) {
+  background-color: var(--wallpaper-reading-surface);
+}
+
+html.personal-page-wallpaper .app-shell .chat-history:not([role="dialog"]),
+html.personal-workspace-wallpaper .standalone-workspace :is(.resource-panel, .schema-sidebar):not([role="dialog"]) {
+  background-color: var(--wallpaper-navigation-surface);
+}
+
+/* Teleported surfaces inherit the root theme. In-place overlays cross the same
+   boundary here, including controls nested inside dialogs and mobile drawers. */
+html:is(.personal-page-wallpaper, .personal-workspace-wallpaper) :where(
+  dialog, [popover], [role="dialog"], [role="menu"], [role="tooltip"],
+  .el-overlay, .el-popper, .files-drawer, .workspace-copilot.overlay,
+  .status-panel.overlay, .rdp-cover, .vnc-cover,
+  .execution-reconnect-pill, .rdp-space-notice
+) {
+  --oc-surface: var(--theme-oc-surface);
+  --oc-bg: var(--theme-oc-bg);
+  --oc-hover: var(--theme-oc-hover);
+  --oc-selected: var(--theme-oc-selected);
+  --oc-button-bg: var(--theme-oc-button-bg);
+  --el-fill-color-blank: var(--theme-el-fill-color-blank);
+  --el-bg-color: var(--theme-el-bg-color);
+  --el-fill-color: var(--theme-el-fill-color);
+  --el-fill-color-light: var(--theme-el-fill-color-light);
+  --oc-button-disabled-bg: var(--theme-oc-button-disabled-bg);
+  --oc-muted: var(--theme-oc-muted);
+  --wallpaper-strong: 100%;
+  --wallpaper-accent-ink: 100%;
+  --wallpaper-primary-fill: initial;
+  --wallpaper-primary-hover: initial;
+  --wallpaper-primary-active: initial;
+  --wallpaper-primary-ink: initial;
+}
+
+html:is(.personal-page-wallpaper, .personal-workspace-wallpaper) :is(.app-shell, .standalone-workspace) .el-table:not(:where(.el-overlay *, [role="dialog"] *, .files-drawer *)) {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: var(--wallpaper-reading-surface);
+  --el-table-header-bg-color: var(--wallpaper-control-surface);
+  --el-table-row-hover-bg-color: transparent;
+
+  @media (width > 1024px) {
+    background-color: var(--wallpaper-base);
+    background-image: var(--wallpaper-canvas);
+    background-attachment: fixed;
+    background-position: center;
+    background-size: cover;
+
+    & tr {
+      --wallpaper-row: var(--wallpaper-reading-surface);
+      background-color: var(--wallpaper-row);
+    }
+
+    & thead tr {
+      --wallpaper-row: var(--wallpaper-control-surface);
+      background: transparent;
+    }
+
+    & tbody tr:is(:hover, .hover-row) {
+      --wallpaper-row: color-mix(in srgb, var(--wallpaper-hover) var(--wallpaper-strong), transparent);
+    }
+
+    & tbody tr.current-row {
+      --wallpaper-row: color-mix(in srgb, var(--wallpaper-selected) var(--wallpaper-strong), transparent);
+    }
+
+    & tr.current-row > td {
+      background-color: transparent;
+    }
+
+    /* Paint the surface on sticky cells and on cells inserted after the row renders. */
+    & tr > :is(.el-table-fixed-column--right, .el-table-fixed-column--left),
+    & tr > .oc-table-cell-surface:where(td) {
+      background-color: var(--wallpaper-base);
+      background-image: linear-gradient(var(--wallpaper-row), var(--wallpaper-row)), var(--wallpaper-canvas);
+      background-position: center;
+      background-size: cover;
+      background-attachment: fixed;
+    }
+  }
+}
+
+/* Monaco paints its scrollable text layer and gutter separately. Tint its host once. */
+html.personal-workspace-wallpaper .editor-pane .monaco-editor {
+  --vscode-editor-background: transparent;
+  --vscode-editorGutter-background: transparent;
+  background-color: color-mix(in srgb, #191919 var(--wallpaper-strong), transparent);
+}
+
+html.personal-page-wallpaper .app-main :is(.incident-list li, .el-result),
+html.personal-workspace-wallpaper .standalone-workspace .result-text {
+  background-color: var(--wallpaper-reading-surface);
+}
+
+html.personal-page-wallpaper .app-main:has(> .settings-layout) {
+  --settings-directory-surface: color-mix(in srgb, var(--wallpaper-base) 85%, transparent);
+  --settings-paper-strength: min(var(--wallpaper-strong), calc(82% + 90% * max(0, var(--wallpaper-mask) - .8)));
+  --settings-reading-surface: color-mix(in srgb, var(--wallpaper-paper) var(--settings-paper-strength), transparent);
+}
+
+/* Paint into the main viewport's gutters without resizing either scrollport.
+   The two fills meet halfway across the 28px directory gap. */
+html.personal-page-wallpaper .settings-navigation {
+  border-image: linear-gradient(var(--settings-directory-surface) 0 0) 0 fill / 0 / 100vmax 14px 100vmax 100vmax;
+}
+
+html.personal-page-wallpaper .settings-content {
+  border-image: linear-gradient(var(--settings-reading-surface) 0 0) 0 fill / 0 / 100vmax 100vmax 0 14px;
+}
+
+@media (max-width: 760px) {
+  html.personal-page-wallpaper .app-shell .app-main:has(> .settings-layout) {
+    background-color: var(--settings-reading-surface);
+  }
+  html.personal-page-wallpaper .settings-content {
+    border-image: none;
+  }
+}
+
+html:is(.personal-page-wallpaper, .personal-workspace-wallpaper) :is(.app-shell, .standalone-workspace) .el-switch {
+  --el-switch-on-color: color-mix(in srgb, var(--el-color-primary) var(--wallpaper-strong), transparent);
+  --el-switch-off-color: color-mix(in srgb, var(--el-border-color) var(--wallpaper-strong), transparent);
+}
+
+/* 管理端页面基准：统一工具栏、内容面板和信息层级。 */
+.oc-page {
+  max-width: 1800px;
+  margin: 0 auto;
+}
+
+.oc-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.oc-page-header h1 {
+  margin: 0;
+  color: var(--oc-text);
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+}
+
+.oc-title-count {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 10px;
+  padding: 2px 7px;
+  background: color-mix(in srgb, #e9edf3 var(--wallpaper-strong, 100%), transparent);
+  border-radius: 5px;
+  color: var(--oc-secondary);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.oc-panel {
+  border: 1px solid var(--oc-border);
+  border-radius: 8px;
+  background: var(--oc-surface);
+  overflow: hidden;
+}
+
+.oc-collection {
+  min-width: 0;
+}
+
+.oc-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--oc-border);
+  min-height: 46px;
+  font-size: 13px;
+}
+
+.oc-panel > .oc-toolbar {
+  min-height: 48px;
+  padding: 14px 16px;
+}
+
+.oc-list-toolbar {
+  --oc-list-control-height: 36px;
+  --oc-list-control-surface: color-mix(in srgb, var(--theme-oc-button-bg, var(--oc-button-bg)) 78%, var(--oc-border));
+  min-height: 0;
+  margin-bottom: 20px;
+  padding: 0;
+  border: 0;
+}
+
+html.personal-page-wallpaper .oc-list-toolbar {
+  padding: 8px;
+  border-radius: var(--oc-radius-control);
+  background: color-mix(in srgb, var(--wallpaper-paper) 92%, transparent);
+}
+
+.oc-list-toolbar :is(.el-input__wrapper, .el-range-editor, .oc-resource-select .el-select__wrapper):not(.is-disabled) {
+  background-color: var(--oc-list-control-surface);
+}
+
+.oc-list-toolbar :is(.el-input__wrapper, .el-range-editor):not(:hover, :focus-within, .is-focus, .is-active, .is-disabled) {
+  box-shadow: 0 0 0 1px transparent inset;
+}
+
+.oc-list-toolbar :is(.el-input__wrapper, .el-range-editor):is(.is-focus, .is-active, :focus-within):not(.is-disabled) {
+  box-shadow: 0 0 0 1px var(--oc-primary) inset;
+}
+
+.oc-list-toolbar :is(.el-input__wrapper, .el-select__wrapper, .el-range-editor, .el-checkbox, .el-button) {
+  height: var(--oc-list-control-height);
+  min-height: var(--oc-list-control-height);
+}
+
+.oc-list-surface {
+  border-radius: var(--oc-radius-control);
+  overflow: hidden;
+}
+
+.oc-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.oc-list-actions > .el-button + .el-button {
+  margin-inline-start: 0;
+}
+
+@media (max-width: 900px) {
+  .oc-list-toolbar {
+    --oc-list-control-height: 44px;
+  }
+}
+
+.oc-search {
+  max-width: 280px;
+}
+
+.oc-count {
+  flex: 1;
+  color: var(--oc-muted);
+  font-size: 12px;
+}
+
+.oc-cell-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.oc-cell-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+  background: var(--oc-bg);
+  color: var(--oc-secondary);
+}
+
+.oc-cell-identity strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oc-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.oc-cell-secondary {
+  display: block;
+  margin-top: 3px;
+  color: var(--oc-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.oc-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+}
+
+.oc-help {
+  color: var(--oc-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.oc-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+  color: var(--oc-secondary);
+  background: color-mix(in srgb, #eef2f7 var(--wallpaper-strong, 100%), transparent);
+  font-size: 12px;
+}
+
+.oc-text-link {
+  color: var(--oc-primary);
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.oc-muted {
+  color: var(--oc-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .oc-status-ripple {
+    position: relative;
+  }
+
+  .oc-status-ripple::after {
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--oc-success);
+    border-radius: inherit;
+    content: '';
+    animation: oc-status-ripple 4s ease-out infinite;
+  }
+}
+
+@keyframes oc-status-ripple {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+
+  25%, 100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+.mono {
+  font-family: var(--oc-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-button > span {
+  gap: 6px;
+}
+
+.oc-panel .el-table th.el-table__cell,
+.oc-collection .el-table th.el-table__cell,
+.oc-form-dialog .el-table th.el-table__cell {
+  height: 40px;
+}
+
+.oc-panel .el-table td.el-table__cell,
+.oc-collection .el-table td.el-table__cell,
+.oc-form-dialog .el-table td.el-table__cell {
+  height: 48px;
+}
+
+.oc-panel .el-table .cell,
+.oc-collection .el-table .cell {
+  padding: 0 12px;
+}
+
+html:not(.workspace-theme) .el-table {
+  font-size: 13px;
+}
+
+.oc-actions .cell {
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+/* Action cells can opt in without changing their responsive table placement. */
+.el-table__body td:is(.oc-actions, .oc-action-cell) {
+  vertical-align: middle;
+}
+
+.el-table__body td:is(.oc-actions, .oc-action-cell) > .cell {
+  display: flex;
+  align-items: center;
+}
+
+.el-table__body td:is(.oc-actions, .oc-action-cell).is-center > .cell {
+  justify-content: center;
+}
+
+.el-table__body td:is(.oc-actions, .oc-action-cell).is-right > .cell {
+  justify-content: flex-end;
+}
+
+.file-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.file-row-actions .el-button,
+.file-row-actions > a {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font: inherit;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.file-row-actions .file-row-download:not(.is-disabled) {
+  color: var(--oc-action-ink);
+}
+
+.file-row-actions > a {
+  text-decoration: none;
+}
+
+.file-row-actions .file-row-download:hover {
+  text-decoration: underline;
+}
+
+[data-file-selection] .file-row-actions {
+  display: grid;
+  grid-template-columns: 2em max-content;
+  justify-items: start;
+}
+
+[data-file-selection] .file-row-actions > :not(.file-row-download) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.file-parent-row .el-table-column--selection .el-checkbox {
+  visibility: hidden;
+}
+
+.split-file-table .el-scrollbar__wrap {
+  overscroll-behavior-y: contain;
+}
+
+.oc-collection-state {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--oc-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.oc-collection-state p {
+  margin: 0;
+}
+
+.el-button.oc-save-feedback {
+  min-width: 6em;
+}
+
+.oc-save-feedback.el-button > span {
+  display: block;
+  text-align: center;
+}
+
+/* Size the label for the receipt even before the request starts. */
+.oc-save-feedback.el-button > span::before {
+  content: var(--oc-save-receipt);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
+
+/* Element Plus inserts the spinner before the label while loading. Keep the
+   label's intrinsic size and accessible name, and center the spinner over it. */
+.el-button:is(.oc-stable-loading, .oc-save-feedback).is-loading > .el-icon.is-loading {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.el-button:is(.oc-stable-loading, .oc-save-feedback).is-loading > .el-icon + span {
+  margin-inline-start: 0;
+  opacity: 0;
+}
+
+.oc-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.oc-state-error {
+  color: var(--oc-danger);
+}
+
+.oc-form-dialog.el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+  margin-top: 24px;
+  margin-bottom: 24px;
+  padding: 0;
+  border-radius: var(--oc-radius-dialog);
+  overflow: hidden;
+}
+
+.oc-form-dialog .el-dialog__header {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 20px 48px 18px 24px;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.oc-form-dialog .el-dialog__body {
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.oc-form-dialog .el-dialog__footer {
+  flex-shrink: 0;
+  padding: 14px 24px;
+  border-top: 1px solid var(--oc-border);
+}
+
+.file-editor-dialog.oc-form-dialog.el-dialog {
+  height: 80dvh;
+  margin: auto;
+}
+
+.file-editor-dialog .el-dialog__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.oc-form-dialog .el-form-item {
+  margin-bottom: var(--oc-space-field);
+}
+
+.oc-form-error {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: 16px;
+}
+
+.oc-fieldset {
+  margin: 8px 0 20px;
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--oc-border);
+}
+
+.oc-fieldset legend {
+  padding: 0 12px 0 0;
+  color: var(--oc-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.oc-asset-drawer .el-drawer__footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--oc-border);
+}
+
+.el-drawer__header {
+  padding: 24px 28px 18px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--oc-border);
+}
+
+.el-drawer__title {
+  color: var(--oc-text);
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.el-drawer__body {
+  padding: 16px 24px;
+}
+
+@media (max-width: 760px) {
+  .oc-page-header {
+    align-items: flex-start;
+  }
+
+  .oc-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,441 @@
+<script setup lang="ts">
+import SegmentedControl from '@/components/SegmentedControl.vue'
+import { tr } from '@/i18n'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { useRoute } from 'vue-router'
+import { hostApi } from '@/apis/hosts'
+import { bytes, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
+import { formatNetworkRates, networkRateChart } from '@/networkRates'
+import type { Host } from '@/apis/types'
+import MetricChart from '@/components/MetricChart.vue'
+import AppIcon from '@/components/AppIcon.vue'
+import DiskHealth from '@/components/DiskHealth.vue'
+
+const route = useRoute()
+const host = ref<Host>()
+const loading = ref(true)
+const failed = ref(false)
+const historyLoading = ref(false)
+const historyFailed = ref(false)
+const range = ref(1)
+const points = ref<HistoryPoint[]>([])
+const activeSample = shallowRef<HistoryPoint>()
+const historyCharts = ref<HTMLElement>()
+const start = ref(Date.now() - 3600000)
+const end = ref(Date.now())
+let timer: ReturnType<typeof setTimeout> | undefined
+let stopped = false
+const details = computed(() => host.value?.latest_metric?.details)
+const system = computed(() => details.value?.system)
+const totals = computed(() => details.value?.network_uplinks)
+const showNetworkDetails = ref(false)
+const interfaces = computed(() => details.value?.networks ?? [])
+const diagnosticsCount = computed(() => interfaces.value.filter(network => !isPrimaryNetwork(network)).length)
+const networkRows = computed(() => {
+  const rows = showNetworkDetails.value ? interfaces.value : interfaces.value.filter(isPrimaryNetwork)
+  return rows.map(network => ({ ...network, rates: formatNetworkRates(network) }))
+})
+const uplinkRates = computed(() => formatNetworkRates(totals.value))
+const networkChart = computed(() => networkRateChart(points.value, start.value, end.value))
+
+const resources = [
+  { key: 'cpu', name: 'CPU', color: '#4a7ec7' },
+  { key: 'memory', get name() { return tr('monitoring.monitoringView.neiCun') }, color: '#3a9a82' },
+  { key: 'disk', get name() { return tr('monitoring.monitoringView.ciPan') }, color: '#b28a4d' },
+  { key: 'swap', name: 'Swap', color: '#9672be' },
+]
+const loads = [
+  { key: 'load1', name: '1m load', color: '#4a7ec7' },
+  { key: 'load5', name: '5m load', color: '#3a9a82' },
+  { key: 'load15', name: '15m load', color: '#b28a4d' },
+]
+
+async function refresh() {
+  try {
+    host.value = (await hostApi.list()).find((item) => item.host_id === route.params.hostId)
+    failed.value = !host.value
+  } catch {
+    failed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadHistory() {
+  activeSample.value = undefined
+  historyLoading.value = true
+  historyFailed.value = false
+  end.value = Date.now()
+  start.value = end.value - range.value * 3600000
+  try {
+    points.value = (
+      await monitoringApi.history(
+        String(route.params.hostId),
+        new Date(start.value),
+        new Date(end.value),
+      )
+    ).points
+  } catch {
+    points.value = []
+    historyFailed.value = true
+  } finally {
+    activeSample.value = undefined
+    historyLoading.value = false
+  }
+}
+
+function dismissHistorySample(event: PointerEvent) {
+  if (event.target instanceof Node && !historyCharts.value?.contains(event.target)) {
+    activeSample.value = undefined
+  }
+}
+
+async function poll() {
+  await refresh()
+  if (!stopped) timer = setTimeout(poll, 3000)
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', dismissHistorySample, { passive: true })
+  void poll()
+  void loadHistory()
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', dismissHistorySample)
+  stopped = true
+  clearTimeout(timer)
+})
+</script>
+
+<template>
+  <section v-loading="loading" class="oc-page">
+    <header class="oc-page-header">
+      <div>
+        <h2 v-if="host?.name" class="monitor-host-title">{{ host.name }}</h2>
+      </div>
+    </header>
+    <el-alert
+      v-if="failed"
+      :title="tr('monitoring.monitoringView.assetBuKeFangWenHuoHouZhongShi')"
+      type="error"
+      :closable="false"
+    />
+    <template v-if="host">
+      <el-alert
+        v-if="!host.online || !host.latest_metric"
+        :title="
+          host.latest_metric
+            ? tr('monitoring.monitoringView.agentLiXianXianShiZuiCiCaiYang')
+            : !host.agent_id ? tr('monitoring.monitoringView.buShuAgentHouKeCaiMonitoringShuJu')
+            : host.online ? tr('monitoring.monitoringView.agentYiShangXianDengDaiCaiYang') : tr('monitoring.monitoringView.agentLiXianZanWuCaiYang')
+        "
+        type="info"
+        :closable="false"
+      />
+      <div v-if="host.latest_metric" class="detail-grid">
+        <div class="oc-panel info-panel">
+          <h2>
+            <AppIcon name="server" />
+            {{ tr('monitoring.monitoringView.systemYuYingJian') }}
+          </h2>
+          <dl>
+            <dt>{{ tr('monitoring.monitoringView.actionSystem') }}</dt>
+            <dd>{{ system?.platform || system?.os || '—' }} {{ system?.platform_version }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.neiHeVersion') }}</dt>
+            <dd>{{ system?.kernel_version || '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.jiaGou') }}</dt>
+            <dd>{{ system?.architecture || '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.hostMing') }}</dt>
+            <dd>{{ system?.hostname || '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.xuNiHua') }}</dt>
+            <dd>
+              {{ system?.virtualization_system || tr('monitoring.monitoringView.weiShiBie') }} {{ system?.virtualization_role }}
+            </dd>
+            <dt>{{ tr('monitoring.monitoringView.cpuXingHao') }}</dt>
+            <dd>{{ system?.cpu_model || '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.cpuHeShu') }}</dt>
+            <dd>
+              {{ tr('monitoring.monitoringView.wuLiLuoJi', { description: system?.physical_cpus ?? '—', description2: system?.logical_cpus ?? '—' }) }}
+            </dd>
+            <dt>{{ tr('monitoring.monitoringView.yunXingShiZhang') }}</dt>
+            <dd>
+              {{
+                host.latest_metric
+                  ? tr('monitoring.monitoringView.tian', { amount: (Number(host.latest_metric.uptime_seconds) / 86400).toFixed(1) })
+                  : '—'
+              }}
+            </dd>
+          </dl>
+        </div>
+        <div class="oc-panel info-panel">
+          <h2>
+            <AppIcon name="chart" />
+            {{ tr('monitoring.monitoringView.ziYuanYuYunXingStatus') }}
+          </h2>
+          <dl>
+            <dt>{{ tr('monitoring.monitoringView.cpuShiYongLu') }}</dt>
+            <dd>{{ percent(host.latest_metric?.cpu_usage) }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.neiCun') }}</dt>
+            <dd>
+              {{ bytes(details?.memory?.used ?? (details?.memory ? 0 : undefined)) }} /
+              {{ bytes(details?.memory?.total) }} · {{ percent(host.latest_metric?.memory_usage) }}
+            </dd>
+            <dt>Swap</dt>
+            <dd>
+              {{
+                details?.swap
+                  ? `${bytes(details.swap.used ?? 0)} / ${bytes(details.swap.total ?? 0)} · ${percent(details.swap.used_percent ?? 0)}`
+                  : '—'
+              }}
+            </dd>
+            <dt>{{ tr('monitoring.monitoringView.fuZai1m5m15m') }}</dt>
+            <dd>
+              {{
+                details?.load
+                  ? `${(details.load.load1 ?? 0).toFixed(2)} / ${(details.load.load5 ?? 0).toFixed(2)} / ${(details.load.load15 ?? 0).toFixed(2)}`
+                  : '—'
+              }}
+            </dd>
+            <dt>{{ tr('monitoring.monitoringView.jinChengShu') }}</dt>
+            <dd>{{ details?.process_count ?? '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.connectionShu') }}</dt>
+            <dd>{{ details?.connection_count ?? '—' }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.shangLianLeiJiJieShouFaSong') }}</dt>
+            <dd>{{ bytes(totals && (totals.bytes_recv ?? '0')) }} / {{ bytes(totals && (totals.bytes_sent ?? '0')) }}</dd>
+            <dt>{{ tr('monitoring.monitoringView.shangLianJieShouFaSongSuLu') }}</dt>
+            <dd>
+              {{ uplinkRates.receive }} /
+              {{ uplinkRates.send }}
+            </dd>
+          </dl>
+        </div>
+      </div>
+      <div class="history-heading">
+        <div>
+          <h2>{{ tr('monitoring.monitoringView.liShiQuShi') }}</h2>
+        </div>
+        <SegmentedControl
+          v-model="range"
+          class="history-range"
+          size="small"
+          :aria-label="tr('monitoring.monitoringView.liShiTimeFanWei')"
+          :options="[
+            { value: 1, label: tr('monitoring.monitoringView.value1XiaoShi') },
+            { value: 6, label: tr('monitoring.monitoringView.value6XiaoShi') },
+            { value: 24, label: tr('monitoring.monitoringView.value24XiaoShi') },
+            { value: 168, label: tr('monitoring.monitoringView.value7Tian') },
+            { value: 720, label: tr('monitoring.monitoringView.value30Tian') },
+          ]"
+          @change="loadHistory"
+        />
+        <el-button :loading="historyLoading" @click="loadHistory">
+        <template #icon>
+          <AppIcon name="refresh" :size="15" />
+        </template>
+          {{ tr('monitoring.monitoringView.refreshLiShi') }}
+        </el-button>
+      </div>
+      <el-alert
+        v-if="historyFailed"
+        :title="tr('monitoring.monitoringView.liShiShuJuLoadFailedQingZhongShi')"
+        type="error"
+        :closable="false"
+      />
+      <p v-else-if="!points.length" class="history-empty" role="status">
+        {{ historyLoading ? tr('monitoring.monitoringView.ongoingReadLiShiCaiYang') : tr('monitoring.monitoringView.ciTimeDuanZanWuCaiYang') }}
+      </p>
+      <div v-else ref="historyCharts">
+        <div v-loading="historyLoading" class="oc-panel data-panel">
+          <MetricChart v-model:sample="activeSample" :points="points" :series="resources" :start="start" :end="end" percent />
+        </div>
+        <div v-loading="historyLoading" class="oc-panel data-panel">
+          <MetricChart v-model:sample="activeSample" :points="points" :series="loads" :start="start" :end="end" />
+        </div>
+        <div v-loading="historyLoading" class="oc-panel data-panel">
+          <MetricChart
+            v-if="networkChart.points.length"
+            v-model:sample="activeSample"
+            :points="networkChart.points"
+            :series="[
+              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: '#4a7ec7' },
+              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: '#3a9a82' },
+            ]"
+            :start="start"
+            :end="end"
+            :network-rate-scale="networkChart.scale"
+          />
+          <p v-else class="oc-collection-state">{{ tr('monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang') }}</p>
+        </div>
+      </div>
+      <div v-if="host.latest_metric" class="oc-panel data-panel">
+        <div class="oc-toolbar"><strong>{{ tr('monitoring.monitoringView.ciPanYuFileSystem') }}</strong></div>
+        <el-table v-responsive-table :data="details?.disks ?? []" :show-header="!!details?.disks?.length" :empty-text="tr('monitoring.monitoringView.zanWuCiPanCaiYang')">
+          <el-table-column prop="mountpoint" :label="tr('monitoring.monitoringView.guaZaiDian')" min-width="160" />
+          <el-table-column prop="filesystem" :label="tr('monitoring.monitoringView.fileSystem')" width="130" />
+          <el-table-column :label="tr('monitoring.monitoringView.yiYongZongLiang')" min-width="200">
+            <template #default="{ row }">
+              {{ bytes(row.used ?? 0) }} / {{ bytes(row.total ?? 0) }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('monitoring.monitoringView.shiYongLu')" width="130">
+            <template #default="{ row }">{{ percent(row.used_percent ?? 0) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div v-if="host.latest_metric" class="oc-panel data-panel">
+        <div class="oc-toolbar">
+          <strong>{{ tr('monitoring.monitoringView.wangLuoJieKou') }}</strong>
+          <el-button v-if="diagnosticsCount" link :aria-expanded="showNetworkDetails" aria-controls="monitor-network-interfaces" @click="showNetworkDetails = !showNetworkDetails">
+            {{ showNetworkDetails ? tr('monitoring.monitoringView.shouQiZhenDuanJieKou') : tr('monitoring.monitoringView.zhanKaiZhenDuanJieKou', { diagnosticsCount }) }}
+          </el-button>
+        </div>
+        <el-table id="monitor-network-interfaces" v-responsive-table :data="networkRows" :show-header="!!networkRows.length" :empty-text="interfaces.length ? tr('monitoring.monitoringView.zanWuYiConfirmShangLian') : tr('monitoring.monitoringView.zanWuWangLuoCaiYang')">
+          <el-table-column :label="tr('monitoring.monitoringView.jieKou')" min-width="160">
+            <template #default="{ row }">
+              <div>{{ row.name }}</div>
+              <div class="oc-muted">{{ networkRoleLabel(row) }}<span v-if="row.master"> {{ tr('monitoring.monitoringView.chengYuan', { master: row.master }) }}</span></div>
+            </template>
+          </el-table-column>
+          <el-table-column class-name="oc-mobile-full" :label="tr('monitoring.monitoringView.address')" min-width="230">
+            <template #default="{ row }">
+              <div v-for="address in row.addresses" :key="address" class="mono">
+                {{ address }}
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('monitoring.monitoringView.leiJiJieShouFaSong')" min-width="210">
+            <template #default="{ row }">
+              {{ bytes(row.bytes_recv ?? 0) }} / {{ bytes(row.bytes_sent ?? 0) }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('monitoring.monitoringView.jieShouFaSongSuLu')" min-width="210">
+            <template #default="{ row }">
+              {{ row.rates.receive }} / {{ row.rates.send }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <DiskHealth
+        v-if="host.host_id === route.params.hostId && host.smart_enabled !== false"
+        :key="host.host_id"
+        :host-id="host.host_id"
+        :online="host.online"
+        :device-id="typeof route.query.device === 'string' ? route.query.device : undefined"
+      />
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.monitor-host-title {
+  margin: 0;
+  font-size: 18px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 20px 0;
+}
+
+.info-panel {
+  min-width: 0;
+  padding: 22px;
+}
+
+.oc-page-header h1 {
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  gap: 15px 12px;
+  font-size: 12px;
+  margin: 24px 0 0;
+}
+
+dt {
+  color: var(--oc-muted);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.history-empty {
+  padding: 18px 0;
+  margin: 0;
+  color: var(--oc-secondary);
+  font-size: 13px;
+}
+.data-panel {
+  margin-bottom: 20px;
+}
+
+.history-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 32px 0 18px;
+}
+
+.history-heading > div:first-child {
+  flex: 1;
+}
+
+@media (max-width: 1000px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .detail-grid {
+    gap: 16px;
+    margin: 16px 0;
+  }
+
+  .info-panel {
+    padding: 16px;
+  }
+
+  dl {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 16px 12px;
+    margin-top: 20px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .history-heading {
+    margin-top: 24px;
+  }
+
+  .history-range {
+    --segment-inline-padding: 4px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    order: 1;
+    width: 100%;
+  }
+
+  .history-heading .el-button {
+    margin-left: 0;
+  }
+
+  .data-panel {
+    margin-bottom: 16px;
+  }
+}
+</style>

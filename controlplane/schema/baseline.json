@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "version": 0,
+  "schema_sha256": "9f6b533c9893481cb98357748242a2cd7dc74eae6632df3560aeeb69aa850f3f",
+  "migrations": [
+    {
+      "version": 0,
+      "name": "000_initial",
+      "sha256": "9f6b533c9893481cb98357748242a2cd7dc74eae6632df3560aeeb69aa850f3f"
+    }
+  ]
+}

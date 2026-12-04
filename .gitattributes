@@ -1,0 +1,2 @@
+# Preserve the whitespace in the upstream license text.
+web/src/assets/fonts/NerdFonts-LICENSE.txt whitespace=-blank-at-eol

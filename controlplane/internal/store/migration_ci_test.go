@@ -1,0 +1,462 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+var ciQuiet = MigrateOptions{Logf: func(string, ...any) {}}
+
+// Every case gets its own database in the disposable CI cluster. Never accept
+// business DSNs: the mandatory entrypoint provisions this loopback database.
+func ciMigrationDB(t *testing.T) (*sql.DB, *pgx.ConnConfig) {
+	t.Helper()
+	dsn := os.Getenv("OPSCAIRN_TEST_DSN")
+	if dsn == "" {
+		if os.Getenv("OPSCAIRN_CI") == "1" {
+			t.Fatal("CI migration validation requires OPSCAIRN_TEST_DSN")
+		}
+		t.Skip("no temporary PostgreSQL configured")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || (cfg.Host != "127.0.0.1" && cfg.Host != "localhost") || cfg.Database != "opscairn_ci" {
+		t.Fatal("migration CI requires the isolated loopback opscairn_ci database")
+	}
+	admin := stdlib.OpenDB(*cfg)
+	if err := admin.Ping(); err != nil {
+		t.Fatal("temporary PostgreSQL is unavailable")
+	}
+	name := "opscairn_ci_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec("CREATE DATABASE " + quoteIdentifier(name) + " TEMPLATE template0"); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
+	cfg.Database = name
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() {
+		db.Close()
+		if _, err := admin.Exec("DROP DATABASE " + quoteIdentifier(name) + " WITH (FORCE)"); err != nil {
+			t.Error("temporary database cleanup failed", err)
+		}
+		admin.Close()
+	})
+	return db, cfg
+}
+
+func ciMustExec(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ciCount(t *testing.T, db *sql.DB, query string, want int) {
+	t.Helper()
+	var got int
+	if err := db.QueryRow(query).Scan(&got); err != nil || got != want {
+		t.Fatalf("count = %d, want %d, error %v", got, want, err)
+	}
+}
+
+func ciMigrate(t *testing.T, db *sql.DB, files fs.FS) *MigrateResult {
+	t.Helper()
+	result, err := Migrate(context.Background(), db, files, ciQuiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func ciLedger(t *testing.T, db *sql.DB, migrations []migration, sources func(int) string) {
+	t.Helper()
+	rows, err := db.Query("SELECT version,name,checksum,source FROM schema_migrations ORDER BY version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		var record migrationRecord
+		if err := rows.Scan(&record.version, &record.name, &record.checksum, &record.source); err != nil {
+			t.Fatal(err)
+		}
+		if i >= len(migrations) {
+			t.Fatal("unexpected ledger version")
+		}
+		m := migrations[i]
+		if record.version != m.version || record.name != m.name || record.checksum != m.checksum || record.source != sources(i) {
+			t.Fatalf("ledger entry %d does not match committed migration and expected source", i)
+		}
+		i++
+	}
+	if rows.Err() != nil || i != len(migrations) {
+		t.Fatalf("incomplete ledger: %d/%d: %v", i, len(migrations), rows.Err())
+	}
+}
+
+func ciDump(t *testing.T, cfg *pgx.ConnConfig, data bool) string {
+	t.Helper()
+	bin := os.Getenv("OPSCAIRN_PG_BIN")
+	if bin == "" {
+		t.Fatal("OPSCAIRN_PG_BIN must point to the pinned PostgreSQL client")
+	}
+	args := []string{"--schema=public"}
+	if data {
+		args = append(args, "--data-only", "--exclude-table=public.schema_migrations")
+	} else {
+		args = append(args, "--schema-only")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(bin, "pg_dump"), args...)
+	cmd.Env = append(os.Environ(), "PGHOST="+cfg.Host, fmt.Sprintf("PGPORT=%d", cfg.Port), "PGUSER="+cfg.User, "PGPASSWORD="+cfg.Password, "PGDATABASE="+cfg.Database, "PGSSLMODE=require")
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatal("pinned pg_dump failed", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		// PostgreSQL 17's random psql restriction key is environment noise; no
+		// owner, ACL, default, constraint, sequence or business SQL is removed.
+		if strings.HasPrefix(line, "\\restrict ") || strings.HasPrefix(line, "\\unrestrict ") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestCIMigrationBaselineReplay(t *testing.T) {
+	baseline, baselineCfg := ciMigrationDB(t)
+	replay, replayCfg := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	all, err := loadMigrations(files, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, m := range all {
+		if m.version != index {
+			t.Fatalf("committed migration versions must cover a continuous prefix from zero: index %d version %d", index, m.version)
+		}
+	}
+	if !ciMigrate(t, baseline, files).Baseline {
+		t.Fatal("empty database did not use schema.sql")
+	}
+	// Deliberately omit schema/, forcing the real production executor to
+	// replay every historical SQL file rather than applying the baseline twice.
+	replayFS := fstest.MapFS{}
+	for _, m := range all {
+		raw, err := fs.ReadFile(files, "migrations/"+m.name+".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		replayFS["migrations/"+m.name+".sql"] = &fstest.MapFile{Data: raw}
+	}
+	if ciMigrate(t, replay, replayFS).Baseline {
+		t.Fatal("replay unexpectedly used baseline")
+	}
+	ciLedger(t, baseline, all, func(int) string { return "baseline" })
+	ciLedger(t, replay, all, func(int) string { return "migration" })
+	for _, data := range []bool{false, true} {
+		left, right := ciDump(t, baselineCfg, data), ciDump(t, replayCfg, data)
+		if left != right {
+			dir := os.Getenv("OPSCAIRN_CI_REPORT_DIR")
+			if dir != "" {
+				os.MkdirAll(dir, 0o700)
+				os.WriteFile(filepath.Join(dir, fmt.Sprintf("baseline-data-%t.sql", data)), []byte(left), 0o600)
+				os.WriteFile(filepath.Join(dir, fmt.Sprintf("replay-data-%t.sql", data)), []byte(right), 0o600)
+			}
+			t.Fatalf("schema.sql and historical replay differ (data=%t); inspect CI dump reports", data)
+		}
+	}
+	if len(ciMigrate(t, baseline, files).Applied) != 0 || len(ciMigrate(t, replay, files).Applied) != 0 {
+		t.Fatal("repeat startup reapplied migration SQL")
+	}
+}
+
+func TestCIMigrationDetectsMissingMiddleVersion(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := fstest.MapFS{
+		"migrations/000_initial.sql": {Data: []byte("CREATE TABLE probe (id integer PRIMARY KEY)")},
+		"migrations/001_value.sql":   {Data: []byte("ALTER TABLE probe ADD COLUMN value text")},
+		"migrations/002_seed.sql":    {Data: []byte("INSERT INTO probe (id,value) VALUES (1,'preserve')")},
+	}
+	ciMigrate(t, db, files)
+	ciMustExec(t, db, "DELETE FROM schema_migrations WHERE version=1")
+	if _, err := Migrate(context.Background(), db, files, ciQuiet); err == nil {
+		t.Fatal("accepted a migration ledger with a missing middle version")
+	}
+	ciCount(t, db, "SELECT count(*) FROM schema_migrations", 2)
+	ciCount(t, db, "SELECT count(*) FROM probe WHERE value='preserve'", 1)
+}
+
+func TestCIMigrationRejectsUnmanagedAndBadLedgers(t *testing.T) {
+	for name, setup := range map[string]string{
+		"unmanaged-table":     "CREATE TABLE unrelated (id integer)",
+		"unmanaged-type":      "CREATE TYPE unrelated AS ENUM ('x')",
+		"unmanaged-function":  "CREATE FUNCTION unrelated() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+		"incompatible-ledger": "CREATE TABLE schema_migrations (version TEXT, name TEXT, applied_at TIMESTAMPTZ)",
+		"partial-ledger":      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL, checksum TEXT NOT NULL)",
+		"wrong-name":          "UPDATE schema_migrations SET name='wrong' WHERE version=0",
+		"wrong-hash":          "UPDATE schema_migrations SET checksum=repeat('0',64) WHERE version=0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, _ := ciMigrationDB(t)
+			files := os.DirFS("../..")
+			if name == "wrong-name" || name == "wrong-hash" {
+				ciMigrate(t, db, files)
+			}
+			ciMustExec(t, db, setup)
+			if _, err := Migrate(context.Background(), db, files, ciQuiet); err == nil {
+				t.Fatal("invalid database was accepted")
+			}
+		})
+	}
+}
+
+func TestCIMigrationFailureRecoveryAndConcurrency(t *testing.T) {
+	t.Run("sql-failure", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		files := fstest.MapFS{
+			"migrations/000_probe.sql":  {Data: []byte("CREATE TABLE probe (id integer PRIMARY KEY)")},
+			"migrations/001_change.sql": {Data: []byte("INSERT INTO probe VALUES (1); CREATE TABLE partial (id integer); SELECT 1/0")},
+		}
+		if _, err := Migrate(context.Background(), db, files, ciQuiet); err == nil {
+			t.Fatal("SQL failure was ignored")
+		}
+		ciCount(t, db, "SELECT count(*) FROM probe", 0)
+		ciCount(t, db, "SELECT count(*) FROM schema_migrations", 1)
+		ciCount(t, db, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename='partial'", 0)
+		files["migrations/001_change.sql"] = &fstest.MapFile{Data: []byte("INSERT INTO probe VALUES (1)")}
+		ciMigrate(t, db, files)
+		ciCount(t, db, "SELECT count(*) FROM probe", 1)
+	})
+	t.Run("ledger-failure", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		files := fstest.MapFS{"migrations/000_probe.sql": {Data: []byte("CREATE TABLE probe (id integer PRIMARY KEY)")}}
+		ciMigrate(t, db, files)
+		// A future ledger-only CHECK injects a write failure without bypassing
+		// the production ledger shape validation or modifying existing SQL.
+		ciMustExec(t, db, "ALTER TABLE schema_migrations ADD CHECK (version < 1)")
+		files["migrations/001_change.sql"] = &fstest.MapFile{Data: []byte("INSERT INTO probe VALUES (1)")}
+		if _, err := Migrate(context.Background(), db, files, ciQuiet); err == nil {
+			t.Fatal("ledger failure was ignored")
+		}
+		ciCount(t, db, "SELECT count(*) FROM probe", 0)
+		ciCount(t, db, "SELECT count(*) FROM schema_migrations", 1)
+	})
+	t.Run("ignore-error", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		files := fstest.MapFS{"migrations/000_probe.sql": {Data: []byte("-- ignore-error: division by zero\nCREATE TABLE partial (id integer); SELECT 1/0")}}
+		ciMigrate(t, db, files)
+		ciCount(t, db, "SELECT count(*) FROM schema_migrations", 1)
+		ciCount(t, db, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename='partial'", 0)
+	})
+	t.Run("cancel-lock-and-concurrent-start", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		lock, err := db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if _, err := lock.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", migrationLockID); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		if _, err := Migrate(ctx, db, os.DirFS("../.."), ciQuiet); err == nil {
+			t.Fatal("lock wait ignored cancellation")
+		}
+		if _, err := lock.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", migrationLockID); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errorsCh := make(chan error, 3)
+		for range 3 {
+			wg.Go(func() {
+				_, err := Migrate(context.Background(), db, os.DirFS("../.."), ciQuiet)
+				errorsCh <- err
+			})
+		}
+		wg.Wait()
+		close(errorsCh)
+		for err := range errorsCh {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		all, err := loadMigrations(os.DirFS("../.."), func(string, ...any) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ciCount(t, db, "SELECT count(*) FROM schema_migrations", len(all))
+	})
+}
+
+func TestCIMigrationInitializationAndIsolation(t *testing.T) {
+	t.Run("baseline-failure", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		files := integrityBaselineFS(t)
+		original := append([]byte(nil), files["schema/schema.sql"].Data...)
+		files["schema/schema.sql"] = &fstest.MapFile{Data: append(append([]byte(nil), original...), []byte("; SELECT 1/0")...)}
+		var manifest integrityManifest
+		if err := json.Unmarshal(files["schema/baseline.json"].Data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest.SchemaSHA256 = checksumSQL(files["schema/schema.sql"].Data)
+		writeIntegrityManifest(t, files, manifest)
+		if _, err := Migrate(context.Background(), db, files, ciQuiet); err == nil {
+			t.Fatal("baseline initialization failure was ignored")
+		}
+		ciCount(t, db, "SELECT count(*) FROM pg_tables WHERE schemaname='public'", 0)
+		files["schema/schema.sql"] = &fstest.MapFile{Data: original}
+		manifest.SchemaSHA256 = checksumSQL(original)
+		writeIntegrityManifest(t, files, manifest)
+		ciMigrate(t, db, files)
+		ciCount(t, db, "SELECT count(*) FROM integrity_probe WHERE value='original'", 1)
+	})
+	t.Run("other-schema-and-temp-shadow", func(t *testing.T) {
+		db, _ := ciMigrationDB(t)
+		db.SetMaxOpenConns(1)
+		ciMustExec(t, db, "CREATE SCHEMA untouched; CREATE TABLE untouched.sentinel (id integer); INSERT INTO untouched.sentinel VALUES (42); CREATE TEMP TABLE users (dummy integer)")
+		ciMigrate(t, db, os.DirFS("../.."))
+		ciCount(t, db, "SELECT count(*) FROM untouched.sentinel WHERE id=42", 1)
+		ciCount(t, db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='username'", 1)
+		ciCount(t, db, "SELECT count(*) FROM information_schema.tables WHERE table_schema='untouched'", 1)
+	})
+}
+
+func TestCIMigrationInterruptedConnection(t *testing.T) {
+	db, cfg := ciMigrationDB(t)
+	files := fstest.MapFS{"migrations/000_probe.sql": {Data: []byte("CREATE TABLE probe (id integer PRIMARY KEY)")}}
+	ciMigrate(t, db, files)
+	files["migrations/001_slow.sql"] = &fstest.MapFile{Data: []byte("INSERT INTO probe VALUES (1); SELECT pg_sleep(30) /* ci-interrupt */")}
+	cfg = cfg.Copy()
+	cfg.RuntimeParams["application_name"] = "opscairn-ci-interrupt"
+	interrupted := stdlib.OpenDB(*cfg)
+	defer interrupted.Close()
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := Migrate(ctx, interrupted, files, ciQuiet)
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	var pid int
+	for time.Now().Before(deadline) {
+		err := db.QueryRow("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND application_name='opscairn-ci-interrupt' AND state='active' AND query LIKE '%ci-interrupt%' LIMIT 1").Scan(&pid)
+		if err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pid == 0 {
+		t.Fatal("migration did not reach the interruption point")
+	}
+	ciMustExec(t, db, "SELECT pg_terminate_backend($1)", pid)
+	if err := <-done; err == nil {
+		t.Fatal("terminated migration reported success")
+	}
+	ciCount(t, db, "SELECT count(*) FROM probe", 0)
+	ciCount(t, db, "SELECT count(*) FROM schema_migrations", 1)
+	files["migrations/001_slow.sql"] = &fstest.MapFile{Data: []byte("INSERT INTO probe VALUES (1)")}
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM probe", 1)
+}
+
+func TestCIMigrationUnlockDropsDeadConnection(t *testing.T) {
+	db, cfg := ciMigrationDB(t)
+	db.SetMaxOpenConns(1)
+	killer := stdlib.OpenDB(*cfg)
+	defer killer.Close()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldPID int
+	if err := conn.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&oldPID); err != nil {
+		t.Fatal(err)
+	}
+	ciMustExec(t, killer, "SELECT pg_terminate_backend($1)", oldPID)
+	releaseMigrationLock(conn, func(string, ...any) {})
+	conn.Close()
+	var newPID int
+	if err := db.QueryRow("SELECT pg_backend_pid()").Scan(&newPID); err != nil || newPID == oldPID {
+		t.Fatalf("dead lock session was reused: old=%d new=%d error=%v", oldPID, newPID, err)
+	}
+	ciMigrate(t, db, os.DirFS("../.."))
+}
+
+func TestCIMigrationCommittedFiles(t *testing.T) {
+	files := os.DirFS("../..")
+	entries, err := fs.ReadDir(files, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".sql") {
+			count++
+		}
+	}
+	all, err := loadMigrations(files, t.Errorf)
+	if err != nil || len(all) != count {
+		t.Fatalf("manifest cannot silently omit SQL files: loaded=%d files=%d error=%v", len(all), count, err)
+	}
+	for index, m := range all {
+		if m.version != index {
+			t.Fatalf("migration sequence is not continuous at %d", index)
+		}
+	}
+	if baseline, err := loadBaseline(files, all); err != nil || baseline == nil {
+		t.Fatalf("baseline must cover all committed SQL files: %v", err)
+	}
+}
+
+func TestCIMigrationComparisonDetectsDrift(t *testing.T) {
+	for _, drift := range []struct {
+		name string
+		sql  string
+		data bool
+	}{
+		{"structure", "ALTER TABLE integrity_probe ADD COLUMN untracked integer", false},
+		{"initial-data", "UPDATE integrity_probe SET value='drifted'", true},
+	} {
+		t.Run(drift.name, func(t *testing.T) {
+			baseline, baselineCfg := ciMigrationDB(t)
+			replay, replayCfg := ciMigrationDB(t)
+			files := integrityBaselineFS(t)
+			files["schema/schema.sql"].Data = append(files["schema/schema.sql"].Data, []byte(";"+drift.sql)...)
+			manifest := readIntegrityManifest(t, files)
+			manifest.SchemaSHA256 = checksumSQL(files["schema/schema.sql"].Data)
+			writeIntegrityManifest(t, files, manifest)
+			ciMigrate(t, baseline, files)
+			replayFiles := fstest.MapFS{}
+			for name, file := range files {
+				if strings.HasPrefix(name, "migrations/") {
+					replayFiles[name] = file
+				}
+			}
+			ciMigrate(t, replay, replayFiles)
+			if ciDump(t, baselineCfg, drift.data) == ciDump(t, replayCfg, drift.data) {
+				t.Fatal("matching manifest hashes concealed actual database drift")
+			}
+		})
+	}
+}

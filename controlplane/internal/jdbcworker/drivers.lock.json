@@ -1,0 +1,89 @@
+{
+  "format_version": 1,
+  "drivers": [
+    {
+      "id": "oracle-23.26.3.0.0",
+      "engine": "oracle",
+      "class": "oracle.jdbc.OracleDriver",
+      "minimum_java": 11,
+      "artifacts": [
+        {
+          "name": "ojdbc11-23.26.3.0.0.jar",
+          "coordinate": "com.oracle.database.jdbc:ojdbc11:23.26.3.0.0",
+          "url": "https://repo.maven.apache.org/maven2/com/oracle/database/jdbc/ojdbc11/23.26.3.0.0/ojdbc11-23.26.3.0.0.jar",
+          "sha256": "764cc3f88454d1be117e155d01ed617467b984c9c68f13090dd6083799d2bb8c",
+          "license": "Oracle Free Use Terms and Conditions",
+          "license_url": "https://www.oracle.com/downloads/licenses/oracle-free-license.html"
+        },
+        {
+          "name": "orai18n-23.26.3.0.0.jar",
+          "coordinate": "com.oracle.database.nls:orai18n:23.26.3.0.0",
+          "url": "https://repo.maven.apache.org/maven2/com/oracle/database/nls/orai18n/23.26.3.0.0/orai18n-23.26.3.0.0.jar",
+          "sha256": "f1583639ab751194b36c36a385ebf3c61655786c059f759066ec91b2e8924ae5",
+          "license": "Oracle Free Use Terms and Conditions",
+          "license_url": "https://www.oracle.com/downloads/licenses/oracle-free-license.html"
+        }
+      ],
+      "version": "23.26.3.0.0"
+    },
+    {
+      "id": "postgresql-42.7.14",
+      "engine": "postgres",
+      "class": "org.postgresql.Driver",
+      "minimum_java": 11,
+      "artifacts": [
+        {
+          "name": "postgresql-42.7.14.jar",
+          "coordinate": "org.postgresql:postgresql:42.7.14",
+          "url": "https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.14/postgresql-42.7.14.jar",
+          "sha256": "73914527305a40cce504b0d3d90b23caf565136912d607ae8ae7c5895512332c",
+          "license": "BSD-2-Clause",
+          "license_url": "https://jdbc.postgresql.org/about/license.html"
+        },
+        {
+          "name": "checker-qual-3.55.1.jar",
+          "coordinate": "org.checkerframework:checker-qual:3.55.1",
+          "url": "https://repo.maven.apache.org/maven2/org/checkerframework/checker-qual/3.55.1/checker-qual-3.55.1.jar",
+          "sha256": "857658c8bdcbff794949a8d9922f88d63ee3751c203c7cd7d21ea97f9e745288",
+          "license": "MIT",
+          "license_url": "https://opensource.org/licenses/MIT"
+        }
+      ],
+      "version": "42.7.14"
+    },
+    {
+      "id": "mysql-mariadb-3.5.11",
+      "engine": "mysql",
+      "class": "org.mariadb.jdbc.Driver",
+      "minimum_java": 11,
+      "artifacts": [
+        {
+          "name": "mariadb-java-client-3.5.11.jar",
+          "coordinate": "org.mariadb.jdbc:mariadb-java-client:3.5.11",
+          "url": "https://repo.maven.apache.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.11/mariadb-java-client-3.5.11.jar",
+          "sha256": "42604178b9e57ec08ee0035079961516f086e455d0141f0b22c6eff29fb2fff4",
+          "license": "LGPL-2.1-or-later",
+          "license_url": "https://spdx.org/licenses/LGPL-2.1-or-later.html"
+        }
+      ],
+      "version": "3.5.11"
+    },
+    {
+      "id": "mariadb-mariadb-3.5.11",
+      "engine": "mariadb",
+      "class": "org.mariadb.jdbc.Driver",
+      "minimum_java": 11,
+      "artifacts": [
+        {
+          "name": "mariadb-java-client-3.5.11.jar",
+          "coordinate": "org.mariadb.jdbc:mariadb-java-client:3.5.11",
+          "url": "https://repo.maven.apache.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.11/mariadb-java-client-3.5.11.jar",
+          "sha256": "42604178b9e57ec08ee0035079961516f086e455d0141f0b22c6eff29fb2fff4",
+          "license": "LGPL-2.1-or-later",
+          "license_url": "https://spdx.org/licenses/LGPL-2.1-or-later.html"
+        }
+      ],
+      "version": "3.5.11"
+    }
+  ]
+}
