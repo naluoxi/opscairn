@@ -51,6 +51,8 @@ export default {
   "assets.agentEnrollment.wuQuanManageAgent": "无权管理 Agent",
   "assets.agentEnrollment.versionReported": "上报版本 {version}",
   "assets.agentEnrollment.updateAvailable": "可更新至 {version}",
+  "assets.agentEnrollment.reinstallCommand": "查看 {version} 的重装命令",
+  "assets.agentEnrollment.downgradeCommand": "查看降级命令（{from} → {to}）",
   "assets.agentEnrollment.showUpdateCommand": "查看更新命令",
   "assets.agentEnrollment.manualUpdate": "此安装方式请按原部署方式手动更新。",
   "assets.agentEnrollment.runUpdateOnHost": "在 Agent 主机上运行此命令，服务会短暂重启。",
