@@ -82,18 +82,6 @@ CREATE TABLE agent_metric_latest (
     details jsonb
 );
 
-CREATE TABLE agent_metrics (
-    id bigint NOT NULL,
-    agent_id text NOT NULL,
-    sampled_at timestamp with time zone DEFAULT now() NOT NULL,
-    cpu_usage double precision NOT NULL,
-    memory_usage double precision NOT NULL,
-    disk_usage double precision NOT NULL,
-    uptime_seconds bigint NOT NULL,
-    details jsonb,
-    summary jsonb DEFAULT '{}'::jsonb NOT NULL
-);
-
 CREATE TABLE agent_smart_streams (
     agent_id text NOT NULL,
     generation bigint NOT NULL,
@@ -691,14 +679,6 @@ CREATE TABLE memory_readers (
     user_id bigint NOT NULL
 );
 
-CREATE TABLE metric_rollups (
-    agent_id text NOT NULL,
-    bucket_at timestamp with time zone NOT NULL,
-    resolution integer NOT NULL,
-    stats jsonb NOT NULL,
-    CONSTRAINT metric_rollups_resolution_check CHECK ((resolution = ANY (ARRAY[60, 300])))
-);
-
 CREATE TABLE monitor_alert_events (
     id bigint NOT NULL,
     incident_id bigint NOT NULL,
@@ -1053,9 +1033,6 @@ ALTER TABLE ONLY agent_disk_health_latest
 ALTER TABLE ONLY agent_metric_latest
     ADD CONSTRAINT agent_metric_latest_pkey PRIMARY KEY (agent_id);
 
-ALTER TABLE ONLY agent_metrics
-    ADD CONSTRAINT agent_metrics_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY agent_smart_streams
     ADD CONSTRAINT agent_smart_streams_pkey PRIMARY KEY (agent_id);
 
@@ -1206,9 +1183,6 @@ ALTER TABLE ONLY memory_mutations
 ALTER TABLE ONLY memory_readers
     ADD CONSTRAINT memory_readers_pkey PRIMARY KEY (entry_id, user_id);
 
-ALTER TABLE ONLY metric_rollups
-    ADD CONSTRAINT metric_rollups_pkey PRIMARY KEY (agent_id, bucket_at, resolution);
-
 ALTER TABLE ONLY monitor_alert_events
     ADD CONSTRAINT monitor_alert_events_pkey PRIMARY KEY (id);
 
@@ -1353,10 +1327,6 @@ CREATE INDEX execution_sessions_owner ON execution_sessions USING btree (user_id
 
 CREATE INDEX idx_account_passkeys_user ON account_passkeys USING btree (user_id);
 
-CREATE INDEX idx_agent_metrics_agent_time ON agent_metrics USING btree (agent_id, sampled_at DESC);
-
-CREATE INDEX idx_agent_metrics_time ON agent_metrics USING btree (sampled_at);
-
 CREATE INDEX idx_agents_host ON agents USING btree (host_id);
 
 CREATE UNIQUE INDEX idx_asset_groups_sibling_name ON asset_groups USING btree (COALESCE(parent_id, (0)::bigint), name);
@@ -1384,8 +1354,6 @@ CREATE INDEX idx_host_grants_host ON host_grants USING btree (host_id);
 CREATE UNIQUE INDEX idx_hosts_active_name ON hosts USING btree (name) WHERE (removed_at IS NULL);
 
 CREATE INDEX idx_hosts_group ON hosts USING btree (group_id);
-
-CREATE INDEX idx_metric_rollups_time ON metric_rollups USING btree (bucket_at);
 
 CREATE INDEX idx_rdp_connection_grants_connection ON rdp_connection_grants USING btree (host_id, connection_id);
 
@@ -1458,9 +1426,6 @@ ALTER TABLE ONLY agent_disk_health_latest
 
 ALTER TABLE ONLY agent_metric_latest
     ADD CONSTRAINT agent_metric_latest_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
-
-ALTER TABLE ONLY agent_metrics
-    ADD CONSTRAINT agent_metrics_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
 
 ALTER TABLE ONLY agent_smart_streams
     ADD CONSTRAINT agent_smart_streams_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE;
@@ -1672,9 +1637,6 @@ ALTER TABLE ONLY memory_readers
 ALTER TABLE ONLY memory_readers
     ADD CONSTRAINT memory_readers_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY metric_rollups
-    ADD CONSTRAINT metric_rollups_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES agents(id);
-
 ALTER TABLE ONLY monitor_alert_events
     ADD CONSTRAINT monitor_alert_events_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts(id);
 
@@ -1826,3 +1788,102 @@ INSERT INTO monitor_alert_rules (kind, version, enabled, threshold, recovery_thr
 INSERT INTO certificate_authority_lifecycle (singleton, revision, phase, active_ca_id, next_ca_id, previous_ca_id) VALUES (true, 1, 'stable', NULL, NULL, NULL);
 
 INSERT INTO public_monitor_settings (singleton, enabled, version) VALUES (true, false, 0);
+
+-- The full HostDetails snapshot remains in agent_metric_latest.
+CREATE TABLE agent_metric_samples (
+    id bigint PRIMARY KEY,
+    agent_id text NOT NULL REFERENCES agents(id),
+    sampled_at timestamptz NOT NULL,
+    cpu_usage double precision NOT NULL,
+    memory_usage double precision NOT NULL,
+    disk_usage double precision NOT NULL,
+    disk_mount double precision,
+    swap double precision,
+    load1 double precision,
+    load5 double precision,
+    load15 double precision,
+    connections bigint,
+    processes bigint,
+    net_uplink_send double precision,
+    net_uplink_recv double precision,
+    partial_send double precision,
+    partial_recv double precision,
+    net_send double precision,
+    net_recv double precision
+);
+CREATE INDEX idx_agent_metric_samples_agent_time ON agent_metric_samples (agent_id, sampled_at DESC);
+CREATE INDEX idx_agent_metric_samples_time ON agent_metric_samples (sampled_at);
+
+-- A metric can be absent even in an existing archive bucket. Preserve NULLs,
+-- including for old buckets without a mount percentage or memory statistic.
+CREATE TABLE agent_metric_rollups (
+    agent_id text NOT NULL REFERENCES agents(id),
+    bucket_at timestamptz NOT NULL,
+    resolution integer NOT NULL CHECK (resolution IN (60, 300)),
+    cpu_sum double precision,
+    cpu_min double precision,
+    cpu_max double precision,
+    memory_sum double precision,
+    memory_min double precision,
+    memory_max double precision,
+    disk_sum double precision,
+    disk_min double precision,
+    disk_max double precision,
+    disk_mount_sum double precision,
+    disk_mount_min double precision,
+    disk_mount_max double precision,
+    swap_sum double precision,
+    swap_min double precision,
+    swap_max double precision,
+    load1_sum double precision,
+    load1_min double precision,
+    load1_max double precision,
+    load5_sum double precision,
+    load5_min double precision,
+    load5_max double precision,
+    load15_sum double precision,
+    load15_min double precision,
+    load15_max double precision,
+    connections_sum double precision,
+    connections_min double precision,
+    connections_max double precision,
+    processes_sum double precision,
+    processes_min double precision,
+    processes_max double precision,
+    net_uplink_send_sum double precision,
+    net_uplink_send_min double precision,
+    net_uplink_send_max double precision,
+    net_uplink_recv_sum double precision,
+    net_uplink_recv_min double precision,
+    net_uplink_recv_max double precision,
+    partial_send_sum double precision,
+    partial_send_min double precision,
+    partial_send_max double precision,
+    partial_recv_sum double precision,
+    partial_recv_min double precision,
+    partial_recv_max double precision,
+    net_send_sum double precision,
+    net_send_min double precision,
+    net_send_max double precision,
+    net_recv_sum double precision,
+    net_recv_min double precision,
+    net_recv_max double precision,
+    cpu_count integer,
+    memory_count integer,
+    disk_count integer,
+    disk_mount_count integer,
+    swap_count integer,
+    load1_count integer,
+    load5_count integer,
+    load15_count integer,
+    connections_count integer,
+    processes_count integer,
+    net_uplink_send_count integer,
+    net_uplink_recv_count integer,
+    partial_send_count integer,
+    partial_recv_count integer,
+    net_send_count integer,
+    net_recv_count integer,
+    PRIMARY KEY (agent_id, bucket_at, resolution)
+);
+CREATE INDEX idx_agent_metric_rollups_time ON agent_metric_rollups (bucket_at);
