@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { locale, punctuation, tr } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { sshApi, type SSHStatus } from '@/apis/ssh'
 import { hostApi } from '@/apis/hosts'
 import { bytes, isPrimaryNetwork, networkRoleLabel, percent } from '@/apis/monitoring'
@@ -15,6 +15,7 @@ const sshStatus = ref<SSHStatus>()
 const metric = computed(() => props.connectionId ? sshStatus.value : host.value?.latest_metric)
 const details = computed(() => metric.value?.details)
 const showDiagnosticNetworks = ref(false)
+const networkTableId = useId()
 const networks = computed(() => details.value?.networks ?? [])
 const primaryNetworks = computed(() => networks.value.filter(isPrimaryNetwork))
 const networkRows = computed(() => (showDiagnosticNetworks.value ? networks.value : primaryNetworks.value)
@@ -292,14 +293,21 @@ onUnmounted(() => {
         </dl>
       </section>
       <section class="status-section">
-        <h3>{{ tr('monitoring.workspaceStatus.wangLuo') }}</h3>
-        <button
-          v-if="networks.length > primaryNetworks.length"
-          type="button" class="oc-text-link"
-          :aria-expanded="showDiagnosticNetworks"
-          @click="showDiagnosticNetworks = !showDiagnosticNetworks"
-        >{{ showDiagnosticNetworks ? tr('monitoring.workspaceStatus.shouQiZhenDuanJieKou') : tr('monitoring.workspaceStatus.zhanKaiZhenDuanJieKou') }}</button>
-        <div class="network-table">
+        <div class="network-heading">
+          <h3>{{ tr('monitoring.workspaceStatus.wangLuo') }}</h3>
+          <button
+            v-if="networks.length > primaryNetworks.length"
+            type="button"
+            class="network-toggle"
+            :aria-expanded="showDiagnosticNetworks"
+            :aria-controls="networkTableId"
+            @click="showDiagnosticNetworks = !showDiagnosticNetworks"
+          >
+            <span>{{ showDiagnosticNetworks ? tr('monitoring.workspaceStatus.shouQiZhenDuanJieKou') : tr('monitoring.workspaceStatus.zhanKaiZhenDuanJieKou') }}</span>
+            <AppIcon name="chevronDown" :size="14" />
+          </button>
+        </div>
+        <div :id="networkTableId" class="network-table">
           <div class="network-row muted">
             <span>{{ tr('monitoring.workspaceStatus.wangKa') }}</span><span>{{ tr('monitoring.workspaceStatus.send') }}</span><span>{{ tr('monitoring.workspaceStatus.receive') }}</span>
           </div>
@@ -433,6 +441,48 @@ onUnmounted(() => {
   color: #8ab7ee;
   margin-left: 4px;
   font-weight: 500;
+}
+.network-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.network-heading h3 {
+  display: block;
+  margin: 0;
+}
+.network-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--oc-secondary);
+  font: inherit;
+  text-align: end;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.network-toggle:hover {
+  background: var(--oc-hover);
+  color: var(--oc-text);
+}
+.network-toggle:focus-visible {
+  outline: 2px solid var(--oc-primary);
+  outline-offset: 2px;
+}
+.network-toggle svg {
+  flex: none;
+}
+.network-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 .network-row {
   display: grid;
