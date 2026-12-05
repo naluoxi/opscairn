@@ -10,9 +10,11 @@ export default defineConfig({
   plugins: [vue(), collectLicensePackages(licensePackages), webLicenses(licensePackages)],
   worker: { plugins: () => [collectLicensePackages(licensePackages)] },
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: [
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      // esbuild miscompiles xterm 6's ESM requestMode when targeting ES2020 (evanw/esbuild#4508).
+      { find: /^@xterm\/xterm$/, replacement: '@xterm/xterm/lib/xterm.js' },
+    ],
   },
   server: {
     port: 5173,

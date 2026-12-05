@@ -32,10 +32,18 @@ async function openTerminal(platform, selection, bracketedPaste = true) {
     if (url.host !== new URL(origin).host || url.pathname !== '/api/ws/terminal' ||
       url.searchParams.get('agent') !== 'test-agent') return socket.close()
     const pasteMode = bracketedPaste ? '\x1b[?2004h' : '\x1b[?2004l'
-    socket.send(Buffer.from(pasteMode + selection + '\r\nclipboard-test> '))
+    const modeReport = `\x1b[?2004;${bracketedPaste ? 1 : 2}$y`
     socket.onMessage((message) => {
-      if (typeof message !== 'string') frames.push(message.toString())
+      if (typeof message === 'string') return
+      const input = message.toString()
+      if (input === modeReport) {
+        socket.send(Buffer.from(selection + '\r\nclipboard-test> '))
+      } else {
+        frames.push(input)
+      }
     })
+    // Full-screen editors query terminal modes before drawing their next screen.
+    socket.send(Buffer.from(pasteMode + '\x1b[?2004$p'))
   })
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url())
