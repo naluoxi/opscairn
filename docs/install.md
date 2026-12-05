@@ -49,6 +49,8 @@ enrollment:
 database:
   name: opscairn
   user: opscairn
+personal_space:
+  enabled: true  # Optional. Omit this section to leave personal space off.
 EOF
 )
 ```
@@ -65,6 +67,7 @@ EOF
 - `agent.tls_sans` lists the addresses in the Panel's TLS certificate. Agents verify that certificate, so it has to include every IP address or DNS name they use to reach the Panel.
 - `enrollment.public_url` is where hosts download the installer. `enrollment.agent_endpoint` is where Agents connect.
 - `agent.listen` keeps the plaintext Agent listener, which exists for local development, on the container's loopback interface.
+- `personal_space.enabled` gives each user file storage on the Panel. For an existing installation, see [Enable personal space](configuration.md#enable-personal-space).
 
 Because of `set -C`, the block stops instead of overwriting existing files, so running it twice cannot replace your keys. The other settings are described in [Configuration](configuration.md).
 

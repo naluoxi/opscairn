@@ -62,6 +62,8 @@ enrollment:
 database:
   name: opscairn
   user: opscairn
+personal_space:
+  enabled: true  # 可选，省略此项时个人空间默认关闭
 EOF
 )
 
@@ -104,7 +106,7 @@ Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储�
 | [AI 助手](docs/zh-CN/ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
 | [主机与远程访问](docs/zh-CN/hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关 |
 | [数据库工作区](docs/zh-CN/databases.md) | 连接与驱动、访问级别、事务 |
-| [配置](docs/zh-CN/configuration.md) | 配置项、密钥、使用已有的 PostgreSQL |
+| [配置](docs/zh-CN/configuration.md) | 配置项、密钥、[启用个人空间](docs/zh-CN/configuration.md#启用个人空间)、使用已有的 PostgreSQL |
 | [HTTPS 与反向代理](docs/zh-CN/reverse-proxy.md) | 使用 NGINX 代理控制台和 Agent 连接，Passkey 与 GitHub 登录 |
 | [运维](docs/zh-CN/operations.md) | 备份、恢复、升级、故障排查 |
 
