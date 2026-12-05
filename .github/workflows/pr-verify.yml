@@ -1,0 +1,43 @@
+name: PR verification
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The pinned PGDG binaries require Debian 12's ICU and LDAP libraries.
+    container:
+      image: golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install CI system dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libicu72 libxml2 xz-utils
+          useradd --create-home opscairn-ci
+          chown -R opscairn-ci:opscairn-ci "$GITHUB_WORKSPACE"
+      - name: Verify with disposable PostgreSQL
+        run: |
+          exec runuser --user opscairn-ci -- bash -euo pipefail -c '
+            # The personal-space tests require private temporary directories.
+            umask 077
+            python3 scripts/ci/tools.py --output "$HOME/opscairn-tools.env"
+            source "$HOME/opscairn-tools.env"
+            export GOPROXY=https://proxy.golang.org,direct
+            exec bash scripts/ci/with-postgres.sh make ci-verify
+          '

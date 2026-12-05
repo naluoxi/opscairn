@@ -49,7 +49,8 @@ def main():
             root = Path(temporary)
             for _, filename, digest in PACKAGES:
                 archive = cache / Path(filename).name
-                download("https://apt.postgresql.org/pub/repos/apt/" + filename, archive, digest)
+                # The live PGDG repository removes superseded packages.
+                download("https://apt-archive.postgresql.org/pub/repos/apt/" + filename, archive, digest)
                 subprocess.run(["dpkg-deb", "-x", str(archive), str(root)], check=True)
             (root / ".complete").touch()
             root.rename(pg)
