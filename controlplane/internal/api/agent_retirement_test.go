@@ -187,7 +187,7 @@ VALUES(102,$1,'retained SSH','127.0.0.1',22,'root',101,'synthetic-pin','ssh-ed25
 	}
 	var preserved bool
 	if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM hosts h JOIN host_grants g ON g.host_id=h.id
-JOIN ssh_connections c ON c.host_id=h.id JOIN agent_metrics m ON m.agent_id=$2
+JOIN ssh_connections c ON c.host_id=h.id JOIN agent_metric_samples m ON m.agent_id=$2
 WHERE h.id=$1 AND g.user_id=$3 AND c.id=102)`, f.host.ID, f.identity.Agent.ID, f.member.ID).Scan(&preserved); err != nil || !preserved {
 		t.Fatal("retirement removed host, grants, SSH or history", err)
 	}

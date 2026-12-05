@@ -126,11 +126,11 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 	}
 	service := Service{
 		settings: config.Enrollment{ArtifactsDir: dir},
-		manifest: Manifest{Version: "v0.83.2", Targets: []Target{target}},
+		manifest: Manifest{Version: "v0.83.2-rc.1", Targets: []Target{target}},
 	}
 	const id = "12345678-1234-1234-1234-123456789abc"
 	for _, base := range []string{"http://panel.example/prefix", "https://panel.example/prefix"} {
-		command, err := service.UpdateCommand(base, id, "v0.83.1", "windows", "amd64", "")
+		command, err := service.UpdateCommand(base, id, "v0.83.1", "windows", "amd64", "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,23 +140,27 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 			"-PackageUri '" + base + "/api/agent/artifacts/new-windows.zip'",
 			"-PackageSha256 '" + digest + "'",
 			"-ExpectedAgentId '" + id + "'",
-			"-FromVersion 'v0.83.1' -ToVersion 'v0.83.2' -Architecture 'amd64'",
+			"-FromVersion 'v0.83.1' -ToVersion 'v0.83.2-rc.1' -Architecture 'amd64'",
 		} {
 			if !strings.Contains(command, want) {
 				t.Errorf("missing %q from Windows update command", want)
 			}
 		}
-		if strings.Contains(command, "-EnrollmentToken") || strings.Contains(command, "-CaSha256") || strings.ContainsAny(command, "\r\n") {
+		if strings.Contains(command, "-EnrollmentToken") || strings.Contains(command, "-Force") || strings.Contains(command, "-CaSha256") || strings.ContainsAny(command, "\r\n") {
 			t.Fatal("Windows update command must use the existing identity and remain a single line")
 		}
 	}
-	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.2", "windows", "amd64", ""); err == nil {
+	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.2-rc.1", "windows", "amd64", "", false); err == nil {
 		t.Fatal("same-version update was offered")
+	}
+	command, err := service.UpdateCommand("https://panel.example", id, "v0.83.2", "windows", "amd64", "", true)
+	if err != nil || !strings.Contains(command, "-Force") || !strings.Contains(command, "-ExpectedAgentId '"+id+"'") {
+		t.Fatal("forced Windows downgrade omitted its switch or identity", err)
 	}
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", len(content))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.1", "windows", "amd64", ""); err == nil {
+	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.1", "windows", "amd64", "", true); err == nil {
 		t.Fatal("corrupt package was accepted")
 	}
 }

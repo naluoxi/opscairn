@@ -256,8 +256,9 @@ LEFT JOIN agent_metric_latest m ON m.agent_id=a.id`)
 }
 
 func readNewSamples(ctx context.Context, tx *sql.Tx, source observation, since, now time.Time) ([]observation, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,sampled_at,cpu_usage,memory_usage,disk_usage FROM agent_metrics
-WHERE agent_id=$1 AND sampled_at >= $2 AND sampled_at <= $3 ORDER BY sampled_at,id`, source.AgentID, since, now)
+	rows, err := tx.QueryContext(ctx, `SELECT id,sampled_at,cpu_usage,memory_usage,disk_usage FROM agent_metric_samples
+WHERE agent_id=$1 AND sampled_at >= $2 AND sampled_at <= $3
+ORDER BY sampled_at,id`, source.AgentID, since, now)
 	if err != nil {
 		return nil, err
 	}

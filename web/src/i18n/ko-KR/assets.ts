@@ -65,6 +65,8 @@ export default {
   "assets.agentEnrollment.wuQuanManageAgent": "Agent 관리 권한 없음",
   "assets.agentEnrollment.versionReported": "보고된 버전 {version}",
   "assets.agentEnrollment.updateAvailable": "{version}(으)로 업데이트할 수 있습니다",
+  "assets.agentEnrollment.reinstallCommand": "{version} 재설치 명령 보기",
+  "assets.agentEnrollment.downgradeCommand": "다운그레이드 명령 보기 ({from} → {to})",
   "assets.agentEnrollment.showUpdateCommand": "업데이트 명령 보기",
   "assets.agentEnrollment.manualUpdate": "기존 배포 방식으로 수동 업데이트하세요.",
   "assets.agentEnrollment.runUpdateOnHost": "Agent 호스트에서 실행하세요. 서비스가 잠시 재시작됩니다.",

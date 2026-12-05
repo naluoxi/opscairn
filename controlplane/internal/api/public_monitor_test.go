@@ -16,6 +16,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func publishedFixture(t *testing.T) (*sql.DB, *inventory.Store, *gin.Engine) {
@@ -177,15 +178,26 @@ func TestPublicMonitorHistoryMountsAndRetention(t *testing.T) {
 	// The first two samples share a bucket. An invalid reading breaks that
 	// bucket's public disk; a genuinely empty filesystem is still zero.
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
-	_, err := db.Exec(`INSERT INTO agent_metrics(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds,details)
-		SELECT i,'agent-private',$1::timestamptz + delay * interval '1 second',22,55,98,60,d::jsonb
-		FROM (VALUES (1,1,'{"disks":[{"total":"100","used":"85"}],"network_uplinks":{"send_rate":2}}'),
-			(2,2,'{"disks":[{"total":"0","used":"8"}],"network_uplinks":{"send_rate":"NaN"}}'),
-			(3,80,'{"disks":[{"total":"500"}]}'),
-			(4,180,'{"disks":[{"total":"100","used":"70"},{"total":"300","used":"30"}],"network_uplinks":{"recv_rate":0}}'))
-		AS samples(i,delay,d)`, base)
-	if err != nil {
-		t.Fatal(err)
+	for _, sample := range []struct {
+		delay int
+		json  string
+	}{
+		{1, `{"disks":[{"total":"100","used":"85"}],"network_uplinks":{"send_rate":2}}`},
+		{2, `{"disks":[{"total":"0","used":"8"}],"network_uplinks":{"send_rate":"NaN"}}`},
+		{80, `{"disks":[{"total":"500"}]}`},
+		{180, `{"disks":[{"total":"100","used":"70"},{"total":"300","used":"30"}],"network_uplinks":{"recv_rate":0}}`},
+	} {
+		var details agentv1.HostDetails
+		if err := protojson.Unmarshal([]byte(sample.json), &details); err != nil {
+			t.Fatal(err)
+		}
+		if err := inv.SaveMetrics(ctx, "agent-private", inventory.Metric{CPUUsage: 22, MemoryUsage: 55, DiskUsage: 98, UptimeSecs: 60, Details: &details}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE agent_metric_samples m SET sampled_at=$1 FROM agent_metric_latest l
+WHERE m.agent_id='agent-private' AND l.agent_id=m.agent_id AND m.sampled_at=l.sampled_at`, base.Add(time.Duration(sample.delay)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	check := func(label string) {
 		t.Helper()
@@ -228,8 +240,8 @@ func TestPublicMonitorHistoryMountsAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("rollup")
-	_, err = db.Exec(`INSERT INTO metric_rollups(agent_id,bucket_at,resolution,stats) VALUES('agent-private',$1,60,
-		'{"cpu":{"sum":11,"min":11,"max":11,"count":1},"disk":{"sum":98,"min":98,"max":98,"count":1}}')`, base.Add(10*time.Minute))
+	_, err := db.Exec(`INSERT INTO agent_metric_rollups(agent_id,bucket_at,resolution,cpu_sum,cpu_min,cpu_max,cpu_count,
+disk_sum,disk_min,disk_max,disk_count) VALUES('agent-private',$1,60,11,11,11,1,98,98,98,1)`, base.Add(10*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

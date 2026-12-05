@@ -32,8 +32,8 @@ func TestNetworkHistorySeparatesConfirmedAndLegacyTraffic(t *testing.T) {
 	}
 	// This Panel cannot infer host-boundary totals from older Agent rows.
 	legacyRows := []*agentv1.NetworkStats{{Name: "legacy", RecvRate: proto.Float64(80_000_000), SendRate: proto.Float64(90_000_000)}}
-	save(&agentv1.HostDetails{Networks: legacyRows})
-	if _, err := f.db.Exec("UPDATE agent_metrics SET sampled_at=now()-interval '10 minutes', summary='{\"net_recv\":123,\"net_send\":234}' WHERE agent_id=$1", agent); err != nil {
+	if _, err := f.db.Exec(`INSERT INTO agent_metric_samples(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,net_recv,net_send)
+VALUES ($1,$2,now()-interval '10 minutes',0,0,0,123,234)`, f.ids.NewID(), agent); err != nil {
 		t.Fatal(err)
 	}
 	save(&agentv1.HostDetails{Networks: legacyRows})

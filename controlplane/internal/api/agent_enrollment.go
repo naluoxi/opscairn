@@ -259,12 +259,18 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			"version": version, "platforms": platforms, "windows_available": len(windows) != 0, "windows_architectures": windows,
 			"macos_architectures": macOS,
 			"agent_version":       status.AgentVersion, "agent_os": status.AgentOS, "agent_arch": status.AgentArch}
-		if target, available := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch); available {
-			update := gin.H{"version": version, "command_available": agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod)}
+		if target, action := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch); status.Bound && action != "" {
+			supported := agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod)
+			update := gin.H{"version": version, "command_available": supported}
 			if status.AgentInstallMethod == "darwin-launchdaemon" {
 				update["macos_system_service"] = true
 			}
-			response["update"] = update
+			if action == agentinstall.Upgrade {
+				response["update"] = update
+			} else if supported {
+				update["action"] = action
+				response["force_update"] = update
+			}
 		}
 		c.JSON(200, response)
 	})
@@ -277,6 +283,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			AgentID     string `json:"agent_id"`
 			FromVersion string `json:"from_version"`
 			ToVersion   string `json:"to_version"`
+			Force       bool   `json:"force"`
 			PageOrigin  string `json:"page_origin"`
 		}
 		if !decodeEnrollmentInput(c, &request) {
@@ -297,12 +304,12 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			enrollmentError(c, enrollment.ErrAgentLifecycleConflict)
 			return
 		}
-		target, available := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch)
-		if !available || !agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod) {
+		target, action := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch)
+		if !action.Allows(request.Force) || !agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod) {
 			enrollmentError(c, enrollment.ErrAgentLifecycleConflict)
 			return
 		}
-		command, err := s.installer.UpdateCommand(publicURL, status.AgentID, status.AgentVersion, target.OS, target.Arch, status.AgentInstallMethod)
+		command, err := s.installer.UpdateCommand(publicURL, status.AgentID, status.AgentVersion, target.OS, target.Arch, status.AgentInstallMethod, request.Force)
 		if err != nil {
 			c.JSON(503, gin.H{"error": "Agent 更新包校验失败或暂不可用"})
 			return

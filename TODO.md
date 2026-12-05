@@ -4,7 +4,7 @@ Items on this list have no fixed release schedule.
 
 ## Follow-up work
 
-- [ ] **Monitoring history storage.** High-frequency samples repeat full host details. Keep one complete latest snapshot per host and retain the historical values that charts and alerts use, while preserving access to existing history, the live sampling rate and the resolution of the last 24 hours.
+- [x] **Monitoring history storage.** Keep complete host details in the latest snapshot and store numeric samples and rollups for charts and alerts. Existing history remains accessible at the original sampling rate and retention resolutions.
 - [ ] **Long-range history queries.** Reduce repeated aggregation in 30-day history views. Benchmark the public node view and the signed-in host view separately on the same data before and after the change, preserving the existing statistics, gaps and recorded zeros.
 - [ ] **Wallpaper caching.** Reuse unchanged wallpaper images across refreshes and navigation on public and signed-in pages, on desktop and mobile. Show replacements and deletions on the next refresh, and keep cached private images scoped to their account.
 - [ ] **Alert investigations.** Show the alert context and initial analysis first. Run further diagnostics, including shell commands, only when an operator chooses **Continue troubleshooting**, under the existing permissions and approval rules.

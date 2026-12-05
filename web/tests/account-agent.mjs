@@ -87,6 +87,35 @@ try {
   agentEnrollmentApi.status = async () => ({ ...active })
   await enrollment.load()
   assert.equal(enrollment.ready, false, 'A bound Agent remains bound even if it is offline')
+  const target = 'v0.1.1-rc.2'
+  const offer = { version: target, command_available: true }
+  let updateRequest
+  agentEnrollmentApi.updateCommand = async (...args) => {
+    updateRequest = args
+    return { command: 'version-bound command' }
+  }
+  for (const [version, action] of [['v0.1.1-rc.1', 'upgrade'], [target, 'reinstall'], ['v0.1.1', 'downgrade']]) {
+    const available = action === 'upgrade' ? { update: offer } : { force_update: { ...offer, action } }
+    agentEnrollmentApi.status = async () => ({ ...active, agent_version: version, ...available })
+    await enrollment.load()
+    assert.equal(enrollment.updateCommand, undefined, 'A version change clears the old command')
+    await enrollment.showUpdateCommand()
+    assert.deepEqual(updateRequest, ['host-one', active.agent_id, version, target, action !== 'upgrade'])
+    assert.equal(enrollment.updateCommand.command, 'version-bound command')
+    assert.equal(enrollment.forceFeedback, action === 'upgrade' ? undefined : 'success')
+    await enrollment.load()
+    assert.ok(enrollment.updateCommand, 'Refreshing the same offer preserves the command')
+  }
+  agentEnrollmentApi.updateCommand = async () => { throw new Error('test command unavailable') }
+  await enrollment.showUpdateCommand()
+  assert.equal(enrollment.updateCommand, undefined, 'A failed retry discards the previous command')
+  assert.equal(enrollment.forceFeedback, 'failure')
+  await enrollment.load()
+  assert.ok(enrollment.error, 'The error remains available for the current offer')
+  agentEnrollmentApi.status = async () => ({ ...active })
+  await enrollment.load()
+  assert.equal(enrollment.updateCommand, undefined)
+  assert.equal(enrollment.forceFeedback, undefined)
   let retirementCalls = 0
   agentEnrollmentApi.retire = async (host, agent) => {
     retirementCalls++

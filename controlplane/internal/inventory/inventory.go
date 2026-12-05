@@ -15,6 +15,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // Metric 是一份指标快照。百分比取值 0–100，与 proto 注释一致。
@@ -39,20 +40,71 @@ func NewStore(db *sql.DB, ids *idgen.Generator) *Store {
 	return &Store{db: db, ids: ids}
 }
 
+// An absent measurement stays NULL. In particular, an unpaired uplink rate
+// is available to the public node chart but is not a confirmed private series.
+type historicalSample struct {
+	swap, load1, load5, load15 *float64
+	connections, processes     *uint32
+	send, recv                 *float64
+	partialSend, partialRecv   *float64
+}
+
+func sampleFromDetails(d *agentv1.HostDetails) (historicalSample, error) {
+	var h historicalSample
+	if d == nil {
+		return h, nil
+	}
+	h.connections, h.processes = d.ConnectionCount, d.ProcessCount
+	if d.Swap != nil {
+		h.swap = &d.Swap.UsedPercent
+	}
+	if d.Load != nil {
+		h.load1, h.load5, h.load15 = &d.Load.Load1, &d.Load.Load5, &d.Load.Load15
+	}
+	if u := d.NetworkUplinks; u != nil {
+		if u.SendRate != nil && u.RecvRate != nil {
+			h.send, h.recv = u.SendRate, u.RecvRate
+		} else {
+			// The v0.1.0 public reader accepted only JSON numbers for single
+			// directions. ProtoJSON represents non-finite values as strings.
+			if u.SendRate != nil && finiteMeasurement(*u.SendRate) {
+				h.partialSend = u.SendRate
+			}
+			if u.RecvRate != nil && finiteMeasurement(*u.RecvRate) {
+				h.partialRecv = u.RecvRate
+			}
+		}
+	}
+	for _, v := range []*float64{h.swap, h.load1, h.load5, h.load15, h.send, h.recv} {
+		if v != nil && !finiteMeasurement(*v) {
+			return h, errors.New("无效扩展指标")
+		}
+	}
+	return h, nil
+}
+
+func finiteMeasurement(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // SaveMetrics 追加一条指标快照，同时把 last_seen_at 推到当前时间——
 // 能发指标就说明 Agent 活着，两个事实放在同一事务里保持一致。
 func (s *Store) SaveMetrics(ctx context.Context, agentID string, m Metric) error {
 	for _, v := range []float64{m.CPUUsage, m.MemoryUsage, m.DiskUsage} {
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+		if !finiteMeasurement(v) || v < 0 || v > 100 {
 			return errors.New("指标百分比无效")
 		}
 	}
-	details, summary, err := encodeDetails(m.Details)
+	sample, err := sampleFromDetails(m.Details)
 	if err != nil {
 		return err
 	}
 	var extra any
-	if len(details) > 0 {
+	if m.Details != nil {
+		details, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(m.Details)
+		if err != nil {
+			return err
+		}
 		extra = string(details)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -67,12 +119,6 @@ func (s *Store) SaveMetrics(ctx context.Context, agentID string, m Metric) error
 		return err
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO agent_metrics (id, agent_id, cpu_usage, memory_usage, disk_usage, uptime_seconds,details,summary)
-VALUES ($1, $2, $3, $4, $5, $6,$7,$8)`,
-		s.ids.NewID(), agentID, m.CPUUsage, m.MemoryUsage, m.DiskUsage, m.UptimeSecs, extra, string(summary)); err != nil {
-		return fmt.Errorf("写入指标失败: %w", err)
-	}
 	if _, err := tx.ExecContext(ctx, `
 UPDATE agents SET last_seen_at = now(), updated_at = now() WHERE id = $1`, agentID); err != nil {
 		return fmt.Errorf("更新 last_seen_at 失败: %w", err)
@@ -93,6 +139,17 @@ UPDATE agents SET last_seen_at = now(), updated_at = now() WHERE id = $1`, agent
 	).Scan(&at, &disk.percent, &disk.capacity.Used, &disk.capacity.Total)
 	if err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO agent_metric_samples (
+	id, agent_id, sampled_at, cpu_usage, memory_usage, disk_usage, disk_mount,
+	swap, load1, load5, load15, connections, processes,
+	net_uplink_send, net_uplink_recv, partial_send, partial_recv
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		s.ids.NewID(), agentID, at, m.CPUUsage, m.MemoryUsage, m.DiskUsage, disk.percent,
+		sample.swap, sample.load1, sample.load5, sample.load15, sample.connections, sample.processes,
+		sample.send, sample.recv, sample.partialSend, sample.partialRecv); err != nil {
+		return fmt.Errorf("写入指标失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return err

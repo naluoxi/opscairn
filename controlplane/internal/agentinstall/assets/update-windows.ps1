@@ -12,11 +12,9 @@ param(
     [Guid]$ExpectedAgentId,
 
     [Parameter(Mandatory)]
-    [ValidatePattern('^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
     [string]$FromVersion,
 
     [Parameter(Mandatory)]
-    [ValidatePattern('^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
     [string]$ToVersion,
 
     [Parameter(Mandatory)]
@@ -24,8 +22,28 @@ param(
     [string]$Architecture,
 
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
-    [string]$ServiceName = 'OpsCairnAgent'
+    [string]$ServiceName = 'OpsCairnAgent',
+
+    [switch]$Force
 )
+
+function Test-ReleaseUpdate([string]$Target, [string]$Current, [bool]$AllowForce) {
+    $pattern = '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.(0|[1-9][0-9]*))?\z'
+    $to = [regex]::Match($Target, $pattern)
+    $from = [regex]::Match($Current, $pattern)
+    if (-not $to.Success -or -not $from.Success) { return $false }
+    if ($AllowForce) { return $true }
+    for ($i = 1; $i -le 4; $i++) {
+        $a = $to.Groups[$i].Value
+        $b = $from.Groups[$i].Value
+        if ($a -ceq $b) { continue }
+        if ($a.Length -eq 0) { return $true }
+        if ($b.Length -eq 0) { return $false }
+        if ($a.Length -ne $b.Length) { return $a.Length -gt $b.Length }
+        return [string]::CompareOrdinal($a, $b) -gt 0
+    }
+    return $false
+}
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion -lt [Version]'5.1' -or -not [Environment]::Is64BitProcess) {
@@ -36,8 +54,8 @@ $principal = [Security.Principal.WindowsPrincipal]::new($operatorIdentity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Open an elevated Windows PowerShell window to update the OpsCairn Agent.'
 }
-if ($ExpectedAgentId -eq [Guid]::Empty -or [Version]$ToVersion.Substring(1) -le [Version]$FromVersion.Substring(1)) {
-    throw 'The update requires an Agent ID and a newer release.'
+if ($ExpectedAgentId -eq [Guid]::Empty -or -not (Test-ReleaseUpdate $ToVersion $FromVersion $Force.IsPresent)) {
+    throw 'The Agent ID or release does not match this update command.'
 }
 $processor = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
 if (($Architecture -eq 'amd64' -and $processor.Architecture -ne 9) -or

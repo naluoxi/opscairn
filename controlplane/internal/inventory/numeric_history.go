@@ -1,0 +1,137 @@
+package inventory
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The rollup prefix names the sum, count, min and max columns. Empty chart
+// keys omit a metric from the corresponding projection.
+type historyMetric struct {
+	prefix, sampleColumn  string
+	privateKey, publicKey string
+}
+
+var historyMetrics = []historyMetric{
+	{"cpu", "cpu_usage", "cpu", "cpu"},
+	{"memory", "memory_usage", "memory", "memory"},
+	{"disk", "disk_usage", "disk", ""},
+	{"disk_mount", "disk_mount", "", "disk"},
+	{"swap", "swap", "swap", ""},
+	{"load1", "load1", "load1", ""},
+	{"load5", "load5", "load5", ""},
+	{"load15", "load15", "load15", ""},
+	{"connections", "connections", "connections", ""},
+	{"processes", "processes", "processes", ""},
+	{"net_uplink_send", "net_uplink_send", "net_uplink_send", "net_uplink_send"},
+	{"net_uplink_recv", "net_uplink_recv", "net_uplink_recv", "net_uplink_recv"},
+	{"partial_send", "partial_send", "", "net_uplink_send"},
+	{"partial_recv", "partial_recv", "", "net_uplink_recv"},
+	{"net_send", "net_send", "net_send", ""},
+	{"net_recv", "net_recv", "net_recv", ""},
+}
+
+// Only identifiers from historyMetrics enter the SQL built at startup.
+// The same aggregation computes display buckets and stored rollups.
+func aggregateMetrics(metrics []historyMetric, fromRollups bool) string {
+	var columns []string
+	for _, m := range metrics {
+		sum, count := "sum(m."+m.sampleColumn+")::float8", "nullif(count(m."+m.sampleColumn+"),0)"
+		minimum, maximum := "min(m."+m.sampleColumn+")", "max(m."+m.sampleColumn+")"
+		if fromRollups {
+			sum, count = "sum(m."+m.prefix+"_sum)", "sum(m."+m.prefix+"_count)"
+			minimum, maximum = "min(m."+m.prefix+"_min)", "max(m."+m.prefix+"_max)"
+		}
+		columns = append(columns, sum+" AS "+m.prefix+"_sum", count+" AS "+m.prefix+"_count",
+			minimum+" AS "+m.prefix+"_min", maximum+" AS "+m.prefix+"_max")
+	}
+	return strings.Join(columns, ",\n")
+}
+
+func buildHistorySQL(public bool) string {
+	var metrics []historyMetric
+	var series []string
+	for _, m := range historyMetrics {
+		key := m.privateKey
+		if public {
+			key = m.publicKey
+		}
+		if key == "" {
+			continue
+		}
+		metrics = append(metrics, m)
+		series = append(series, fmt.Sprintf("('%s', b.%s_sum, b.%s_count, b.%s_min, b.%s_max)",
+			key, m.prefix, m.prefix, m.prefix, m.prefix))
+	}
+
+	// Aggregate in columns first. Expand only the resulting chart buckets
+	// into series, so long-range reads do not expand each historical row.
+	limit := ""
+	if public {
+		limit = " LIMIT 600"
+	}
+	const width = "($4::integer * interval '1 second')"
+	return `WITH buckets AS (
+ SELECT date_bin(` + width + `,m.sampled_at,'1970-01-01'::timestamptz) AS bucket,` + aggregateMetrics(metrics, false) + `
+ FROM agent_metric_samples m JOIN agents a ON a.id=m.agent_id
+ WHERE a.host_id=$1 AND m.sampled_at >= $2 AND m.sampled_at < $3 AND ($5='' OR m.agent_id=$5)
+ GROUP BY 1
+ UNION ALL
+ SELECT date_bin(` + width + `,m.bucket_at,'1970-01-01'::timestamptz) AS bucket,` + aggregateMetrics(metrics, true) + `
+ FROM agent_metric_rollups m JOIN agents a ON a.id=m.agent_id
+ WHERE a.host_id=$1 AND m.bucket_at >= $2 AND m.bucket_at < $3
+   AND ($5='' OR (m.agent_id=$5 AND m.bucket_at + m.resolution * interval '1 second' <= $3))
+ GROUP BY 1
+), series AS (
+ SELECT b.bucket,v.metric,sum(v.total) AS total,sum(v.n) AS n,min(v.low) AS low,max(v.high) AS high
+ FROM buckets b CROSS JOIN LATERAL (VALUES ` + strings.Join(series, ",\n") + `) v(metric,total,n,low,high)
+ WHERE v.n > 0 GROUP BY b.bucket,v.metric
+) SELECT bucket,jsonb_object_agg(metric,jsonb_build_object('sum',total,'count',n,'min',low,'max',high))
+ FROM series GROUP BY bucket ORDER BY bucket` + limit
+}
+
+// Delete exactly the rows being aggregated and merge their statistics into
+// the destination. Both steps roll back together. This also handles late
+// samples belonging to a bucket already archived by an earlier run.
+func buildRollupSQL(fromRollups bool) string {
+	source, at, resolution := "agent_metric_samples", "sampled_at", 60
+	if fromRollups {
+		source, at, resolution = "agent_metric_rollups", "bucket_at", 300
+	}
+	var columns, updates []string
+	for _, m := range historyMetrics {
+		for _, stat := range []string{"sum", "count", "min", "max"} {
+			col := m.prefix + "_" + stat
+			columns = append(columns, col)
+			var merged string
+			switch stat {
+			case "sum", "count":
+				merged = fmt.Sprintf("coalesce(dest.%[1]s + excluded.%[1]s, dest.%[1]s, excluded.%[1]s)", col)
+			case "min":
+				merged = "least(dest." + col + ", excluded." + col + ")"
+			case "max":
+				merged = "greatest(dest." + col + ", excluded." + col + ")"
+			}
+			updates = append(updates, col+" = "+merged)
+		}
+	}
+	filter := at + " < $1"
+	if fromRollups {
+		filter += " AND resolution = 60"
+	}
+	return fmt.Sprintf(`WITH moved AS (
+ DELETE FROM %s WHERE %s RETURNING *
+) INSERT INTO agent_metric_rollups AS dest (agent_id, bucket_at, resolution, %s)
+SELECT m.agent_id, date_bin(%d * interval '1 second', m.%s, '1970-01-01'::timestamptz), %d, %s
+FROM moved m WHERE m.%s >= $2 GROUP BY 1,2
+ON CONFLICT (agent_id,bucket_at,resolution) DO UPDATE SET %s`,
+		source, filter, strings.Join(columns, ", "), resolution, at, resolution,
+		aggregateMetrics(historyMetrics, fromRollups), at, strings.Join(updates, ",\n"))
+}
+
+var (
+	privateHistorySQL = buildHistorySQL(false)
+	publicHistorySQL  = buildHistorySQL(true)
+	archiveSamples    = buildRollupSQL(false)
+	archiveMinutes    = buildRollupSQL(true)
+)
