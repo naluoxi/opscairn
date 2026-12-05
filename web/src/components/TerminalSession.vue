@@ -50,7 +50,6 @@ const terminalKeys = [
 ] as const
 const { preferences, effectivePersonalAppearance } = useAppearance()
 const isWindows = /^Win/.test(navigator.platform)
-const windowsFirefox = isWindows && navigator.userAgent.includes('Firefox/')
 const termEl = ref<HTMLElement>()
 const backgroundURL = ref<string>()
 const backgroundState = ref<'default' | 'loading' | 'ready' | 'failed'>('default')
@@ -364,7 +363,7 @@ onMounted(async () => {
   fit = new FitAddon()
   term.loadAddon(fit)
   term.open(termEl.value!)
-  if (windowsFirefox) terminalRow = term.element?.querySelector<HTMLElement>('.xterm-rows > div')
+  terminalRow = term.element?.querySelector<HTMLElement>('.xterm-rows > div')
   if (term.textarea) installIOSInputListeners(termEl.value!, term.textarea)
   term.onSelectionChange(() => {
     hasSelection.value = !!term?.hasSelection()
@@ -646,11 +645,7 @@ async function confirmHostKey(_observed: SSHHostKeyChange, version: number) {
     <div class="session-body">
       <div
         class="session-terminal"
-        :class="{
-          'session-terminal--windows-firefox': windowsFirefox,
-          'session-terminal--mobile-keys': showTerminalKeys,
-          'session-terminal--workspace-wallpaper': active && sharesWorkspaceWallpaper,
-        }"
+        :class="{ 'session-terminal--workspace-wallpaper': active && sharesWorkspaceWallpaper }"
         data-testid="session-terminal"
         :data-background-state="sharesWorkspaceWallpaper ? 'ready' : backgroundState"
         :style="terminalAppearanceStyle"
@@ -958,6 +953,8 @@ async function confirmHostKey(_observed: SSHHostKeyChange, version: number) {
   flex: 1;
   min-height: 0;
   min-width: 0;
+  /* FitAddon measures its direct parent's border box. Reserve vertical space outside it. */
+  padding-block: 8px var(--terminal-bottom-clearance, 0px);
   background-color: #181818;
   background-position: center;
   background-size: cover;
@@ -969,20 +966,7 @@ async function confirmHostKey(_observed: SSHHostKeyChange, version: number) {
 
 .terminal-viewport {
   height: 100%;
-  padding: 8px;
-}
-
-.session-terminal--mobile-keys {
-  padding-block: 8px;
-}
-
-.session-terminal--windows-firefox {
-  /* FitAddon measures its direct parent's border box. Reserve vertical space outside it. */
-  padding-block: 8px var(--terminal-bottom-clearance, 0px);
-}
-
-.session-terminal:is(.session-terminal--windows-firefox, .session-terminal--mobile-keys) .terminal-viewport {
-  padding-block: 0;
+  padding-inline: 8px;
 }
 
 .session-terminal :deep(.xterm-viewport) {

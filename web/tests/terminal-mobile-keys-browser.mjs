@@ -22,7 +22,7 @@ const fixtures = {
 }
 
 async function openTerminal(browser, options) {
-  const page = await browser.newPage(options)
+  const page = await browser.newPage({ locale: 'zh-CN', ...options })
   page.setDefaultTimeout(8000)
   const input = []
   const dimensions = []
@@ -126,8 +126,11 @@ async function measure(client) {
     assert.ok(box && box.height >= 44 && box.width >= 44)
     assert.ok(box.x >= bar.x && box.x + box.width <= bar.x + bar.width + 0.1, 'all keys fit within the viewport')
   }
-  const last = await client.screen.locator('.xterm-rows > div').last().boundingBox()
-  assert.ok(last && last.y + last.height <= bar.y - 8 + 0.1, 'the last terminal row stays above the key bar')
+  const rows = client.screen.locator('.xterm-rows > div')
+  const first = await rows.first().boundingBox()
+  const last = await rows.last().boundingBox()
+  assert.ok(first && last && last.y + last.height <= bar.y - first.height / 2 + 0.1,
+    'the last terminal row leaves half a row above the key bar')
   assert.ok(await client.textarea.evaluate((element) => element === document.activeElement), 'terminal keeps focus')
   return bar
 }
