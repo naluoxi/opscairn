@@ -96,7 +96,7 @@ func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targ
 	return pinnedPowerShellCommand(scriptURL, arguments, WindowsScript(targets), "Agent installer SHA-256 mismatch. 安装脚本 SHA-256 校验失败，未执行。")
 }
 
-func windowsUpdateCommand(publicURL, id, current, next string, target Target) (string, error) {
+func windowsUpdateCommand(publicURL, id, current, next string, target Target, force bool) (string, error) {
 	scriptURL, err := url.JoinPath(publicURL, windowsUpdateScriptPath)
 	if err != nil {
 		return "", err
@@ -111,6 +111,9 @@ func windowsUpdateCommand(publicURL, id, current, next string, target Target) (s
 		" -FromVersion " + powerShellLiteral(current) +
 		" -ToVersion " + powerShellLiteral(next) +
 		" -Architecture " + powerShellLiteral(target.Arch)
+	if force {
+		args += " -Force"
+	}
 	return pinnedPowerShellCommand(scriptURL, args, []byte(windowsUpdater), "Agent PowerShell script SHA-256 mismatch."), nil
 }
 

@@ -29,9 +29,14 @@ install_agent() {
   fi
 
   panel_url= endpoint= ca_base64= ca_sha256= token= replace_agent= allow_http=false
-  local update_agent= update_from= update_arch= update_mode=false
-  local release_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  local update_agent= update_from= update_arch= update_mode=false force=false
   while [ "$#" -gt 0 ]; do
+    if [ "$1" = --force ]; then
+      force=true
+      update_mode=true
+      shift
+      continue
+    fi
     [ "$#" -ge 2 ] || fail '安装参数缺少值' 'An installer argument is missing its value.'
     case "$1" in
       --server) panel_url=$2 ;;
@@ -52,7 +57,7 @@ install_agent() {
     shift 2
   done
   if [ "$update_mode" = true ]; then
-    [ -n "$update_agent" ] && [ -n "$update_arch" ] && [[ "$update_from" =~ $release_pattern ]] &&
+    [ -n "$update_agent" ] && [ -n "$update_arch" ] && [ -n "$update_from" ] &&
       [ -z "$endpoint$ca_base64$ca_sha256$token$replace_agent" ] ||
       fail '更新参数无效，不能与注册或重新接入参数混用' 'Invalid update arguments. Keep update and enrollment or recovery arguments separate.'
   fi
@@ -84,23 +89,10 @@ install_agent() {
     *) fail '当前架构未提供 Agent 安装包' 'No Agent package is available for this architecture.' ;;
   esac
   version=# @AGENT_VERSION@
+# @RELEASE_UPDATE@
   if [ -n "$update_agent" ]; then
-    [ "$package_arch" = "$update_arch" ] && [[ "$version" =~ $release_pattern ]] ||
-      fail '当前架构或更新目标版本不匹配' 'The architecture or target update version does not match.'
-    # Compare numeric components as strings by length to avoid shell integer overflow.
-    local current_parts candidate_parts i ordered=false
-    local LC_ALL=C
-    IFS=. read -r -a current_parts <<< "${update_from#v}"
-    IFS=. read -r -a candidate_parts <<< "${version#v}"
-    for i in 0 1 2; do
-      [ "${candidate_parts[i]}" != "${current_parts[i]}" ] || continue
-      if [ "${#candidate_parts[i]}" -gt "${#current_parts[i]}" ] ||
-        { [ "${#candidate_parts[i]}" -eq "${#current_parts[i]}" ] && [[ "${candidate_parts[i]}" > "${current_parts[i]}" ]]; }; then
-        ordered=true
-      fi
-      break
-    done
-    [ "$ordered" = true ] || fail '更新目标必须严格高于已部署的正式版本' 'The target release must be newer than the installed release.'
+    [ "$package_arch" = "$update_arch" ] && allows_release_update "$version" "$update_from" "$force" ||
+      fail '架构或版本不符合此更新命令' 'The architecture or release does not match this update command.'
   fi
 
   command -v flock >/dev/null 2>&1 || fail '缺少 flock，无法独占 Agent 安装操作' \

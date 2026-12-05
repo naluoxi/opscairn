@@ -9,37 +9,59 @@ import (
 	"github.com/google/uuid"
 )
 
-// Compare only canonical releases with all three numeric components.
-var releasePattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+type UpdateAction string
 
-func newerRelease(candidate, current string) bool {
+const (
+	Upgrade   UpdateAction = "upgrade"
+	Reinstall UpdateAction = "reinstall"
+	Downgrade UpdateAction = "downgrade"
+)
+
+func (a UpdateAction) Allows(force bool) bool {
+	return a == Upgrade || (force && (a == Reinstall || a == Downgrade))
+}
+
+var releasePattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.(0|[1-9][0-9]*))?$`)
+
+func releaseAction(candidate, current string) UpdateAction {
 	a, b := releasePattern.FindStringSubmatch(candidate), releasePattern.FindStringSubmatch(current)
 	if a == nil || b == nil {
-		return false
+		return ""
 	}
 	for i := 1; i < len(a); i++ {
-		if a[i] != b[i] {
-			if len(a[i]) != len(b[i]) {
-				return len(a[i]) > len(b[i])
-			}
-			return a[i] > b[i]
+		x, y := a[i], b[i]
+		switch {
+		case x == y:
+			continue
+		case x == "": // Only the RC number can be absent. A final release follows every RC.
+			return Upgrade
+		case y == "":
+			return Downgrade
+		case len(x) > len(y) || (len(x) == len(y) && x > y):
+			return Upgrade
+		default:
+			return Downgrade
 		}
 	}
-	return false
+	return Reinstall
 }
 
 // UpdateTarget matches the deployed Agent's OS and architecture to a local
 // package from the trusted manifest. Unknown and development versions opt out.
-func (s *Service) UpdateTarget(current, os, arch string) (Target, bool) {
-	if s == nil || !newerRelease(s.manifest.Version, current) {
-		return Target{}, false
+func (s *Service) UpdateTarget(current, os, arch string) (Target, UpdateAction) {
+	if s == nil {
+		return Target{}, ""
+	}
+	action := releaseAction(s.manifest.Version, current)
+	if action == "" {
+		return Target{}, ""
 	}
 	for _, target := range s.manifest.Targets {
 		if target.OS == os && target.Arch == arch && s.Available(target) {
-			return target, true
+			return target, action
 		}
 	}
-	return Target{}, false
+	return Target{}, ""
 }
 
 func SupportsUpdateCommand(target Target, method string) bool {
@@ -62,10 +84,10 @@ func SupportsUpdateCommand(target Target, method string) bool {
 	}
 }
 
-func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method string) (string, error) {
+func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method string, force bool) (string, error) {
 	id, err := uuid.Parse(agentID)
-	target, available := s.UpdateTarget(current, os, arch)
-	if err != nil || id == uuid.Nil || id.String() != agentID || !available || !SupportsUpdateCommand(target, method) {
+	target, action := s.UpdateTarget(current, os, arch)
+	if err != nil || id == uuid.Nil || id.String() != agentID || !action.Allows(force) || !SupportsUpdateCommand(target, method) {
 		return "", ErrUnavailable
 	}
 	file, _, err := s.OpenArtifact(target.Filename)
@@ -74,7 +96,7 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 	}
 	_ = file.Close()
 	if target.OS == "windows" {
-		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target)
+		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force)
 	}
 	scriptURL, err := url.JoinPath(publicURL, "api/agent/install.sh")
 	if err != nil {
@@ -82,6 +104,9 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 	}
 	updateArgs := " --update-agent " + shellQuote(agentID) +
 		" --update-from " + shellQuote(current) + " --update-arch " + shellQuote(target.Arch)
+	if force {
+		updateArgs += " --force"
+	}
 	if target.OS == "darwin" {
 		return s.macOSPinnedCommand(publicURL, updateArgs+" --update-mode "+shellQuote(method), s.MacOSTargets()), nil
 	}
