@@ -41,6 +41,17 @@ Panel 读取 `/etc/opscairn/config.yaml`，Compose 文件将部署目录中的 `
 
 Passkey 和 GitHub 登录在控制台的**设置 → 登录认证配置**中设置，不在此文件中配置，详见 [HTTPS 与反向代理](reverse-proxy.md#passkey-与-github-登录)。
 
+## 启用个人空间
+
+个人空间默认关闭。要在已有部署中启用它，请编辑与 `compose.yaml` 同目录的 `config.yaml`，添加或更新以下顶层配置。
+
+```yaml
+personal_space:
+  enabled: true
+```
+
+保存后在该目录运行 `docker compose restart controlplane`。登录控制台，打开**个人空间**即可查看自己的文件。管理员可在**设置 → 个人空间**调整默认配额。
+
 ## 使用已有的 PostgreSQL
 
 Panel 需要 PostgreSQL 14 或更高版本，测试环境使用 17。

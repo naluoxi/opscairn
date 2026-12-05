@@ -32,4 +32,4 @@
 - **远程桌面**：VNC 无需额外配置即可在浏览器中使用。RDP 默认关闭：在 `config.yaml` 中设置 `rdp.enabled: true` 并重启 Panel 后，Panel 会启动内置的 guacd。首次连接时会固定 RDP 服务器的证书。
 - **Docker**：适用于 Agent 可以访问 Docker socket 的 Linux 和 macOS 主机。查看容器、读取日志，以及启动、停止和重启容器分别对应三项独立的权限。
 - **网关**：SSH、数据库、VNC 和 RDP 连接都可以经由一台 Agent 主机或 SSH 主机，访问只有该主机才能连接的 TCP 服务。网关仅支持一跳，目标必须是 IP 地址。
-- **个人空间**：每个用户在 Panel 的数据卷上拥有独立的目录，默认软配额为 10 GiB。设置 `personal_space.enabled: true` 后启用。主机开启**允许 Linux / macOS 终端挂载个人空间**后，用户可以在安装了 `mount.cifs` 的 Linux 主机和 macOS 主机的终端中挂载个人空间。在 RDP 会话中，个人空间显示为 `\\tsclient\OpsCairn`。
+- **个人空间**：每个用户在 Panel 的数据卷上拥有独立的目录，默认软配额为 10 GiB。设置 `personal_space.enabled: true` 后启用。主机开启**允许 Linux / macOS 终端挂载个人空间**后，用户可以在安装了 `mount.cifs` 的 Linux 主机和 macOS 主机的终端中挂载个人空间。在 RDP 会话中，个人空间显示为 `\\tsclient\OpsCairn`。具体步骤见[配置示例](configuration.md#启用个人空间)。

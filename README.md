@@ -62,6 +62,8 @@ enrollment:
 database:
   name: opscairn
   user: opscairn
+personal_space:
+  enabled: true  # Optional. Omit this section to leave personal space off.
 EOF
 )
 
@@ -104,7 +106,7 @@ More features include alerts, access control and auditing, and nine interface la
 | [AI assistant](docs/ai.md) | Models, what the provider receives, execution modes, memory |
 | [Hosts and remote access](docs/hosts.md) | Monitoring, alerts, status page, terminals, files, desktops, Docker, gateways |
 | [Database workspace](docs/databases.md) | Connections, drivers, access levels, transactions |
-| [Configuration](docs/configuration.md) | Settings, secrets, using an existing PostgreSQL server |
+| [Configuration](docs/configuration.md) | Settings, secrets, [enabling personal space](docs/configuration.md#enable-personal-space), using an existing PostgreSQL server |
 | [HTTPS and reverse proxies](docs/reverse-proxy.md) | NGINX for the console and for Agents, passkeys, GitHub sign-in |
 | [Operations](docs/operations.md) | Backup, restore, upgrades, troubleshooting |
 

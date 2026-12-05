@@ -41,6 +41,17 @@ The Panel reads `/etc/opscairn/config.yaml`, which the Compose file mounts read-
 
 Passkeys and GitHub sign-in are set up in the console under **Settings → Sign-in authentication configuration**, not in this file. See [HTTPS and reverse proxies](reverse-proxy.md#passkeys-and-github-sign-in).
 
+## Enable personal space
+
+Personal space is off by default. To enable it on an existing installation, add or update this top-level section in the `config.yaml` next to `compose.yaml`.
+
+```yaml
+personal_space:
+  enabled: true
+```
+
+From that directory, run `docker compose restart controlplane`. Sign in and open **Personal space** to see your files. Administrators can adjust the default quota under **Settings → Personal space**.
+
 ## Use an existing PostgreSQL server
 
 The Panel needs PostgreSQL 14 or later; it is tested with 17.

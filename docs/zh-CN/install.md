@@ -49,6 +49,8 @@ enrollment:
 database:
   name: opscairn
   user: opscairn
+personal_space:
+  enabled: true  # 可选，省略此项时个人空间默认关闭
 EOF
 )
 ```
@@ -65,6 +67,7 @@ EOF
 - `agent.tls_sans`：写入 Panel TLS 证书的地址。Agent 会校验该证书，因此 Agent 连接 Panel 时使用的每个 IP 地址或域名都必须列出。
 - `enrollment.public_url`：受管主机下载安装文件的地址。`enrollment.agent_endpoint`：Agent 的连接地址。
 - `agent.listen`：开发用的明文 Agent 监听地址，此处限定为容器内的回环地址。
+- `personal_space.enabled` 为每个用户启用 Panel 上的文件空间。已有部署请参阅[启用个人空间](configuration.md#启用个人空间)。
 
 `set -C` 使命令在文件已存在时终止，不会覆盖已有文件，因此重复执行不会替换已生成的密钥。其他配置项见[配置](configuration.md)。
 
