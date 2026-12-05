@@ -406,6 +406,7 @@ onUnmounted(() => {
   white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.5;
   text-decoration: none;
   color: var(--oc-text);
 }

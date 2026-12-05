@@ -307,18 +307,21 @@
 :where(.public-monitor) .node-resources {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 17px;
+  column-gap: 17px;
   padding: 18px;
 }
 
-:where(.public-monitor) .node-resource span,
-:where(.public-monitor) .node-resource strong {
-  display: block;
+:where(.public-monitor) .node-resource {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
 }
 
 :where(.public-monitor) .node-resource span {
   color: var(--oc-secondary);
   font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 :where(.public-monitor) .node-resource strong {
