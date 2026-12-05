@@ -9,6 +9,8 @@ const dist = process.env.OPSCAIRN_TERMINAL_TEST_DIST ?? fileURLToPath(new URL('.
 const screenshotDir = process.env.OPSCAIRN_TERMINAL_TEST_SCREENSHOTS
 const origin = 'http://terminal.test'
 const windowsAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0'
+const iphoneAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
+const androidAgent = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36'
 const fixtures = {
   '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true },
   '/api/account/appearance': { version: '0', media: {} },
@@ -93,6 +95,8 @@ async function measure({ page, surface }) {
     const last = rows[rows.length - 1]
     const surfaceRect = surface.getBoundingClientRect()
     const parentRect = parent.getBoundingClientRect()
+    const rail = terminal.querySelector('.scrollbar.vertical')
+    const keys = surface.closest('.session').querySelector('.terminal-keys')
     return {
       rows: rows.length,
       rowHeight: first.getBoundingClientRect().height,
@@ -102,24 +106,31 @@ async function measure({ page, surface }) {
       surfaceWidth: surfaceRect.width,
       fitHeight: parseFloat(getComputedStyle(parent).height),
       fitWidth: parseFloat(getComputedStyle(parent).width),
+      screenWidth: parseFloat(screen.style.width),
+      railWidth: rail.getBoundingClientRect().width,
       topGap: parentRect.top - surfaceRect.top,
       gap: surfaceRect.bottom - parentRect.bottom,
       naturalGap: parentRect.bottom - last.getBoundingClientRect().bottom,
       lastBottom: last.getBoundingClientRect().bottom,
       fitBottom: parentRect.bottom,
       lastOutput: last.textContent.trimEnd(),
+      keysGap: keys ? keys.getBoundingClientRect().top - surfaceRect.bottom : null,
     }
   })
 }
 
-function assertWindowsFit(client, geometry) {
+function assertFit(client, geometry) {
   const { rows, cols } = client.resizes.at(-1)
   assert.equal(geometry.fitWidth, geometry.surfaceWidth, 'FitAddon keeps its existing width')
   assert.equal(geometry.topGap, 8, 'the regular top inset remains in place')
   assert.ok(Math.abs(geometry.gap - geometry.rowHeight / 2) < 0.04, 'the entire bottom reserve is half the actual row')
   const expectedRows = Math.floor(Math.floor(geometry.fitHeight) / geometry.cellHeight + 1e-7)
+  const availableWidth = Math.floor(geometry.fitWidth) - geometry.railWidth
+  const cellWidth = geometry.screenWidth / cols
   assert.equal(rows, expectedRows, 'PTY resize uses the reduced viewport height')
   assert.equal(geometry.rows, rows, 'rendered rows agree with the PTY resize')
+  assert.ok(availableWidth - geometry.screenWidth >= -1 && availableWidth - geometry.screenWidth < cellWidth + 1,
+    'the reported columns fill the usable width to within one rendered cell')
   assert.equal(geometry.lastOutput, 'last-row ' + cols + 'x' + rows)
   assert.ok(geometry.lastBottom <= geometry.fitBottom + 0.1, 'bottom prompt fits inside the measured viewport')
   assert.ok(geometry.naturalGap < geometry.rowHeight + 0.1, 'only the remainder of a single row stays unused')
@@ -233,7 +244,7 @@ try {
   const windows = await openTerminal(firefoxBrowser, { platform: 'Win32', userAgent: windowsAgent, viewport: large })
   const maximized = await measure(windows)
   await capture(windows, 'maximized')
-  assertWindowsFit(windows, maximized)
+  assertFit(windows, maximized)
   const full = windows.resizes.at(-1)
   assert.deepEqual(windows.opens, [full], 'initial PTY dimensions already account for the bottom gap')
 
@@ -241,7 +252,7 @@ try {
   const heightAt61 = Math.ceil(large.height - maximized.surfaceHeight + maximized.cellHeight * 61 + 4)
   await windows.page.setViewportSize({ width: large.width, height: heightAt61 })
   const recovered = await measure(windows)
-  assertWindowsFit(windows, recovered)
+  assertFit(windows, recovered)
   assert.equal(Math.floor(recovered.surfaceHeight / recovered.cellHeight), 61, 'legacy fit reported 61 rows')
   assert.equal(Math.floor((recovered.fitHeight - 8) / recovered.cellHeight), 59, 'stacked padding allowed only 59 rows')
   assert.equal(recovered.rows, 60, 'half-row reserve allows 60 fully visible rows')
@@ -250,7 +261,7 @@ try {
 
   await windows.page.setViewportSize(restored)
   const smaller = await measure(windows)
-  assertWindowsFit(windows, smaller)
+  assertFit(windows, smaller)
   const reduced = windows.resizes.at(-1)
   assert.ok(reduced.rows < full.rows && reduced.cols < full.cols, 'restoring a smaller window reduces both dimensions')
   await capture(windows, 'restored')
@@ -261,7 +272,7 @@ try {
   for (const height of [otherHeight - 1, otherHeight, otherHeight + 1]) {
     await windows.page.setViewportSize({ width: restored.width, height })
     const geometry = await measure(windows)
-    assertWindowsFit(windows, geometry)
+    assertFit(windows, geometry)
     edge.push(geometry.rows)
     edgeWidths.push(windows.resizes.at(-1).cols)
   }
@@ -269,7 +280,7 @@ try {
   assert.deepEqual(edgeWidths, [reduced.cols, reduced.cols, reduced.cols], 'height-only changes preserve columns')
 
   await windows.page.setViewportSize(large)
-  assertWindowsFit(windows, await measure(windows))
+  assertFit(windows, await measure(windows))
   assert.deepEqual(windows.resizes.at(-1), full, 'maximizing again restores the original PTY size')
   await windows.changeFont(23)
   await windows.page.waitForFunction(() => {
@@ -277,7 +288,7 @@ try {
     return row && parseFloat(getComputedStyle(row).fontSize) === 23
   })
   const largerFont = await measure(windows)
-  assertWindowsFit(windows, largerFont)
+  assertFit(windows, largerFont)
   assert.ok(largerFont.rowHeight > maximized.rowHeight && largerFont.gap > maximized.gap)
   assert.ok(windows.resizes.at(-1).cols < full.cols && largerFont.rows < full.rows)
   assert.equal(windows.opens.length, 1, 'font changes preserve the existing connection')
@@ -292,30 +303,50 @@ try {
     platform: 'Win32', userAgent: windowsAgent, viewport: restored, deviceScaleFactor: 1.25,
   })
   assert.equal(await scaled.page.evaluate(() => devicePixelRatio), 1.25)
-  assertWindowsFit(scaled, await measure(scaled))
+  assertFit(scaled, await measure(scaled))
   await scaled.page.setViewportSize(large)
-  assertWindowsFit(scaled, await measure(scaled))
+  assertFit(scaled, await measure(scaled))
   assert.deepEqual(scaled.errors, [])
   await scaled.page.close()
 
   const chromiumBrowser = await chromium.launch()
   const webkitBrowser = await webkit.launch()
   browsers.push(chromiumBrowser, webkitBrowser)
-  for (const [browser, options] of [
-    [firefoxBrowser, { platform: 'MacIntel', viewport: large }],
-    [chromiumBrowser, { platform: 'Win32', viewport: large }],
-    [webkitBrowser, {
+  for (const [name, browser, options] of [
+    ['firefox-desktop', firefoxBrowser, { platform: 'MacIntel', viewport: large }],
+    ['chromium-desktop', chromiumBrowser, { platform: 'Win32', viewport: large }],
+    ['webkit-desktop', webkitBrowser, { platform: 'MacIntel', viewport: large }],
+    ['firefox-compact', firefoxBrowser, {
+      platform: 'Linux armv8l', viewport: { width: 360, height: 844 }, hasTouch: true,
+      userAgent: 'Mozilla/5.0 (Android 16; Mobile; rv:159.0) Gecko/159.0 Firefox/159.0',
+    }],
+    ['chromium-mobile', chromiumBrowser, {
+      platform: 'Linux armv8l', viewport: { width: 360, height: 844 }, isMobile: true, hasTouch: true,
+      userAgent: androidAgent,
+    }],
+    ['webkit-mobile', webkitBrowser, {
       platform: 'iPhone', viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true,
-      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+      userAgent: iphoneAgent,
     }],
   ]) {
     const client = await openTerminal(browser, options)
     const geometry = await measure(client)
-    const padding = options.platform === 'iPhone' ? 8 : 0
-    assert.equal(geometry.gap, padding, 'only Windows Firefox reserves the extra half row')
-    assert.ok(Math.abs(geometry.fitHeight - geometry.surfaceHeight + 2 * padding) < 0.04)
+    assertFit(client, geometry)
+    const initial = client.resizes.at(-1)
+    assert.deepEqual(client.opens, [initial], 'opening the PTY uses the fitted size')
+    assert.equal(geometry.keysGap, options.viewport.width <= 900 ? 0 : null, 'the mobile key tray has its own space')
+    await client.changeFont(23)
+    await client.page.waitForFunction(() => {
+      const row = document.querySelector('.xterm-rows > div')
+      return row && parseFloat(getComputedStyle(row).fontSize) === 23
+    })
+    const enlarged = await measure(client)
+    assertFit(client, enlarged)
+    assert.ok(enlarged.gap > geometry.gap, 'the reserve grows with the actual row height')
+    assert.ok(enlarged.rows < initial.rows && client.resizes.at(-1).cols < initial.cols)
+    assert.deepEqual(client.opens, [initial], 'font changes resize the existing PTY')
     assert.deepEqual(client.errors, [])
-    await capture(client, 'control-' + browser.browserType().name())
+    await capture(client, name)
     await client.page.close()
   }
   await verifyScrollbar(firefoxBrowser, large)
