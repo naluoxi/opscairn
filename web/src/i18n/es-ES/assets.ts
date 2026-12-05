@@ -65,6 +65,8 @@ export default {
   "assets.agentEnrollment.wuQuanManageAgent": "Sin permiso para gestionar Agent",
   "assets.agentEnrollment.versionReported": "Versión informada {version}",
   "assets.agentEnrollment.updateAvailable": "Actualización a {version} disponible",
+  "assets.agentEnrollment.reinstallCommand": "Ver comando para reinstalar {version}",
+  "assets.agentEnrollment.downgradeCommand": "Ver comando para volver a una versión anterior ({from} → {to})",
   "assets.agentEnrollment.showUpdateCommand": "Ver comando de actualización",
   "assets.agentEnrollment.manualUpdate": "Actualiza manualmente con el método de despliegue original.",
   "assets.agentEnrollment.runUpdateOnHost": "Ejecuta el comando en el equipo del Agent. El servicio se reiniciará brevemente.",

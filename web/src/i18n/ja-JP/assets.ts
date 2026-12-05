@@ -65,6 +65,8 @@ export default {
   "assets.agentEnrollment.wuQuanManageAgent": "Agent を管理する権限がありません",
   "assets.agentEnrollment.versionReported": "報告されたバージョン {version}",
   "assets.agentEnrollment.updateAvailable": "{version} に更新できます",
+  "assets.agentEnrollment.reinstallCommand": "{version} の再インストールコマンドを表示",
+  "assets.agentEnrollment.downgradeCommand": "ダウングレードコマンドを表示（{from} → {to}）",
   "assets.agentEnrollment.showUpdateCommand": "更新コマンドを表示",
   "assets.agentEnrollment.manualUpdate": "元の導入方法に従って手動で更新してください。",
   "assets.agentEnrollment.runUpdateOnHost": "Agent ホストで実行してください。サービスは一時的に再起動します。",

@@ -11,8 +11,13 @@ fail() {
 printf '\n%s\n%s\n%s\n' 'OpsCairn Agent | macOS' '----------------------------------------' '检查运行环境 / Checking the host' >&2 || :
 
 server= endpoint= token= ca_sha256= allow_http=false replace_agent=
-update_agent= update_from= update_arch= update_mode=
+update_agent= update_from= update_arch= update_mode= force=false
 while [ "$#" -gt 0 ]; do
+  if [ "$1" = --force ]; then
+    force=true
+    shift
+    continue
+  fi
   [ "$#" -ge 2 ] || fail '安装参数缺少值' 'An installer argument is missing its value.'
   case "$1" in
     --server) server=$2 ;;
@@ -44,21 +49,7 @@ matches_sha256() {
   printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c --status
 }
 
-is_newer() {
-  local candidate=$1 current=$2 i
-  local -a current_parts candidate_parts
-  local pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-  [[ "$candidate" =~ $pattern && "$current" =~ $pattern ]] || return 1
-  IFS=. read -r -a candidate_parts <<< "${candidate#v}"
-  IFS=. read -r -a current_parts <<< "${current#v}"
-  for i in 0 1 2; do
-    [ "${candidate_parts[i]}" != "${current_parts[i]}" ] || continue
-    [ "${#candidate_parts[i]}" -gt "${#current_parts[i]}" ] ||
-      { [ "${#candidate_parts[i]}" -eq "${#current_parts[i]}" ] && [[ "${candidate_parts[i]}" > "${current_parts[i]}" ]]; }
-    return
-  done
-  return 1
-}
+# @RELEASE_UPDATE@
 
 arch=$(uname -m)
 # An Apple Silicon terminal may be running under Rosetta.
@@ -68,11 +59,11 @@ case "$arch" in
   *) fail '当前架构未提供 macOS Agent 安装包' 'No macOS Agent package is available for this architecture.' ;;
 esac
 version=# @AGENT_VERSION@
-if [ -n "$update_agent$update_from$update_arch$update_mode" ]; then
+if [ -n "$update_agent$update_from$update_arch$update_mode" ] || [ "$force" = true ]; then
   [ "$update_mode" = "$install_mode" ] || fail '更新命令与当前执行权限不匹配，请按原安装模式运行' \
       'Run the update with the same privileges as the original installation.'
   [ -z "$endpoint$token$ca_sha256$replace_agent" ] && [[ "$update_agent" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] &&
-    [ "$package_arch" = "$update_arch" ] && is_newer "$version" "$update_from" || fail '更新身份、架构或版本不匹配' \
+    [ "$package_arch" = "$update_arch" ] && allows_release_update "$version" "$update_from" "$force" || fail '更新身份、架构或版本不匹配' \
         'The update identity, architecture or version does not match.'
 else
   [[ "$endpoint" =~ ^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$ ]] && [ -n "$token" ] || fail '注册需要有效的接入地址和注册令牌' \

@@ -21,6 +21,7 @@ const platform = ref<AgentInstallPlatform>('linux')
 const installation = ref<InstallationCommand>()
 const updateCommand = ref<AgentCommand>()
 const requestingUpdate = ref(false)
+const forceFeedback = ref<'success' | 'failure'>()
 const installationExpired = ref(false)
 const enrollmentSection = ref<HTMLElement>()
 const { state: copyState, copy, reset: resetCopy } = useCopyFeedback()
@@ -32,6 +33,14 @@ const needsRefresh = ref(false)
 const error = ref('')
 const busy = computed(() => issuing.value || retiring.value || requestingUpdate.value)
 const replacement = computed(() => !status.value?.bound && Boolean(status.value?.retired_agent_id))
+const updateOffer = computed(() => status.value?.update ?? status.value?.force_update)
+const forceCommandLabel = computed(() => {
+  const offer = status.value?.force_update
+  if (!offer) return ''
+  return offer.action === 'downgrade'
+    ? tr('assets.agentEnrollment.downgradeCommand', { from: status.value?.agent_version, to: offer.version })
+    : tr('assets.agentEnrollment.reinstallCommand', { version: offer.version })
+})
 const windowsArchitectures = computed(() => (status.value?.windows_architectures ?? ['amd64']).map(arch => arch === 'arm64' ? 'ARM64' : 'x64').join(' / '))
 const macOSArchitectures = computed(() => (status.value?.macos_architectures ?? []).map(arch => arch === 'arm64' ? 'Apple Silicon' : 'Intel').join(' / '))
 const platformNotice = computed(() => {
@@ -46,7 +55,13 @@ const platformNotice = computed(() => {
 const ready = computed(() => allowed.value && !needsRefresh.value && !failed.value && status.value?.configured && !status.value.bound && !platformNotice.value)
 let timer: ReturnType<typeof setTimeout> | undefined
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
+let forceFeedbackTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
+
+function clearForceFeedback() {
+  clearTimeout(forceFeedbackTimer)
+  forceFeedback.value = undefined
+}
 
 function clearInstallation(expired = false) {
   clearTimeout(expiryTimer)
@@ -82,14 +97,18 @@ async function load(automatic = false) {
     const result = await agentEnrollmentApi.status(props.hostId)
     if (disposed || !allowed.value) return
     const identityChanged = previous && (previous.agent_id !== result.agent_id || previous.retired_agent_id !== result.retired_agent_id)
+    const nextOffer = result.update ?? result.force_update
     if (identityChanged || previous?.agent_version !== result.agent_version ||
-      previous?.update?.version !== result.update?.version || !result.update?.command_available) {
+      previous?.agent_os !== result.agent_os || previous?.agent_arch !== result.agent_arch ||
+      previous?.force_update?.action !== result.force_update?.action || updateOffer.value?.version !== nextOffer?.version ||
+      updateOffer.value?.macos_system_service !== nextOffer?.macos_system_service || !nextOffer?.command_available) {
       updateCommand.value = undefined
+      clearForceFeedback()
       resetCopy()
     }
     status.value = result
     needsRefresh.value = false
-    error.value = ''
+    if (forceFeedback.value !== 'failure') error.value = ''
     if ((result.bound && installation.value) || identityChanged) {
       clearInstallation()
     } else if (installation.value && !result.pending) {
@@ -194,14 +213,23 @@ async function retire() {
 
 async function showUpdateCommand() {
   const current = status.value
-  if (!allowed.value || busy.value || !current?.agent_version || !current.update?.command_available) return
+  const offer = updateOffer.value
+  if (!allowed.value || busy.value || needsRefresh.value || !current?.bound || !current.agent_version || !offer?.command_available) return
   requestingUpdate.value = true
+  updateCommand.value = undefined
   emit('busy', true)
   error.value = ''
+  clearForceFeedback()
   resetCopy()
   try {
-    const result = await agentEnrollmentApi.updateCommand(props.hostId, current.agent_id, current.agent_version, current.update.version)
-    if (!disposed && allowed.value && status.value === current) updateCommand.value = result
+    const result = await agentEnrollmentApi.updateCommand(props.hostId, current.agent_id, current.agent_version, offer.version, Boolean(current.force_update))
+    if (!disposed && allowed.value && status.value === current) {
+      updateCommand.value = result
+      if (current.force_update) {
+        forceFeedback.value = 'success'
+        forceFeedbackTimer = setTimeout(clearForceFeedback, 1500)
+      }
+    }
   } catch (cause) {
     const code = (cause as { response?: { status?: number } }).response?.status
     if (code === 401 || code === 403) {
@@ -213,6 +241,7 @@ async function showUpdateCommand() {
       await load()
     }
     error.value = formError(cause, tr('assets.agentEnrollment.updateCommandFailed'))
+    if (!disposed && current.force_update && status.value === current) forceFeedback.value = 'failure'
   } finally {
     requestingUpdate.value = false
     emit('busy', false)
@@ -233,12 +262,14 @@ watch(platform, () => clearInstallation())
 watch(allowed, (permitted) => {
   if (!permitted) {
     updateCommand.value = undefined
+    clearForceFeedback()
     clearInstallation()
   }
 })
 onBeforeUnmount(() => {
   disposed = true
   clearTimeout(timer)
+  clearForceFeedback()
   clearInstallation()
 })
 </script>
@@ -257,9 +288,26 @@ onBeforeUnmount(() => {
         <el-button link type="primary" :loading="loading" :disabled="busy" @click="load()">{{ tr('assets.agentEnrollment.refreshStatus') }}</el-button>
       </header>
       <template v-if="status.bound">
-        <p>
-          {{ tr('assets.agentEnrollment.versionReported', { version: status.agent_version || '—' }) }}
-          <template v-if="status.agent_os && status.agent_arch"> · {{ status.agent_os }}/{{ status.agent_arch }}</template>
+        <p class="agent-version">
+          <span>
+            {{ tr('assets.agentEnrollment.versionReported', { version: status.agent_version || '—' }) }}
+            <template v-if="status.agent_os && status.agent_arch"> · {{ status.agent_os }}/{{ status.agent_arch }}</template>
+          </span>
+          <el-button
+            v-if="status.force_update"
+            class="oc-stable-loading"
+            link
+            type="primary"
+            :loading="requestingUpdate"
+            :aria-busy="requestingUpdate"
+            :aria-label="forceCommandLabel"
+            :disabled="busy || loading || needsRefresh"
+            @click="showUpdateCommand"
+          >
+            <span :class="{ 'command-label-hidden': forceFeedback }">{{ forceCommandLabel }}</span>
+            <AppIcon v-if="forceFeedback" :name="forceFeedback === 'success' ? 'check' : 'close'"
+              :size="16" class="command-result" :class="{ 'oc-state-error': forceFeedback === 'failure' }" />
+          </el-button>
         </p>
         <el-button type="danger" plain :loading="retiring" :disabled="busy || loading || needsRefresh" @click="retire">{{ tr('assets.agentEnrollment.tuiYiAgent2') }}</el-button>
         <el-alert
@@ -276,13 +324,13 @@ onBeforeUnmount(() => {
         <template v-if="updateCommand">
           <el-alert v-if="updateCommand.http_download" :title="tr('assets.agentEnrollment.httpYeMianHuoXiaZaiCiMingLing')" type="warning" :closable="false" class="installation-notice" />
           <div class="installation-actions">
-            <span>{{ tr(status.update?.macos_system_service ? 'assets.agentEnrollment.runMacSystemUpdate' : 'assets.agentEnrollment.runUpdateOnHost') }}</span>
+            <span>{{ tr(updateOffer?.macos_system_service ? 'assets.agentEnrollment.runMacSystemUpdate' : 'assets.agentEnrollment.runUpdateOnHost') }}</span>
             <el-button type="primary" link class="copy-command" @click="copyCommand">
               <AppIcon v-if="copyState === 'copied'" name="check" :size="14" />
               <span aria-live="polite">{{ copyState === 'copied' ? tr('assets.agentEnrollment.copied') : tr('assets.agentEnrollment.copyUpdateCommand') }}</span>
             </el-button>
           </div>
-          <pre class="installation-command" tabindex="0" :aria-label="tr('assets.agentEnrollment.showUpdateCommand')">{{ updateCommand.command }}</pre>
+          <pre class="installation-command" tabindex="0" :aria-label="forceCommandLabel || tr('assets.agentEnrollment.showUpdateCommand')">{{ updateCommand.command }}</pre>
         </template>
       </template>
       <template v-else>
@@ -360,6 +408,34 @@ onBeforeUnmount(() => {
   margin: 0 0 20px;
   overflow-wrap: anywhere;
   color: var(--oc-secondary);
+}
+
+.agent-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.agent-version .el-button {
+  position: relative;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.command-label-hidden {
+  visibility: hidden;
+}
+
+.command-result {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.command-result:not(.oc-state-error) {
+  color: var(--oc-success);
 }
 
 .copy-command {

@@ -91,12 +91,13 @@ class AgentPackageTest(unittest.TestCase):
 
     def test_release_version_is_an_optional_shared_build_input(self):
         sha = "a" * 40
-        with patch.dict(os.environ, {"RELEASE_VERSION": "v0.1.1"}, clear=True), \
-                patch("agent_assets.build_agent_packages") as build, \
-                patch("sys.argv", ["agent_assets.py", "--source-revision", sha]):
-            build_agent_assets()
-            self.assertEqual(build_version(sha), "v0.1.1")
-            build.assert_called_once_with("v0.1.1", sha, Path("dist/agent-assets"), workers=2)
+        for version in ("v0.1.1", "v0.1.1-rc.1"):
+            with self.subTest(version=version), patch.dict(os.environ, {"RELEASE_VERSION": version}, clear=True), \
+                    patch("agent_assets.build_agent_packages") as build, \
+                    patch("sys.argv", ["agent_assets.py", "--source-revision", sha]):
+                build_agent_assets()
+                self.assertEqual(build_version(sha), version)
+                build.assert_called_once_with(version, sha, Path("dist/agent-assets"), workers=2)
 
         with patch.dict(os.environ, {"RELEASE_VERSION": ""}, clear=True):
             self.assertEqual(build_version(sha), "v0.0.1-dev-" + sha[:12])

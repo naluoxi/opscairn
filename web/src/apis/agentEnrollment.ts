@@ -1,5 +1,11 @@
 import request from '@/utils/request'
 
+interface AgentUpdate {
+  version: string
+  command_available: boolean
+  macos_system_service?: boolean
+}
+
 export interface AgentEnrollmentStatus {
   bound: boolean
   pending: boolean
@@ -15,7 +21,8 @@ export interface AgentEnrollmentStatus {
   agent_version?: string
   agent_os?: string
   agent_arch?: string
-  update?: { version: string; command_available: boolean; macos_system_service?: boolean }
+  update?: AgentUpdate
+  force_update?: AgentUpdate & { action: 'reinstall' | 'downgrade' }
 }
 
 export type AgentInstallPlatform = 'linux' | 'windows' | 'darwin'
@@ -46,10 +53,10 @@ export const agentEnrollmentApi = {
     method: 'POST',
     data: { replace, platform, page_origin: window.location.origin, ...(replaceAgentId ? { replace_agent_id: replaceAgentId } : {}) },
   }),
-  updateCommand: (host: string, agentId: string, fromVersion: string, toVersion: string) => request<AgentCommand>({
+  updateCommand: (host: string, agentId: string, fromVersion: string, toVersion: string, force = false) => request<AgentCommand>({
     url: `/api/hosts/${host}/agent-update-command`,
     method: 'POST',
-    data: { agent_id: agentId, from_version: fromVersion, to_version: toVersion, page_origin: window.location.origin },
+    data: { agent_id: agentId, from_version: fromVersion, to_version: toVersion, page_origin: window.location.origin, ...(force ? { force } : {}) },
   }),
   retire: (host: string, agentId: string) => request<{ host_id: string; agent_id: string; retired_at: string }>({
     url: `/api/hosts/${host}/agent-retirement`,

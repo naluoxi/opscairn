@@ -23,6 +23,9 @@ import (
 //go:embed assets/*.json assets/install.sh assets/linux-services.sh
 var assets embed.FS
 
+//go:embed assets/release-update.sh
+var releaseUpdateScript string
+
 // Set by the build pipeline alongside the generated, embedded manifest.
 var buildCommit string
 
@@ -170,6 +173,7 @@ func (s *Service) Script() ([]byte, error) {
 		return nil, err
 	}
 	content := strings.ReplaceAll(string(template), "# @LINUX_SERVICES@", string(services))
+	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)
 	content = strings.ReplaceAll(content, "# @AGENT_TARGETS@", choices.String())
 	content = strings.ReplaceAll(content, "# @AGENT_VERSION@", shellQuote(s.manifest.Version))
 	return []byte(content), nil

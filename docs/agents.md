@@ -37,7 +37,9 @@ The identity folder holds the Agent's certificate and private key. Keep it when 
 
 ## Update
 
-When the Panel ships a newer Agent release than the one a host runs, the host's **Agent** tab shows **View update command**. Run that command on the host. On Linux, the update replaces the program and rolls back if the new version fails to start. Updates are only offered between release versions such as `v0.1.0`. Agents from development builds never get one.
+When the Panel ships a newer Agent, select **View update command** on the host's **Agent** tab and run the command on the host. Both final releases and release candidates support direct updates. You can follow `v0.1.0 → v0.1.1-rc.1 → v0.1.1-rc.2 → v0.1.1` or skip intermediate versions.
+
+For a standard installation, the tab also offers a reinstall command when the versions match, or a downgrade command showing both versions when the bundled Agent is older. These commands include `--force` (`-Force` on Windows) and preserve the Agent's identity. Development builds do not offer these commands. On Linux, the updater restores the previous binary if the replacement service fails to start.
 
 ## Retire or replace an Agent
 
