@@ -153,8 +153,8 @@ func (f alertsFixture) sample(t *testing.T, agent string, at time.Time, value fl
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO agent_metrics(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds)
-VALUES($1,$2,$3,$4,$4,$4,1)`, f.service.ids.NewID(), agent, at, value); err != nil {
+	if _, err := tx.Exec(`INSERT INTO agent_metric_samples(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage)
+VALUES($1,$2,$3,$4,$4,$4)`, f.service.ids.NewID(), agent, at, value); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(`INSERT INTO agent_metric_latest(agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds)

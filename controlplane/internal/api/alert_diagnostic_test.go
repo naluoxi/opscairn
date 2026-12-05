@@ -88,11 +88,13 @@ VALUES(911,910,901,'diagnostic host','diagnostic-source','cpu','firing','thresho
 		{"diagnostic-source", end, 99},
 		{"replacement-source", at.Add(-time.Second), 99},
 	} {
-		exec(`INSERT INTO agent_metrics(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds) VALUES($1,$2,$3,$4,10,10,1)`, ids.NewID(), sample.agent, sample.at, sample.value)
+		exec(`INSERT INTO agent_metric_samples(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage) VALUES($1,$2,$3,$4,10,10)`, ids.NewID(), sample.agent, sample.at, sample.value)
 	}
-	// A rollup spanning the start must not bring outside samples into the window.
-	exec(`INSERT INTO metric_rollups(agent_id,bucket_at,resolution,stats) VALUES('diagnostic-source',$1,60,
-'{"cpu":{"sum":99,"count":1,"min":99,"max":99}}')`, start.Add(-30*time.Second))
+	// Buckets crossing either edge must not bring outside samples into the exact event window.
+	for _, bucket := range []time.Time{start.Add(-30 * time.Second), end.Add(-30 * time.Second)} {
+		exec(`INSERT INTO agent_metric_rollups(agent_id,bucket_at,resolution,cpu_sum,cpu_count,cpu_min,cpu_max)
+VALUES('diagnostic-source',$1,60,99,1,99,99)`, bucket)
+	}
 	call := aitools.Call{Name: "alert_get_context", Arguments: json.RawMessage(`{"event_id":"911"}`)}
 	result, err := registry.Execute(ctx, reader, call)
 	if err != nil {

@@ -1,12 +1,17 @@
 {
   "format_version": 1,
-  "version": 0,
-  "schema_sha256": "9f6b533c9893481cb98357748242a2cd7dc74eae6632df3560aeeb69aa850f3f",
+  "version": 1,
+  "schema_sha256": "0922155d81891d1702477a121cd2e96d7c7e06aa089930f4e91cf3a7c9c499cb",
   "migrations": [
     {
       "version": 0,
       "name": "000_initial",
       "sha256": "9f6b533c9893481cb98357748242a2cd7dc74eae6632df3560aeeb69aa850f3f"
+    },
+    {
+      "version": 1,
+      "name": "001_numeric_metric_history",
+      "sha256": "4211d34c6bea6b2e59231a056c871bf50fe829910f12000950fea2ae1b7378e3"
     }
   ]
 }

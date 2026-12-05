@@ -163,7 +163,7 @@ func TestMaintenanceExpiryWaitsForFreshEvidenceAndDoesNotReplayRecovery(t *testi
 	}
 	mustExec(t, f.db, `UPDATE monitor_alert_maintenance SET ends_at=clock_timestamp()`)
 	mustExec(t, f.db, `UPDATE monitor_alert_states SET last_sample_at=now()-interval '2 minutes'`)
-	mustExec(t, f.db, `UPDATE agent_metrics SET sampled_at=now()-interval '2 minutes'`)
+	mustExec(t, f.db, `UPDATE agent_metric_samples SET sampled_at=now()-interval '2 minutes'`)
 	mustExec(t, f.db, `UPDATE agent_metric_latest SET sampled_at=now()-interval '2 minutes'`)
 	f.evaluate(t)
 	countRows(t, f.db, `SELECT count(*) FROM monitor_alert_events WHERE reason='maintenance_ended'`, 0)

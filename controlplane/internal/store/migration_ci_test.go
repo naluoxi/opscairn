@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 )
 
 var ciQuiet = MigrateOptions{Logf: func(string, ...any) {}}
@@ -186,6 +187,108 @@ func TestCIMigrationBaselineReplay(t *testing.T) {
 	}
 	if len(ciMigrate(t, baseline, files).Applied) != 0 || len(ciMigrate(t, replay, files).Applied) != 0 {
 		t.Fatal("repeat startup reapplied migration SQL")
+	}
+}
+
+func TestCIMigrationNumericHistoryUpgrade(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	original, err := fs.ReadFile(files, "migrations/000_initial.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v0.1.0 shipped this file as both its migration and its full schema.
+	const releasedHash = "9f6b533c9893481cb98357748242a2cd7dc74eae6632df3560aeeb69aa850f3f"
+	manifest, err := json.Marshal(baselineManifest{
+		FormatVersion: 1, Version: 0, SchemaSHA256: releasedHash,
+		Migrations: []baselineMigrationEntry{{Version: 0, Name: "000_initial", SHA256: releasedHash}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciMigrate(t, db, fstest.MapFS{
+		"migrations/000_initial.sql": {Data: original},
+		"schema/schema.sql":          {Data: original},
+		"schema/baseline.json":       {Data: manifest},
+	})
+	base := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	ciMustExec(t, db, `INSERT INTO hosts(id,name) VALUES(1,'upgrade');
+INSERT INTO agents(id,host_id,credential_hash) VALUES('old',1,'fixture');
+UPDATE public_monitor_settings SET enabled=true;
+INSERT INTO public_monitor_nodes(host_id,public_key,public_name,position) VALUES(1,'upgrade','node',0);
+INSERT INTO agent_metric_latest(agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds,details)
+VALUES('old',now(),60,90,80,100,'{"system":{"os":"linux","cpu_model":"test CPU"}}')`)
+	ciMustExec(t, db, `INSERT INTO agent_metrics(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds,summary,details)
+VALUES(1,'old',$1,20,30,60,99,'{"swap":0,"connections":4294967295,"net_send":22,"net_recv":11}',
+'{"disks":[{"used":"40","total":"100"},{"used":"60","total":"300"}],"network_uplinks":{"recv_rate":0}}'),
+(2,'old',$1::timestamptz+interval '1 second',60,90,80,100,'{"net_uplink_send":12,"net_uplink_recv":8}',NULL)`, base)
+	ciMustExec(t, db, `INSERT INTO metric_rollups(agent_id,bucket_at,resolution,stats) VALUES('old',$1,60,
+'{"cpu":{"sum":80,"min":20,"max":60,"count":2},"net_recv":{"sum":0,"min":0,"max":0,"count":1},
+"disk":{"sum":100,"min":40,"max":60,"count":2},"partial_send":{"sum":9,"min":9,"max":9,"count":1}}')`, base.Add(-48*time.Hour))
+
+	requireRollback := func(reason string) {
+		t.Helper()
+		if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected %q, got %v", reason, err)
+		}
+		ciCount(t, db, "SELECT count(*) FROM schema_migrations", 1)
+		ciCount(t, db, "SELECT count(*) WHERE to_regclass('agent_metric_samples') IS NULL AND to_regclass('agent_metric_rollups') IS NULL", 1)
+		ciCount(t, db, "SELECT count(*) FROM agent_metrics", 2)
+		ciCount(t, db, "SELECT count(*) FROM metric_rollups", 1)
+	}
+	ciMustExec(t, db, `UPDATE metric_rollups SET stats=stats || '{"extra_metric":{"sum":1,"min":1,"max":1,"count":1}}'`)
+	requireRollback("extra_metric")
+	ciMustExec(t, db, "UPDATE metric_rollups SET stats=stats-'extra_metric'")
+	ciMustExec(t, db, `UPDATE agent_metrics SET summary=summary || '{"processes":1.5}' WHERE id=2`)
+	requireRollback("sample verification failed")
+	ciMustExec(t, db, "UPDATE agent_metrics SET summary=summary-'processes' WHERE id=2")
+	// A dependent object prevents the final DROP. The verified copy and its
+	// ledger entry must roll back too, leaving the dependency and source intact.
+	ciMustExec(t, db, "CREATE VIEW external_history AS SELECT id FROM agent_metrics")
+	requireRollback("depend")
+	ciMustExec(t, db, "DROP VIEW external_history")
+
+	applied := ciMigrate(t, db, files).Applied
+	if len(applied) == 0 || applied[0] != "001_numeric_metric_history" {
+		t.Fatalf("unexpected upgrade sequence: %v", applied)
+	}
+	ciCount(t, db, "SELECT count(*) FROM schema_migrations WHERE version=0 AND source='baseline'", 1)
+	ciCount(t, db, "SELECT count(*) FROM schema_migrations WHERE version=1 AND source='migration'", 1)
+	ciCount(t, db, "SELECT count(*) WHERE to_regclass('agent_metrics') IS NULL AND to_regclass('metric_rollups') IS NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_latest WHERE details->'system'->>'cpu_model'='test CPU' AND uptime_seconds=100", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE id=1 AND disk_mount=25 AND partial_recv=0 AND connections=4294967295 AND processes IS NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE memory_count IS NULL AND disk_mount_count IS NULL AND net_recv_min=0", 1)
+
+	inv := inventory.NewStore(db, nil)
+	recent, err := inv.History(t.Context(), 1, base, base.Add(time.Minute))
+	if err != nil || len(recent) != 1 || recent[0].Values["cpu"] != 40 || recent[0].Samples["cpu"] != 2 ||
+		recent[0].Minimum["cpu"] != 20 || recent[0].Maximum["cpu"] != 60 || recent[0].Values["disk"] != 70 ||
+		recent[0].Values["net_recv"] != 11 || recent[0].Values["net_uplink_recv"] != 8 || recent[0].Samples["swap"] != 1 {
+		t.Fatalf("converted raw samples: %+v, %v", recent, err)
+	}
+	old := base.Add(-48 * time.Hour)
+	archived, err := inv.EventHistory(t.Context(), 1, "old", old, old.Add(time.Minute))
+	if err != nil || len(archived) != 1 || archived[0].Samples["cpu"] != 2 || archived[0].Values["cpu"] != 40 ||
+		archived[0].Minimum["cpu"] != 20 || archived[0].Maximum["cpu"] != 60 || archived[0].Samples["net_recv"] != 1 {
+		t.Fatalf("converted archive: %+v, %v", archived, err)
+	}
+	for _, window := range []struct {
+		start time.Time
+		key   string
+		rate  float64
+	}{
+		{base, "net_uplink_recv", 4}, {old, "net_uplink_send", 9},
+	} {
+		public, err := inv.PublicHistory(t.Context(), "upgrade", window.start, window.start.Add(time.Minute))
+		if err != nil || len(public) != 1 || public[0].Values[window.key] != window.rate {
+			t.Fatalf("converted public history: %+v, %v", public, err)
+		}
+		if _, present := public[0].Values["disk"]; present {
+			t.Fatal("missing public mount was filled from the root disk")
+		}
+	}
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("repeat startup reapplied a migration")
 	}
 }
 
