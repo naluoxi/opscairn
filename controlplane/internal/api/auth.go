@@ -44,6 +44,7 @@ func (s *Server) handlePasswordChange(c *gin.Context) {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 		OTP             string `json:"otp"`
+		Ticket          string `json:"ticket"`
 	}
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
@@ -59,7 +60,7 @@ func (s *Server) handlePasswordChange(c *gin.Context) {
 		return
 	}
 	token, _ := c.Cookie(sessionCookie)
-	err = manager.ChangePassword(c.Request.Context(), actor, token, input.CurrentPassword, input.NewPassword, input.OTP)
+	err = manager.ChangePassword(c.Request.Context(), actor, token, input.CurrentPassword, input.NewPassword, auth.Reauthentication{OTP: input.OTP, Ticket: input.Ticket})
 	switch {
 	case err == nil:
 		clearSessionCookie(c, s.cookieSecure)
@@ -69,7 +70,7 @@ func (s *Server) handlePasswordChange(c *gin.Context) {
 	case errors.Is(err, authz.ErrDenied):
 		clearSessionCookie(c, s.cookieSecure)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "会话无效或已过期", "code": "session_invalid"})
-	case errors.Is(err, auth.ErrFactor), errors.Is(err, auth.ErrRateLimited):
+	case errors.Is(err, auth.ErrFactor), errors.Is(err, auth.ErrRateLimited), errors.Is(err, auth.ErrStepUpRequired):
 		s.securityError(c, err, "user.password.change")
 	case errors.Is(err, authz.ErrCurrentPassword):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "当前密码不正确", "code": "current_password_invalid"})

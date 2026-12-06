@@ -15,6 +15,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/testutil/authtest"
 )
 
 // These are persistence and authorization boundary tests. They seed one receipt
@@ -203,7 +204,8 @@ func TestExecutionCredentialArtifactAllowsOwnerNewLoginWithoutRevivingOldLogin(t
 	f := newCredentialBoundaryFixture(t)
 	ctx := context.Background()
 	const replacementPassword = "credential-owner-new-login-password"
-	if err := f.access.ResetPassword(ctx, f.base.admin, f.base.actor.ID, replacementPassword); err != nil {
+	session, ticket := authtest.PasswordResetTicket(t, f.auth, f.base.admin, f.base.adminPassword, f.base.actor.ID, replacementPassword)
+	if err := f.access.ResetPassword(ctx, f.base.admin, session, f.base.actor.ID, replacementPassword, ticket); err != nil {
 		t.Fatal(err)
 	}
 	actor, newToken, err := f.auth.Authenticate(ctx, f.base.actor.Username, replacementPassword)

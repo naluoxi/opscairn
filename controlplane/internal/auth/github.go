@@ -19,6 +19,9 @@ func (s *Service) BeginGitHub(ctx context.Context, id idgen.ID, session string, 
 	purpose := "github_login"
 	if id > 0 {
 		purpose = "github_bind"
+		if err := s.limitInlineProof(ctx, id, proof); err != nil {
+			return "", "", err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -31,14 +34,11 @@ func (s *Service) BeginGitHub(ctx context.Context, id idgen.ID, session string, 
 	}
 	sessionHash := ""
 	if id > 0 {
-		if err := s.RateLimit(ctx, "factor:"+strconv.FormatInt(int64(id), 10), 20); err != nil {
-			return "", "", err
-		}
 		u, err := s.sessionAccount(ctx, tx, id, session)
 		if err != nil {
 			return "", "", err
 		}
-		if err := s.reauthenticate(ctx, tx, u, proof, false); err != nil {
+		if err := s.verifyAction(ctx, tx, u, session, actionScope(bindGitHub, session), proof); err != nil {
 			return "", "", err
 		}
 		sessionHash = secrets.Hash(session)
@@ -70,7 +70,7 @@ func (s *Service) FinishGitHub(ctx context.Context, state, session, code string,
 	if bind {
 		purpose = "github_bind"
 	}
-	f, err := s.takeFlow(ctx, state, purpose)
+	f, err := takeFlow(ctx, s.db, state, purpose)
 	if err != nil {
 		return nil, "", err
 	}
@@ -209,7 +209,7 @@ func githubVerifierAAD(purpose string, id idgen.ID, version idgen.Long) string {
 }
 
 func (s *Service) UnbindGitHub(ctx context.Context, id idgen.ID, session string, proof Reauthentication) error {
-	if err := s.RateLimit(ctx, "factor:"+strconv.FormatInt(int64(id), 10), 20); err != nil {
+	if err := s.limitInlineProof(ctx, id, proof); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -221,7 +221,7 @@ func (s *Service) UnbindGitHub(ctx context.Context, id idgen.ID, session string,
 	if err != nil {
 		return err
 	}
-	if err := s.reauthenticate(ctx, tx, u, proof, false); err != nil {
+	if err := s.verifyAction(ctx, tx, u, session, actionScope(unbindGitHub, session), proof); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM account_github WHERE user_id=$1`, id)

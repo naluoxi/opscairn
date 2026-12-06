@@ -110,7 +110,7 @@ func (s *Service) FinishTOTP(ctx context.Context, id idgen.ID, session, flowToke
 	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(id), 20); err != nil {
 		return err
 	}
-	f, err := s.takeFlow(ctx, flowToken, "totp_setup")
+	f, err := takeFlow(ctx, s.db, flowToken, "totp_setup")
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (s *Service) DisableTOTP(ctx context.Context, id idgen.ID, token, code stri
 }
 
 func (s *Service) FinishOTPLogin(ctx context.Context, pending, code string) (*User, string, error) {
-	f, err := s.takeFlow(ctx, pending, "mfa")
+	f, err := takeFlow(ctx, s.db, pending, "mfa")
 	if err != nil {
 		return nil, "", err
 	}
@@ -241,10 +241,8 @@ func (s *Service) ResetOtherMFA(ctx context.Context, actor idgen.ID, token strin
 	if actor == target {
 		return ErrSecurityDenied
 	}
-	if proof != (Reauthentication{}) {
-		if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(actor), 20); err != nil {
-			return err
-		}
+	if err := s.limitInlineProof(ctx, actor, proof); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -270,7 +268,7 @@ func (s *Service) ResetOtherMFA(ctx context.Context, actor idgen.ID, token strin
 	if u.Role == "admin" {
 		return ErrSecurityDenied
 	}
-	if err := s.verifyAdminAction(ctx, tx, admin, token, proof); err != nil {
+	if err := s.verifyAction(ctx, tx, admin, token, actionScope(resetUserMFA, token, fmt.Sprint(target)), proof); err != nil {
 		return err
 	}
 	if err := s.resetMFAInTx(ctx, tx, u); err != nil {

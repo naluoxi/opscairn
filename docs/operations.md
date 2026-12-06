@@ -86,7 +86,7 @@ There is no downgrade. To go back, restore the pre-upgrade backup with the previ
 | After recreating the containers, the Panel is empty and prints a new admin password | Compose ran under a different project name and created new volumes. Start it from the original directory, and look for the old volumes with `docker volume ls`. |
 | Saved credentials cannot be decrypted | `CREDENTIALS_MASTER_KEY` is not the key that encrypted them. |
 | Memory search only finds keyword matches | Check that the `vector` extension exists in the Panel's database and that a memory vector model is configured. |
-| The admin password is lost | Another admin can reset it under **Users and grants**. If there is no other admin, create one and sign in with the password it prints: `docker compose exec controlplane controlplane user add -config /etc/opscairn/config.yaml -name rescue -role admin` |
+| The admin password is lost | Another admin can reset it under **Users and grants** after verifying their own identity for this reset. If there is no other admin, create one and sign in with the password it prints: `docker compose exec controlplane controlplane user add -config /etc/opscairn/config.yaml -name rescue -role admin` |
 
 These commands show the state and recent logs:
 

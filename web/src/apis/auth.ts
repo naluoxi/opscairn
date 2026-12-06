@@ -1,7 +1,7 @@
 import request from '@/utils/request'
 import { loginLocaleHeaders } from '@/i18n'
 import type { User } from './types'
-import type { LoginResult } from './security'
+import type { LoginResult, Proof } from './security'
 
 // 认证接口。会话走 HttpOnly Cookie（opscairn_session），
 // 同源请求由浏览器自动携带，前端不接触令牌本体。
@@ -18,11 +18,11 @@ export const authApi = {
     return request<User>({ url: '/api/auth/me', method: 'GET', signal })
   },
 
-  changePassword(currentPassword: string, newPassword: string, otp = ''): Promise<{ ok: true }> {
+  changePassword(currentPassword: string, newPassword: string, proof: Proof): Promise<{ ok: true }> {
     return request<{ ok: true }>({
       url: '/api/auth/password',
       method: 'POST',
-      data: { current_password: currentPassword, new_password: newPassword, otp },
+      data: { current_password: currentPassword, new_password: newPassword, ...proof },
     })
   },
 }

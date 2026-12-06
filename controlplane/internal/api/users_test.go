@@ -222,7 +222,17 @@ func TestMultiUserAssetAuthorization(t *testing.T) {
 
 	ws = dial(aliceCookie)
 	const resetPassword = "changed-password-asset-acl"
-	request(adminCookie, "POST", path+"/password", map[string]string{"password": resetPassword}, 204)
+	var challenge struct{ Scope auth.StepUpScope }
+	raw := request(adminCookie, "POST", path+"/password", map[string]string{"password": resetPassword}, 403)
+	if err := json.Unmarshal(raw, &challenge); err != nil || challenge.Scope.Operation != "user.password.reset" {
+		t.Fatal("missing administrator password reset challenge", err)
+	}
+	var proof auth.Reauthentication
+	raw = request(adminCookie, "POST", "/api/auth/security/step-up/verify", map[string]any{"scope": challenge.Scope, "password": adminPassword}, 200)
+	if err := json.Unmarshal(raw, &proof); err != nil || proof.Ticket == "" {
+		t.Fatal("missing administrator verification receipt", err)
+	}
+	request(adminCookie, "POST", path+"/password", map[string]string{"password": resetPassword, "ticket": proof.Ticket}, 204)
 	closed(ws)
 	request(aliceCookie, "GET", "/api/hosts", nil, 401)
 	request("", "POST", "/api/auth/login", map[string]string{"username": "alice", "password": password}, 401)

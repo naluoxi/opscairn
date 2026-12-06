@@ -54,6 +54,9 @@ func userError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		status, message = http.StatusServiceUnavailable, auth.ErrAuditUnavailable.Error()
+	case errors.Is(err, auth.ErrFactor):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "验证失败或已过期，请重新开始", "code": "authentication_failed"})
+		return
 	case errors.Is(err, authz.ErrDenied):
 		status, message = http.StatusForbidden, err.Error()
 	case errors.Is(err, authz.ErrInvalid):
@@ -134,16 +137,20 @@ func (s *Server) handleUserPassword(c *gin.Context) {
 	}
 	var req struct {
 		Password string `json:"password"`
+		Ticket   string `json:"ticket"`
 	}
-	if c.ShouldBindJSON(&req) != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "密码参数无效"})
+	if !decodeSecurityInput(c, &req) {
 		return
 	}
-	if err := s.accessManager().ResetPassword(c.Request.Context(), actorFrom(c), id, req.Password); err != nil {
+	err := s.accessManager().ResetPassword(c.Request.Context(), actorFrom(c), cookieValue(c, sessionCookie), id, req.Password, req.Ticket)
+	switch {
+	case err == nil:
+		c.Status(http.StatusNoContent)
+	case errors.Is(err, auth.ErrStepUpRequired):
+		s.securityError(c, err, "user.password.reset")
+	default:
 		userError(c, err)
-		return
 	}
-	c.Status(http.StatusNoContent)
 }
 
 func (s *Server) handleUserRemove(c *gin.Context) {

@@ -21,6 +21,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/testutil/authtest"
 )
 
 func TestLoginLogoutAuditAtomicity(t *testing.T) {
@@ -113,7 +114,7 @@ func TestPasswordResetFailureAuditSurvivesRollback(t *testing.T) {
 	ctx := context.Background()
 	ids, _ := idgen.New(972)
 	service := auth.NewService(db, time.Hour, 4, ids)
-	admin, _, err := service.CreateUserWithRole(ctx, "reset-admin", "admin")
+	admin, adminPassword, err := service.CreateUserWithRole(ctx, "reset-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,8 @@ CREATE TRIGGER reject_reset_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECU
 	}
 	manager := authz.NewService(db, service, ids)
 	const replacement = "replacement-password-identity-test"
-	if err := manager.ResetPassword(ctx, admin, user.ID, replacement); !errors.Is(err, auth.ErrAuditUnavailable) {
+	adminSession, ticket := authtest.PasswordResetTicket(t, service, admin, adminPassword, user.ID, replacement)
+	if err := manager.ResetPassword(ctx, admin, adminSession, user.ID, replacement, ticket); !errors.Is(err, auth.ErrAuditUnavailable) {
 		t.Fatal("password reset ignored failed success audit")
 	}
 	var after string
@@ -150,7 +152,7 @@ CREATE TRIGGER reject_reset_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECU
 	if err := db.QueryRow(`SELECT detail->>'outcome',detail->>'reason_code' FROM audit_logs WHERE action='user.password.reset.failed'`).Scan(&outcome, &reason); err != nil || outcome != "failed" || reason != "audit_unavailable" {
 		t.Fatalf("rollback failure audit: %q %q %v", outcome, reason, err)
 	}
-	if err := manager.ResetPassword(ctx, user, admin.ID, replacement); !errors.Is(err, authz.ErrDenied) {
+	if err := manager.ResetPassword(ctx, user, token, admin.ID, replacement, ""); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("ordinary user reset was not denied")
 	}
 	var denied int
@@ -159,10 +161,16 @@ CREATE TRIGGER reject_reset_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECU
 	}
 	var all string
 	_ = db.QueryRow("SELECT string_agg(detail::text,'') FROM audit_logs").Scan(&all)
-	for _, secret := range []string{replacement, password, before, token} {
+	for _, secret := range []string{replacement, password, before, token, ticket, adminSession, adminPassword} {
 		if strings.Contains(all, secret) {
 			t.Fatal("reset audit leaked secret material")
 		}
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_reset_audit ON audit_logs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ResetPassword(ctx, admin, adminSession, user.ID, replacement, ticket); err != nil {
+		t.Fatal("rolled-back reset consumed its receipt", err)
 	}
 }
 

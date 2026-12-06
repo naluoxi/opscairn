@@ -7,6 +7,8 @@ import { databaseEngineLabel } from '@/apis/databases'
 import { tr } from '@/i18n'
 import { useActionFeedback } from '@/utils/useActionFeedback'
 import MFAResetDialog from '@/components/MFAResetDialog.vue'
+import ActionVerificationDialog from '@/components/ActionVerificationDialog.vue'
+import PasswordChange from '@/components/PasswordChange.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
@@ -51,6 +53,8 @@ const saveError = ref('')
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const mfaTarget = ref<User>()
+const ownPasswordOpen = ref(false)
+const resetVerification = ref<InstanceType<typeof ActionVerificationDialog>>()
 const showAlert = useAlertDialog()
 const passwordReset = useActionFeedback()
 const mfaReset = useActionFeedback()
@@ -147,7 +151,8 @@ function open(mode: 'create' | 'edit' | 'password', user?: User) {
 }
 
 function handleUserAction(user: User, action: string) {
-  if (action === 'password') open('password', user)
+  if (action === 'change-password') ownPasswordOpen.value = true
+  else if (action === 'password' && user.id !== currentUser.value?.id) open('password', user)
   else if (action === 'mfa' && user.role !== 'admin') mfaTarget.value = user
   else if (action === 'remove') void removeUser(user)
 }
@@ -189,8 +194,14 @@ async function save() {
     } else if (dialog.value === 'edit' && target.value) {
       await userApi.update(target.value.id, form.role, form.enabled)
     } else if (dialog.value === 'password' && target.value) {
-      await userApi.resetPassword(target.value.id, form.password)
-      passwordReset.mark(target.value.id)
+      const { id } = target.value
+      const password = form.password
+      const completed = await resetVerification.value?.run(async proof => {
+        await userApi.resetPassword(id, password, proof.ticket)
+        return true
+      })
+      if (!completed) return
+      passwordReset.mark(id)
       dialog.value = ''
       return
     }
@@ -200,7 +211,7 @@ async function save() {
   } catch (error) {
     saveError.value = formError(error)
   } finally {
-    form.password = ''
+    if (dialog.value !== 'password') form.password = ''
     saving.value = false
   }
 }
@@ -371,6 +382,11 @@ async function saveGrants() {
                     ><AppIcon name="more" :size="18" /></el-button>
                   </template>
                   <AppDropdownItem
+                    v-if="row.id === currentUser?.id"
+                    command="change-password"
+                  >{{ tr('account.passwordChange.editMiMa') }}</AppDropdownItem>
+                  <AppDropdownItem
+                    v-else
                     command="password"
                     :class="passwordReset.confirmed.has(row.id) ? 'user-action-confirmed' : 'oc-action-danger'"
                     :aria-label="passwordReset.confirmed.has(row.id) ? tr('account.usersView.miMaYiZhongZhiZaiZhiMiMa') : undefined"
@@ -400,6 +416,8 @@ async function saveGrants() {
 
     <PersonalSpaceCapacity v-model="capacityOpen" :user-id="capacityUser?.id" :username="capacityUser?.username" />
 
+    <PasswordChange v-model="ownPasswordOpen" />
+    <ActionVerificationDialog v-if="dialog === 'password'" ref="resetVerification" />
     <MFAResetDialog
       :target="mfaTarget"
       @close="mfaTarget = undefined"

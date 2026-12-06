@@ -234,21 +234,23 @@ func (s *Service) RemoveUser(ctx context.Context, actor *auth.User, user idgen.I
 	return nil
 }
 
-func (s *Service) ResetPassword(ctx context.Context, actor *auth.User, user idgen.ID, password string) (err error) {
+func (s *Service) ResetPassword(ctx context.Context, actor *auth.User, session string, user idgen.ID, password, ticket string) (err error) {
 	commitAttempted := false
 	var targetName string
 	// Registered before business transaction cleanup, so failure audit runs only
 	// after rollback and after releasing the access-change lock.
 	defer func() {
-		if err != nil {
+		if err != nil && !errors.Is(err, auth.ErrStepUpRequired) {
 			err = s.recordPasswordResetFailure(ctx, actor, user, err, commitAttempted, targetName)
 		}
 	}()
 	if err := s.requireAdmin(ctx, actor); err != nil {
 		return err
 	}
-	// The administrator is already verified. Capture the target's real name
-	// before validation/hash work, so later failure audit needs no name lookup.
+	if actor.ID == user || session == "" {
+		return ErrDenied
+	}
+	// Capture the target's name only after checking administrative access.
 	if err := s.db.QueryRowContext(ctx, "SELECT username FROM users WHERE id=$1 AND removed_at IS NULL", user).Scan(&targetName); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -257,6 +259,10 @@ func (s *Service) ResetPassword(ctx context.Context, actor *auth.User, user idge
 	}
 	if len(password) < 12 || len(password) > 72 {
 		return ErrInvalid
+	}
+	scope := auth.PasswordResetScope(session, user, password)
+	if ticket == "" {
+		return scope
 	}
 	hash, err := s.audit.HashPassword(password)
 	if err != nil {
@@ -269,14 +275,21 @@ func (s *Service) ResetPassword(ctx context.Context, actor *auth.User, user idge
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1 AND removed_at IS NULL", user, string(hash))
-	if err != nil {
+	// A target login or credential change may hold this row. Recheck the
+	// administrator's session and receipt after that wait, before writing.
+	if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id=$1 AND removed_at IS NULL FOR UPDATE", user).Scan(&targetName); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		return err
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		return ErrNotFound
+	if err := s.audit.VerifySessionTicket(ctx, tx, actor.ID, session, scope, ticket); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1", user, string(hash)); err != nil {
+		return err
+	}
+	if err := s.audit.RevokeAccountAuthenticationInTx(ctx, tx, user); err != nil {
 		return err
 	}
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "user.password.reset", strconv.FormatInt(int64(user), 10), auth.AuditDetail{

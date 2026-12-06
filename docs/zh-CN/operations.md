@@ -86,7 +86,7 @@ echo "Backup written to $dir"
 | 重新创建容器后 Panel 数据为空，并输出了新的管理员密码 | Compose 使用了不同的项目名并创建了新的数据卷。请在原目录中启动，并通过 `docker volume ls` 查找原数据卷。 |
 | 已保存的凭据无法解密 | 当前的 `CREDENTIALS_MASTER_KEY` 与加密这些凭据时使用的密钥不同。 |
 | 记忆检索只返回关键词匹配结果 | 确认 Panel 数据库已启用 `vector` 扩展，并已配置记忆向量模型。 |
-| 管理员密码丢失 | 其他管理员可以在**用户与授权**中重置密码。没有其他管理员时，执行以下命令新建管理员，并使用命令输出的密码登录：`docker compose exec controlplane controlplane user add -config /etc/opscairn/config.yaml -name rescue -role admin` |
+| 管理员密码丢失 | 其他管理员可以在**用户与授权**中当场验证本人身份后，为该账号重置密码。没有其他管理员时，执行以下命令新建管理员，并使用命令输出的密码登录：`docker compose exec controlplane controlplane user add -config /etc/opscairn/config.yaml -name rescue -role admin` |
 
 查看服务状态和最近的日志：
 

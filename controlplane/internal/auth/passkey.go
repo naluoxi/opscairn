@@ -21,6 +21,7 @@ import (
 type passkeyFlow struct {
 	WebAuthn      webauthn.SessionData `json:"webauthn"`
 	Name          string               `json:"name,omitempty"`
+	Scope         *StepUpScope         `json:"scope,omitempty"`
 	Pending       string               `json:"pending,omitempty"`
 	RPID          string               `json:"rp_id"`
 	ConfigVersion idgen.Long           `json:"config_version,omitempty"`
@@ -46,12 +47,12 @@ func (s *Service) loadPasskeys(ctx context.Context, tx *sql.Tx, u *account, rpID
 	return rows.Err()
 }
 
-func (s *Service) BeginPasskeyRegistration(ctx context.Context, id idgen.ID, token, name, code string) (any, string, error) {
+func (s *Service) BeginPasskeyRegistration(ctx context.Context, id idgen.ID, token, name string, proof Reauthentication) (any, string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || len([]rune(name)) < 1 || len([]rune(name)) > 64 {
 		return nil, "", ErrFactor
 	}
-	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(id), 20); err != nil {
+	if err := s.limitInlineProof(ctx, id, proof); err != nil {
 		return nil, "", err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -68,7 +69,7 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, id idgen.ID, tok
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.verifyOTP(ctx, tx, u, code); err != nil {
+	if err := s.verifyAction(ctx, tx, u, token, actionScope(addPasskey, token, name), proof); err != nil {
 		return nil, "", err
 	}
 	if err := s.loadPasskeys(ctx, tx, u, login.cfg.Passkey.RPID); err != nil {
@@ -100,7 +101,7 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, id idgen.ID, tok
 }
 
 func (s *Service) FinishPasskeyRegistration(ctx context.Context, id idgen.ID, token, flowToken string, r *http.Request) error {
-	f, err := s.takeFlow(ctx, flowToken, "passkey_register")
+	f, err := takeFlow(ctx, s.db, flowToken, "passkey_register")
 	if err != nil {
 		return err
 	}
@@ -154,8 +155,8 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, id idgen.ID, to
 	return securityCommit(tx)
 }
 
-func (s *Service) DeletePasskey(ctx context.Context, id idgen.ID, token, keyID, code string) error {
-	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(id), 20); err != nil {
+func (s *Service) DeletePasskey(ctx context.Context, id idgen.ID, token, keyID string, proof Reauthentication) error {
+	if err := s.limitInlineProof(ctx, id, proof); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -167,7 +168,7 @@ func (s *Service) DeletePasskey(ctx context.Context, id idgen.ID, token, keyID, 
 	if err != nil {
 		return err
 	}
-	if err := s.verifyOTP(ctx, tx, u, code); err != nil {
+	if err := s.verifyAction(ctx, tx, u, token, actionScope(revokePasskey, token, keyID), proof); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM account_passkeys WHERE id=$1 AND user_id=$2`, keyID, id)
@@ -187,12 +188,12 @@ func (s *Service) DeletePasskey(ctx context.Context, id idgen.ID, token, keyID, 
 	return securityCommit(tx)
 }
 
-func (s *Service) RenamePasskey(ctx context.Context, id idgen.ID, token, keyID, name, code string) error {
+func (s *Service) RenamePasskey(ctx context.Context, id idgen.ID, token, keyID, name string, proof Reauthentication) error {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || len([]rune(name)) < 1 || len([]rune(name)) > 64 {
 		return ErrFactor
 	}
-	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(id), 20); err != nil {
+	if err := s.limitInlineProof(ctx, id, proof); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -204,7 +205,7 @@ func (s *Service) RenamePasskey(ctx context.Context, id idgen.ID, token, keyID, 
 	if err != nil {
 		return err
 	}
-	if err := s.verifyOTP(ctx, tx, u, code); err != nil {
+	if err := s.verifyAction(ctx, tx, u, token, actionScope(renamePasskey, token, keyID, name), proof); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE account_passkeys SET name=$3 WHERE user_id=$1 AND id=$2`, id, keyID, name)
@@ -225,6 +226,17 @@ func (s *Service) RenamePasskey(ctx context.Context, id idgen.ID, token, keyID, 
 }
 
 func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, string, error) {
+	var primary *flow
+	if pending != "" {
+		var err error
+		primary, err = s.pendingFlow(ctx, pending)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(primary.UserID), 20); err != nil {
+			return nil, "", err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", err
@@ -234,24 +246,19 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, s
 	if err != nil || login.passkeys == nil {
 		return nil, "", ErrSecurityUnavailable
 	}
-
 	var u *account
 	purpose := "passkey_login"
-	if pending != "" {
-		f, err := s.pendingFlow(ctx, pending)
-		if err != nil {
-			return nil, "", err
-		}
-		u, err = s.checkFlowAccount(ctx, tx, f)
+	if primary != nil {
+		u, err = s.checkFlowAccount(ctx, tx, primary)
 		if err != nil {
 			return nil, "", err
 		}
 		purpose = "passkey_mfa"
 	}
-	return s.beginPasskeyAssertion(ctx, tx, login, u, purpose, pendingDigest(pending), "")
+	return s.beginPasskeyAssertion(ctx, tx, login, u, purpose, pendingDigest(pending), "", nil)
 }
 
-func (s *Service) beginPasskeyAssertion(ctx context.Context, tx *sql.Tx, login loginProviders, u *account, purpose, pending, sessionID string) (any, string, error) {
+func (s *Service) beginPasskeyAssertion(ctx context.Context, tx *sql.Tx, login loginProviders, u *account, purpose, pending, sessionID string, scope *StepUpScope) (any, string, error) {
 	var options *protocol.CredentialAssertion
 	var data *webauthn.SessionData
 	var id idgen.ID
@@ -272,7 +279,7 @@ func (s *Service) beginPasskeyAssertion(ctx context.Context, tx *sql.Tx, login l
 		return nil, "", ErrFactor
 	}
 	data.Expires = time.Now().Add(flowTTL)
-	raw, err := json.Marshal(passkeyFlow{WebAuthn: *data, Pending: pending, RPID: login.cfg.Passkey.RPID, ConfigVersion: login.version})
+	raw, err := json.Marshal(passkeyFlow{WebAuthn: *data, Pending: pending, Scope: scope, RPID: login.cfg.Passkey.RPID, ConfigVersion: login.version})
 	if err != nil {
 		return nil, "", err
 	}
@@ -286,12 +293,12 @@ func (s *Service) beginPasskeyAssertion(ctx context.Context, tx *sql.Tx, login l
 	return options, token, nil
 }
 
-func (f *flow) assertionData(login loginProviders, pending string) (webauthn.SessionData, error) {
+func (f *flow) assertionData(login loginProviders, pending string) (passkeyFlow, error) {
 	var data passkeyFlow
 	if json.Unmarshal(f.Payload, &data) != nil || data.ConfigVersion != login.version || data.Pending != pendingDigest(pending) || data.RPID != login.cfg.Passkey.RPID {
-		return webauthn.SessionData{}, ErrFactor
+		return passkeyFlow{}, ErrFactor
 	}
-	return data.WebAuthn, nil
+	return data, nil
 }
 
 func (s *Service) finishAccountAssertion(ctx context.Context, tx *sql.Tx, login loginProviders, u *account, data webauthn.SessionData, r *http.Request) (*webauthn.Credential, error) {
@@ -310,7 +317,7 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 	if pending != "" {
 		purpose = "passkey_mfa"
 	}
-	f, err := s.takeFlow(ctx, flowToken, purpose)
+	f, err := takeFlow(ctx, s.db, flowToken, purpose)
 	if err != nil {
 		return nil, "", err
 	}
@@ -330,26 +337,25 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 	var u *account
 	var c *webauthn.Credential
 	if pending != "" {
-		primary, err := s.takeFlow(ctx, pending, "mfa")
-		if err != nil {
-			return nil, "", err
-		}
-		if primary.UserID != f.UserID {
-			return nil, "", ErrFactor
-		}
-		if chosenLoginLocale(ctx) == "" {
-			ctx = WithLoginLocale(ctx, string(primary.Payload))
-		}
 		u, err = s.checkFlowAccount(ctx, tx, f)
 		if err != nil {
 			return nil, "", err
 		}
-		if u.Version != primary.Version || len(u.Secret) == 0 {
-			return nil, "", ErrFactor
-		}
-		c, err = s.finishAccountAssertion(ctx, tx, login, u, data, r)
+		c, err = s.finishAccountAssertion(ctx, tx, login, u, data.WebAuthn, r)
 		if err != nil {
 			return nil, "", err
+		}
+		// A failed assertion leaves the primary login available for TOTP.
+		// Claim it only in the transaction that issues the verified session.
+		primary, err := takeFlow(ctx, tx, pending, "mfa")
+		if err != nil {
+			return nil, "", err
+		}
+		if primary.UserID != u.ID || primary.Version != u.Version || len(u.Secret) == 0 {
+			return nil, "", ErrFactor
+		}
+		if chosenLoginLocale(ctx) == "" {
+			ctx = WithLoginLocale(ctx, string(primary.Payload))
 		}
 	} else {
 		var verified webauthn.User
@@ -369,7 +375,7 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 				return nil, err
 			}
 			return user, nil
-		}, data, r)
+		}, data.WebAuthn, r)
 		if verified != nil {
 			u = verified.(*account)
 		}

@@ -36,8 +36,8 @@ export const userApi = {
   remove(id: string): Promise<void> {
     return request<void>({ url: `/api/users/${id}`, method: 'DELETE' })
   },
-  resetPassword(id: string, password: string): Promise<void> {
-    return request<void>({ url: `/api/users/${id}/password`, method: 'POST', data: { password } })
+  resetPassword(id: string, password: string, ticket?: string): Promise<void> {
+    return request<void>({ url: `/api/users/${id}/password`, method: 'POST', data: { password, ticket } })
   },
   grants(id: string): Promise<Grant[]> {
     return request<Grant[]>({ url: `/api/users/${id}/grants`, method: 'GET' })

@@ -3,7 +3,7 @@ import { tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { securityApi, type LoginSettings } from '@/apis/security'
 import { formError } from '@/utils/forms'
-import AdminVerificationDialog from './AdminVerificationDialog.vue'
+import ActionVerificationDialog from './ActionVerificationDialog.vue'
 import AppIcon from './AppIcon.vue'
 
 const current = ref<LoginSettings>()
@@ -12,7 +12,7 @@ const github = ref<LoginSettings['github']>({ enabled: false, client_id: '', cal
 const origins = ref('')
 const newSecret = ref('')
 const removeSecret = ref(false)
-const verification = ref<InstanceType<typeof AdminVerificationDialog>>()
+const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
 const loading = ref(false)
 const saving = ref(false)
 const conflict = ref(false)
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
       </el-button>
       <span class="oc-visually-hidden" role="status">{{ saved && !dirty ? tr('account.authenticationSettings.saved') : '' }}</span>
     </el-form>
-    <AdminVerificationDialog ref="verification" />
+    <ActionVerificationDialog ref="verification" />
     <div v-if="error" class="settings-error" role="alert">
       <span>{{ error }}</span>
       <el-button link type="primary" :disabled="loading || saving" @click="load">{{ tr('account.authenticationSettings.reload') }}</el-button>

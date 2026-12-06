@@ -229,12 +229,12 @@ func TestTOTPCrossPanelConcurrencyExpiryAndReset(t *testing.T) {
 func TestPasskeyTOTPGuardsAndRecovery(t *testing.T) {
 	f := newSecurityFixture(t)
 	ctx := context.Background()
-	if _, _, err := f.svc.BeginPasskeyRegistration(ctx, f.user.ID, f.session, "device", "123456"); !errors.Is(err, ErrFactor) {
+	if _, _, err := f.svc.BeginPasskeyRegistration(ctx, f.user.ID, f.session, "device", Reauthentication{OTP: "123456"}); !errors.Is(err, ErrFactor) {
 		t.Fatal("registration without TOTP accepted")
 	}
 	f.seedTOTP(t)
 	code := otpCode(t, testSecret, time.Now())
-	_, flow, err := f.svc.BeginPasskeyRegistration(ctx, f.user.ID, f.session, "device", code)
+	_, flow, err := f.svc.BeginPasskeyRegistration(ctx, f.user.ID, f.session, "device", Reauthentication{OTP: code})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestPasskeyTOTPGuardsAndRecovery(t *testing.T) {
 	if err := f.svc.ResetMFA(ctx, f.user.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.takeFlow(ctx, flow, "passkey_register"); !errors.Is(err, ErrFactor) {
+	if _, err := takeFlow(ctx, f.db, flow, "passkey_register"); !errors.Is(err, ErrFactor) {
 		t.Fatal("registration survived reset")
 	}
 	_, session, err := f.svc.Authenticate(ctx, f.user.Username, f.password)
@@ -255,10 +255,10 @@ func TestPasskeyTOTPGuardsAndRecovery(t *testing.T) {
 	if err := f.svc.DisableTOTP(ctx, f.user.ID, f.session, code); !errors.Is(err, ErrPasskeysRemain) {
 		t.Fatal("TOTP disabled with remaining Passkey", err)
 	}
-	if err := f.svc.DeletePasskey(ctx, f.user.ID, f.session, "fixture", "wrong"); !errors.Is(err, ErrFactor) {
+	if err := f.svc.DeletePasskey(ctx, f.user.ID, f.session, "fixture", Reauthentication{OTP: "wrong"}); !errors.Is(err, ErrFactor) {
 		t.Fatal("deletion without TOTP accepted")
 	}
-	if err := f.svc.DeletePasskey(ctx, f.user.ID, f.session, "fixture", code); err != nil {
+	if err := f.svc.DeletePasskey(ctx, f.user.ID, f.session, "fixture", Reauthentication{OTP: code}); err != nil {
 		t.Fatal(err)
 	}
 	var count int

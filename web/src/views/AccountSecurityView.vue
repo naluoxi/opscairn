@@ -5,11 +5,13 @@ import { useAuth } from '@/stores/auth'
 import { passkeyError, registerPasskey, securityApi, type SecurityStatus } from '@/apis/security'
 import { formError } from '@/utils/forms'
 import CollectionState from '@/components/CollectionState.vue'
+import ActionVerificationDialog from '@/components/ActionVerificationDialog.vue'
 import AccountProfile from '@/components/AccountProfile.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import PasswordChange from '@/components/PasswordChange.vue'
 
 const auth = useAuth()
+const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
 const status = ref<SecurityStatus>()
 const loading = ref(false)
 const failed = ref(false)
@@ -35,7 +37,8 @@ const titles: Record<string, string> = {
   get unbind() { return tr('account.accountSecurityView.jieBangGithub') },
 }
 const title = computed(() => titles[mode.value] ?? '')
-const needsOTP = computed(() => Boolean(status.value?.totp) || Boolean(setup.value))
+const totpFlow = computed(() => mode.value === 'enable' || mode.value === 'disable')
+const needsOTP = computed(() => mode.value === 'disable' || Boolean(setup.value))
 const dirty = computed(() => Boolean(password.value || otp.value || name.value !== originalName.value || setup.value))
 let disposed = false
 
@@ -79,7 +82,7 @@ async function save() {
     error.value = tr('account.accountSecurityView.enter6WeiTotpVerifyMa')
     return
   }
-  if (!needsOTP.value && !password.value) {
+  if (totpFlow.value && !needsOTP.value && !password.value) {
     error.value = tr('account.accountSecurityView.enterCurrentMiMa')
     return
   }
@@ -95,29 +98,25 @@ async function save() {
       password.value = ''
       return
     }
-    if (mode.value === 'register') {
-      await registerPasskey(name.value.trim(), otp.value, controller.signal)
-    } else if (mode.value === 'bind') {
-      const result = await securityApi.action<{ url: string }>('github/bind', {
-        password: password.value,
-        otp: otp.value,
-      })
-      window.location.assign(result.url)
-      return
+    if (totpFlow.value) {
+      await securityApi.action(mode.value === 'enable' ? 'totp/finish' : 'totp/disable', { otp: otp.value })
     } else {
-      const path =
-        mode.value === 'enable'
-          ? 'totp/finish'
-          : mode.value === 'disable'
-            ? 'totp/disable'
-            : mode.value === 'unbind'
-              ? 'github/unbind'
-              : `passkeys/${encodeURIComponent(selected.value)}/${mode.value}`
-      await securityApi.action(path, {
-        password: password.value,
-        otp: otp.value,
-        ...(['rename'].includes(mode.value) ? { name: name.value.trim() } : {}),
-      })
+      if (!verification.value) return
+      const label = name.value.trim()
+      if (mode.value === 'register') {
+        const options = await verification.value.run(proof => securityApi.beginRegistration(label, proof))
+        if (!options || disposed) return
+        await registerPasskey(options, controller.signal)
+      } else if (mode.value === 'bind') {
+        const result = await verification.value.run(proof => securityApi.action<{ url: string }>('github/bind', proof))
+        if (result && !disposed) window.location.assign(result.url)
+        return
+      } else {
+        const path = mode.value === 'unbind' ? 'github/unbind' : `passkeys/${encodeURIComponent(selected.value)}/${mode.value}`
+        const data = mode.value === 'rename' ? { name: label } : {}
+        const result = await verification.value.run(proof => securityApi.action(path, { ...data, ...proof }))
+        if (!result) return
+      }
     }
     if (disposed) return
     if (mode.value === 'rename') {
@@ -161,7 +160,7 @@ onBeforeUnmount(() => {
       @retry="load"
     >
       <template v-if="status">
-        <AccountProfile :totp="status.totp" />
+        <AccountProfile />
         <section class="security-section security-section--divided">
           <div class="section-heading">
             <h3>{{ tr('account.accountSecurityView.password') }}</h3>
@@ -231,6 +230,7 @@ onBeforeUnmount(() => {
       </template>
     </CollectionState>
     <PasswordChange v-model="passwordOpen" />
+    <ActionVerificationDialog ref="verification" />
     <FormDialog
       :model-value="Boolean(mode)"
       :title="title"
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
         <div v-if="setup" class="totp-setup">
           <img :src="setup.qr" :alt="tr('account.accountSecurityView.totpPeiDuiErWeiMa')" /><code>{{ setup.secret }}</code>
         </div>
-        <el-form-item :label="needsOTP ? tr('account.accountSecurityView.totpVerifyMa') : tr('account.accountSecurityView.currentMiMa')">
+        <el-form-item v-if="totpFlow" :label="needsOTP ? tr('account.accountSecurityView.totpVerifyMa') : tr('account.accountSecurityView.currentMiMa')">
           <el-input
             v-if="needsOTP"
             v-model="otp"

@@ -69,7 +69,7 @@ async function verifyOTP({ otp }: Proof) {
 }
 
 async function checkFactorFailure(message: string) {
-  // A rejected server assertion may also consume the pending login.
+  // Offer another factor while the primary sign-in is still valid.
   try {
     await readPending()
   } catch (cause) {
