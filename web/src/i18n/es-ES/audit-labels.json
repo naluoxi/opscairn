@@ -72,6 +72,8 @@
     "auth.profile.username.failed": "Cambio de nombre de usuario no completado",
     "auth.rate.failed": "Falló la comprobación de frecuencia de autenticación",
     "auth.security.read.failed": "Falló la lectura de los ajustes de seguridad de la cuenta",
+    "auth.step_up": "Verificar la identidad del administrador",
+    "auth.step_up.failed": "Error al verificar la identidad del administrador",
     "auth.totp.begin": "Iniciar la vinculación de TOTP",
     "auth.totp.begin.failed": "Vinculación de TOTP no iniciada",
     "auth.totp.disable": "Desactivar TOTP",

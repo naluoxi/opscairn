@@ -364,6 +364,85 @@ func TestAdministratorResetBoundariesAndAuditRollback(t *testing.T) {
 	}
 }
 
+func TestAdministratorRecentAuthentication(t *testing.T) {
+	f := newSecurityFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Exec("UPDATE users SET role='admin' WHERE id=$1", f.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := f.svc.CreateUser(ctx, "reset-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := func(session string, proof Reauthentication) error {
+		return f.svc.ResetOtherMFA(ctx, f.user.ID, session, target.ID, proof)
+	}
+	if err := reset(f.session, Reauthentication{Password: f.password}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reset(f.session, Reauthentication{}); !errors.Is(err, ErrStepUpRequired) {
+		t.Fatal("password confirmation opened a window", err)
+	}
+	f.seedTOTP(t)
+	_, pending, err := f.svc.Authenticate(ctx, f.user.Username, f.password)
+	if !errors.Is(err, ErrSecondFactor) {
+		t.Fatal(err)
+	}
+	code := otpCode(t, testSecret, time.Now())
+	_, session, err := f.svc.FinishOTPLogin(ctx, pending, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verified time.Time
+	var method string
+	if err := f.db.QueryRow("SELECT strong_auth_at,strong_auth_method FROM sessions WHERE id=$1", secrets.Hash(session)).Scan(&verified, &method); err != nil || method != "totp" {
+		t.Fatal("MFA login did not record verified method and time", err)
+	}
+	if err := reset(f.session, Reauthentication{}); !errors.Is(err, ErrStepUpRequired) {
+		t.Fatal("window crossed into another session", err)
+	}
+	if err := reset(session, Reauthentication{}); err != nil {
+		t.Fatal("recent login was challenged", err)
+	}
+	if err := reset(session, Reauthentication{OTP: code}); !errors.Is(err, ErrFactor) {
+		t.Fatal("an explicitly supplied consumed OTP was accepted", err)
+	}
+	if _, err := f.svc.ResolveSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	var after time.Time
+	if err := f.db.QueryRow("SELECT strong_auth_at FROM sessions WHERE id=$1", secrets.Hash(session)).Scan(&after); err != nil || !after.Equal(verified) {
+		t.Fatal("use of the session extended the window", err)
+	}
+	if err := f.svc.DisableTOTP(ctx, f.user.ID, session, ""); !errors.Is(err, ErrFactor) {
+		t.Fatal("window satisfied a personal factor change", err)
+	}
+	if _, err := f.db.Exec("UPDATE sessions SET strong_auth_at=clock_timestamp()-interval '15 minutes' WHERE id=$1", secrets.Hash(session)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reset(session, Reauthentication{}); !errors.Is(err, ErrStepUpRequired) {
+		t.Fatal("expired grant survived", err)
+	}
+	if err := reset(session, Reauthentication{OTP: otpCode(t, testSecret, time.Now().Add(30*time.Second))}); err != nil {
+		t.Fatal("fresh OTP after expiry failed", err)
+	}
+	if err := reset(session, Reauthentication{}); err != nil {
+		t.Fatal("fresh administrative OTP did not reopen the window", err)
+	}
+	if _, err := f.db.Exec("UPDATE users SET role='user' WHERE id=$1", f.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := reset(session, Reauthentication{}); !errors.Is(err, ErrSecurityDenied) {
+		t.Fatal("session grant outlived administrative permission", err)
+	}
+	if err := f.svc.RevokeSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	if err := reset(session, Reauthentication{}); !errors.Is(err, ErrFactor) {
+		t.Fatal("revoked session reused grant", err)
+	}
+}
+
 func TestSecuritySharedRateLimit(t *testing.T) {
 	f := newSecurityFixture(t)
 	ctx := context.Background()

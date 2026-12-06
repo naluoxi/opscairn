@@ -65,6 +65,10 @@ server:
 - **Passkey**：RP ID 为控制台的域名，例如 `panel.example.com`；Origin 为对应的 HTTPS 地址，例如 `https://panel.example.com`。
 - **GitHub**：创建 GitHub OAuth App，回调地址设为 `https://panel.example.com/api/auth/github/callback`。用户需要先在**设置 → 账号安全**中**绑定 GitHub**，之后才能使用 GitHub 登录。
 
+同时绑定 Passkey 和 TOTP 时，需要二次验证的操作会先显示弹窗，再自动唤起系统 Passkey 验证。也可以选择**使用验证码**，输入验证器 App 中的 6 位验证码。
+
+管理员保存登录认证配置或重置普通用户的 MFA 时，可以复用同一会话在最近 15 分钟内完成的 Passkey 或 TOTP 验证，包括登录时的验证。窗口从验证成功时起算，到期后，下次执行这两项操作时会弹出验证框。尚未绑定 MFA 的管理员每次操作都需要在弹窗中输入当前密码。
+
 ## 通过代理转发 Agent 连接
 
 局域网内的 Agent 可以继续直接连接 `192.168.1.20:9091`。对于外部的 Agent，代理需要进行四层 TCP 转发，不能终止 TLS，因为 Panel 需要自行校验每个 Agent 的客户端证书。以下配置需要 NGINX 的 `stream` 模块，并写在 `nginx.conf` 的顶层：

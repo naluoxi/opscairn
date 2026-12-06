@@ -21,6 +21,8 @@ import (
 
 var (
 	ErrSecondFactor        = errors.New("需要二次验证")
+	ErrStepUpRequired      = errors.New("请验证身份后继续")
+	ErrAdminRequired       = errors.New("需要管理员权限")
 	ErrFactor              = errors.New("验证失败或已过期，请重新开始")
 	ErrRateLimited         = errors.New("验证过于频繁，请稍后重试")
 	ErrSecurityUnconfirmed = errors.New("认证提交结果未确认")
@@ -150,7 +152,11 @@ func (s *Service) sessionAccount(ctx context.Context, tx *sql.Tx, id idgen.ID, t
 		return nil, err
 	}
 	var valid bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, secrets.Hash(token), id).Scan(&valid)
+	// Check expiry after acquiring the lock so a concurrent logout or a long
+	// lock wait cannot leave a sensitive operation using a stale session.
+	err = tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (
+    SELECT expires_at FROM sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR UPDATE
+) SELECT EXISTS(SELECT 1 FROM locked WHERE expires_at>clock_timestamp())`, secrets.Hash(token), id).Scan(&valid)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +174,50 @@ func (s *Service) reauthenticate(ctx context.Context, tx *sql.Tx, u *account, pr
 		return ErrFactor
 	}
 	return nil
+}
+
+// Only the two administrative mutations opt into recent authentication.
+// Explicit proofs from older clients still go through the usual verification.
+func (s *Service) verifyAdminAction(ctx context.Context, tx *sql.Tx, u *account, session string, proof Reauthentication) error {
+	var recent bool
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(strong_auth_at>clock_timestamp()-interval '15 minutes',false)
+FROM sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+		secrets.Hash(session), u.ID).Scan(&recent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrFactor
+	}
+	if err != nil {
+		return err
+	}
+	if proof == (Reauthentication{}) {
+		if recent && len(u.Secret) > 0 {
+			return nil
+		}
+		return ErrStepUpRequired
+	}
+	if err := s.reauthenticate(ctx, tx, u, proof, false); err != nil {
+		return err
+	}
+	if len(u.Secret) > 0 {
+		return s.recordStepUp(ctx, tx, u, session, "totp")
+	}
+	return nil
+}
+
+func (s *Service) recordStepUp(ctx context.Context, tx *sql.Tx, u *account, session, method string) error {
+	result, err := tx.ExecContext(ctx, `UPDATE sessions SET strong_auth_at=clock_timestamp(),strong_auth_method=$3
+WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, secrets.Hash(session), u.ID, method)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrFactor
+	}
+	return s.securityAudit(ctx, tx, &u.User, "auth.step_up", method)
 }
 
 func (s *Service) newFlow(ctx context.Context, tx *sql.Tx, purpose string, user idgen.ID, session string, payload []byte) (string, error) {
@@ -245,7 +295,7 @@ func (s *Service) SecurityFailure(ctx context.Context, actor *User, action strin
 	if errors.Is(cause, ErrSecurityUnconfirmed) {
 		detail.Outcome = "unknown"
 	}
-	if errors.Is(cause, ErrSecurityDenied) {
+	if errors.Is(cause, ErrSecurityDenied) || errors.Is(cause, ErrAdminRequired) {
 		detail.Outcome = "denied"
 		detail.ReasonCode = "access_denied"
 	}
@@ -290,12 +340,14 @@ func (s *Service) RevokeAccountAuthenticationInTx(ctx context.Context, tx *sql.T
 	return nil
 }
 
-func (s *Service) createSecurityLogin(ctx context.Context, tx *sql.Tx, u *account) (string, error) {
+func (s *Service) createSecurityLogin(ctx context.Context, tx *sql.Tx, u *account, strongMethod string) (string, error) {
 	if err := recordLoginLocale(ctx, tx, &u.User); err != nil {
 		return "", err
 	}
 	token := secrets.RandomHex(32)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,$3)`, secrets.Hash(token), u.ID, time.Now().Add(s.sessionTTL)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions(id,user_id,expires_at,strong_auth_at,strong_auth_method)
+VALUES($1,$2,$3,CASE WHEN $4::text<>'' THEN clock_timestamp() END,NULLIF($4,''))`,
+		secrets.Hash(token), u.ID, time.Now().Add(s.sessionTTL), strongMethod); err != nil {
 		return "", err
 	}
 	if err := s.securityAudit(ctx, tx, &u.User, "auth.login", "session_created"); err != nil {

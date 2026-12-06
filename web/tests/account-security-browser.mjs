@@ -203,17 +203,17 @@ try {
     },
   })
   await page.goto(origin + '/login')
-  async function request(path, data, method = 'POST') {
+  async function request(path, data, method = 'POST', headers = {}) {
     return page.evaluate(
-      async ({ path, data, method }) => {
+      async ({ path, data, method, headers }) => {
         const response = await fetch('/api/auth/' + path, {
           method,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...headers },
           ...(method === 'GET' ? {} : { body: JSON.stringify(data ?? {}) }),
         })
         return { status: response.status, body: await response.json() }
       },
-      { path, data, method },
+      { path, data, method, headers },
     )
   }
   async function login() {
@@ -221,6 +221,26 @@ try {
     await page.getByRole('textbox', { name: '用户名', exact: true }).fill('browser-user')
     await page.getByRole('textbox', { name: '密码', exact: true }).fill(password)
     await page.getByRole('button', { name: '登录', exact: true }).click()
+  }
+  const mfaDialog = page.getByRole('dialog', { name: '二次验证', exact: true })
+  const passwordDialog = page.getByRole('dialog', { name: '验证身份', exact: true })
+  const dialogPanel = page.locator('.verification-dialog:visible')
+  async function captureVerification(name) {
+    await dialogPanel.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' })
+    return dialogPanel.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect()
+      const icon = panel.querySelector('.verification-icon')
+      const glyph = icon.getBoundingClientRect()
+      const link = panel.querySelector('.el-dialog__footer button')?.getBoundingClientRect()
+      const center = bounds.x + bounds.width / 2
+      if (Math.abs(bounds.x + bounds.width / 2 - innerWidth / 2) > 2 ||
+          Math.abs(bounds.y + bounds.height / 2 - innerHeight / 2) > 2 ||
+          Math.abs(glyph.x + glyph.width / 2 - center) > 1 ||
+          (link && Math.abs(link.x + link.width / 2 - center) > 1)) {
+        throw new Error('verification dialog, icon, or alternate method is off center')
+      }
+      return icon.querySelector('path').getAttribute('d')
+    })
   }
   async function enterSecurity() {
     await page.goto(origin + '/account/security')
@@ -479,18 +499,26 @@ try {
   assert.equal((await request('passkeys/login/finish', noUVSigned)).status, 400)
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true })
   checked('expired challenge, wrong Origin/RP and missing UV rejected')
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  const loginPrompt = page.waitForResponse(response => response.url().endsWith('/passkeys/login/begin'))
   await login()
-  await page.getByRole('heading', { name: '二次验证' }).waitFor()
-  await page.screenshot({ path: join(evidence, 'second-factor-desktop.png'), fullPage: true })
-  await page
-    .locator('.login-card')
-    .screenshot({ path: join(evidence, 'second-factor-component.png') })
+  assert.equal((await loginPrompt).status(), 200)
+  await mfaDialog.getByRole('status').waitFor()
+  assert.equal(await page.getByRole('textbox', { name: 'TOTP 验证码' }).count(), 0)
+  await page.screenshot({ path: join(evidence, 'second-factor-desktop.png'), fullPage: true, animations: 'disabled' })
+  await captureVerification('second-factor-component')
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.screenshot({ path: join(evidence, 'second-factor-mobile.png'), fullPage: true })
+  await page.screenshot({ path: join(evidence, 'second-factor-mobile.png'), fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.getByRole('button', { name: '使用 Passkey 验证', exact: true }).click()
+  await mfaDialog.getByRole('button', { name: '使用验证码', exact: true }).click()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('autocomplete') === 'one-time-code')
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
+  await mfaDialog.getByRole('button', { name: '使用 Passkey 验证', exact: true }).click()
   await page.waitForURL('**/assets')
-  checked('password plus account-bound Passkey second factor')
+  await request('logout')
+  await login()
+  await page.waitForURL('**/assets')
+  checked('password sign-in automatically requests the enrolled Passkey, with a focused TOTP fallback')
   await enterSecurity()
   await page.getByRole('button', { name: '修改密码', exact: true }).click()
   await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).waitFor()
@@ -759,15 +787,16 @@ try {
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(origin + '/users')
-  const adminRow = page
-    .locator('tbody tr')
-    .filter({ has: page.getByText('admin', { exact: true }) })
-  assert.equal(await adminRow.getByRole('button', { name: '重置验证因素', exact: true }).count(), 0)
-  const ordinaryRow = page
-    .locator('tbody tr')
-    .filter({ has: page.getByText('browser-user', { exact: true }) })
-  await ordinaryRow.getByRole('button', { name: '重置验证因素', exact: true }).click()
-  await page.getByRole('textbox', { name: '本人当前密码', exact: true }).fill(adminPassword)
+  const adminActions = page.getByRole('button', { name: 'admin 更多操作', exact: true })
+  await adminActions.click()
+  await page.getByRole('menu').waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: '重置验证因素', exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+  async function openReset(tab) {
+    await tab.getByRole('button', { name: 'browser-user 更多操作', exact: true }).click()
+    await tab.getByRole('menuitem', { name: '重置验证因素', exact: true }).click()
+  }
+  await openReset(page)
   await page.screenshot({ path: join(evidence, 'admin-reset-desktop.png'), fullPage: true })
   await page
     .locator('.el-dialog:visible')
@@ -791,7 +820,18 @@ try {
   await page.screenshot({ path: join(evidence, 'admin-reset-mobile.png'), fullPage: true })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.getByRole('button', { name: '重置', exact: true }).click()
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  async function confirmPassword() {
+    await passwordDialog.getByLabel('当前密码', { exact: true }).fill(adminPassword)
+    await passwordDialog.getByRole('button', { name: '确认', exact: true }).click()
+  }
+  await page.waitForFunction(() => document.activeElement?.getAttribute('autocomplete') === 'current-password')
+  assert.equal(await passwordDialog.getByRole('button', { name: '使用验证码' }).count(), 0)
+  const lockIcon = await captureVerification('admin-step-up-password')
+  await passwordDialog.getByLabel('当前密码', { exact: true }).fill('incorrect-test-password')
+  await passwordDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await passwordDialog.getByRole('alert').waitFor()
+  await confirmPassword()
+  await page.getByRole('dialog', { name: '重置验证因素' }).waitFor({ state: 'hidden' })
   assert.equal(
     sql(
       `SELECT totp_secret IS NULL AND NOT EXISTS(SELECT 1 FROM account_passkeys WHERE user_id=${userID}) FROM users WHERE id=${userID}`,
@@ -807,6 +847,21 @@ try {
   assert.equal((await request('security/totp/finish', { otp: totp(adminSecret) })).status, 200)
   await request('login', { username: 'admin', password: adminPassword })
   await request('totp/login', { otp: freshOTP(adminSecret, adminID) })
+  const activeAdmin = `FROM sessions WHERE user_id=${adminID} AND revoked_at IS NULL`
+  const expireAdmin = () => sql(`UPDATE sessions SET strong_auth_at=clock_timestamp()-interval '15 minutes' WHERE user_id=${adminID} AND revoked_at IS NULL`)
+  const configSection = page.getByRole('region', { name: '登录认证配置', exact: true })
+  const clientID = configSection.getByLabel('Client ID', { exact: true })
+  const saveConfig = configSection.getByRole('button', { name: '保存', exact: true })
+  expireAdmin()
+  await page.goto(origin + '/settings/authentication')
+  await clientID.fill('totp-only-draft')
+  await saveConfig.click()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('autocomplete') === 'one-time-code')
+  assert.equal(await mfaDialog.getByRole('button', { name: '使用 Passkey 验证' }).count(), 0)
+  const phoneIcon = await captureVerification('admin-step-up-totp-only')
+  await page.keyboard.press('Escape')
+  await mfaDialog.waitFor({ state: 'hidden' })
+  assert.equal(await clientID.inputValue(), 'totp-only-draft')
   await cdp.send('WebAuthn.clearCredentials', { authenticatorId })
   const adminBegin = await request('security/passkeys/begin', {
     name: 'admin-emergency-fixture',
@@ -816,6 +871,98 @@ try {
     (await request('security/passkeys/finish', await creation(adminBegin.body))).status,
     200,
   )
+  await page.goto(origin + '/login')
+  await page.getByRole('button', { name: '使用 Passkey 登录', exact: true }).click()
+  await page.waitForURL('**/assets')
+  assert.equal(sql(`SELECT strong_auth_method ${activeAdmin}`), 'passkey')
+  expireAdmin()
+  await page.goto(origin + '/settings/authentication')
+  assert.equal(await configSection.locator('[autocomplete="one-time-code"], [autocomplete="current-password"]').count(), 0)
+  await clientID.fill('admin-step-up')
+  await page.screenshot({ path: join(evidence, 'admin-before-save.png'), fullPage: true, animations: 'disabled' })
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  const automaticPrompt = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/begin'))
+  await saveConfig.click()
+  assert.equal((await automaticPrompt).status(), 200)
+  await mfaDialog.getByRole('status').waitFor()
+  await page.screenshot({ path: join(evidence, 'admin-step-up-page.png'), fullPage: true, animations: 'disabled' })
+  const keyIcon = await captureVerification('admin-step-up-dialog')
+  assert.equal(new Set([keyIcon, phoneIcon, lockIcon]).size, 3)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await captureVerification('admin-step-up-mobile')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.keyboard.press('Escape')
+  await mfaDialog.waitFor({ state: 'hidden' })
+  assert.equal(await clientID.inputValue(), 'admin-step-up')
+  assert.equal((await request('security/login-settings', null, 'GET')).body.github.client_id, 'isolated-env-client')
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
+  const sessionBefore = sql(`SELECT id ${activeAdmin}`)
+  await saveConfig.click()
+  await configSection.getByText('已保存', { exact: true }).waitFor()
+  assert.equal(sql(`SELECT id ${activeAdmin}`), sessionBefore)
+  checked('one Save automatically opens Passkey and saves; TOTP-only and password-only dialogs focus their own fields and show distinct icons')
+  const stamp = sql(`SELECT strong_auth_at ${activeAdmin}`)
+  const nextTab = await context.newPage()
+  await nextTab.goto(origin + '/users')
+  await openReset(nextTab)
+  const resetDialog = nextTab.getByRole('dialog', { name: '重置验证因素' })
+  const version = sql(`SELECT security_version FROM users WHERE id=${userID}`)
+  await resetDialog.getByRole('button', { name: '重置', exact: true }).click()
+  await resetDialog.waitFor({ state: 'hidden' })
+  assert.equal(sql(`SELECT security_version FROM users WHERE id=${userID}`), String(BigInt(version) + 1n))
+  assert.equal(sql(`SELECT strong_auth_at ${activeAdmin}`), stamp)
+  await nextTab.close()
+  checked('expired admin session verifies with Passkey, then shares the fixed window with a second tab')
+
+  expireAdmin()
+  await clientID.fill('isolated-env-client')
+  // Simulate dismissing the system chooser once. The subsequent retry uses
+  // Chromium's native authenticator and can be cancelled by switching to TOTP.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.credentials, 'get', {
+      configurable: true,
+      value() {
+        delete navigator.credentials.get
+        return Promise.reject(new DOMException('Cancelled', 'NotAllowedError'))
+      },
+    })
+  })
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  await saveConfig.click()
+  await mfaDialog.getByRole('alert').waitFor()
+  assert.equal((await request('security/login-settings', null, 'GET')).body.github.client_id, 'admin-step-up')
+  const begun = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/begin'))
+  await mfaDialog.getByRole('button', { name: '重试', exact: true }).click()
+  assert.equal((await begun).status(), 200)
+  await mfaDialog.getByRole('button', { name: '使用验证码', exact: true }).click()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('autocomplete') === 'one-time-code')
+  assert.equal(await captureVerification('admin-step-up-totp'), phoneIcon)
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
+  assert.equal(await clientID.inputValue(), 'isolated-env-client')
+  assert.equal((await request('security/login-settings', null, 'GET')).body.github.client_id, 'admin-step-up')
+  await mfaDialog.getByLabel('TOTP 验证码', { exact: true }).fill(totp(adminSecret, Date.now() + 30000))
+  await mfaDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await configSection.getByText('已保存', { exact: true }).waitFor()
+  assert.equal(sql(`SELECT strong_auth_method ${activeAdmin}`), 'totp')
+  assert.equal((await request('security/login-settings', null, 'GET')).body.github.client_id, 'isolated-env-client')
+  checked('chooser dismissal leaves the draft intact; explicit retry and switching to TOTP save the original settings')
+
+  const stepUpPath = 'security/step-up/passkey/'
+  async function signedStepUp() {
+    const start = await request(stepUpPath + 'begin')
+    assert.equal(start.status, 200)
+    const signature = await assertion(start.body.options)
+    return () => request(stepUpPath + 'finish', signature, 'POST', { 'X-OpsCairn-Flow': start.body.flow })
+  }
+  const firstSessionFinish = await signedStepUp()
+  const independentLogin = await request('passkeys/login/begin')
+  assert.equal((await request('passkeys/login/finish', await assertion(independentLogin.body))).status, 200)
+  assert.equal(sql(`SELECT count(*) ${activeAdmin}`), '2')
+  assert.equal((await firstSessionFinish()).status, 400)
+  const secondSessionFinish = await signedStepUp()
+  assert.equal((await secondSessionFinish()).status, 200)
+  assert.equal((await secondSessionFinish()).status, 400)
+  checked('Passkey step-up is bound to its live login session and each challenge is single use')
   const beforeVersion = sql(`SELECT security_version FROM users WHERE id=${adminID}`)
   const rejected = spawnSync(
     process.env.OPSCAIRN_SECURITY_BINARY,
@@ -859,6 +1006,7 @@ try {
       method, headers: { 'Content-Type': 'application/json' }, ...(method === 'PUT' ? { body: '{}' } : {}),
     })).status)))
     assert.deepEqual(attempts, [403, 403])
+    assert.equal((await member.request.post(origin + '/api/auth/security/step-up/passkey/begin')).status(), 403)
   } finally {
     await nonAdmin.close()
   }
@@ -885,11 +1033,11 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   const replacementSecret = randomBytes(24).toString('hex')
   await secretField.fill(replacementSecret)
-  await loginSettings.getByLabel('当前密码', { exact: true }).fill(adminPassword)
   await saveSettings.click()
+  await confirmPassword()
   await loginSettings.getByText('已保存', { exact: true }).waitFor()
   const rotated = await request('security/login-settings', null, 'GET')
-  assert.equal(rotated.body.version, '2')
+  assert.equal(rotated.body.version, String(BigInt(initialSettings.body.version) + 1n))
   assert.equal(rotated.body.github_has_secret, true)
   assert.equal(JSON.stringify(rotated.body).includes(replacementSecret), false)
   assert.equal(await secretField.inputValue(), '')
@@ -903,8 +1051,8 @@ try {
   }
   await loginSettings.getByText('移除已保存的 Secret', { exact: true }).click()
   assert.equal(await loginSettings.getByRole('checkbox', { name: '移除已保存的 Secret' }).isChecked(), true)
-  await loginSettings.getByLabel('当前密码', { exact: true }).fill(adminPassword)
   await saveSettings.click()
+  await confirmPassword()
   await loginSettings.getByText('已保存', { exact: true }).waitFor()
   assert.deepEqual((await request('options', null, 'GET')).body, { passkey: false, github: false })
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -913,7 +1061,7 @@ try {
     await ready()
     assert.deepEqual((await request('options', null, 'GET')).body, { passkey: false, github: false })
     const persisted = await request('security/login-settings', null, 'GET')
-    assert.equal(persisted.body.version, '3')
+    assert.equal(persisted.body.version, String(BigInt(rotated.body.version) + 1n))
     assert.equal(persisted.body.passkey.rp_id, '')
     assert.equal(persisted.body.github_has_secret, false)
   }

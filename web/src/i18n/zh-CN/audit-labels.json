@@ -72,6 +72,8 @@
     "auth.profile.username.failed": "修改登录名未完成",
     "auth.rate.failed": "认证请求频率检查未通过",
     "auth.security.read.failed": "读取账号安全设置失败",
+    "auth.step_up": "管理员身份验证",
+    "auth.step_up.failed": "管理员身份验证失败",
     "auth.totp.begin": "开始绑定 TOTP",
     "auth.totp.begin.failed": "TOTP 绑定未开始",
     "auth.totp.disable": "关闭 TOTP",

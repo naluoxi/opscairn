@@ -4,22 +4,23 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { loginDestination } from '@/router'
 import { useAuth } from '@/stores/auth'
-import { passkeyError, passkeyLogin, securityApi } from '@/apis/security'
+import { passkeyError, passkeyLogin, securityApi, supportsPasskeys, type Proof } from '@/apis/security'
 import { formError } from '@/utils/forms'
 import { useAlertDialog } from '@/utils/dialogs'
 import BrandLogo from '@/components/BrandLogo.vue'
 import LanguagePicker from '@/components/LanguagePicker.vue'
+import VerificationDialog from '@/components/VerificationDialog.vue'
 
 const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
 const username = ref('')
 const password = ref('')
-const otp = ref('')
 const loading = ref(false)
 const pending = ref(false)
 const confirmedNotice = ref('')
 const hasPasskey = ref(false)
+const factorError = ref('')
 const options = ref({ passkey: false, github: false })
 const alertDialog = useAlertDialog()
 const controller = new AbortController()
@@ -31,49 +32,76 @@ function destination() {
 let disposed = false
 
 async function onSubmit() {
-  if (loading.value) return
-  if (pending.value ? !/^\d{6}$/.test(otp.value) : !username.value || !password.value) {
-    void alertDialog(pending.value ? tr('account.loginView.enter6WeiVerifyMa') : tr('account.loginView.enterUsernameHeMiMa'), tr('account.loginView.signIn'))
+  if (loading.value || pending.value) return
+  if (!username.value || !password.value) {
+    void alertDialog(tr('account.loginView.enterUsernameHeMiMa'), tr('account.loginView.signIn'))
     return
   }
   loading.value = true
   try {
-    if (pending.value) {
-      await auth.adoptUser(await securityApi.otpLogin(otp.value))
-      await router.replace(destination())
-    } else {
-      const result = await auth.login(username.value, password.value)
-      password.value = ''
-      if ('second_factor' in result) {
-        pending.value = true
-        hasPasskey.value = result.passkey
-      } else await router.replace(destination())
-    }
+    const result = await auth.login(username.value, password.value)
+    password.value = ''
+    if ('second_factor' in result) {
+      factorError.value = ''
+      hasPasskey.value = result.passkey && supportsPasskeys()
+      pending.value = true
+    } else await router.replace(destination())
   } catch (cause) {
     void alertDialog(formError(cause, tr('account.loginView.loginFailed')), tr('account.loginView.signIn'))
-    if (pending.value) {
-      pending.value = false
-      hasPasskey.value = false
-    }
   } finally {
     loading.value = false
-    otp.value = ''
   }
 }
+
+async function verifyOTP({ otp }: Proof) {
+  if (!otp || loading.value || !pending.value) return
+  loading.value = true
+  factorError.value = ''
+  try {
+    await auth.adoptUser(await securityApi.otpLogin(otp))
+    await router.replace(destination())
+  } catch (cause) {
+    factorError.value = formError(cause, tr('account.loginView.loginFailed'))
+    await checkFactorFailure(factorError.value)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function checkFactorFailure(message: string) {
+  // A rejected server assertion may also consume the pending login.
+  try {
+    await readPending()
+  } catch (cause) {
+    message = formError(cause, tr('account.loginView.cannotReadErCiVerifyStatusHouZhongShi'))
+  }
+  if (!pending.value) void alertDialog(message, tr('account.loginView.signIn'))
+}
+
+async function signInWithPasskey(signal: AbortSignal) {
+  const user = await passkeyLogin(signal)
+  if (disposed || signal.aborted) return
+  await auth.adoptUser(user)
+  if (!disposed) await router.replace(destination())
+}
+
+async function verifyPendingPasskey(signal: AbortSignal) {
+  try {
+    await signInWithPasskey(signal)
+  } catch (cause) {
+    if (disposed || signal.aborted) return
+    if (!(cause instanceof DOMException)) await checkFactorFailure(passkeyError(cause))
+    throw cause
+  }
+}
+
 async function withPasskey() {
-  if (loading.value) return
+  if (loading.value || pending.value) return
   loading.value = true
   try {
-    await auth.adoptUser(await passkeyLogin(controller.signal))
-    if (!disposed) await router.replace(destination())
+    await signInWithPasskey(controller.signal)
   } catch (cause) {
-    let message = passkeyError(cause)
-    try {
-      await readPending()
-    } catch (failure) {
-      message = formError(failure, tr('account.loginView.cannotReadErCiVerifyStatusHouZhongShi'))
-    }
-    void alertDialog(message, tr('account.loginView.tongXingMiYaoSignIn'))
+    if (!disposed) void alertDialog(passkeyError(cause), tr('account.loginView.tongXingMiYaoSignIn'))
   } finally {
     loading.value = false
   }
@@ -93,12 +121,11 @@ async function github() {
 async function back() {
   if (loading.value) return
   loading.value = true
-  otp.value = ''
   try {
     await securityApi.cancel()
     pending.value = false
   } catch (cause) {
-    void alertDialog(formError(cause, tr('account.loginView.cannotTuiChuErCiVerifyRefreshHeShi')), tr('account.loginView.tuiChuErCiVerify'))
+    factorError.value = formError(cause, tr('account.loginView.cannotTuiChuErCiVerifyRefreshHeShi'))
   } finally {
     loading.value = false
   }
@@ -106,7 +133,7 @@ async function back() {
 async function readPending() {
   const state = await securityApi.pending()
   pending.value = state.pending
-  hasPasskey.value = state.passkey
+  hasPasskey.value = state.passkey && supportsPasskeys()
 }
 onMounted(async () => {
   const sessionNotice = auth.takeLoginNotice()
@@ -147,7 +174,6 @@ onBeforeUnmount(() => {
   disposed = true
   controller.abort()
   password.value = ''
-  otp.value = ''
 })
 </script>
 
@@ -156,78 +182,48 @@ onBeforeUnmount(() => {
     <LanguagePicker class="login-language" :disabled="loading" @select="selectLoginLocale" />
     <form class="login-card" @submit.prevent="onSubmit">
       <div class="brand"><BrandLogo variant="horizontal" class="login-logo" /></div>
-      <h1 class="login-title" aria-live="polite">{{ pending ? tr('account.loginView.erCiVerify') : confirmedNotice || tr('account.loginView.signIn') }}</h1>
-      <template v-if="!pending">
-        <el-input
-          v-model="username"
-          :placeholder="tr('account.loginView.username')"
-          autocomplete="username"
-          :aria-label="tr('account.loginView.username')"
-          size="large"
-          class="field"
-          :disabled="loading"
-        />
-        <el-input
-          v-model="password"
-          type="password"
-          :placeholder="tr('account.loginView.password')"
-          autocomplete="current-password"
-          :aria-label="tr('account.loginView.password')"
-          size="large"
-          show-password
-          class="field"
-          :disabled="loading"
-        />
-      </template>
-      <el-button
-        v-if="pending && hasPasskey"
-        size="large"
-        type="primary"
-        class="pending-passkey"
-        :loading="loading"
-        @click="withPasskey"
-        >{{ tr('account.loginView.shiYongPasskeyVerify') }}</el-button
-      >
+      <h1 class="login-title" aria-live="polite">{{ confirmedNotice || tr('account.loginView.signIn') }}</h1>
       <el-input
-        v-if="pending"
-        v-model="otp"
-        :placeholder="tr('account.loginView.totpVerifyMa')"
-        :aria-label="tr('account.loginView.totpVerifyMa')"
-        inputmode="numeric"
-        autocomplete="one-time-code"
-        maxlength="6"
+        v-model="username"
+        :placeholder="tr('account.loginView.username')"
+        autocomplete="username"
+        :aria-label="tr('account.loginView.username')"
         size="large"
         class="field"
-        :disabled="loading"
+        :disabled="loading || pending"
       />
-      <el-button
-        :type="pending && hasPasskey ? 'default' : 'primary'"
-        native-type="submit"
+      <el-input
+        v-model="password"
+        type="password"
+        :placeholder="tr('account.loginView.password')"
+        autocomplete="current-password"
+        :aria-label="tr('account.loginView.password')"
         size="large"
-        :loading="loading"
-        class="submit"
-        >{{ pending ? tr('account.loginView.verifyTotp') : tr('account.loginView.signIn') }}</el-button
-      >
-      <template v-if="!pending">
-        <el-button
-          v-if="options.passkey"
-          size="large"
-          class="alternative"
-          :disabled="loading"
-          @click="withPasskey"
-          >{{ tr('account.loginView.shiYongPasskeySignIn') }}</el-button
-        >
-        <el-button
-          v-if="options.github"
-          size="large"
-          class="alternative"
-          :disabled="loading"
-          @click="github"
-          >{{ tr('account.loginView.shiYongGithubSignIn') }}</el-button
-        >
-      </template>
-      <el-button v-else link class="back" :disabled="loading" @click="back">{{ tr('account.loginView.returnSignIn') }}</el-button>
+        show-password
+        class="field"
+        :disabled="loading || pending"
+      />
+      <el-button type="primary" native-type="submit" size="large" class="submit" :loading="loading" :disabled="pending">
+        {{ tr('account.loginView.signIn') }}
+      </el-button>
+      <el-button v-if="options.passkey && supportsPasskeys()" size="large" class="alternative" :disabled="loading || pending" @click="withPasskey">
+        {{ tr('account.loginView.shiYongPasskeySignIn') }}
+      </el-button>
+      <el-button v-if="options.github" size="large" class="alternative" :disabled="loading || pending" @click="github">
+        {{ tr('account.loginView.shiYongGithubSignIn') }}
+      </el-button>
     </form>
+    <VerificationDialog
+      :open="pending"
+      :primary="hasPasskey ? 'passkey' : 'totp'"
+      :verify-passkey="verifyPendingPasskey"
+      :busy="loading"
+      :error="factorError"
+      :confirm-label="tr('account.loginView.verifyTotp')"
+      @submit="verifyOTP"
+      @close="back"
+      @clear-error="factorError = ''"
+    />
   </div>
 </template>
 
@@ -282,12 +278,5 @@ onBeforeUnmount(() => {
 .alternative {
   width: 100%;
   margin: 12px 0 0 !important;
-}
-.pending-passkey {
-  width: 100%;
-  margin: 0 0 16px !important;
-}
-.back {
-  margin-top: 16px;
 }
 </style>

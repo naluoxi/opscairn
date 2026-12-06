@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 1,
-  "schema_sha256": "0922155d81891d1702477a121cd2e96d7c7e06aa089930f4e91cf3a7c9c499cb",
+  "version": 2,
+  "schema_sha256": "3bc12739900ac64a35b218851d80976bb108c52596e4721ac75c1073838996c0",
   "migrations": [
     {
       "version": 0,
@@ -12,6 +12,11 @@
       "version": 1,
       "name": "001_numeric_metric_history",
       "sha256": "4211d34c6bea6b2e59231a056c871bf50fe829910f12000950fea2ae1b7378e3"
+    },
+    {
+      "version": 2,
+      "name": "002_recent_authentication",
+      "sha256": "a59cd95883e56b3279294dd28a5d261460538125822eae14c8dad6ff664cccec"
     }
   ]
 }

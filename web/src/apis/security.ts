@@ -109,13 +109,12 @@ export async function registerPasskey(
   await securityApi.action('passkeys/finish', credentialJSON(credential))
 }
 
-export async function passkeyLogin(signal: AbortSignal): Promise<User> {
-  const options = await request<{ publicKey: PublicKeyCredentialRequestOptions }>({
-    url: '/api/auth/passkeys/login/begin',
-    method: 'POST',
-  })
+export function supportsPasskeys(): boolean {
+  return window.isSecureContext && typeof window.PublicKeyCredential === 'function'
+}
+
+async function signAssertion(publicKey: PublicKeyCredentialRequestOptions, signal: AbortSignal): Promise<object> {
   if (signal.aborted) throw new DOMException(tr('common.security.cancelled'), 'AbortError')
-  const publicKey = options.publicKey
   publicKey.challenge = decode(String(publicKey.challenge))
   publicKey.allowCredentials = publicKey.allowCredentials?.map((item) => ({
     ...item,
@@ -126,11 +125,36 @@ export async function passkeyLogin(signal: AbortSignal): Promise<User> {
     signal,
   })) as PublicKeyCredential | null
   if (!credential || signal.aborted) throw new DOMException(tr('common.security.cancelled'), 'AbortError')
+  return credentialJSON(credential)
+}
+
+export async function passkeyLogin(signal: AbortSignal): Promise<User> {
+  const options = await request<{ publicKey: PublicKeyCredentialRequestOptions }>({
+    url: '/api/auth/passkeys/login/begin',
+    method: 'POST',
+    signal,
+  })
   return request<User>({
     url: '/api/auth/passkeys/login/finish',
     method: 'POST',
     headers: loginLocaleHeaders(),
-    data: credentialJSON(credential),
+    data: await signAssertion(options.publicKey, signal),
+    signal,
+  })
+}
+
+export async function passkeyStepUp(signal: AbortSignal): Promise<void> {
+  const { options, flow } = await request<{ options: { publicKey: PublicKeyCredentialRequestOptions }; flow: string }>({
+    url: '/api/auth/security/step-up/passkey/begin',
+    method: 'POST',
+    signal,
+  })
+  await request({
+    url: '/api/auth/security/step-up/passkey/finish',
+    method: 'POST',
+    headers: { 'X-OpsCairn-Flow': flow },
+    data: await signAssertion(options.publicKey, signal),
+    signal,
   })
 }
 

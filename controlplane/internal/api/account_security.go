@@ -130,6 +130,20 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 	})
 	secured.GET("/login-settings", s.getLoginSettings)
 	secured.PUT("/login-settings", s.updateLoginSettings)
+	secured.POST("/step-up/passkey/begin", func(c *gin.Context) {
+		options, flow, err := s.auth.BeginPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie))
+		if err != nil {
+			s.securityError(c, err, "auth.step_up")
+			return
+		}
+		// Each tab keeps its own challenge while sharing the authenticated session.
+		c.JSON(http.StatusOK, gin.H{"options": options, "flow": flow})
+	})
+	secured.POST("/step-up/passkey/finish", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 65536)
+		err := s.auth.FinishPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.GetHeader("X-OpsCairn-Flow"), c.Request)
+		s.securityMutationResult(c, err, "auth.step_up", false)
+	})
 	secured.PUT("/profile", s.updateProfile)
 	secured.POST("/totp/begin", func(c *gin.Context) {
 		req, ok := securityInput(c)
@@ -296,8 +310,6 @@ func (s *Server) loginSettingsError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "login_settings_invalid"})
 	case errors.Is(err, auth.ErrLoginSettingsConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": auth.ErrLoginSettingsConflict.Error(), "code": "login_settings_conflict"})
-	case errors.Is(err, auth.ErrFactor):
-		c.JSON(http.StatusForbidden, gin.H{"error": "请使用当前密码或本人 TOTP 完成身份验证", "code": "factor_invalid"})
 	default:
 		s.securityError(c, err, "auth.login_settings.update")
 	}
@@ -331,6 +343,11 @@ func (s *Server) clearAuthFlows(c *gin.Context) {
 	}
 }
 func (s *Server) securityError(c *gin.Context, err error, action string) {
+	if errors.Is(err, auth.ErrStepUpRequired) {
+		// A normal challenge precedes any mutation and is not a failed verification.
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "step_up_required"})
+		return
+	}
 	if target, ok := c.Get("opscairn.security_target"); ok {
 		err = s.auth.SecurityFailure(c.Request.Context(), actorFrom(c), action, err, target.(idgen.ID))
 	} else {
@@ -348,6 +365,13 @@ func (s *Server) securityError(c *gin.Context, err error, action string) {
 		status = http.StatusForbidden
 		code = "mfa_reset_denied"
 		message = auth.ErrSecurityDenied.Error()
+	case errors.Is(err, auth.ErrAdminRequired):
+		status = http.StatusForbidden
+		code = "admin_required"
+		message = auth.ErrAdminRequired.Error()
+	case action == "auth.login_settings.update" && errors.Is(err, auth.ErrFactor):
+		status = http.StatusForbidden
+		code = "factor_invalid"
 	case errors.Is(err, auth.ErrRateLimited):
 		status = http.StatusTooManyRequests
 		code = "rate_limited"

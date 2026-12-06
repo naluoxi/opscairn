@@ -199,8 +199,10 @@ func (s *Service) UpdateLoginSettings(ctx context.Context, actor idgen.ID, sessi
 		input.GitHubSecret != nil && len(*input.GitHubSecret) > 4096 {
 		return LoginSettings{}, ErrLoginSettingsInvalid
 	}
-	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(actor), 20); err != nil {
-		return LoginSettings{}, err
+	if input.Reauthentication != (Reauthentication{}) {
+		if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(actor), 20); err != nil {
+			return LoginSettings{}, err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -221,7 +223,7 @@ func (s *Service) UpdateLoginSettings(ctx context.Context, actor idgen.ID, sessi
 	if row.Version != input.ExpectedVersion {
 		return LoginSettings{}, ErrLoginSettingsConflict
 	}
-	if err := s.reauthenticate(ctx, tx, admin, input.Reauthentication, false); err != nil {
+	if err := s.verifyAdminAction(ctx, tx, admin, session, input.Reauthentication); err != nil {
 		return LoginSettings{}, err
 	}
 	row.Passkey, row.GitHub = *input.Passkey, *input.GitHub

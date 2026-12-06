@@ -65,6 +65,10 @@ Both need HTTPS and `auth.cookie_secure: true`. An admin configures them under *
 - **Passkeys:** the RP ID is the console's domain, such as `panel.example.com`, and the origin is its HTTPS address, `https://panel.example.com`.
 - **GitHub:** create a GitHub OAuth app with the callback URL `https://panel.example.com/api/auth/github/callback`. Each user then links their GitHub account under **Settings → Account security** before signing in with it.
 
+When both a passkey and TOTP are enrolled, the two-step verification dialog opens and automatically prompts for your passkey. You can also choose **Use a verification code** to enter the six-digit code from your authenticator app.
+
+Saving the sign-in configuration or resetting a regular user's MFA accepts a passkey or TOTP verification from the past 15 minutes in the same session, including at sign-in. The window starts at verification and ends at a fixed time. When it expires, the next protected action opens a verification dialog. Administrators without MFA confirm each action with their current password.
+
 ## Agents behind a proxy
 
 Agents on your LAN can keep connecting to `192.168.1.20:9091` directly. For Agents elsewhere, forward the TCP connection without terminating TLS, because the Panel verifies each Agent's client certificate itself. This needs the NGINX `stream` module and goes at the top level of `nginx.conf`:

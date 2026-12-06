@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"golang.org/x/oauth2"
 )
 
@@ -109,6 +110,10 @@ func TestGitHubIsolatedProviderBindingLoginAndMFA(t *testing.T) {
 	}
 	if _, err := f.svc.ResolveSession(ctx, session); err != nil {
 		t.Fatal(err)
+	}
+	var plainLogin bool
+	if err := f.db.QueryRow("SELECT strong_auth_at IS NULL AND strong_auth_method IS NULL FROM sessions WHERE id=$1", secrets.Hash(session)).Scan(&plainLogin); err != nil || !plainLogin {
+		t.Fatal("GitHub alone opened a strong authentication window", err)
 	}
 	f.seedTOTP(t)
 	target, state, err = f.svc.BeginGitHub(WithLoginLocale(ctx, DefaultLocale), 0, "", Reauthentication{})

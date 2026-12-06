@@ -862,7 +862,13 @@ CREATE TABLE sessions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
-    revoked_at timestamp with time zone
+    revoked_at timestamp with time zone,
+    strong_auth_at timestamp with time zone,
+    strong_auth_method text,
+    CONSTRAINT sessions_strong_auth_check CHECK (
+        (strong_auth_at IS NULL) = (strong_auth_method IS NULL)
+        AND strong_auth_method IN ('totp', 'passkey')
+    )
 );
 
 CREATE TABLE ssh_connection_grants (
