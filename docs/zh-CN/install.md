@@ -19,7 +19,7 @@
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
 ```
 
 该文件定义了两个服务：`postgres`（包含 pgvector 扩展的 PostgreSQL 17）和 `controlplane`（Panel）。两个端口仅发布在下一步设置的地址上。
@@ -34,7 +34,7 @@ PANEL_IP=192.168.1.20
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -123,9 +123,9 @@ docker buildx build --platform linux/amd64 --load \
 在可以联网的机器上拉取并导出两个镜像：
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.1.0
+docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.1.1
 docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
-docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.1.0 pgvector/pgvector:0.8.7-pg17-bookworm
+docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.1.1 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
 将 `opscairn-images.tar` 和 `compose.yaml` 复制到 Panel 主机，执行 `docker image load -i opscairn-images.tar`，然后按第 2、3 步操作，启动时使用 `docker compose up -d --pull never`。

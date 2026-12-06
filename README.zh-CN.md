@@ -40,14 +40,14 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
