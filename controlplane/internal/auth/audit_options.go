@@ -106,6 +106,8 @@ var auditActionCodes = []string{
 	"auth.profile.username.failed",
 	"auth.rate.failed",
 	"auth.security.read.failed",
+	"auth.step_up",
+	"auth.step_up.failed",
 	"auth.totp.begin",
 	"auth.totp.begin.failed",
 	"auth.totp.disable",

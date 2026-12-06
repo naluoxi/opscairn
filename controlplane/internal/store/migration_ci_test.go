@@ -190,6 +190,28 @@ func TestCIMigrationBaselineReplay(t *testing.T) {
 	}
 }
 
+func TestCIMigrationRecentAuthenticationUpgrade(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	old := fstest.MapFS{}
+	for _, name := range []string{"migrations/000_initial.sql", "migrations/001_numeric_metric_history.sql"} {
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: data}
+	}
+	ciMigrate(t, db, old)
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash) VALUES(1,'legacy','fixture');
+INSERT INTO sessions(id,user_id,expires_at) VALUES('existing',1,now()+interval '1 hour')`)
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM sessions WHERE id='existing' AND revoked_at IS NULL AND strong_auth_at IS NULL AND strong_auth_method IS NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM schema_migrations WHERE version=2 AND source='migration'", 1)
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("repeat startup reapplied the migration")
+	}
+}
+
 func TestCIMigrationNumericHistoryUpgrade(t *testing.T) {
 	db, _ := ciMigrationDB(t)
 	files := os.DirFS("../..")

@@ -12,11 +12,11 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 338 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 338 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 340 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 340 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
-		"asset.remove",
+		"asset.remove", "auth.step_up", "auth.step_up.failed",
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",
 		"files.remove.outcome_unknown", "rdp.space.detach", "terminal.open",

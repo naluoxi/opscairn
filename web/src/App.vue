@@ -250,11 +250,8 @@ watch(user, (current, previous) => {
 
 <template>
   <div v-if="!ready" class="boot">{{ tr('navigation.app.loading') }}</div>
-  <template v-else-if="!user">
-    <RouterView v-if="route.name === 'login'" />
-    <div v-else class="boot">{{ tr('navigation.app.ongoingReturnSignInYe') }}</div>
-  </template>
   <RouterView v-else-if="route.name === 'login'" />
+  <div v-else-if="!user" class="boot">{{ tr('navigation.app.ongoingReturnSignInYe') }}</div>
   <main v-else-if="isWorkspace" class="standalone-workspace" :style="workspaceWallpaper && {
     '--workspace-wallpaper-image': workspaceWallpaper.image,
     '--workspace-wallpaper-mask': workspaceWallpaper.shade,

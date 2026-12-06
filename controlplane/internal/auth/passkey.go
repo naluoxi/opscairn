@@ -235,19 +235,28 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, s
 		return nil, "", ErrSecurityUnavailable
 	}
 
-	var options *protocol.CredentialAssertion
-	var data *webauthn.SessionData
-	var id idgen.ID
+	var u *account
 	purpose := "passkey_login"
 	if pending != "" {
 		f, err := s.pendingFlow(ctx, pending)
 		if err != nil {
 			return nil, "", err
 		}
-		u, err := s.checkFlowAccount(ctx, tx, f)
+		u, err = s.checkFlowAccount(ctx, tx, f)
 		if err != nil {
 			return nil, "", err
 		}
+		purpose = "passkey_mfa"
+	}
+	return s.beginPasskeyAssertion(ctx, tx, login, u, purpose, pendingDigest(pending), "")
+}
+
+func (s *Service) beginPasskeyAssertion(ctx context.Context, tx *sql.Tx, login loginProviders, u *account, purpose, pending, sessionID string) (any, string, error) {
+	var options *protocol.CredentialAssertion
+	var data *webauthn.SessionData
+	var id idgen.ID
+	var err error
+	if u != nil {
 		if len(u.Secret) == 0 {
 			return nil, "", ErrFactor
 		}
@@ -255,11 +264,7 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, s
 			return nil, "", err
 		}
 		options, data, err = login.passkeys.BeginLogin(u, webauthn.WithUserVerification(protocol.VerificationRequired))
-		if err != nil {
-			return nil, "", ErrFactor
-		}
 		id = u.ID
-		purpose = "passkey_mfa"
 	} else {
 		options, data, err = login.passkeys.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	}
@@ -267,11 +272,11 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, s
 		return nil, "", ErrFactor
 	}
 	data.Expires = time.Now().Add(flowTTL)
-	raw, err := json.Marshal(passkeyFlow{WebAuthn: *data, Pending: pendingDigest(pending), RPID: login.cfg.Passkey.RPID, ConfigVersion: login.version})
+	raw, err := json.Marshal(passkeyFlow{WebAuthn: *data, Pending: pending, RPID: login.cfg.Passkey.RPID, ConfigVersion: login.version})
 	if err != nil {
 		return nil, "", err
 	}
-	token, err := s.newFlow(ctx, tx, purpose, id, "", raw)
+	token, err := s.newFlow(ctx, tx, purpose, id, sessionID, raw)
 	if err != nil {
 		return nil, "", err
 	}
@@ -279,6 +284,25 @@ func (s *Service) BeginPasskeyLogin(ctx context.Context, pending string) (any, s
 		return nil, "", err
 	}
 	return options, token, nil
+}
+
+func (f *flow) assertionData(login loginProviders, pending string) (webauthn.SessionData, error) {
+	var data passkeyFlow
+	if json.Unmarshal(f.Payload, &data) != nil || data.ConfigVersion != login.version || data.Pending != pendingDigest(pending) || data.RPID != login.cfg.Passkey.RPID {
+		return webauthn.SessionData{}, ErrFactor
+	}
+	return data.WebAuthn, nil
+}
+
+func (s *Service) finishAccountAssertion(ctx context.Context, tx *sql.Tx, login loginProviders, u *account, data webauthn.SessionData, r *http.Request) (*webauthn.Credential, error) {
+	if err := s.loadPasskeys(ctx, tx, u, login.cfg.Passkey.RPID); err != nil {
+		return nil, err
+	}
+	c, err := login.passkeys.FinishLogin(u, data, r)
+	if err != nil {
+		return nil, ErrFactor
+	}
+	return c, nil
 }
 
 func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending string, r *http.Request) (*User, string, error) {
@@ -290,7 +314,6 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 	if err != nil {
 		return nil, "", err
 	}
-	var data passkeyFlow
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", err
@@ -300,8 +323,9 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 	if err != nil || login.passkeys == nil {
 		return nil, "", ErrSecurityUnavailable
 	}
-	if json.Unmarshal(f.Payload, &data) != nil || data.ConfigVersion != login.version || data.Pending != pendingDigest(pending) || data.RPID != login.cfg.Passkey.RPID {
-		return nil, "", ErrFactor
+	data, err := f.assertionData(login, pending)
+	if err != nil {
+		return nil, "", err
 	}
 	var u *account
 	var c *webauthn.Credential
@@ -323,10 +347,10 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 		if u.Version != primary.Version || len(u.Secret) == 0 {
 			return nil, "", ErrFactor
 		}
-		if err := s.loadPasskeys(ctx, tx, u, login.cfg.Passkey.RPID); err != nil {
+		c, err = s.finishAccountAssertion(ctx, tx, login, u, data, r)
+		if err != nil {
 			return nil, "", err
 		}
-		c, err = login.passkeys.FinishLogin(u, data.WebAuthn, r)
 	} else {
 		var verified webauthn.User
 		verified, c, err = login.passkeys.FinishPasskeyLogin(func(rawID, handle []byte) (webauthn.User, error) {
@@ -345,24 +369,18 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 				return nil, err
 			}
 			return user, nil
-		}, data.WebAuthn, r)
+		}, data, r)
 		if verified != nil {
 			u = verified.(*account)
 		}
 	}
-	if err != nil || u == nil || c == nil || !c.Flags.UserVerified {
+	if err != nil || u == nil {
 		return nil, "", ErrFactor
 	}
-	// Upstream records CloneWarning as a signal; zero/non-increasing counters
-	// on synced credentials do not by themselves invalidate a signed assertion.
-	raw, err := json.Marshal(c)
-	if err != nil {
+	if err := recordPasskeyUse(ctx, tx, u, c); err != nil {
 		return nil, "", err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE account_passkeys SET credential=$3,last_used_at=clock_timestamp() WHERE id=$1 AND user_id=$2`, base64.RawURLEncoding.EncodeToString(c.ID), u.ID, string(raw)); err != nil {
-		return nil, "", err
-	}
-	token, err := s.createSecurityLogin(ctx, tx, u)
+	token, err := s.createSecurityLogin(ctx, tx, u, "passkey")
 	if err != nil {
 		return nil, "", err
 	}
@@ -370,6 +388,20 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, flowToken, pending str
 		return nil, "", err
 	}
 	return &u.User, token, nil
+}
+
+func recordPasskeyUse(ctx context.Context, tx *sql.Tx, u *account, c *webauthn.Credential) error {
+	if c == nil || !c.Flags.UserVerified {
+		return ErrFactor
+	}
+	// Upstream records CloneWarning as a signal; zero/non-increasing counters
+	// on synced credentials do not by themselves invalidate a signed assertion.
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE account_passkeys SET credential=$3,last_used_at=clock_timestamp() WHERE id=$1 AND user_id=$2`, base64.RawURLEncoding.EncodeToString(c.ID), u.ID, string(raw))
+	return err
 }
 
 func pendingDigest(token string) string {

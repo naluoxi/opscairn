@@ -72,6 +72,8 @@
     "auth.profile.username.failed": "Änderung des Anmeldenamens nicht abgeschlossen",
     "auth.rate.failed": "Ratenprüfung für Anmeldeanfragen fehlgeschlagen",
     "auth.security.read.failed": "Kontosicherheitseinstellungen konnten nicht gelesen werden",
+    "auth.step_up": "Administratoridentität bestätigen",
+    "auth.step_up.failed": "Bestätigung der Administratoridentität fehlgeschlagen",
     "auth.totp.begin": "TOTP-Verknüpfung gestartet",
     "auth.totp.begin.failed": "TOTP-Verknüpfung nicht gestartet",
     "auth.totp.disable": "TOTP deaktiviert",

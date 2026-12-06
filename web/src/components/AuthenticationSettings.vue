@@ -3,6 +3,8 @@ import { tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { securityApi, type LoginSettings } from '@/apis/security'
 import { formError } from '@/utils/forms'
+import AdminVerificationDialog from './AdminVerificationDialog.vue'
+import AppIcon from './AppIcon.vue'
 
 const current = ref<LoginSettings>()
 const passkey = ref<LoginSettings['passkey']>({ enabled: false, rp_id: '', origins: [] })
@@ -10,18 +12,18 @@ const github = ref<LoginSettings['github']>({ enabled: false, client_id: '', cal
 const origins = ref('')
 const newSecret = ref('')
 const removeSecret = ref(false)
-const proof = ref('')
-const hasTOTP = ref(false)
+const verification = ref<InstanceType<typeof AdminVerificationDialog>>()
 const loading = ref(false)
 const saving = ref(false)
 const conflict = ref(false)
 const saved = ref(false)
 const error = ref('')
+let receiptTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 
 const providerValues = computed(() => ({
   passkey: { ...passkey.value, origins: origins.value.split('\n').map(line => line.trim()).filter(Boolean) },
-  github: github.value,
+  github: { ...github.value },
 }))
 const dirty = computed(() => current.value && (
   newSecret.value !== '' || removeSecret.value ||
@@ -30,6 +32,7 @@ const dirty = computed(() => current.value && (
     github: current.value.github,
   })
 ))
+const receiptIcon = computed(() => error.value ? 'close' : saved.value && !dirty.value ? 'check' : undefined)
 
 function useSettings(value: LoginSettings) {
   current.value = value
@@ -38,20 +41,17 @@ function useSettings(value: LoginSettings) {
   origins.value = (value.passkey.origins ?? []).join('\n')
   newSecret.value = ''
   removeSecret.value = false
-  proof.value = ''
   conflict.value = false
 }
 
 async function load() {
   loading.value = true
+  clearTimeout(receiptTimer)
   saved.value = false
   error.value = ''
   try {
-    const [value, security] = await Promise.all([securityApi.loginSettings(), securityApi.status()])
-    if (!disposed) {
-      hasTOTP.value = security.totp
-      useSettings(value)
-    }
+    const value = await securityApi.loginSettings()
+    if (!disposed) useSettings(value)
   } catch (cause) {
     if (!disposed) error.value = formError(cause, tr('account.authenticationSettings.signInConfigLoadFailedQingZhongShi'))
   } finally {
@@ -60,25 +60,22 @@ async function load() {
 }
 
 async function save() {
-  if (!current.value || saving.value || !dirty.value || !proof.value || conflict.value) return
+  if (!current.value || !verification.value || saving.value || !dirty.value || conflict.value) return
   saving.value = true
+  clearTimeout(receiptTimer)
   saved.value = false
   error.value = ''
-  const factor = hasTOTP.value ? { otp: proof.value } : { password: proof.value }
-  proof.value = ''
-  const secret = removeSecret.value ? '' : newSecret.value || undefined
-  newSecret.value = ''
-  removeSecret.value = false
+  const update = {
+    ...providerValues.value,
+    expected_version: current.value.version,
+    github_client_secret: removeSecret.value ? '' : newSecret.value || undefined,
+  }
   try {
-    const value = await securityApi.saveLoginSettings({
-      ...providerValues.value,
-      ...factor,
-      expected_version: current.value.version,
-      github_client_secret: secret,
-    })
-    if (!disposed) {
+    const value = await verification.value.run(proof => securityApi.saveLoginSettings({ ...update, ...proof }))
+    if (value && !disposed) {
       useSettings(value)
       saved.value = true
+      receiptTimer = setTimeout(() => { saved.value = false }, 1500)
     }
   } catch (cause) {
     if (disposed) return
@@ -92,7 +89,7 @@ async function save() {
 onMounted(load)
 onBeforeUnmount(() => {
   disposed = true
-  proof.value = ''
+  clearTimeout(receiptTimer)
   newSecret.value = ''
 })
 </script>
@@ -130,13 +127,19 @@ onBeforeUnmount(() => {
           <el-checkbox v-if="current.github_has_secret" v-model="removeSecret" :disabled="!!newSecret">{{ tr('account.authenticationSettings.yiChuSavedDeSecret') }}</el-checkbox>
         </el-form-item>
       </fieldset>
-      <el-form-item :label="hasTOTP ? tr('account.authenticationSettings.benRenTotpVerifyMa') : tr('account.authenticationSettings.currentMiMa')">
-        <el-input v-if="hasTOTP" v-model="proof" inputmode="numeric" maxlength="6" autocomplete="one-time-code" :aria-label="tr('account.authenticationSettings.benRenTotpVerifyMa')" />
-        <el-input v-else v-model="proof" type="password" autocomplete="current-password" :aria-label="tr('account.authenticationSettings.currentMiMa')" />
-      </el-form-item>
-      <el-button native-type="submit" type="primary" :loading="saving" :disabled="!dirty || !proof || conflict">{{ tr('account.authenticationSettings.save') }}</el-button>
-      <span v-if="saved && !dirty" class="save-status" role="status">{{ tr('account.authenticationSettings.saved') }}</span>
+      <el-button
+        native-type="submit" class="oc-stable-loading" :type="error ? 'danger' : 'primary'"
+        :loading="saving" :disabled="!dirty || conflict" :aria-busy="saving"
+        :aria-label="tr('account.authenticationSettings.save')" :title="error || undefined"
+      >
+        <span class="save-feedback" aria-hidden="true">
+          <span :class="{ 'label-hidden': receiptIcon }">{{ tr('account.authenticationSettings.save') }}</span>
+          <AppIcon v-if="receiptIcon" :name="receiptIcon" :size="16" />
+        </span>
+      </el-button>
+      <span class="oc-visually-hidden" role="status">{{ saved && !dirty ? tr('account.authenticationSettings.saved') : '' }}</span>
     </el-form>
+    <AdminVerificationDialog ref="verification" />
     <div v-if="error" class="settings-error" role="alert">
       <span>{{ error }}</span>
       <el-button link type="primary" :disabled="loading || saving" @click="load">{{ tr('account.authenticationSettings.reload') }}</el-button>
@@ -160,15 +163,28 @@ legend {
   padding-right: 8px;
   font-weight: 600;
 }
-.field-hint, .save-status {
+.field-hint {
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 .field-hint {
   margin: 4px 0 0;
 }
-.save-status {
-  margin-inline-start: 12px;
+.save-feedback {
+  display: inline-grid;
+  place-items: center;
+}
+.save-feedback > * {
+  grid-area: 1 / 1;
+}
+.save-feedback .label-hidden {
+  visibility: hidden;
+}
+.save-feedback svg {
+  color: var(--oc-success);
+}
+.el-button--danger .save-feedback svg {
+  color: var(--oc-danger-ink);
 }
 .settings-error {
   margin-top: 12px;

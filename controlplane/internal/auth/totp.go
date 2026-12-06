@@ -197,7 +197,7 @@ func (s *Service) FinishOTPLogin(ctx context.Context, pending, code string) (*Us
 	if chosenLoginLocale(ctx) == "" {
 		ctx = WithLoginLocale(ctx, string(f.Payload))
 	}
-	token, err := s.createSecurityLogin(ctx, tx, u)
+	token, err := s.createSecurityLogin(ctx, tx, u, "totp")
 	if err != nil {
 		return nil, "", err
 	}
@@ -241,8 +241,10 @@ func (s *Service) ResetOtherMFA(ctx context.Context, actor idgen.ID, token strin
 	if actor == target {
 		return ErrSecurityDenied
 	}
-	if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(actor), 20); err != nil {
-		return err
+	if proof != (Reauthentication{}) {
+		if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(actor), 20); err != nil {
+			return err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -261,15 +263,15 @@ func (s *Service) ResetOtherMFA(ctx context.Context, actor idgen.ID, token strin
 	if admin.Role != "admin" {
 		return ErrSecurityDenied
 	}
-	if err := s.reauthenticate(ctx, tx, admin, proof, false); err != nil {
-		return err
-	}
 	u, err := s.loadAccount(ctx, tx, target, true)
 	if err != nil {
 		return err
 	}
 	if u.Role == "admin" {
 		return ErrSecurityDenied
+	}
+	if err := s.verifyAdminAction(ctx, tx, admin, token, proof); err != nil {
+		return err
 	}
 	if err := s.resetMFAInTx(ctx, tx, u); err != nil {
 		return err

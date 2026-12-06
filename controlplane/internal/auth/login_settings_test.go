@@ -89,7 +89,7 @@ func TestLoginSettingsImportAndHotUpdates(t *testing.T) {
 	if _, err := f.svc.UpdateLoginSettings(ctx, f.user.ID, f.session, disable); !errors.Is(err, ErrLoginSettingsDenied) {
 		t.Fatal("member can modify settings")
 	}
-	if _, err := f.svc.UpdateLoginSettings(ctx, admin.ID, session, disable); !errors.Is(err, ErrFactor) {
+	if _, err := f.svc.UpdateLoginSettings(ctx, admin.ID, session, disable); !errors.Is(err, ErrStepUpRequired) {
 		t.Fatal("administrator could change settings without reauthentication")
 	}
 	disable.Password = password

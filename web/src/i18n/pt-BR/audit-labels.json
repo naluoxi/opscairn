@@ -72,6 +72,8 @@
     "auth.profile.username.failed": "Atualização do nome de usuário não concluída",
     "auth.rate.failed": "Verificação do limite de solicitações de autenticação não passou",
     "auth.security.read.failed": "Falha ao ler as configurações de segurança da conta",
+    "auth.step_up": "Verificar a identidade do administrador",
+    "auth.step_up.failed": "Falha ao verificar a identidade do administrador",
     "auth.totp.begin": "Vinculação de TOTP iniciada",
     "auth.totp.begin.failed": "Vinculação de TOTP não iniciada",
     "auth.totp.disable": "TOTP desativado",

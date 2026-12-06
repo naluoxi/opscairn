@@ -194,7 +194,7 @@ func (s *Service) FinishGitHub(ctx context.Context, state, session, code string,
 		}
 		return &u.User, pending, ErrSecondFactor
 	}
-	token, err := s.createSecurityLogin(ctx, tx, u)
+	token, err := s.createSecurityLogin(ctx, tx, u, "")
 	if err != nil {
 		return nil, "", err
 	}
