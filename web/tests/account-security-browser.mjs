@@ -185,6 +185,7 @@ try {
   })
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
+    locale: 'zh-CN',
     viewport: { width: 1440, height: 1000 },
   })
   const page = await context.newPage()
@@ -246,6 +247,14 @@ try {
     await page.goto(origin + '/account/security')
     await page.getByRole('heading', { name: 'Passkey', exact: true }).waitFor()
   }
+  async function setAccountLanguage(accountID, locale) {
+    const response = await page.request.put(origin + '/api/account/preferences/locale', {
+      headers: { Origin: origin }, data: { account_id: accountID, locale },
+    })
+    assert.equal(response.status(), 200)
+    await page.reload()
+    await page.waitForFunction(language => document.documentElement.lang === language, locale)
+  }
   await page.getByRole('button', { name: '使用 GitHub 登录', exact: true }).waitFor()
   await page.screenshot({ path: join(evidence, 'login-desktop.png'), fullPage: true })
   await page.locator('.login-card').screenshot({ path: join(evidence, 'login-component.png') })
@@ -283,21 +292,27 @@ try {
   await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).fill(otp)
   await page.getByRole('button', { name: '验证 TOTP', exact: true }).click()
   await page.waitForURL('**/assets')
-  async function addPasskey(name) {
+  async function addPasskey(name, first = false) {
     await enterSecurity()
     await page.getByRole('button', { name: '添加 Passkey', exact: true }).click()
-    await page.getByRole('textbox', { name: 'Passkey 名称' }).fill(name)
-    await page
-      .getByRole('textbox', { name: 'TOTP 验证码', exact: true })
-      .fill(freshOTP(secret, userID))
-    await page.getByRole('button', { name: '确认', exact: true }).click()
+    const form = page.getByRole('dialog', { name: '添加 Passkey', exact: true })
+    await form.getByRole('textbox', { name: 'Passkey 名称' }).fill(name)
+    assert.equal(await form.locator('[autocomplete="one-time-code"]').count(), 0)
+    await form.getByRole('button', { name: '确认', exact: true }).click()
+    if (first) {
+      await mfaDialog.getByLabel('TOTP 验证码', { exact: true }).fill(freshOTP(secret, userID))
+      await mfaDialog.getByRole('button', { name: '确认', exact: true }).click()
+    }
     await page.waitForURL('**/login**')
   }
-  await addPasskey('笔记本通行密钥')
+  await addPasskey('笔记本通行密钥', true)
   checked('Chromium native resident Passkey registration with UV')
   async function directLogin() {
+    const signedIn = page.waitForResponse(response => response.url().endsWith('/passkeys/login/finish'))
     await page.getByRole('button', { name: '使用 Passkey 登录', exact: true }).click()
+    assert.equal((await signedIn).status(), 200)
     await page.waitForURL((url) => url.pathname !== '/login')
+    assert.equal((await request('me', undefined, 'GET')).status, 200)
   }
   if (process.env.OPSCAIRN_OLD_SECURITY_BINARY) {
     const oldOptions = await request('github/login')
@@ -318,18 +333,25 @@ try {
     checked('unchanged YAML and env upgrade preserves Passkey and the effective OAuth client')
   }
   await directLogin()
-  await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId })
-  ;({ authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  }))
+  // Use the existing authenticator to authorize the addition, then present a
+  // different device for creation. Both requests reach the real Panel.
+  const registerEndpoint = '**/api/auth/security/passkeys/begin'
+  await page.route(registerEndpoint, async route => {
+    if (route.request().postDataJSON().ticket) {
+      await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId })
+      ;({ authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+        options: {
+          protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+          hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+        },
+      }))
+    }
+    await route.continue()
+  })
+  const additionVerified = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/finish'))
   await addPasskey('备用通行密钥')
+  assert.equal((await additionVerified).status(), 200)
+  await page.unroute(registerEndpoint)
   await directLogin()
   await enterSecurity()
   assert.equal(await page.locator('.passkeys-table tbody tr').count(), 2)
@@ -364,9 +386,6 @@ try {
   // Rename is authenticated but does not change key material or revoke sessions.
   await page.getByRole('button', { name: '重命名', exact: true }).first().click()
   await page.getByRole('textbox', { name: 'Passkey 名称' }).fill('常用设备')
-  await page
-    .getByRole('textbox', { name: 'TOTP 验证码', exact: true })
-    .fill(freshOTP(secret, userID))
   let renameRequests = 0
   const renameObserver = (request) => {
     if (request.url().includes('/rename')) renameRequests++
@@ -379,20 +398,89 @@ try {
   await page.getByText('常用设备', { exact: true }).waitFor()
   assert.equal(renameRequests, 1)
   page.off('request', renameObserver)
+  await setAccountLanguage(userID, 'en-US')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const personalDialog = page.getByRole('dialog', { name: 'Two-step verification', exact: true })
+  await page.getByRole('button', { name: 'Bind', exact: true }).click()
+  const linkForm = page.getByRole('dialog', { name: 'Link GitHub', exact: true })
+  assert.equal(await linkForm.locator('input').count(), 0)
+  const finishPath = '**/api/auth/security/step-up/passkey/finish'
+  const submission = Promise.withResolvers()
+  const releaseSignature = Promise.withResolvers()
+  await page.route(finishPath, async route => {
+    submission.resolve()
+    await releaseSignature.promise
+    sql("UPDATE auth_flows SET expires_at=clock_timestamp() WHERE purpose='passkey_step_up'")
+    await route.continue()
+  })
+  await linkForm.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await submission.promise
+  try {
+    await personalDialog.getByRole('status').waitFor()
+    await page.screenshot({ path: join(evidence, 'member-github-en-mobile.png'), fullPage: true, animations: 'disabled' })
+    await captureVerification('member-github-en-component')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  } finally {
+    releaseSignature.resolve()
+  }
+  await personalDialog.getByRole('alert').waitFor()
+  await page.unroute(finishPath)
+  await personalDialog.getByRole('button', { name: 'Use a verification code', exact: true }).click()
+  assert.equal(await personalDialog.locator('input[type="password"]').count(), 0)
+  // Stop at the provider boundary. Go acceptance covers the OAuth callback
+  // with a local provider and the real PKCE/state exchange.
+  await page.route('https://github.com/login/oauth/authorize**', route => route.fulfill({ status: 200, body: '' }))
+  const englishOTP = personalDialog.getByLabel('TOTP verification code')
+  await englishOTP.fill('00000')
+  assert.equal(await personalDialog.getByRole('button', { name: 'Confirm', exact: true }).isDisabled(), true)
+  const invalidOTP = ['000000', '111111', '222222', '333333'].find(value =>
+    ![-30000, 0, 30000].some(offset => value === totp(secret, Date.now() + offset)))
+  await englishOTP.fill(invalidOTP)
+  await personalDialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await personalDialog.getByText('Authentication failed', { exact: true }).waitFor()
+  await englishOTP.fill(freshOTP(secret, userID))
+  await personalDialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await page.waitForURL('https://github.com/login/oauth/authorize**')
+  await page.goto(origin + '/account/security')
+  await page.unroute('https://github.com/login/oauth/authorize**')
+  checked('English mobile GitHub linking: automatic Passkey, rejected challenge, TOTP fallback and verified OAuth redirect')
+
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  for (const username of ['member-renamed', 'browser-user']) {
+    await page.getByRole('button', { name: 'Edit Login name', exact: true }).click()
+    const form = page.getByRole('dialog', { name: 'Edit Login name', exact: true })
+    await form.getByLabel('Login name', { exact: true }).fill(username)
+    const verified = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/finish'))
+    await form.getByRole('button', { name: 'Save Login name', exact: true }).click()
+    assert.equal((await verified).status(), 200)
+    await form.waitFor({ state: 'hidden' })
+    assert.equal((await request('me', undefined, 'GET')).body.username, username)
+  }
+  // Seed only the external identity for the independent unlink case.
+  sql(`INSERT INTO account_github(github_id,user_id,login) VALUES ('710003',${userID},'linked-fixture')`)
+  await page.reload()
+  await page.getByRole('button', { name: 'Unbind', exact: true }).click()
+  const unlinkForm = page.getByRole('dialog', { name: 'Unlink GitHub', exact: true })
+  const unlinkVerified = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/finish'))
+  await unlinkForm.getByRole('button', { name: 'Confirm', exact: true }).click()
+  assert.equal((await unlinkVerified).status(), 200)
+  await page.waitForURL('**/login**')
+  assert.equal(sql(`SELECT count(*) FROM account_github WHERE user_id=${userID}`), '0')
+  assert.equal(sql(`SELECT count(*) FROM sessions WHERE user_id=${userID} AND revoked_at IS NULL`), '0')
+  await page.getByRole('button', { name: /使用 Passkey 登录|Sign in with Passkey/ }).click()
+  await page.waitForURL(url => url.pathname === '/account/security')
+  await setAccountLanguage(userID, 'zh-CN')
+  await enterSecurity()
+  checked('ordinary account changes its own sign-in name and unlinks GitHub using fresh Passkeys')
   await page.getByRole('button', { name: '添加 Passkey', exact: true }).click()
   await page.getByRole('textbox', { name: 'Passkey 名称' }).fill('cancelled-device')
-  await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).fill('123456')
   await page.getByRole('dialog', { name: '添加 Passkey' }).getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('dialog', { name: '放弃未保存的修改？' }).getByRole('button', { name: '放弃修改' }).click()
   await page.getByRole('dialog', { name: '添加 Passkey' }).waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '添加 Passkey', exact: true }).click()
   assert.equal(await page.getByRole('textbox', { name: 'Passkey 名称' }).inputValue(), '')
-  assert.equal(
-    await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).inputValue(),
-    '',
-  )
+  assert.equal(await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).count(), 0)
   await page.getByRole('textbox', { name: 'Passkey 名称' }).fill('expired-session-device')
-  await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).fill('123456')
   await request('logout')
   await page.getByRole('button', { name: '确认', exact: true }).click()
   await page.waitForURL('**/login**')
@@ -521,42 +609,22 @@ try {
   checked('password sign-in automatically requests the enrolled Passkey, with a focused TOTP fallback')
   await enterSecurity()
   await page.getByRole('button', { name: '修改密码', exact: true }).click()
-  await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).waitFor()
-  await page.screenshot({ path: join(evidence, 'password-totp-desktop.png'), fullPage: true })
-  await page
-    .locator('.el-dialog:visible')
-    .screenshot({ path: join(evidence, 'password-totp-component.png') })
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 2,
-    mobile: false,
-  })
-  await page
-    .locator('.el-dialog:visible')
-    .screenshot({ path: join(evidence, 'password-totp-2x.png') })
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.screenshot({ path: join(evidence, 'password-totp-mobile.png'), fullPage: true })
-  await page.setViewportSize({ width: 1440, height: 1000 })
+  const passwordForm = page.getByRole('dialog', { name: '修改密码', exact: true })
+  assert.equal(await passwordForm.locator('[autocomplete="one-time-code"]').count(), 0)
+  await passwordForm.screenshot({ path: join(evidence, 'password-component.png') })
   const previousPassword = password
   const newPassword = randomBytes(24).toString('base64url')
-  await page.getByRole('textbox', { name: '当前密码', exact: true }).fill(previousPassword)
-  await page.getByRole('textbox', { name: '新密码', exact: true }).fill(newPassword)
-  await page.getByRole('textbox', { name: '确认新密码', exact: true }).fill(newPassword)
-  await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).fill('abcdef')
-  await page.getByRole('button', { name: '修改并重新登录', exact: true }).click()
-  await page.locator('.password-error').waitFor()
-  assert.equal((await request('me', undefined, 'GET')).status, 200)
-  await page
-    .getByRole('textbox', { name: 'TOTP 验证码', exact: true })
-    .fill(freshOTP(secret, userID))
-  await page.getByRole('button', { name: '修改并重新登录', exact: true }).click()
+  await passwordForm.getByLabel('当前密码', { exact: true }).fill('incorrect-current-password')
+  await passwordForm.getByLabel('新密码', { exact: true }).fill(newPassword)
+  await passwordForm.getByLabel('确认新密码', { exact: true }).fill(newPassword)
+  const change = passwordForm.getByRole('button', { name: '修改并重新登录', exact: true })
+  await change.click()
+  await passwordForm.getByRole('alert').waitFor()
+  assert.equal(await mfaDialog.count(), 0)
+  await passwordForm.getByLabel('当前密码', { exact: true }).fill(previousPassword)
+  const passwordMFA = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/finish'))
+  await change.click()
+  assert.equal((await passwordMFA).status(), 200)
   await page.waitForURL('**/login**')
   password = newPassword
   assert.equal(
@@ -564,22 +632,30 @@ try {
     401,
   )
   assert.equal(sql(`SELECT count(*) FROM account_passkeys WHERE user_id=${userID}`), '2')
+  sql('DELETE FROM auth_rate_limits') // Begin the independent lost-authenticator case.
   await directLogin()
-  checked('real password change requires TOTP, rejects old password and preserves Passkeys')
+  checked('password change checks the current password and a fresh Passkey despite a recent MFA login')
 
   await enterSecurity()
   await page.getByRole('button', { name: '吊销', exact: true }).first().click()
-  await page.getByRole('textbox', { name: 'TOTP 验证码', exact: true }).fill('000000')
-  await page.getByRole('button', { name: '确认', exact: true }).click()
-  await page.locator('.security-error').waitFor()
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  await page.getByRole('dialog', { name: '吊销 Passkey' }).getByRole('button', { name: '确认', exact: true }).click()
+  await mfaDialog.getByRole('button', { name: '使用验证码', exact: true }).click()
+  const revokeCode = freshOTP(secret, userID)
+  const codeInput = mfaDialog.getByLabel('TOTP 验证码', { exact: true })
+  const confirmCode = mfaDialog.getByRole('button', { name: '确认', exact: true })
+  const wrongCode = ['000000', '111111', '222222', '333333'].find(value =>
+    ![-30000, 0, 30000].some(offset => value === totp(secret, Date.now() + offset)))
+  await codeInput.fill(wrongCode)
+  await confirmCode.click()
+  await mfaDialog.getByRole('alert').waitFor()
   assert.equal(sql(`SELECT count(*) FROM account_passkeys WHERE user_id=${userID}`), '2')
-  await page
-    .getByRole('textbox', { name: 'TOTP 验证码', exact: true })
-    .fill(freshOTP(secret, userID))
-  await page.getByRole('button', { name: '确认', exact: true }).click()
+  await codeInput.fill(revokeCode)
+  await confirmCode.click()
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
   await page.waitForURL('**/login**')
   assert.equal(sql(`SELECT count(*) FROM account_passkeys WHERE user_id=${userID}`), '1')
-  checked('each credential revocation requires TOTP and revokes sessions')
+  checked('lost Passkey can be revoked with fresh TOTP; invalid code keeps the dialog open and keys intact')
   sql('DELETE FROM auth_rate_limits') // Start independent account-confusion/race cases.
   // Separate account and authenticator: a valid signature for B must never
   // complete A's password-verified second-factor flow.
@@ -655,7 +731,10 @@ try {
   confused.body.publicKey.allowCredentials = [{ type: 'public-key', id: secondCredential.rawId }]
   const wrongAccountSignature = await assertion(confused.body)
   assert.equal((await request('passkeys/login/finish', wrongAccountSignature)).status, 400)
-  checked('genuine UV signature from account B rejected for account A second factor')
+  assert.equal((await request('pending', undefined, 'GET')).body.pending, true)
+  assert.equal((await request('totp/login', { otp: freshOTP(secret, userID) })).body.id, userID)
+  await request('logout')
+  checked('a rejected assertion leaves the valid primary login available for TOTP')
   // Complete a browser-signed registration concurrently with TOTP shutdown.
   // Both requests pass normal protocol validation; the account row lock must
   // make one fail without leaving a credential after TOTP is disabled.
@@ -822,7 +901,10 @@ try {
   await page.getByRole('button', { name: '重置', exact: true }).click()
   async function confirmPassword() {
     await passwordDialog.getByLabel('当前密码', { exact: true }).fill(adminPassword)
+    const verified = page.waitForResponse(response => response.url().endsWith('/step-up/verify'))
     await passwordDialog.getByRole('button', { name: '确认', exact: true }).click()
+    const response = await verified
+    assert.equal(response.status(), 200, 'administrator current-password verification')
   }
   await page.waitForFunction(() => document.activeElement?.getAttribute('autocomplete') === 'current-password')
   assert.equal(await passwordDialog.getByRole('button', { name: '使用验证码' }).count(), 0)
@@ -947,6 +1029,25 @@ try {
   assert.equal((await request('security/login-settings', null, 'GET')).body.github.client_id, 'isolated-env-client')
   checked('chooser dismissal leaves the draft intact; explicit retry and switching to TOTP save the original settings')
 
+  await setAccountLanguage(adminID, 'en-US')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expireAdmin()
+  const englishSettings = page.getByRole('region', { name: 'Sign-in authentication configuration' })
+  await englishSettings.getByLabel('Client ID', { exact: true }).fill('english-draft')
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  const mobilePrompt = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/begin'))
+  await englishSettings.getByRole('button', { name: 'Save', exact: true }).click()
+  assert.equal((await mobilePrompt).status(), 200)
+  await personalDialog.getByRole('status').waitFor()
+  await captureVerification('admin-passkey-en-component')
+  await page.screenshot({ path: join(evidence, 'admin-passkey-en-mobile.png'), fullPage: true, animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await personalDialog.waitFor({ state: 'hidden' })
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
+  await setAccountLanguage(adminID, 'zh-CN')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  checked('English mobile administrator uses the same dialog; cancelling preserves the saved settings')
+
   const stepUpPath = 'security/step-up/passkey/'
   async function signedStepUp() {
     const start = await request(stepUpPath + 'begin')
@@ -1006,7 +1107,9 @@ try {
       method, headers: { 'Content-Type': 'application/json' }, ...(method === 'PUT' ? { body: '{}' } : {}),
     })).status)))
     assert.deepEqual(attempts, [403, 403])
-    assert.equal((await member.request.post(origin + '/api/auth/security/step-up/passkey/begin')).status(), 403)
+    // This member has no factors after the admin reset. The general verifier
+    // is reachable, but cannot start a Passkey assertion without credentials.
+    assert.equal((await member.request.post(origin + '/api/auth/security/step-up/passkey/begin', { headers: { Origin: origin } })).status(), 400)
   } finally {
     await nonAdmin.close()
   }

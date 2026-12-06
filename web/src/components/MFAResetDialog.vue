@@ -4,10 +4,10 @@ import { ref, watch } from 'vue'
 import { securityApi } from '@/apis/security'
 import { formError } from '@/utils/forms'
 import FormDialog from './FormDialog.vue'
-import AdminVerificationDialog from './AdminVerificationDialog.vue'
+import ActionVerificationDialog from './ActionVerificationDialog.vue'
 const props = defineProps<{ target?: { id: string; username: string; role: string } }>()
 const emit = defineEmits<{ close: []; completed: [userId: string] }>()
-const verification = ref<InstanceType<typeof AdminVerificationDialog>>()
+const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
 const error = ref('')
 const busy = ref(false)
 const uncertain = ref(false)
@@ -68,7 +68,7 @@ async function reset() {
       ></template
     >
   </FormDialog>
-  <AdminVerificationDialog v-if="target" :key="target.id" ref="verification" />
+  <ActionVerificationDialog v-if="target" :key="target.id" ref="verification" />
 </template>
 
 <style scoped>

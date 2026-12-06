@@ -94,7 +94,15 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		u, token, err := s.auth.FinishPasskeyLogin(ctx, cookieValue(c, ceremonyCookie), cookieValue(c, pendingCookie), c.Request)
+		pending := cookieValue(c, pendingCookie)
+		u, token, err := s.auth.FinishPasskeyLogin(ctx, cookieValue(c, ceremonyCookie), pending, c.Request)
+		if err != nil && pending != "" {
+			if valid, _ := s.auth.PendingStatus(ctx, pending); valid {
+				c.SetCookie(ceremonyCookie, "", -1, "/api/auth", "", s.cookieSecure, true)
+				s.securityError(c, err, "auth.factor")
+				return
+			}
+		}
 		s.securityLoginResult(c, u, token, err)
 	})
 	public.POST("/github/login", sameOriginMutation(), func(c *gin.Context) {
@@ -130,8 +138,32 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 	})
 	secured.GET("/login-settings", s.getLoginSettings)
 	secured.PUT("/login-settings", s.updateLoginSettings)
+	type stepUpRequest struct {
+		Scope *auth.StepUpScope `json:"scope"`
+		auth.Reauthentication
+	}
+	secured.POST("/step-up/verify", func(c *gin.Context) {
+		var req stepUpRequest
+		if !decodeSecurityInput(c, &req) {
+			return
+		}
+		if req.Scope == nil {
+			s.securityError(c, auth.ErrFactor, "auth.step_up")
+			return
+		}
+		ticket, err := s.auth.VerifyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), *req.Scope, req.Reauthentication)
+		if err != nil {
+			s.securityError(c, err, "auth.step_up")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ticket": ticket})
+	})
 	secured.POST("/step-up/passkey/begin", func(c *gin.Context) {
-		options, flow, err := s.auth.BeginPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie))
+		var req stepUpRequest
+		if c.Request.ContentLength != 0 && !decodeSecurityInput(c, &req) {
+			return
+		}
+		options, flow, err := s.auth.BeginPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), req.Scope)
 		if err != nil {
 			s.securityError(c, err, "auth.step_up")
 			return
@@ -141,8 +173,16 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 	})
 	secured.POST("/step-up/passkey/finish", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 65536)
-		err := s.auth.FinishPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.GetHeader("X-OpsCairn-Flow"), c.Request)
-		s.securityMutationResult(c, err, "auth.step_up", false)
+		ticket, err := s.auth.FinishPasskeyStepUp(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.GetHeader("X-OpsCairn-Flow"), c.Request)
+		if err != nil {
+			s.securityError(c, err, "auth.step_up")
+			return
+		}
+		if ticket == "" {
+			s.securityMutationResult(c, nil, "auth.step_up", false)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ticket": ticket})
 	})
 	secured.PUT("/profile", s.updateProfile)
 	secured.POST("/totp/begin", func(c *gin.Context) {
@@ -179,7 +219,7 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		options, token, err := s.auth.BeginPasskeyRegistration(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), req.Name, req.OTP)
+		options, token, err := s.auth.BeginPasskeyRegistration(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), req.Name, req.Reauthentication)
 		if err != nil {
 			s.securityError(c, err, "auth.passkey.begin")
 			return
@@ -197,7 +237,7 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		err := s.auth.DeletePasskey(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.Param("id"), req.OTP)
+		err := s.auth.DeletePasskey(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.Param("id"), req.Reauthentication)
 		s.securityMutationResult(c, err, "auth.passkey.delete", true)
 	})
 	secured.POST("/passkeys/:id/rename", func(c *gin.Context) {
@@ -205,7 +245,7 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		err := s.auth.RenamePasskey(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.Param("id"), req.Name, req.OTP)
+		err := s.auth.RenamePasskey(c.Request.Context(), actorFrom(c).ID, cookieValue(c, sessionCookie), c.Param("id"), req.Name, req.Reauthentication)
 		s.securityMutationResult(c, err, "auth.passkey.rename", false)
 	})
 	secured.POST("/github/bind", func(c *gin.Context) {
@@ -322,14 +362,19 @@ type securityRequest struct {
 
 func securityInput(c *gin.Context) (securityRequest, bool) {
 	var req securityRequest
+	ok := decodeSecurityInput(c, &req)
+	return req, ok
+}
+
+func decodeSecurityInput(c *gin.Context, input any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(input) != nil || decoder.Decode(new(any)) != io.EOF {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
-		return req, false
+		return false
 	}
-	return req, true
+	return true
 }
 func cookieValue(c *gin.Context, name string) string { value, _ := c.Cookie(name); return value }
 func (s *Server) setFlowCookie(c *gin.Context, name, token string) {
@@ -345,7 +390,12 @@ func (s *Server) clearAuthFlows(c *gin.Context) {
 func (s *Server) securityError(c *gin.Context, err error, action string) {
 	if errors.Is(err, auth.ErrStepUpRequired) {
 		// A normal challenge precedes any mutation and is not a failed verification.
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "step_up_required"})
+		var scope auth.StepUpScope
+		if errors.As(err, &scope) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "step_up_required", "scope": scope})
+		} else {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "step_up_required"})
+		}
 		return
 	}
 	if target, ok := c.Get("opscairn.security_target"); ok {

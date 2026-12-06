@@ -82,9 +82,18 @@ func TestGitHubIsolatedProviderBindingLoginAndMFA(t *testing.T) {
 	f := newSecurityFixture(t)
 	p := installGitHubProvider(t, f)
 	ctx := context.Background()
-	target, state, err := f.svc.BeginGitHub(ctx, f.user.ID, f.session, Reauthentication{Password: f.password})
+	_, _, err := f.svc.BeginGitHub(ctx, f.user.ID, f.session, Reauthentication{})
+	scope := requireStepUp(t, err, bindGitHub)
+	ticket, err := f.svc.VerifyStepUp(ctx, f.user.ID, f.session, scope, Reauthentication{Password: f.password})
 	if err != nil {
 		t.Fatal(err)
+	}
+	target, state, err := f.svc.BeginGitHub(ctx, f.user.ID, f.session, Reauthentication{Ticket: ticket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.BeginGitHub(ctx, f.user.ID, f.session, Reauthentication{Ticket: ticket}); !errors.Is(err, ErrFactor) {
+		t.Fatal("binding receipt survived the OAuth redirect", err)
 	}
 	code := p.authorize(t, target)
 	if _, _, err := f.svc.FinishGitHub(ctx, state, f.session, code, false); !errors.Is(err, ErrFactor) {

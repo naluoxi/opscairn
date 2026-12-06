@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { authApi } from '@/apis/auth'
 import { useAuth } from '@/stores/auth'
-import { securityApi } from '@/apis/security'
+import ActionVerificationDialog from './ActionVerificationDialog.vue'
 import { passwordSizeError } from '@/password'
 import { formError, validateAndFocus } from '@/utils/forms'
 import FormDialog from './FormDialog.vue'
@@ -12,14 +12,13 @@ import FormDialog from './FormDialog.vue'
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const { user, clearSession } = useAuth()
-const form = reactive({ current: '', password: '', confirmation: '', otp: '' })
-const totp = ref(false)
-const statusReady = ref(true)
+const form = reactive({ current: '', password: '', confirmation: '' })
+const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const error = ref('')
 const unknown = ref(false)
-const dirty = computed(() => Boolean(form.current || form.password || form.confirmation || form.otp))
+const dirty = computed(() => Boolean(form.current || form.password || form.confirmation))
 const allowed = computed(() => Boolean(user.value && user.value.id !== '0'))
 const rules: FormRules = {
   current: [{ required: true, get message() { return tr('account.passwordChange.enterCurrentMiMa') }, trigger: 'blur' }],
@@ -34,23 +33,14 @@ const rules: FormRules = {
 let disposed = false
 
 function clear() {
-  Object.assign(form, { current: '', password: '', confirmation: '', otp: '' })
+  Object.assign(form, { current: '', password: '', confirmation: '' })
 }
 
-watch(() => props.modelValue, async (open) => {
+watch(() => props.modelValue, (open) => {
   if (!open) return
   clear()
   error.value = ''
   unknown.value = false
-  statusReady.value = false
-  try {
-    const status = await securityApi.status()
-    if (disposed || !props.modelValue) return
-    totp.value = status.totp
-    statusReady.value = true
-  } catch {
-    if (!disposed && props.modelValue) error.value = tr('account.passwordChange.shenFenVerifyStatusLoadFailedQingAgainOpen')
-  }
 })
 
 function relogin() {
@@ -60,13 +50,14 @@ function relogin() {
 }
 
 async function save() {
-  if (!statusReady.value || !allowed.value || saving.value || unknown.value || !await validateAndFocus(formRef.value)) return
+  if (!allowed.value || saving.value || unknown.value || !await validateAndFocus(formRef.value)) return
   if (saving.value || disposed || !allowed.value) return
   saving.value = true
   error.value = ''
   try {
-    await authApi.changePassword(form.current, form.password, form.otp)
-    if (disposed) return
+    const { current, password } = form
+    const result = await verification.value?.run(proof => authApi.changePassword(current, password, proof))
+    if (!result || disposed) return
     relogin()
   } catch (cause) {
     if (disposed) return
@@ -107,7 +98,7 @@ onBeforeUnmount(() => {
       :model="form"
       :rules="rules"
       label-position="top"
-      :disabled="saving || unknown || !allowed || !statusReady"
+      :disabled="saving || unknown || !allowed"
       @submit.prevent="save"
     >
       <el-form-item :label="tr('account.passwordChange.currentMiMa')" prop="current">
@@ -119,17 +110,15 @@ onBeforeUnmount(() => {
       <el-form-item :label="tr('account.passwordChange.confirmXinMiMa')" prop="confirmation">
         <el-input v-model="form.confirmation" type="password" autocomplete="new-password" :aria-label="tr('account.passwordChange.confirmXinMiMa')" @keyup.enter="save" />
       </el-form-item>
-      <el-form-item v-if="totp" :label="tr('account.passwordChange.totpVerifyMa')">
-        <el-input v-model="form.otp" :aria-label="tr('account.passwordChange.totpVerifyMa')" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
-      </el-form-item>
     </el-form>
     <p v-if="error" class="password-error" role="alert">{{ error }}</p>
     <template #footer="{ close }">
       <el-button :disabled="saving" @click="close">{{ tr('account.passwordChange.cancel') }}</el-button>
       <el-button v-if="unknown" type="primary" @click="relogin">{{ tr('account.passwordChange.againSignIn') }}</el-button>
-      <el-button class="oc-stable-loading" v-else type="primary" :loading="saving" :aria-busy="saving" :disabled="!allowed || !statusReady" @click="save">{{ tr('account.passwordChange.editBingAgainSignIn') }}</el-button>
+      <el-button class="oc-stable-loading" v-else type="primary" :loading="saving" :aria-busy="saving" :disabled="!allowed" @click="save">{{ tr('account.passwordChange.editBingAgainSignIn') }}</el-button>
     </template>
   </FormDialog>
+  <ActionVerificationDialog ref="verification" />
 </template>
 
 <style scoped>

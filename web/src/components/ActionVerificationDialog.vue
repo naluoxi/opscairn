@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import { passkeyStepUp, securityApi, supportsPasskeys, type Proof } from '@/apis/security'
+import { passkeyStepUp, securityApi, supportsPasskeys, type Proof, type StepUpScope } from '@/apis/security'
+import { auditLabel } from '@/i18n/auditLabels'
 import { formError } from '@/utils/forms'
 import VerificationDialog from './VerificationDialog.vue'
 
@@ -9,6 +10,7 @@ const primary = ref<'passkey' | 'totp' | 'password'>('password')
 const error = ref('')
 const submitting = ref(false)
 let resolveProof: ((proof?: Proof) => void) | undefined
+let scope: StepUpScope | undefined
 let disposed = false
 
 // Only a definitive server challenge permits resubmitting the original action.
@@ -16,8 +18,9 @@ async function run<T>(action: (proof: Proof) => Promise<T>): Promise<T | undefin
   try {
     return await action({})
   } catch (cause) {
-    const response = (cause as { response?: { status: number; data?: { code?: string } } }).response
-    if (response?.status !== 403 || response.data?.code !== 'step_up_required') throw cause
+    const response = (cause as { response?: { status: number; data?: { code?: string; scope?: StepUpScope } } }).response
+    if (response?.status !== 403 || response.data?.code !== 'step_up_required' || !response.data.scope) throw cause
+    scope = response.data.scope
   }
   if (disposed) return
   const status = await securityApi.status()
@@ -34,11 +37,19 @@ async function run<T>(action: (proof: Proof) => Promise<T>): Promise<T | undefin
       submitting.value = true
       error.value = ''
       try {
-        return await action(proof)
-      } catch (cause) {
-        const code = (cause as { response?: { data?: { code?: string } } }).response?.data?.code
-        if (!(proof.otp || proof.password) || (code !== 'factor_invalid' && code !== 'authentication_failed')) throw cause
-        error.value = formError(cause)
+        let ticket = proof.ticket
+        if (!ticket) {
+          try {
+            const verified = await securityApi.verifyStepUp(scope, proof)
+            ticket = verified.ticket
+          } catch (cause) {
+            const code = (cause as { response?: { data?: { code?: string } } }).response?.data?.code
+            error.value = (code && auditLabel('reasons', code)) || formError(cause)
+            continue
+          }
+        }
+        if (disposed || !open.value) return
+        return await action({ ticket })
       } finally {
         submitting.value = false
       }
@@ -54,12 +65,14 @@ function answer(proof?: Proof) {
 }
 
 async function verifyPasskey(signal: AbortSignal) {
-  await passkeyStepUp(signal)
-  if (!signal.aborted && !disposed) answer({})
+  if (!scope) return
+  const verified = await passkeyStepUp(scope, signal)
+  if (!signal.aborted && !disposed) answer(verified)
 }
 
 function close() {
   open.value = false
+  scope = undefined
   answer()
 }
 

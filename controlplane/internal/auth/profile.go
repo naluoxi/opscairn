@@ -38,7 +38,7 @@ func (s *Service) UpdateProfile(ctx context.Context, id idgen.ID, token string, 
 		if !ValidUsername(*update.Username) {
 			return nil, ErrProfileInvalid
 		}
-		if err := s.RateLimit(ctx, "factor:"+fmt.Sprint(id), 20); err != nil {
+		if err := s.limitInlineProof(ctx, id, update.Reauthentication); err != nil {
 			return nil, err
 		}
 	} else {
@@ -62,7 +62,7 @@ func (s *Service) UpdateProfile(ctx context.Context, id idgen.ID, token string, 
 		if u.Username == *update.Username {
 			return &u.User, nil
 		}
-		if err := s.reauthenticate(ctx, tx, u, update.Reauthentication, false); err != nil {
+		if err := s.verifyAction(ctx, tx, u, token, actionScope(changeUsername, token, *update.Username), update.Reauthentication); err != nil {
 			return nil, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET username=$2,security_version=security_version+1,

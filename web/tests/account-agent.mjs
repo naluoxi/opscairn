@@ -39,6 +39,7 @@ try {
   await auth.adoptUser({ id: '1', username: 'ordinary', role: 'user', enabled: true, locale: 'zh-CN' })
   const { default: Password } = await server.ssrLoadModule('/src/components/PasswordChange.vue')
   const password = await setup(Password, { modelValue: true })
+  password.verification = { run: action => action({}) }
   password.formRef = { validate: async () => true }
   Object.assign(password.form, { current: 'unit-current-password', password: 'unit-new-password', confirmation: 'unit-new-password' })
   authApi.changePassword = async () => { throw { response: { status: 400, data: { code: 'current_password_invalid' } } } }

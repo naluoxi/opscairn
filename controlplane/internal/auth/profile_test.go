@@ -23,7 +23,7 @@ func TestSelfProfileUniquenessAndNickname(t *testing.T) {
 	if _, err := f.svc.UpdateProfile(ctx, f.user.ID, f.session, ProfileUpdate{Username: &bad}); !errors.Is(err, ErrProfileInvalid) {
 		t.Fatal("accepted a username prohibited by account creation", err)
 	}
-	if _, err := f.svc.UpdateProfile(ctx, f.user.ID, f.session, ProfileUpdate{Username: &other.Username}); !errors.Is(err, ErrFactor) {
+	if _, err := f.svc.UpdateProfile(ctx, f.user.ID, f.session, ProfileUpdate{Username: &other.Username}); !errors.Is(err, ErrStepUpRequired) {
 		t.Fatal("username change did not require proof before checking uniqueness", err)
 	}
 	proof := Reauthentication{Password: f.password}

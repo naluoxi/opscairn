@@ -22,6 +22,11 @@ export interface SecurityStatus {
 export interface Proof {
   password?: string
   otp?: string
+  ticket?: string
+}
+export interface StepUpScope {
+  operation: string
+  target: string
 }
 export interface LoginSettings {
   passkey: { enabled: boolean; rp_id: string; origins: string[] | null }
@@ -47,6 +52,10 @@ export const securityApi = {
     request<User>({ url: '/api/auth/security/profile', method: 'PUT', data }),
   action: <T = { ok: boolean; relogin: boolean }>(path: string, data: object) =>
     request<T>({ url: `/api/auth/security/${path}`, method: 'POST', data }),
+  verifyStepUp: (scope: StepUpScope, proof: Proof) =>
+    request<{ ticket: string }>({ url: '/api/auth/security/step-up/verify', method: 'POST', data: { scope, ...proof } }),
+  beginRegistration: (name: string, proof: Proof) =>
+    securityApi.action<{ publicKey: PublicKeyCredentialCreationOptions }>('passkeys/begin', { name, ...proof }),
   otpLogin: (otp: string) =>
     request<User>({ url: '/api/auth/totp/login', method: 'POST', data: { otp }, headers: loginLocaleHeaders() }),
   githubLogin: () => request<{ url: string }>({ url: '/api/auth/github/login', method: 'POST', headers: loginLocaleHeaders() }),
@@ -85,14 +94,9 @@ function credentialJSON(credential: PublicKeyCredential): object {
 }
 
 export async function registerPasskey(
-  name: string,
-  otp: string,
+  options: { publicKey: PublicKeyCredentialCreationOptions },
   signal: AbortSignal,
 ): Promise<void> {
-  const options = await securityApi.action<{ publicKey: PublicKeyCredentialCreationOptions }>(
-    'passkeys/begin',
-    { name, otp },
-  )
   if (signal.aborted) throw new DOMException(tr('common.security.cancelled'), 'AbortError')
   const publicKey = options.publicKey
   publicKey.challenge = decode(String(publicKey.challenge))
@@ -143,13 +147,14 @@ export async function passkeyLogin(signal: AbortSignal): Promise<User> {
   })
 }
 
-export async function passkeyStepUp(signal: AbortSignal): Promise<void> {
+export async function passkeyStepUp(scope: StepUpScope, signal: AbortSignal): Promise<{ ticket: string }> {
   const { options, flow } = await request<{ options: { publicKey: PublicKeyCredentialRequestOptions }; flow: string }>({
     url: '/api/auth/security/step-up/passkey/begin',
     method: 'POST',
+    data: { scope },
     signal,
   })
-  await request({
+  return request<{ ticket: string }>({
     url: '/api/auth/security/step-up/passkey/finish',
     method: 'POST',
     headers: { 'X-OpsCairn-Flow': flow },
@@ -165,8 +170,10 @@ export function passkeyError(error: unknown): string {
     return tr('common.security.ciDeviceSavedGaiPasskeyQingQiTaDevice')
   if (error instanceof DOMException && error.name === 'SecurityError')
     return tr('common.security.currentFangWenAddressYuPasskeyBuYiZhi')
+  const failure = (error as { response?: { data?: { error?: string; code?: string } } }).response?.data
+  if (failure?.code === 'authentication_failed') return tr('common.security.passkeyVerifyFailed')
   return (
-    (error as { response?: { data?: { error?: string } } }).response?.data?.error ??
+    failure?.error ??
     tr('common.security.passkeyVerifyFailed')
   )
 }

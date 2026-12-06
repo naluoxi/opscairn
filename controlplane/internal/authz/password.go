@@ -18,14 +18,14 @@ var ErrCurrentPassword = errors.New("当前密码不正确")
 // ChangePassword changes only the current, authenticated local account. Password
 // hashing happens before the access lock; the transaction then rechecks both the
 // password snapshot and login session before revoking every login, including it.
-func (s *Service) ChangePassword(ctx context.Context, actor *auth.User, token, currentPassword, newPassword string, otp ...string) (err error) {
+func (s *Service) ChangePassword(ctx context.Context, actor *auth.User, token, currentPassword, newPassword string, verification ...auth.Reauthentication) (err error) {
 	if actor == nil || actor.ID <= 0 || token == "" {
 		return ErrDenied
 	}
 	commitAttempted := false
 	var username string
 	defer func() {
-		if err != nil {
+		if err != nil && !errors.Is(err, auth.ErrStepUpRequired) {
 			err = s.recordPasswordChangeFailure(ctx, actor, username, err, commitAttempted)
 		}
 	}()
@@ -85,11 +85,11 @@ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR UPDATE`, secrets.Hash(toke
 	if !sessionValid {
 		return ErrDenied
 	}
-	code := ""
-	if len(otp) > 0 {
-		code = otp[0]
+	var proof auth.Reauthentication
+	if len(verification) > 0 {
+		proof = verification[0]
 	}
-	if err := s.audit.VerifyPasswordChangeFactor(ctx, tx, actor.ID, code); err != nil {
+	if err := s.audit.VerifyPasswordChangeFactor(ctx, tx, actor.ID, token, newPassword, proof); err != nil {
 		return err
 	}
 	if currentHash != passwordHash {

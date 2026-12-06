@@ -61,7 +61,10 @@ type flow struct {
 type Reauthentication struct {
 	Password string `json:"password"`
 	OTP      string `json:"otp"`
+	Ticket   string `json:"ticket,omitempty"`
 }
+
+func (p Reauthentication) hasCredentials() bool { return p.Password != "" || p.OTP != "" }
 
 type SecurityStatus struct {
 	TOTP             bool          `json:"totp"`
@@ -176,34 +179,6 @@ func (s *Service) reauthenticate(ctx context.Context, tx *sql.Tx, u *account, pr
 	return nil
 }
 
-// Only the two administrative mutations opt into recent authentication.
-// Explicit proofs from older clients still go through the usual verification.
-func (s *Service) verifyAdminAction(ctx context.Context, tx *sql.Tx, u *account, session string, proof Reauthentication) error {
-	var recent bool
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(strong_auth_at>clock_timestamp()-interval '15 minutes',false)
-FROM sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
-		secrets.Hash(session), u.ID).Scan(&recent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrFactor
-	}
-	if err != nil {
-		return err
-	}
-	if proof == (Reauthentication{}) {
-		if recent && len(u.Secret) > 0 {
-			return nil
-		}
-		return ErrStepUpRequired
-	}
-	if err := s.reauthenticate(ctx, tx, u, proof, false); err != nil {
-		return err
-	}
-	if len(u.Secret) > 0 {
-		return s.recordStepUp(ctx, tx, u, session, "totp")
-	}
-	return nil
-}
-
 func (s *Service) recordStepUp(ctx context.Context, tx *sql.Tx, u *account, session, method string) error {
 	result, err := tx.ExecContext(ctx, `UPDATE sessions SET strong_auth_at=clock_timestamp(),strong_auth_method=$3
 WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, secrets.Hash(session), u.ID, method)
@@ -238,16 +213,16 @@ VALUES($1,$2,$3,COALESCE((SELECT security_version FROM users WHERE id=$3),0),$4,
 	return token, err
 }
 
-// Consume before validation, so invalid signatures and rolled-back side effects
-// cannot restore a challenge. DELETE is atomic across Panels and lock waits are
-// followed by a live-clock expiry check in RETURNING.
-func (s *Service) takeFlow(ctx context.Context, token, purpose string) (*flow, error) {
+// WebAuthn challenges are claimed before validation using the database. The
+// primary login can instead be claimed in the transaction that issues a session.
+// Check expiry after any row-lock wait.
+func takeFlow(ctx context.Context, q loginQuery, token, purpose string) (*flow, error) {
 	if len(token) != 64 {
 		return nil, ErrFactor
 	}
 	f := &flow{}
 	var valid bool
-	err := s.db.QueryRowContext(ctx, `DELETE FROM auth_flows WHERE id=$1 AND purpose=$2
+	err := q.QueryRowContext(ctx, `DELETE FROM auth_flows WHERE id=$1 AND purpose=$2
 RETURNING COALESCE(user_id,0),security_version,session_id,payload,created_at,expires_at,expires_at>clock_timestamp()`, secrets.Hash(token), purpose).Scan(&f.UserID, &f.Version, &f.Session, &f.Payload, &f.Created, &f.Expires, &valid)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !valid {
 		return nil, ErrFactor
@@ -405,17 +380,6 @@ func (s *Service) CancelFlows(ctx context.Context, tokens ...string) error {
 		}
 	}
 	return nil
-}
-
-func (s *Service) VerifyPasswordChangeFactor(ctx context.Context, tx *sql.Tx, id idgen.ID, code string) error {
-	u, err := s.loadAccount(ctx, tx, id)
-	if err != nil {
-		return err
-	}
-	if len(u.Secret) == 0 {
-		return nil
-	}
-	return s.verifyOTP(ctx, tx, u, code)
 }
 
 func (s *Service) flowExpired(ctx context.Context, tx *sql.Tx, f *flow) bool {
