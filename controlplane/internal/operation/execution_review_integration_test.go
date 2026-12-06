@@ -60,6 +60,8 @@ type approvalReviewFixture struct {
 	execution    *operation.ExecutionService
 	settings     *systemsettings.Service
 	reviewer     *controlledApprovalReviewer
+
+	adminPassword string
 }
 
 func approvalReviewTestDatabase(t *testing.T) (*sql.DB, *pgx.ConnConfig) {
@@ -114,7 +116,7 @@ func newApprovalReviewFixture(t *testing.T) *approvalReviewFixture {
 		t.Fatal(err)
 	}
 	audit := auth.NewService(db, time.Hour, 4, ids)
-	admin, _, err := audit.CreateUserWithRole(ctx, "review-admin", "admin")
+	admin, adminPassword, err := audit.CreateUserWithRole(ctx, "review-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +168,7 @@ func newApprovalReviewFixture(t *testing.T) *approvalReviewFixture {
 	reviewer := &controlledApprovalReviewer{Service: chat}
 	executor := operation.NewExecutionService(db, ids, vault, access, audit, nil, nil, databases).WithReviewer(reviewer)
 	t.Cleanup(executor.Close)
-	f := &approvalReviewFixture{db: db, ids: ids, vault: vault, actor: actor, admin: admin, token: token,
+	f := &approvalReviewFixture{db: db, ids: ids, vault: vault, actor: actor, admin: admin, adminPassword: adminPassword, token: token,
 		conversation: conversation.ID, turn: ids.NewID(), database: database, databases: databases,
 		execution: executor, settings: settings, reviewer: reviewer}
 	if _, err := db.Exec(`INSERT INTO ai_turns(id,conversation_id,user_id,input,status)

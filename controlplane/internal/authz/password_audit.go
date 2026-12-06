@@ -21,6 +21,8 @@ func (s *Service) recordPasswordResetFailure(ctx context.Context, actor *auth.Us
 		detail.Outcome, detail.ReasonCode = "denied", "access_denied"
 	case errors.Is(cause, ErrInvalid):
 		detail.ReasonCode = "invalid_input"
+	case errors.Is(cause, auth.ErrFactor):
+		detail.ReasonCode = "authentication_failed"
 	case errors.Is(cause, ErrNotFound):
 		detail.ReasonCode = "not_found"
 	case errors.Is(cause, ErrConflict):

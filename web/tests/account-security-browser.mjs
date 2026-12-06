@@ -656,6 +656,124 @@ try {
   await page.waitForURL('**/login**')
   assert.equal(sql(`SELECT count(*) FROM account_passkeys WHERE user_id=${userID}`), '1')
   checked('lost Passkey can be revoked with fresh TOTP; invalid code keeps the dialog open and keys intact')
+  // Give password reset its own administrator so its real factor attempts
+  // are independent of the login-configuration and MFA-recovery cases.
+  const operatorName = 'reset-operator'
+  const initialOperatorPassword = 'browser-reset-operator-password'
+  assert.equal((await request('login', { username: 'admin', password: adminPassword })).status, 200)
+  const createdOperator = await page.request.post(origin + '/api/users', {
+    headers: { Origin: origin }, data: { username: operatorName, role: 'admin', password: initialOperatorPassword },
+  })
+  assert.equal(createdOperator.status(), 201)
+  const operatorID = (await createdOperator.json()).id
+  assert.equal((await request('login', { username: operatorName, password: initialOperatorPassword })).status, 200)
+  await page.goto(origin + '/users')
+  await page.getByRole('button', { name: operatorName + ' 更多操作', exact: true }).click()
+  await page.getByRole('menu').waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: '重置验证因素', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('menuitem', { name: '重置密码', exact: true }).count(), 0)
+  await page.getByRole('menuitem', { name: '修改密码', exact: true }).click()
+  const ownChange = page.getByRole('dialog', { name: '修改密码', exact: true })
+  await ownChange.getByLabel('当前密码', { exact: true }).waitFor()
+  await page.screenshot({ path: join(evidence, 'user-list-own-password.png'), fullPage: true, animations: 'disabled' })
+  await page.locator('.el-dialog:visible').screenshot({ path: join(evidence, 'user-list-own-password-form.png'), animations: 'disabled' })
+  await ownChange.getByLabel('当前密码', { exact: true }).fill('incorrect-current-password')
+  const nextAdminPassword = 'browser-admin-changed-password'
+  await ownChange.getByLabel('新密码', { exact: true }).fill(nextAdminPassword)
+  await ownChange.getByLabel('确认新密码', { exact: true }).fill(nextAdminPassword)
+  const changeOwn = ownChange.getByRole('button', { name: '修改并重新登录' })
+  await changeOwn.click()
+  await ownChange.getByText('当前密码不正确', { exact: true }).waitFor()
+  await ownChange.getByLabel('当前密码', { exact: true }).fill(initialOperatorPassword)
+  await changeOwn.click()
+  await page.waitForURL('**/login**')
+  assert.equal((await request('login', { username: operatorName, password: nextAdminPassword })).status, 200)
+  await page.goto(origin + '/users')
+  checked('administrator changes own password from Users through the current-password form and signs in again')
+
+  const resetPasswordForm = page.getByRole('dialog', { name: '重置密码', exact: true })
+  const resetDraft = resetPasswordForm.locator('input[autocomplete="new-password"]')
+  const saveReset = resetPasswordForm.getByRole('button', { name: '保存', exact: true })
+  async function enterPasswordReset(replacement) {
+    await page.getByRole('button', { name: 'browser-user 更多操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '重置密码', exact: true }).click()
+    await resetDraft.fill(replacement)
+  }
+  const passwordOnlyReset = 'browser-target-reset-with-admin-password'
+  await enterPasswordReset(passwordOnlyReset)
+  await saveReset.click()
+  await passwordDialog.getByLabel('当前密码', { exact: true }).fill(password)
+  await passwordDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await passwordDialog.getByRole('alert').waitFor()
+  await passwordDialog.getByLabel('当前密码', { exact: true }).fill(nextAdminPassword)
+  await passwordDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await resetPasswordForm.waitFor({ state: 'hidden' })
+  password = passwordOnlyReset
+  assert.equal(sql(`SELECT totp_secret IS NOT NULL FROM users WHERE id=${userID}`), 't')
+  checked('administrator without MFA confirms with their own password and preserves target MFA')
+
+  const setupOperator = await request('security/totp/begin', { password: nextAdminPassword })
+  assert.equal(setupOperator.status, 200)
+  const operatorSecret = setupOperator.body.secret
+  assert.equal((await request('security/totp/finish', { otp: totp(operatorSecret) })).status, 200)
+  async function signInOperator() {
+    assert.equal((await request('login', { username: operatorName, password: nextAdminPassword })).status, 200)
+    assert.equal((await request('totp/login', { otp: freshOTP(operatorSecret, operatorID) })).status, 200)
+  }
+  await signInOperator()
+  const registerOperator = await request('security/passkeys/begin', {
+    name: 'reset-operator-passkey', otp: freshOTP(operatorSecret, operatorID),
+  })
+  assert.equal(registerOperator.status, 200)
+  assert.equal((await request('security/passkeys/finish', await creation(registerOperator.body))).status, 200)
+  await signInOperator()
+  await page.goto(origin + '/users')
+  const totpReset = 'browser-target-reset-with-admin-totp'
+  await enterPasswordReset(totpReset)
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false })
+  const resetPrompt = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/begin'))
+  await saveReset.click()
+  assert.equal((await resetPrompt).status(), 200)
+  await mfaDialog.getByRole('status').waitFor()
+  await page.screenshot({ path: join(evidence, 'user-list-reset-passkey.png'), fullPage: true, animations: 'disabled' })
+  await captureVerification('user-list-reset-passkey-dialog')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: join(evidence, 'user-list-reset-mobile.png'), fullPage: true, animations: 'disabled' })
+  await captureVerification('user-list-reset-mobile-dialog')
+  await page.keyboard.press('Escape')
+  await mfaDialog.waitFor({ state: 'hidden' })
+  assert.equal(await resetDraft.inputValue(), totpReset)
+  await saveReset.click()
+  await mfaDialog.getByRole('button', { name: '使用验证码', exact: true }).click()
+  await mfaDialog.getByLabel('TOTP 验证码', { exact: true }).fill(freshOTP(operatorSecret, operatorID))
+  await mfaDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await resetPasswordForm.waitFor({ state: 'hidden' })
+  await setAccountLanguage(operatorID, 'en-US')
+  await page.getByRole('button', { name: 'More actions for browser-user', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Reset password', exact: true }).click()
+  const englishReset = page.getByRole('dialog', { name: 'Reset password', exact: true })
+  const passkeyReset = 'browser-target-reset-with-admin-passkey'
+  await englishReset.locator('input[autocomplete="new-password"]').fill(passkeyReset)
+  const englishSave = englishReset.getByRole('button', { name: 'Save', exact: true })
+  await englishSave.click()
+  const englishVerification = page.getByRole('dialog', { name: 'Two-step verification', exact: true })
+  await englishVerification.getByRole('button', { name: 'Use a verification code', exact: true }).waitFor()
+  await captureVerification('user-list-reset-en-mobile-dialog')
+  await page.screenshot({ path: join(evidence, 'user-list-reset-en-mobile.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await englishVerification.waitFor({ state: 'hidden' })
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true })
+  const resetVerified = page.waitForResponse(response => response.url().endsWith('/step-up/passkey/finish'))
+  await englishSave.click()
+  assert.equal((await resetVerified).status(), 200)
+  await englishReset.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  password = passkeyReset
+  checked('each reset challenges even after fresh MFA, preserves a cancelled draft and accepts TOTP fallback or a virtual passkey')
+  await setAccountLanguage(operatorID, 'zh-CN')
+  assert.equal((await request('logout')).status, 200)
+  await page.goto(origin + '/login')
+
   sql('DELETE FROM auth_rate_limits') // Start independent account-confusion/race cases.
   // Separate account and authenticator: a valid signature for B must never
   // complete A's password-verified second-factor flow.
@@ -1179,6 +1297,11 @@ try {
     secondSecret,
     secondPassword,
     adminPassword,
+    initialOperatorPassword,
+    nextAdminPassword,
+    operatorSecret,
+    passwordOnlyReset,
+    totpReset,
     oauthSecret,
     replacementSecret,
     panelEnv.CREDENTIALS_MASTER_KEY,

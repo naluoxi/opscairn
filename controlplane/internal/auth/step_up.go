@@ -17,6 +17,7 @@ import (
 const (
 	saveLoginSettings = "login_settings.update"
 	resetUserMFA      = "user.mfa.reset"
+	resetUserPassword = "user.password.reset"
 	bindGitHub        = "github.bind"
 	unbindGitHub      = "github.unbind"
 	changeUsername    = "profile.username"
@@ -34,6 +35,7 @@ type stepUpPolicy struct {
 var stepUpPolicies = map[string]stepUpPolicy{
 	saveLoginSettings: {recent: true},
 	resetUserMFA:      {recent: true},
+	resetUserPassword: {},
 	bindGitHub:        {},
 	unbindGitHub:      {},
 	changeUsername:    {},
@@ -55,6 +57,10 @@ func actionScope(operation, session string, target ...string) StepUpScope {
 	mac := hmac.New(sha256.New, []byte(session))
 	_ = json.NewEncoder(mac).Encode(append([]string{operation}, target...))
 	return StepUpScope{Operation: operation, Target: hex.EncodeToString(mac.Sum(nil))}
+}
+
+func PasswordResetScope(session string, target idgen.ID, replacement string) StepUpScope {
+	return actionScope(resetUserPassword, session, fmt.Sprint(target), replacement)
 }
 
 func (scope StepUpScope) valid() bool {
@@ -194,6 +200,16 @@ AND strong_auth_at >= $3)`, secrets.Hash(session), u.ID, u.Changed).Scan(&recent
 		}
 	}
 	return scope
+}
+
+// VerifySessionTicket locks the acting account and its live session. The caller
+// derives the scope and commits receipt consumption with the protected write.
+func (s *Service) VerifySessionTicket(ctx context.Context, tx *sql.Tx, actor idgen.ID, session string, scope StepUpScope, ticket string) error {
+	u, err := s.sessionAccount(ctx, tx, actor, session)
+	if err != nil {
+		return err
+	}
+	return s.verifyAction(ctx, tx, u, session, scope, Reauthentication{Ticket: ticket})
 }
 
 // ChangePassword already verified the current password and locked the same

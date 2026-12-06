@@ -19,6 +19,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/controlplane/internal/store"
+	"github.com/naluoxi/opscairn/controlplane/internal/testutil/authtest"
 )
 
 type passwordFixture struct {
@@ -31,6 +32,8 @@ type passwordFixture struct {
 	token    string
 	name     string
 	gateKey  idgen.ID
+
+	adminPassword string
 }
 
 func newPasswordFixture(t *testing.T) *passwordFixture {
@@ -69,7 +72,7 @@ func newPasswordFixture(t *testing.T) *passwordFixture {
 		t.Fatal(err)
 	}
 	service := auth.NewService(db, time.Hour, 4, ids)
-	admin, _, err := service.CreateUserWithRole(context.Background(), "password-admin", "admin")
+	admin, adminPassword, err := service.CreateUserWithRole(context.Background(), "password-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func newPasswordFixture(t *testing.T) *passwordFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &passwordFixture{db: db, auth: service, manager: authz.NewService(db, service, ids), admin: admin, user: user, password: password, token: token, name: name, gateKey: ids.NewID()}
+	return &passwordFixture{db: db, auth: service, manager: authz.NewService(db, service, ids), admin: admin, adminPassword: adminPassword, user: user, password: password, token: token, name: name, gateKey: ids.NewID()}
 }
 
 // The trigger parks the actual write at a PostgreSQL advisory lock. This lets
@@ -172,10 +175,14 @@ func TestPasswordChangeAndResetFenceStaleLogin(t *testing.T) {
 			gatePID, release := f.gate(t, ctx, false)
 			defer release()
 			const replacement = "replacement-password-concurrency"
+			var session, ticket string
+			if reset {
+				session, ticket = authtest.PasswordResetTicket(t, f.auth, f.admin, f.adminPassword, f.user.ID, replacement)
+			}
 			changed := make(chan error, 1)
 			go func() {
 				if reset {
-					changed <- f.manager.ResetPassword(ctx, f.admin, f.user.ID, replacement)
+					changed <- f.manager.ResetPassword(ctx, f.admin, session, f.user.ID, replacement, ticket)
 				} else {
 					changed <- f.manager.ChangePassword(ctx, f.user, f.token, f.password, replacement)
 				}
@@ -250,6 +257,8 @@ FROM audit_logs WHERE action='auth.profile.username' AND target=$1`, fmt.Sprint(
 
 func TestPasswordResetRevokesLoginThatAlreadyHoldsUserLock(t *testing.T) {
 	f := newPasswordFixture(t)
+	const replacement = "replacement-password-after-login"
+	session, ticket := authtest.PasswordResetTicket(t, f.auth, f.admin, f.adminPassword, f.user.ID, replacement)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	gatePID, release := f.gate(t, ctx, true)
@@ -262,7 +271,7 @@ func TestPasswordResetRevokesLoginThatAlreadyHoldsUserLock(t *testing.T) {
 	loginPID := f.blocked(t, ctx, gatePID)
 	reset := make(chan error, 1)
 	go func() {
-		reset <- f.manager.ResetPassword(ctx, f.admin, f.user.ID, "replacement-password-after-login")
+		reset <- f.manager.ResetPassword(ctx, f.admin, session, f.user.ID, replacement, ticket)
 	}()
 	f.blocked(t, ctx, loginPID)
 	release()
@@ -275,6 +284,47 @@ func TestPasswordResetRevokesLoginThatAlreadyHoldsUserLock(t *testing.T) {
 	}
 	if _, err := f.auth.ResolveSession(ctx, result.token); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Fatal("reset missed the login that committed before it")
+	}
+}
+
+func TestPasswordResetRevalidatesReceiptAfterTargetLock(t *testing.T) {
+	f := newPasswordFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const replacement = "replacement-after-target-lock"
+	session, ticket := authtest.PasswordResetTicket(t, f.auth, f.admin, f.adminPassword, f.user.ID, replacement)
+	_, otherSession, err := f.auth.Authenticate(ctx, f.admin.Username, f.adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.ResetPassword(ctx, f.admin, otherSession, f.user.ID, replacement, ticket); !errors.Is(err, auth.ErrFactor) {
+		t.Fatal("reset accepted a receipt from another administrator session", err)
+	}
+	lock, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	var blocker int
+	if err := lock.QueryRowContext(ctx, "SELECT pg_backend_pid() FROM users WHERE id=$1 FOR UPDATE", f.user.ID).Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	reset := make(chan error, 1)
+	go func() {
+		reset <- f.manager.ResetPassword(ctx, f.admin, session, f.user.ID, replacement, ticket)
+	}()
+	f.blocked(t, ctx, blocker)
+	if _, err := f.db.ExecContext(ctx, "UPDATE auth_flows SET expires_at=clock_timestamp() WHERE id=$1", secrets.Hash(ticket)); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-reset; !errors.Is(err, auth.ErrFactor) {
+		t.Fatal("receipt expired while waiting for the target", err)
+	}
+	if _, err := f.auth.ResolveSession(ctx, f.token); err != nil {
+		t.Fatal("rejected reset revoked the target's session", err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
+	"github.com/naluoxi/opscairn/controlplane/internal/testutil/authtest"
 )
 
 func TestUserAuditNamesAreWriteTimeSnapshots(t *testing.T) {
@@ -20,7 +21,7 @@ func TestUserAuditNamesAreWriteTimeSnapshots(t *testing.T) {
 	ctx := context.Background()
 	ids, _ := idgen.New(974)
 	service := auth.NewService(db, time.Hour, 4, ids)
-	admin, _, err := service.CreateUserWithRole(ctx, "snapshot-admin", "admin")
+	admin, adminPassword, err := service.CreateUserWithRole(ctx, "snapshot-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,8 @@ func TestUserAuditNamesAreWriteTimeSnapshots(t *testing.T) {
 	if err := manager.SetHostGrant(ctx, admin, user.ID, authz.Grant{HostID: hostID, SSHTerminal: true}, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.ResetPassword(ctx, admin, user.ID, password); err != nil {
+	adminSession, ticket := authtest.PasswordResetTicket(t, service, admin, adminPassword, user.ID, password)
+	if err := manager.ResetPassword(ctx, admin, adminSession, user.ID, password, ticket); err != nil {
 		t.Fatal(err)
 	}
 	actor, token, err := service.Authenticate(ctx, originalName, password)
@@ -81,7 +83,7 @@ FROM audit_logs WHERE target=$1 AND action IN ('user.create','user.update','user
 	if err := db.QueryRow(`SELECT detail->>'host_name' FROM audit_logs WHERE action='user.host_grant.update'`).Scan(&hostName); err != nil || hostName != "实际授权资产" {
 		t.Fatalf("grant lost actual asset name: %q %v", hostName, err)
 	}
-	if err := manager.ResetPassword(ctx, actor, admin.ID, password); !errors.Is(err, authz.ErrDenied) {
+	if err := manager.ResetPassword(ctx, actor, token, admin.ID, password, ""); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("unauthorized reset was allowed")
 	}
 	var namedDenials int

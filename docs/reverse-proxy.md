@@ -72,6 +72,7 @@ When a sign-in or account action asks you to verify your identity, the dialog au
 | Save sign-in configuration, reset another regular user's MFA (administrators), or rename your own passkey | A successful passkey or TOTP verification in the same login session is valid for 15 minutes, including verification at sign-in. Using the window does not extend it. Password confirmations apply to one action only. |
 | Link or unlink GitHub, or change your sign-in name | Verify each change. For linking, verify in OpsCairn before continuing to GitHub. |
 | Change your password | Enter your current password every time. If MFA is enabled, also verify once with a passkey or TOTP. |
+| Reset another user's password as an administrator | Verify each reset with your own passkey or TOTP, or your current password if you have no MFA. This also applies when the other user is an administrator. |
 | Add or revoke a passkey | The first passkey requires an enrolled TOTP authenticator. For subsequent keys, verify with an existing passkey or TOTP before registering the new key. Revocation requires fresh verification, and TOTP works if you have lost the key. |
 | Change your nickname | Your signed-in session is sufficient. |
 
