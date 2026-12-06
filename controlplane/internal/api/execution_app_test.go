@@ -79,9 +79,6 @@ func newExecutionApp(t *testing.T, browser bool) *executionApp {
 	if _, err := f.db.Exec("UPDATE hosts SET name='执行验收主机' WHERE id=$1", host); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.Exec("INSERT INTO host_grants(user_id,host_id,agent_terminal) VALUES($1,$2,false)", owner.ID, host); err != nil {
-		t.Fatal(err)
-	}
 	otherHost := ids.NewID()
 	if _, err := f.db.Exec("INSERT INTO hosts(id,name) VALUES($1,'无授权的执行验收主机')", otherHost); err != nil {
 		t.Fatal(err)
@@ -106,6 +103,11 @@ func newExecutionApp(t *testing.T, browser bool) *executionApp {
 	sshInput, connections := executionAppSSH(t)
 	connection, err := sshService.Create(ctx, admin, host, sshInput)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := access.ReplaceGrants(ctx, admin, owner.ID, []authz.Grant{{
+		HostID: host, AgentTerminal: true, SSHConnectionIDs: []idgen.ID{connection.ID},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())

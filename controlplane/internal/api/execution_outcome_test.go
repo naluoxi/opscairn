@@ -27,6 +27,9 @@ func TestExecutionShellExitAndCloseOutcomes(t *testing.T) {
 	}
 	for _, transport := range []string{"ssh", "agent"} {
 		t.Run(transport, func(t *testing.T) {
+			if _, err := app.fixture.db.Exec("UPDATE host_grants SET agent_terminal=$3 WHERE user_id=$1 AND host_id=$2", actor.ID, host, transport == "agent"); err != nil {
+				t.Fatal(err)
+			}
 			var conversation aichat.Conversation
 			if json.Unmarshal(app.request(t, "POST", "/api/ai/conversations", map[string]any{"model_id": app.model}, 201), &conversation) != nil {
 				t.Fatal("invalid conversation")

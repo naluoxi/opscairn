@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
+	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
@@ -39,8 +42,18 @@ func TestExecutionSessionRetiresOnRevocation(t *testing.T) {
 	if json.Unmarshal(outcome.Data, &result) != nil {
 		t.Fatal("invalid session response")
 	}
-	if _, err := app.fixture.db.Exec("DELETE FROM host_grants WHERE user_id=$1 AND host_id=$2", actor.ID, host); err != nil {
+	if _, err := app.fixture.db.Exec("UPDATE host_grants SET agent_terminal=false WHERE user_id=$1 AND host_id=$2", actor.ID, host); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := app.execution.Execute(ctx, actor, app.token, conversation.ID, 0, "execute_shell", raw, nil); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal("view-only host allowed a new Agent shell", err)
+	}
+	read, _ := json.Marshal(operation.ExecutionRequest{
+		HostID: host, CWD: app.directory, Path: filepath.Join(app.directory, "preserve-me"),
+		Description: "Read the test file", Reason: "Check Agent file permissions",
+	})
+	if _, err := app.execution.Execute(ctx, actor, app.token, conversation.ID, 0, "read_file", read, nil); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal("view-only host allowed an Agent file read", err)
 	}
 	waitTerminal(t, func() bool {
 		var state string
