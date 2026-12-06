@@ -236,16 +236,33 @@ func TestPartialFileEditFieldsCannotCrossToolVersionsOrOtherActions(t *testing.T
 	}
 }
 
-func TestV9FileToolsRecheckCurrentHostGrant(t *testing.T) {
+func TestV9FileToolsRequireCurrentAgentTerminalGrant(t *testing.T) {
 	f := newExecutionProgressFixture(t)
-	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=9 WHERE id=8; DELETE FROM host_grants WHERE host_id=7"); err != nil {
+	snapshot := seedFileSnapshot(t, f, 43, true)
+	f.job.item.job = nil
+	f.service.mu.Lock()
+	f.service.sessions[f.job.binding.ID] = f.job.item
+	f.service.mu.Unlock()
+	if _, err := f.db.Exec(`UPDATE ai_conversations SET tool_version=9 WHERE id=8;
+UPDATE host_grants SET agent_terminal=false WHERE host_id=7`); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"read_file", "edit_file"} {
-		raw := json.RawMessage(`{"session_id":"21","path":"/tmp/probe","description":"Read the test file","reason":"Verify revoked access"}`)
-		_, err := f.service.Execute(context.Background(), f.actor, f.token, 8, 0, action, raw, nil)
-		if !errors.Is(err, authz.ErrDenied) && !errors.Is(err, authz.ErrNotFound) {
-			t.Fatalf("V9 %s did not reject a revoked host grant before dispatch: %v", action, err)
+	for _, tc := range []struct {
+		action  string
+		request ExecutionRequest
+	}{
+		{"read_file", ExecutionRequest{Path: snapshot.Path}},
+		{"edit_file", ExecutionRequest{SnapshotID: 43, OldString: fileEditString("mysqld"), NewString: fileEditString("server")}},
+	} {
+		tc.request.SessionID = f.job.binding.ID
+		tc.request.Description, tc.request.Reason = "Access the test file", "Verify revoked access"
+		raw, err := json.Marshal(tc.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.service.Execute(context.Background(), f.actor, f.token, 8, 0, tc.action, raw, nil)
+		if !errors.Is(err, authz.ErrDenied) {
+			t.Fatalf("V9 %s after Agent terminal revocation returned %v, want permission denied", tc.action, err)
 		}
 	}
 }

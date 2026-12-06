@@ -40,7 +40,7 @@ func newCredentialBoundaryFixture(t *testing.T) *credentialBoundaryFixture {
 	if _, err := f.db.Exec("INSERT INTO hosts(id,name) VALUES($1,'credential delivery host')", host); err != nil {
 		t.Fatal(err)
 	}
-	if err := access.SetHostGrant(ctx, f.admin, f.actor.ID, authz.Grant{HostID: host}, true); err != nil {
+	if err := access.SetHostGrant(ctx, f.admin, f.actor.ID, authz.Grant{HostID: host, AgentTerminal: true}, true); err != nil {
 		t.Fatal(err)
 	}
 	binding := map[string]any{
@@ -155,7 +155,7 @@ WHERE action='execution.credential.download' AND actor=$1 AND target=$2`, f.base
 	}
 }
 
-func TestExecutionCredentialArtifactRequiresCurrentOwnerLoginAndHostGrant(t *testing.T) {
+func TestExecutionCredentialArtifactRequiresCurrentOwnerLoginAndAgentTerminalGrant(t *testing.T) {
 	f := newCredentialBoundaryFixture(t)
 	ctx := context.Background()
 	other, password, err := f.auth.CreateUser(ctx, "credential-other-user")
@@ -166,7 +166,7 @@ func TestExecutionCredentialArtifactRequiresCurrentOwnerLoginAndHostGrant(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.access.SetHostGrant(ctx, f.base.admin, other.ID, authz.Grant{HostID: f.host}, true); err != nil {
+	if err := f.access.SetHostGrant(ctx, f.base.admin, other.ID, authz.Grant{HostID: f.host, AgentTerminal: true}, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
@@ -186,14 +186,14 @@ func TestExecutionCredentialArtifactRequiresCurrentOwnerLoginAndHostGrant(t *tes
 		})
 	}
 	clear(f.download(t, f.base.actor, f.base.token, f.base.conversation))
-	if err := f.access.SetHostGrant(ctx, f.base.admin, f.base.actor.ID, authz.Grant{HostID: f.host}, false); err != nil {
+	if err := f.access.SetHostGrant(ctx, f.base.admin, f.base.actor.ID, authz.Grant{HostID: f.host}, true); err != nil {
 		t.Fatal(err)
 	}
 	data, err := f.base.execution.CredentialArtifact(ctx, f.base.actor, f.base.token, f.base.conversation, f.operation)
 	if !errors.Is(err, authz.ErrDenied) || len(data) != 0 {
-		t.Fatal("revoked Host access still allowed private credential download")
+		t.Fatal("view-only host access still allowed private credential download")
 	}
-	if err := f.access.SetHostGrant(ctx, f.base.admin, f.base.actor.ID, authz.Grant{HostID: f.host}, true); err != nil {
+	if err := f.access.SetHostGrant(ctx, f.base.admin, f.base.actor.ID, authz.Grant{HostID: f.host, AgentTerminal: true}, true); err != nil {
 		t.Fatal(err)
 	}
 	clear(f.download(t, f.base.actor, f.base.token, f.base.conversation))

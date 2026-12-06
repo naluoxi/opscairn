@@ -151,6 +151,9 @@ func (s *ExecutionService) resource(ctx context.Context, actor *auth.User, token
 }
 
 func (s *ExecutionService) canAccessBinding(ctx context.Context, actor *auth.User, binding executionBinding) (bool, error) {
+	if binding.Transport == "agent" {
+		return s.access.CanPerformHost(ctx, actor, binding.Resource.ID, authz.AgentTerminal)
+	}
 	if binding.SSH.ID != 0 {
 		return s.access.CanUseSSH(ctx, actor, binding.Resource.ID, binding.SSH.ID)
 	}

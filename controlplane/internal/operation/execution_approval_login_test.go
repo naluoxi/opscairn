@@ -3,9 +3,11 @@ package operation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -60,6 +62,29 @@ WHERE id=41`); err != nil {
 	}
 	if err := f.service.consume(ctx, f.actor, f.token, 8, 41, f.job.binding, 1, nil); err != nil {
 		t.Fatal("original login could not consume its approval", err)
+	}
+}
+
+func TestApprovedAgentExecutionRequiresCurrentTerminalGrant(t *testing.T) {
+	f := newExecutionProgressFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.Exec(`UPDATE execution_operations
+SET decision='pending',status='prepared',mode='request',requires_approval=true,
+session_revision=3,started_at=NULL WHERE id=41`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.Decide(ctx, f.actor, f.token, 8, 41, "progress-fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE host_grants SET agent_terminal=false WHERE user_id=$1 AND host_id=7", f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.consume(ctx, f.actor, f.token, 8, 41, f.job.binding, 1, nil); !errors.Is(err, authz.ErrDenied) {
+		t.Fatalf("dispatch after revocation returned %v, want permission denied", err)
+	}
+	var unstarted bool
+	if err := f.db.QueryRow("SELECT status='prepared' AND started_at IS NULL FROM execution_operations WHERE id=41").Scan(&unstarted); err != nil || !unstarted {
+		t.Fatal("revoked operation was not left undispatched", err)
 	}
 }
 

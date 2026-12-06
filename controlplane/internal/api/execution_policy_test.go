@@ -41,7 +41,6 @@ func TestExecutionRealAgentPolicyPreservesFullAccessBoundaries(t *testing.T) {
 	if err := f.db.QueryRow("SELECT host_id FROM agents WHERE id=$1", f.agentID).Scan(&host); err != nil {
 		t.Fatal(err)
 	}
-	// D091: the ordinary user has resource visibility, no manual terminal grant.
 	if _, err := f.db.Exec("INSERT INTO host_grants(user_id,host_id,agent_terminal) VALUES($1,$2,false)", actor.ID, host); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +76,14 @@ func TestExecutionRealAgentPolicyPreservesFullAccessBoundaries(t *testing.T) {
 		raw, _ := json.Marshal(input)
 		return executor.Execute(ctx, actor, token, conversation.ID, 0, action, raw, emit)
 	}
-	opened, err := call("open_execution_session", operation.ExecutionRequest{Transport: "agent", HostID: host, CWD: dir}, nil)
+	target := operation.ExecutionRequest{Transport: "agent", HostID: host, CWD: dir}
+	if _, err := call("open_execution_session", target, nil); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal("view-only Agent execution did not return permission denied", err)
+	}
+	if err := access.ReplaceGrants(ctx, admin, actor.ID, []authz.Grant{{HostID: host, AgentTerminal: true}}); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := call("open_execution_session", target, nil)
 	if err != nil || opened.Failed {
 		t.Fatalf("ordinary authorized user could not open: %s %v", opened.Data, err)
 	}
