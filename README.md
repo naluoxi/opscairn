@@ -40,14 +40,14 @@ You need a Linux x86-64 host with Docker Engine, Docker Compose v2, curl and Ope
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
