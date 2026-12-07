@@ -19,6 +19,7 @@ import {
   type GroupNode,
 } from '@/apis/assets'
 import type { Host } from '@/apis/types'
+import * as consoleRuntime from '@/consoleRuntime'
 import { useAuth } from '@/stores/auth'
 import { rdpWorkspaceURL, sessionIcons, vncWorkspaceURL, workspaceURL } from '@/workspace'
 import AppIcon from '@/components/AppIcon.vue'
@@ -312,7 +313,7 @@ async function access(host: Host) {
   connectHost.value = host
   const choices = hostConnections.value[host.host_id]
   if (!host.agent_id && !host.can_rdp && !host.can_vnc && choices?.length === 1) {
-    window.open(workspaceURL(host.host_id, choices[0]!.id), '_blank', 'noopener')
+    await consoleRuntime.openConsoleContext(router, workspaceURL(host.host_id, choices[0]!.id))
     return
   }
   if (
@@ -323,7 +324,7 @@ async function access(host: Host) {
     !host.can_rdp &&
     (!host.can_ssh_terminal || host.ssh_count === 0)
   ) {
-    window.open(workspaceURL(host.host_id), '_blank', 'noopener')
+    await consoleRuntime.openConsoleContext(router, workspaceURL(host.host_id))
     return
   }
   connecting.value = true
@@ -614,7 +615,7 @@ async function saveGrant() {
                   :disabled="!canConnect(row)"
                   @click="access(row)"
                 >{{ tr('assets.hostsView.jieRu') }}</el-button>
-                <el-button link type="primary" @click="router.push(`/assets/${row.host_id}/memories`)">{{ tr('assets.hostsView.memory') }}</el-button>
+                <el-button v-if="consoleRuntime.routeAvailability?.allows('machine-memories') !== false" link type="primary" @click="router.push(`/assets/${row.host_id}/memories`)">{{ tr('assets.hostsView.memory') }}</el-button>
                 <AppDropdown
                   v-if="admin"
                   @command="(action: string) => manageAsset(row, action)"

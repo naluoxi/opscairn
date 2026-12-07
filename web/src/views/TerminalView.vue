@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openConsoleContextInNewTab } from '@/consoleRuntime'
 import { desktopApi, type DesktopConnection } from '@/apis/desktops'
 import { tr } from '@/i18n'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -273,6 +274,7 @@ watch(collapsed, async (closed) => {
 })
 watch(() => route.fullPath, () => {
   if (compact.value) closeResources()
+  if (!openConsoleContextInNewTab && route.meta.workspace && !loading.value) openLinkedTarget()
 })
 const loading = ref(false)
 const failedHosts = ref<string[]>([])

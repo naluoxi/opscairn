@@ -1,4 +1,5 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios'
+import { transportAdapter } from '@/utils/transportAdapter'
 
 // 统一请求封装：所有 API 经此处出入。
 //
@@ -8,6 +9,7 @@ const service = axios.create({
   // 开发期经 vite 代理同源访问；分离部署时用 VITE_API_BASE_URL 指定。
   baseURL: import.meta.env.VITE_API_BASE_URL ?? '',
   timeout: 20000,
+  ...(transportAdapter && { adapter: transportAdapter }),
 })
 
 service.interceptors.request.use(

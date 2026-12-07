@@ -1,4 +1,5 @@
 import type { MessageKey } from '@/i18n'
+import { routeAvailability } from '@/consoleRuntime'
 
 import { createRouter, type RouterHistory, type RouteRecordRaw } from 'vue-router'
 import type { Ref } from 'vue'
@@ -232,6 +233,10 @@ export const routes: RouteRecordRaw[] = [
 
 export function createConsoleRouter(history: RouterHistory, auth: AuthState) {
   const router = createRouter({ history, routes })
+  const availability = routeAvailability
+  if (availability) {
+    router.beforeEach(to => availability.allows(to.name) ? undefined : availability.fallback)
+  }
   router.beforeEach(async (to) => {
     if (to.meta.publicMonitor) return true
     await auth.init()

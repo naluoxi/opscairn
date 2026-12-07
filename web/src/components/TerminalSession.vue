@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr } from '@/i18n'
+import * as consoleRuntime from '@/consoleRuntime'
 import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { formError } from '@/utils/forms'
 import { useCopyFeedback } from '@/utils/useCopyFeedback'
@@ -599,6 +600,7 @@ async function confirmHostKey(_observed: SSHHostKeyChange, version: number) {
         <AppIcon name="brain" :size="15" />
       </button>
       <button
+        v-if="consoleRuntime.showTerminalFiles"
         class="session-action"
         :class="{ selected: showFiles }"
         :aria-pressed="showFiles"

@@ -9,6 +9,11 @@ config.yaml
 work/
 dist/
 web/node_modules/
+web/demo/
+web/fixtures/
+web/dist-demo/
+web/vite.demo.config.ts
+web/tests/demo-*.mjs
 **/__pycache__/
 **/*.tsbuildinfo
 web/dist/

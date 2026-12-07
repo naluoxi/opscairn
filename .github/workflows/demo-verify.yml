@@ -1,0 +1,127 @@
+name: Interactive Demo verification
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_checks: ${{ steps.paths.outputs.run_checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        name: Check changed paths
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'run_checks=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The pull request checkout is the merge commit. Its first parent is the base.
+          git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/demo-changes"
+          run_checks=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              # Markdown notices below are runtime build inputs.
+              LICENSE|THIRD_PARTY.md|deploy/licenses/*|\
+              web/src/assets/fonts/README.md|web/src/assets/fonts/LICENSE.md|\
+              web/src/assets/icons/hosts/README.md|web/src/assets/icons/databases/README.md|\
+              web/src/assets/icons/keyline/README.md)
+                run_checks=true
+                break
+                ;;
+              *.md) ;;
+              .github/workflows/demo-verify.yml|.dockerignore|Makefile|go.work*|\
+              web/*|controlplane/*|agent/*|proto/*|deploy/*|scripts/ci/*)
+                run_checks=true
+                break
+                ;;
+            esac
+          done < "$RUNNER_TEMP/demo-changes"
+          echo "run_checks=$run_checks" >> "$GITHUB_OUTPUT"
+
+  demo-verify:
+    needs: demo-changes
+    if: needs.demo-changes.outputs.run_checks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/opscairn-ci
+            ~/.cache/ms-playwright
+            ${{ runner.temp }}/opscairn-pnpm-store
+          key: demo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/tools.py', 'web/pnpm-lock.yaml', 'web/package.json') }}
+      - name: Install pinned frontend tools and Chromium
+        run: |
+          python3 scripts/ci/tools.py --web-only --output "$RUNNER_TEMP/opscairn-web-tools.env"
+          source "$RUNNER_TEMP/opscairn-web-tools.env"
+          pnpm --dir web install --frozen-lockfile --store-dir "$RUNNER_TEMP/opscairn-pnpm-store"
+          pnpm --dir web exec playwright install --with-deps chromium
+      - name: Build and verify the Demo static console
+        run: |
+          source "$RUNNER_TEMP/opscairn-web-tools.env"
+          TIMEFORMAT='Demo build: %3R s elapsed'
+          time pnpm --dir web run build:demo
+          TIMEFORMAT='Demo static browser suites: %3R s elapsed'
+          time pnpm --dir web run test:demo:browser
+
+  product-image-isolation:
+    needs: demo-changes
+    if: needs.demo-changes.outputs.run_checks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and inspect the product image
+        run: |
+          TIMEFORMAT='Product image build: %3R s elapsed'
+          time docker build --platform linux/amd64 --build-arg SOURCE_REVISION="$GITHUB_SHA" \
+            --file deploy/Dockerfile --tag opscairn-product-ci:verify .
+          python3 scripts/ci/verify_product_image.py opscairn-product-ci:verify
+
+  demo-check:
+    needs: [demo-changes, demo-verify, product-image-isolation]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check Demo verification results
+        env:
+          PATHS_RESULT: ${{ needs.demo-changes.result }}
+          RUN_CHECKS: ${{ needs.demo-changes.outputs.run_checks }}
+          BROWSER_RESULT: ${{ needs.demo-verify.result }}
+          IMAGE_RESULT: ${{ needs.product-image-isolation.result }}
+        run: |
+          printf 'Changed paths: %s (run checks: %s)\nBrowser verification: %s\nImage isolation: %s\n' \
+            "$PATHS_RESULT" "$RUN_CHECKS" "$BROWSER_RESULT" "$IMAGE_RESULT"
+          case "$PATHS_RESULT:$RUN_CHECKS:$BROWSER_RESULT:$IMAGE_RESULT" in
+            success:true:success:success|success:false:skipped:skipped) exit 0 ;;
+          esac
+          echo '::error::Demo verification did not complete as expected.'
+          exit 1

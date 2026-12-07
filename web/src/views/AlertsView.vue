@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { tr } from '@/i18n'
+import * as consoleRuntime from '@/consoleRuntime'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { alertsApi, readAlertEvent, type AlertEvent, type AlertState } from '@/apis/alerts'
@@ -144,7 +145,7 @@ onBeforeUnmount(() => {
         <el-option v-for="item in alertKinds" :key="item.value" :label="item.label" :value="item.value" />
       </ResourceSelect>
       <div class="oc-list-actions">
-        <el-button v-if="selectedHost" :disabled="loading" @click="settingsOpen = true">{{ tr('alerts.alertsView.alertYuWeiHu') }}</el-button>
+        <el-button v-if="selectedHost && consoleRuntime.showAlertManagement" :disabled="loading" @click="settingsOpen = true">{{ tr('alerts.alertsView.alertYuWeiHu') }}</el-button>
         <el-button :loading="loading" @click="apply">
           <template #icon>
             <AppIcon name="refresh" :size="15" />
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
           <div class="oc-muted">{{ alertTime(event.occurred_at) }}{{ event.notification_suppressed ? tr('alerts.alertsView.notificationYiJingMo') : '' }}</div>
           <div class="alert-actions">
             <el-button link type="primary" @click="selected = event">{{ tr('alerts.alertsView.xiangQing') }}</el-button>
-            <RouterLink :to="{ path: '/ai/new', query: { alert_event: event.id } }" class="oc-text-link">{{ tr('alerts.alertsView.aiPaiZhang') }}</RouterLink>
+            <RouterLink v-if="consoleRuntime.showAlertDiagnosis" :to="{ path: '/ai/new', query: { alert_event: event.id } }" class="oc-text-link">{{ tr('alerts.alertsView.aiPaiZhang') }}</RouterLink>
           </div>
         </li>
       </ul>
@@ -211,7 +212,7 @@ onBeforeUnmount(() => {
           <template #default="{ row }">
             <div class="alert-actions">
               <el-button link type="primary" @click="selected = row">{{ tr('alerts.alertsView.xiangQing') }}</el-button>
-              <RouterLink :to="{ path: '/ai/new', query: { alert_event: row.id } }" class="oc-text-link">{{ tr('alerts.alertsView.aiPaiZhang') }}</RouterLink>
+              <RouterLink v-if="consoleRuntime.showAlertDiagnosis" :to="{ path: '/ai/new', query: { alert_event: row.id } }" class="oc-text-link">{{ tr('alerts.alertsView.aiPaiZhang') }}</RouterLink>
             </div>
           </template>
         </el-table-column>

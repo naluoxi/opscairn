@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { panelBootstrap } from '../fixtures/panel.mjs'
 
 const playwright = await import(process.env.OPSCAIRN_PLAYWRIGHT_MODULE ?? 'playwright')
 const engine = process.env.OPSCAIRN_TERMINAL_TEST_BROWSER ?? 'chromium'
@@ -12,10 +13,8 @@ const printable = 'qwertyuiopasdfghjklzxcvbnm'
 const host = { host_id: '1', name: 'Terminal input fixture', agent_id: 'test-agent', online: true, can_agent_terminal: true }
 const fixtures = {
   '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true },
-  '/api/account/appearance': { version: '0', media: {} },
-  '/api/settings/watermark': { value: { enabled: false } },
+  ...panelBootstrap,
   '/api/hosts': [host],
-  '/api/hosts/1/ssh-connections': { enabled: false, connections: [] },
   '/api/asset-groups': [],
   '/api/databases': [],
 }

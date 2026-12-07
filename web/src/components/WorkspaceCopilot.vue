@@ -3,6 +3,7 @@ import { tr } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import AIChatView from '@/views/AIChatView.vue'
 import AppIcon from './AppIcon.vue'
+import ConsoleContextLink from './ConsoleContextLink.vue'
 import WorkspaceSeparator from './WorkspaceSeparator.vue'
 import type { PanelWidth } from '@/utils/workspacePanels'
 import { createWorkspaceAttachment, type WorkspaceExcerpt, type WorkspaceSelection, type WorkspaceTarget } from '@/ai/workspaceContext'
@@ -84,9 +85,13 @@ defineExpose({ attachExcerpt })
     <div class="workspace-panel-viewport">
       <header class="copilot-header">
         <div id="workspace-copilot-tools" class="copilot-tools" />
-        <a :href="conversationURL" target="_blank" rel="noopener" :aria-label="tr('workspace.workspaceCopilot.zaiDuLiDuiHuaZhongOpen')" :title="tr('workspace.workspaceCopilot.zaiDuLiDuiHuaZhongOpen')">
+        <ConsoleContextLink
+          :to="conversationURL"
+          :aria-label="tr('workspace.workspaceCopilot.zaiDuLiDuiHuaZhongOpen')"
+          :title="tr('workspace.workspaceCopilot.zaiDuLiDuiHuaZhongOpen')"
+        >
           <AppIcon name="arrowUp" :size="16" class="copilot-open-icon" />
-        </a>
+        </ConsoleContextLink>
         <button type="button" :aria-label="tr('workspace.workspaceCopilot.shouQiCopilot')" :title="tr('workspace.workspaceCopilot.shouQiCopilot')" @click="emit('close')">
           <AppIcon name="close" :size="16" />
         </button>
