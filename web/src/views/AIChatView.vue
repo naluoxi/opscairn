@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { locale, punctuation, tr, type MessageKey } from '@/i18n'
+import * as consoleRuntime from '@/consoleRuntime'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
 import { onBeforeRouteUpdate, routeLocationKey, routerKey } from 'vue-router'
 import { isAxiosError, isCancel } from 'axios'
@@ -2279,6 +2280,11 @@ onBeforeUnmount(() => {
             {{ tr('ai.aiChatView.configModel') }}
           </RouterLink>
           <p v-else-if="!modelsLoading && !models.length">{{ tr('ai.aiChatView.qingLianXiManageYuanEnableModel') }}</p>
+          <consoleRuntime.AssistantSuggestions
+            v-if="consoleRuntime.AssistantSuggestions && models.length"
+            :embedded="Boolean(embedded)"
+            @choose="input = $event"
+          />
         </div>
         <div v-else ref="chatThread" class="chat-thread">
           <template v-for="turn in turns" :key="turn.id">
@@ -2533,6 +2539,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="composer-toolbar">
             <input
+              v-if="consoleRuntime.showAIImageAttachments"
               ref="imagePicker"
               type="file"
               accept="image/png,image/jpeg,image/webp"
@@ -2540,7 +2547,7 @@ onBeforeUnmount(() => {
               hidden
               @change="chooseImages"
             />
-            <AppDropdown
+            <AppDropdown v-if="consoleRuntime.showAIImageAttachments || workspaceContextOptions"
               side="top"
               align="start"
               :disabled="!canOpenAttachments"
@@ -2562,7 +2569,7 @@ onBeforeUnmount(() => {
                   <AppIcon name="plus" :size="16" />
                 </el-button>
               </template>
-              <AppDropdownItem :disabled="!canAddImage" @click="attachmentCommand('image')">{{ tr('ai.aiChatView.shangChuanImage') }}</AppDropdownItem>
+              <AppDropdownItem v-if="consoleRuntime.showAIImageAttachments" :disabled="!canAddImage" @click="attachmentCommand('image')">{{ tr('ai.aiChatView.shangChuanImage') }}</AppDropdownItem>
               <template v-if="workspaceContextOptions">
                 <AppDropdownItem divided role="menuitemcheckbox" @click="attachmentCommand('target')"
                   :aria-checked="workspaceContextOptions.target" :disabled="!canEditContext">
@@ -2585,10 +2592,11 @@ onBeforeUnmount(() => {
               :key="current?.id ?? 'draft'"
               :mode="executionMode"
               :next-turn="!!runningTurn?.execution_mode && runningTurn.execution_mode !== executionMode"
-              :disabled="modeChanging || (sending && !runningTurn) || (current && current.tool_version < 3)"
+              :disabled="!consoleRuntime.showAIModeControls || modeChanging || (sending && !runningTurn) || (current && current.tool_version < 3)"
               @change="chooseMode"
             />
             <AIInputMode
+              v-if="consoleRuntime.showAIModeControls"
               :mode="inputMode"
               :default-mode="inputPreferencesReady ? inputPreferences.running_input_mode : undefined"
               :disabled="inputSubmitting || inputUncertain || stopping"

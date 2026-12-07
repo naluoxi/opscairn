@@ -30,6 +30,7 @@ agent-state.json
 # 前端
 web/node_modules/
 web/dist/
+web/dist-demo/
 
 # Generated trusted Agent manifest, present only while packaging a panel.
 /controlplane/internal/agentinstall/assets/release-manifest.json

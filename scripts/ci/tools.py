@@ -33,16 +33,7 @@ def download(url, target, digest):
         raise SystemExit(f"SHA-256 mismatch: {target.name}")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    if os.geteuid() == 0:
-        raise SystemExit("Run CI tools as the unprivileged runner account")
-    cache = Path.home() / ".cache/opscairn-ci"
-    cache.mkdir(parents=True, exist_ok=True)
-    lock = (cache / ".install.lock").open("w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+def install_postgres(cache):
     pg = cache / "postgresql-17.11-pgdg12-2-libpq18.6"
     if not (pg / ".complete").exists():
         with tempfile.TemporaryDirectory(dir=cache) as temporary:
@@ -54,6 +45,20 @@ def main():
                 subprocess.run(["dpkg-deb", "-x", str(archive), str(root)], check=True)
             (root / ".complete").touch()
             root.rename(pg)
+    return pg / "usr/lib/postgresql/17/bin", pg / "usr/lib/x86_64-linux-gnu"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--web-only", action="store_true", help="install Node and pnpm only")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        raise SystemExit("Run CI tools as the unprivileged runner account")
+    cache = Path.home() / ".cache/opscairn-ci"
+    cache.mkdir(parents=True, exist_ok=True)
+    lock = (cache / ".install.lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     node = cache / f"node-v{NODE_VERSION}-linux-x64"
     if not node.exists():
         filename = f"node-v{NODE_VERSION}-linux-x64.tar.xz"
@@ -75,25 +80,29 @@ def main():
     launcher = pnpm / "bin/pnpm"
     if not launcher.exists():
         launcher.symlink_to("pnpm.cjs")
-    pg_bin = pg / "usr/lib/postgresql/17/bin"
-    library = str(pg / "usr/lib/x86_64-linux-gnu")
-    path = f"{node / 'bin'}:{pnpm / 'bin'}:{pg_bin}:/usr/local/go/bin:{os.environ['PATH']}"
-    env = dict(os.environ, PATH=path, LD_LIBRARY_PATH=library)
+    paths = [str(node / "bin"), str(pnpm / "bin")]
+    exports = {}
+    if not args.web_only:
+        pg_bin, library = install_postgres(cache)
+        paths.extend([str(pg_bin), "/usr/local/go/bin"])
+        exports.update(
+            LD_LIBRARY_PATH=str(library),
+            OPSCAIRN_PG_BIN=str(pg_bin),
+            GOTOOLCHAIN="go1.27.2",
+            GOPROXY="https://goproxy.cn,direct",
+            GOSUMDB="sum.golang.org",
+        )
+    exports["PATH"] = ":".join([*paths, os.environ["PATH"]])
+    env = dict(os.environ, **exports)
     if subprocess.check_output([str(launcher), "--version"], env=env, text=True).strip() != PNPM_VERSION:
         raise SystemExit("Unexpected pnpm version")
-    for tool in ["postgres", "pg_dump", "psql"]:
-        version = subprocess.check_output([str(pg_bin / tool), "--version"], env=env, text=True)
-        if PG_VERSION not in version:
-            raise SystemExit(f"Unexpected {tool} version")
+    if not args.web_only:
+        for tool in ["postgres", "pg_dump", "psql"]:
+            version = subprocess.check_output([str(pg_bin / tool), "--version"], env=env, text=True)
+            if PG_VERSION not in version:
+                raise SystemExit(f"Unexpected {tool} version")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in {
-        "PATH": path,
-        "LD_LIBRARY_PATH": library,
-        "OPSCAIRN_PG_BIN": str(pg_bin),
-        "GOTOOLCHAIN": "go1.27.2",
-        "GOPROXY": "https://goproxy.cn,direct",
-        "GOSUMDB": "sum.golang.org",
-    }.items()))
+    args.output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in exports.items()))
     args.output.chmod(0o600)
 
 

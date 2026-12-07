@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConsoleContextLink from '@/components/ConsoleContextLink.vue'
 import DatabaseGrantControl from '@/components/DatabaseGrantControl.vue'
 import { punctuation, tr } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -393,14 +394,9 @@ onBeforeUnmount(() => {
           <el-table-column :label="tr('database.databasesView.actions')" width="170" align="right" fixed="right" class-name="oc-actions">
             <template #default="{ row }">
               <span v-if="row.jdbc_driver_id && row.sql_capability === 'unavailable'" class="driver-unavailable">{{ tr('database.databasesView.zanBuKeExecute') }}</span>
-              <a
-                v-else
-                class="open-workspace"
-                :href="`/workspace/database/${row.id}`"
-                target="_blank"
-                rel="noopener"
-                >{{ tr('database.databasesView.workspace') }}</a
-              >
+              <ConsoleContextLink v-else class="open-workspace" :to="`/workspace/database/${row.id}`">
+                {{ tr('database.databasesView.workspace') }}
+              </ConsoleContextLink>
               <AppDropdown
                 v-if="admin"
                 :disabled="testing.has(row.id)"

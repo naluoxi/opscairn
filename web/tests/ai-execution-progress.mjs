@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { encodeSSE } from '../fixtures/panel.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { afterOpeningProcess } from './ai-open-process.mjs'
 import { createSSRApp, h } from 'vue'
@@ -205,7 +206,7 @@ try {
     controller.close()
     return pending
   }
-  const wire = ': heartbeat\n\ndata: {"type":"ready"}\n\ndata: ' + JSON.stringify({ type: 'execution', execution: first }) + '\n\n'
+  const wire = ': heartbeat\n\n' + encodeSSE({ type: 'ready' }) + encodeSSE({ type: 'execution', execution: first })
   for (let connection = 0; connection < 2; connection++) {
     await assert.rejects(receiveStream(wire), (error) => error instanceof AIStreamError && error.status === undefined)
   }

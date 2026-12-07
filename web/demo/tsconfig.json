@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.app.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "lib": ["ES2021", "DOM", "DOM.Iterable"],
+    "allowJs": true,
+    "types": ["vite/client", "node"],
+    "paths": { "@/consoleRuntime": ["demo/runtime.ts"], "@/utils/transportAdapter": ["demo/transport.ts"], "@/*": ["src/*"] }
+  },
+  "include": ["./**/*.ts", "./**/*.vue", "../src/**/*.ts", "../src/**/*.vue", "../env.d.ts", "../vite.demo.config.ts"]
+}

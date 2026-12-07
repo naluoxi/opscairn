@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { locale, tr, type Locale } from '@/i18n'
+import * as consoleRuntime from '@/consoleRuntime'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { workspaceURL } from './workspace'
 import { useAuth } from '@/stores/auth'
 import AppIcon from './components/AppIcon.vue'
 import BrandLogo from './components/BrandLogo.vue'
+import ConsoleContextLink from './components/ConsoleContextLink.vue'
 import { clearFileTransfers } from '@/stores/fileTransfers'
 import FileTransferHost from './components/FileTransferHost.vue'
 import ConfirmationHost from './components/ConfirmationHost.vue'
@@ -67,9 +69,18 @@ const navigationGroups = computed(() => [
     ],
   },
 ])
-const visibleGroups = computed(() => navigationGroups.value.filter(group =>
-  !group.admin || (user.value?.role === 'admin' && user.value.id !== '0')
-))
+const visibleGroups = computed(() => {
+  const groups = navigationGroups.value.filter(group =>
+    !group.admin || (user.value?.role === 'admin' && user.value.id !== '0'),
+  )
+  const availability = consoleRuntime.routeAvailability
+  if (!availability) return groups
+  return groups.flatMap(group => {
+    const items = group.items.filter(item => availability.allows(router.resolve(item.to).name))
+    return items.length ? [{ ...group, items }] : []
+  })
+})
+const settingsAvailable = consoleRuntime.routeAvailability?.allows('settings') !== false
 const activeNavigationPath = computed(() => {
   if (route.meta.settings) return '/settings'
   return visibleGroups.value.flatMap(group => group.items)
@@ -249,6 +260,7 @@ watch(user, (current, previous) => {
 </script>
 
 <template>
+  <consoleRuntime.ConsoleBanner v-if="consoleRuntime.ConsoleBanner && ready" />
   <div v-if="!ready" class="boot">{{ tr('navigation.app.loading') }}</div>
   <RouterView v-else-if="route.name === 'login'" />
   <div v-else-if="!user" class="boot">{{ tr('navigation.app.ongoingReturnSignInYe') }}</div>
@@ -326,7 +338,7 @@ watch(user, (current, previous) => {
           />
         </nav>
       </div>
-      <nav v-if="user.id !== '0'" class="navigation-footer" :aria-label="tr('navigation.app.settingsDaoHang')">
+      <nav v-if="settingsAvailable && user.id !== '0'" class="navigation-footer" :aria-label="tr('navigation.app.settingsDaoHang')">
         <SidebarLink to="/settings" :label="tr('navigation.app.settings')" icon="gear" :active="activeNavigationPath === '/settings'" :compact="compactNavigation" />
       </nav>
     </aside>
@@ -350,18 +362,26 @@ watch(user, (current, previous) => {
           <h1 aria-current="page">{{ pageTitle }}</h1>
         </nav>
         <div class="header-user" :inert="aiHistoryOnTop">
-          <a v-if="!compactAIHeader" class="workspace-entry" :href="workspaceURL()" target="_blank" rel="noopener" :aria-label="tr('navigation.app.openWorkspace')" :title="tr('navigation.app.zaiXinBiaoQianYeOpenWorkspace')">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <rect x="2" y="3" width="16" height="14" rx="2" />
-              <path d="m6 7 3 3-3 3m5 0h3" />
-            </svg>
-          </a>
-          <LanguagePicker
-            v-if="user?.id !== '0' && !compactAIHeader"
-            :disabled="changingLanguage"
-            @select="changeLanguage"
-          />
-          <UserMenu />
+          <template v-if="consoleRuntime.showStandardHeaderActions">
+            <ConsoleContextLink
+              v-if="!compactAIHeader"
+              class="workspace-entry"
+              :to="workspaceURL()"
+              :aria-label="tr('navigation.app.openWorkspace')"
+              :title="tr('navigation.app.zaiXinBiaoQianYeOpenWorkspace')"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="2" y="3" width="16" height="14" rx="2" />
+                <path d="m6 7 3 3-3 3m5 0h3" />
+              </svg>
+            </ConsoleContextLink>
+            <LanguagePicker
+              v-if="user?.id !== '0' && !compactAIHeader"
+              :disabled="changingLanguage"
+              @select="changeLanguage"
+            />
+            <UserMenu />
+          </template>
         </div>
       </header>
       <main ref="mainContent" class="app-main" :class="{ 'app-main-chat': route.name === 'ai-chat' }">

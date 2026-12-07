@@ -3,6 +3,7 @@ import SegmentedControl from '@/components/SegmentedControl.vue'
 import { tr } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
+import * as consoleRuntime from '@/consoleRuntime'
 import { hostApi } from '@/apis/hosts'
 import { bytes, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
 import { formatNetworkRates, networkRateChart } from '@/networkRates'
@@ -112,6 +113,7 @@ onUnmounted(() => {
       <div>
         <h2 v-if="host?.name" class="monitor-host-title">{{ host.name }}</h2>
       </div>
+      <consoleRuntime.HostMonitoringActions v-if="consoleRuntime.HostMonitoringActions && host" :host="host" />
     </header>
     <el-alert
       v-if="failed"
