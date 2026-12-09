@@ -21,12 +21,13 @@ const fixture = `<!doctype html>
       .gallery p { margin: 0 0 12px; color: var(--oc-muted); }
       .gallery .chart-title h2 { margin: 0; font-size: 21px; }
       .gallery .chart-readout strong { font-size: 17px; }
+      @media (max-width: 600px) { .gallery-grid { grid-template-columns: minmax(0, 1fr); } }
     </style>
   </head>
   <body>
     <main id="chart"></main>
     <script type="module">
-      import { createApp, h, ref } from 'vue'
+      import { createApp, createCommentVNode, Fragment, h, ref } from 'vue'
       import MetricChart from '/src/components/MetricChart.vue'
       import '/src/styles/theme.css'
 
@@ -44,6 +45,8 @@ const fixture = `<!doctype html>
       const dashed = ref(false)
       const network = ref(false)
       const connectNulls = ref()
+      const conditionalSlots = ref('omitted')
+      window.setConditionalSlots = state => { conditionalSlots.value = state }
       const receive = { key: 'receive', name: 'Receive rate', color: '#4a7ec7' }
       const send = { key: 'send', name: 'Send rate', color: '#3a9a82' }
       const chartProps = { start, end: start + 600_000, points, unit: 'B/s' }
@@ -72,25 +75,32 @@ const fixture = `<!doctype html>
       })
       if (location.search === '?gallery') root.classList.add('gallery')
       const examples = [
-        { caption: 'One solid series · both slots', title: 'Receive rate', value: '20.00 B/s', series: [receive] },
+        { caption: 'Readout only · left-aligned legend', value: '20.00 B/s', series: [receive] },
         { caption: 'Solid and dashed · both slots', title: 'Network rates', value: '↑ 51.00 B/s',
           series: [receive, { ...send, dashed: true }], networkRateScale: { unit: 'B/s', divisor: 1 } },
         { caption: 'Title slot only · signed scale', title: 'SMART temperature', signed: true, unit: '°C',
           series: [{ ...send, name: 'Temperature' }],
           points: [point(0, 0, -12, true), point(1, 0, -8), point(2, 0, 6), point(3, 0, 12),
             point(7, 0, 4, true), point(8, 0, -6), point(9, 0, -2), point(10, 0, 8)] },
-        { caption: 'Both slots omitted', series: [receive, { ...send, dashed: true }] },
+        { caption: 'Both slots omitted · left-aligned legend', conditional: true,
+          series: [receive, { ...send, dashed: true }] },
       ]
       const gallery = () => [
         h('h1', 'MetricChart header examples'),
         h('p', 'Simulated samples. Dashed guides mark measured text baselines.'),
-        h('div', { class: 'gallery-grid' }, examples.map(({ caption, title, value, ...props }) => h('section', { key: caption }, [
-          h('p', caption),
-          h(MetricChart, { ...chartProps, ...props }, {
+        h('div', { class: 'gallery-grid' }, examples.map(({ caption, title, value, conditional, ...props }) => {
+          const slots = {
             ...(title ? { title: () => h('h2', title) } : {}),
             ...(value ? { readout: () => h('strong', value) } : {}),
-          }),
-        ]))),
+          }
+          if (conditional && conditionalSlots.value !== 'omitted') {
+            slots.title = () => conditionalSlots.value === 'both'
+              ? h('h2', 'Network rates')
+              : h(Fragment, [createCommentVNode('v-if')])
+            slots.readout = () => conditionalSlots.value !== 'empty' ? h('strong', '51.00 B/s') : null
+          }
+          return h('section', { key: caption }, [h('p', caption), h(MetricChart, { ...chartProps, ...props }, slots)])
+        })),
       ]
       createApp({
         setup: () => {
@@ -153,7 +163,16 @@ async function inspectHeader(row, showGuide) {
       })
       document.body.append(guide)
     }
-    return { baselines, markers }
+    const bounds = selector => {
+      const box = header.querySelector(selector)?.getBoundingClientRect()
+      return box && { left: box.left, right: box.right }
+    }
+    const { left, right } = header.getBoundingClientRect()
+    return {
+      baselines, markers, left, right,
+      legend: bounds('.chart-legend-items'),
+      readout: bounds('.chart-readout strong'),
+    }
   }, showGuide)
 }
 
@@ -240,7 +259,7 @@ try {
     const rows = page.locator('.gallery .chart-header')
     await rows.last().waitFor()
     assert.equal(await rows.count(), 4)
-    assert.equal(await rows.locator('h2').count(), 3)
+    assert.equal(await rows.locator('h2').count(), 2)
     assert.equal(await rows.locator('strong').count(), 2)
     assert.equal(await rows.nth(2).locator('.chart-readout').count(), 0)
     assert.equal(await rows.last().locator('.chart-title, .chart-readout').count(), 0)
@@ -249,14 +268,46 @@ try {
     assert.equal((await signedPlot.locator('path[fill^="url("]').getAttribute('d')).match(/,105.00 Z/g)?.length, 2)
     await page.evaluate(() => document.fonts.ready)
     const guides = Boolean(process.env.OPSCAIRN_METRIC_CHART_GALLERY_SCREENSHOT)
-    for (const row of await rows.all()) {
-      const { baselines, markers } = await inspectHeader(row, guides)
+    const galleryRows = await rows.all()
+    for (const [index, row] of galleryRows.entries()) {
+      const { baselines, markers, left, right, legend, readout } = await inspectHeader(row, guides)
       assert.ok(Math.max(...baselines) - Math.min(...baselines) < 0.5, 'Mixed font sizes share a measured text baseline')
       assert.ok(Math.max(...markers) - Math.min(...markers) < 0.5, 'Dots and dashes center at the same height relative to text')
+      if (index === 0 || index === 3) {
+        assert.ok(Math.abs(legend.left - left) < 0.5, 'Without a title, the legend stays left')
+        if (readout) assert.ok(Math.abs(readout.right - right) < 0.5, 'Readout stays on the right')
+      } else if (readout) {
+        assert.ok(legend.right < readout.left && Math.abs(readout.right - right) < 0.5, 'Readout follows the right-aligned legend')
+      } else {
+        assert.ok(Math.abs(legend.right - right) < 0.5, 'Title-only chart keeps the legend on the right')
+      }
     }
     if (guides) {
       await page.screenshot({ path: process.env.OPSCAIRN_METRIC_CHART_GALLERY_SCREENSHOT, fullPage: true })
     }
+    await page.evaluate(() => window.setConditionalSlots('empty'))
+    const conditional = rows.last()
+    assert.equal(await conditional.locator('.chart-title, .chart-readout').count(), 2)
+    const empty = await inspectHeader(conditional, false)
+    assert.ok(Math.abs(empty.legend.left - empty.left) < 0.5, 'Inactive conditional slots leave the legend on the left')
+    await page.evaluate(() => window.setConditionalSlots('both'))
+    const titled = await inspectHeader(conditional, false)
+    assert.ok(titled.legend.right < titled.readout.left && titled.legend.left > titled.left,
+      'Rendering a conditional title moves the legend next to the readout')
+    await page.evaluate(() => window.setConditionalSlots('readout'))
+    const active = await inspectHeader(conditional, false)
+    assert.ok(Math.abs(active.legend.left - active.left) < 0.5 && Math.abs(active.readout.right - active.right) < 0.5,
+      'An empty conditional title keeps the legend left even with a readout on the right')
+    await page.evaluate(() => window.setConditionalSlots('empty'))
+    const cleared = await inspectHeader(conditional, false)
+    assert.ok(Math.abs(cleared.legend.left - cleared.left) < 0.5, 'Removing the last slot content realigns the legend')
+
+    await page.setViewportSize({ width: 380, height: 820 })
+    await page.locator('.gallery .chart-header-wrap').first().waitFor()
+    const narrow = await inspectHeader(rows.nth(1), false)
+    assert.ok(narrow.baselines[1] > narrow.baselines[0] && narrow.baselines[2] > narrow.baselines[0],
+      'Narrow headers wrap the legend below the title and readout')
+    assert.ok(Math.abs(narrow.baselines[0] - narrow.baselines.at(-1)) < 0.5)
     console.log('Passed MetricChart null connections, breaks, tooltip samples, line styles, fill, and header baselines in Chromium')
   } finally {
     await browser.close()

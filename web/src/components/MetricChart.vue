@@ -467,12 +467,15 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.chart-legend,
 .chart-readout {
   margin-inline-start: auto;
 }
 
-.chart-header:not(.chart-header-wrap) .chart-legend + .chart-readout {
+.chart-header:has(> .chart-title:not(:empty)) .chart-legend {
+  margin-inline-start: auto;
+}
+
+.chart-header:not(.chart-header-wrap):has(> .chart-title:not(:empty)) .chart-legend + .chart-readout {
   margin-inline-start: 0;
 }
 
@@ -485,12 +488,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: flex-end;
   width: max-content;
   max-width: 100%;
-  margin-inline-start: auto;
   gap: 6px 12px;
   font-size: 12px;
+}
+
+.chart-header:has(> .chart-title:not(:empty)) .chart-legend-items {
+  justify-content: flex-end;
+  margin-inline-start: auto;
 }
 
 .chart-legend-item {
