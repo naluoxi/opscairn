@@ -136,10 +136,6 @@ const charts = computed(() => [
         class="trend-panel"
         :class="{ active: active === chart.key, network: chart.key === 'network' }"
       >
-        <header>
-          <h3>{{ chart.name }}</h3>
-          <strong>{{ chart.value }}</strong>
-        </header>
         <MetricChart
           :points="chart.points"
           :series="chart.series"
@@ -147,7 +143,14 @@ const charts = computed(() => [
           :end="end"
           :percent="chart.key !== 'network'"
           :network-rate-scale="chart.key === 'network' ? networkChart.scale : undefined"
-        />
+        >
+          <template #title>
+            <h3>{{ chart.name }}</h3>
+          </template>
+          <template #readout>
+            <strong>{{ chart.value }}</strong>
+          </template>
+        </MetricChart>
       </article>
     </div>
   </section>

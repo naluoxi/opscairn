@@ -512,34 +512,28 @@
   min-width: 0;
 }
 
-:where(.public-monitor) .trend-panel header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 10px;
-  padding: 15px 18px 0;
+:where(.public-monitor) .trend-panel .chart-header {
+  margin: 0 4px 0 12px;
 }
 
-:where(.public-monitor) .trend-panel header strong {
+:where(.public-monitor) .trend-panel .chart-readout strong {
   font-size: 16px;
   font-weight: 550;
 }
 
-:where(.public-monitor) .trend-panel.network header strong {
+:where(.public-monitor) .trend-panel.network .chart-readout strong {
   font-size: 13px;
 }
 
 :where(.public-monitor) .trend-panel .metric-chart {
-  padding: 0 14px 10px 6px;
+  padding: 15px 14px 10px 6px;
 }
 
 :where(.public-monitor) .trend-panel:not(.network) .chart-legend {
   display: none;
 }
 
-:where(.public-monitor) .trend-panel.network .chart-legend {
-  margin: 6px 0 -12px 12px;
+:where(.public-monitor) .trend-panel.network .chart-legend-items {
   font-size: 11px;
 }
 
