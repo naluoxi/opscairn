@@ -481,6 +481,15 @@ async function desktop() {
     assert.ok(history.storage.points.every(point =>
       Object.hasOwn(point.values, 'net_uplink_send') === Object.hasOwn(point.values, 'net_uplink_recv'),
     ))
+    const traffic = history.storage.points.filter(point => point.network_bytes)
+    assert.equal(traffic[0].network_bytes.sent, '0')
+    assert.equal(traffic[0].network_bytes.received, '0')
+    assert.ok(traffic.some(point => Number(point.network_bytes.sent) > 0 && Number(point.network_bytes.received) > 0))
+    assert.ok(traffic.every(point =>
+      Date.parse(point.network_bytes.interval_start) >= Date.parse(history.storage.start) &&
+      Date.parse(point.network_bytes.interval_start) <= Math.max(Date.parse(point.at), Date.parse(history.storage.start)),
+    ))
+    assert.ok(history.storage.points.some(point => !point.network_bytes && !Object.hasOwn(point.values, 'net_uplink_recv')))
     assert.deepEqual(history.staging.points, [])
     assert.equal(await page.evaluate(async () => {
       const response = await fetch('https://example.test/api/healthz')

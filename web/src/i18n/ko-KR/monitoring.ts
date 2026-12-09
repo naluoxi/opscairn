@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "가동 시간",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "코어별 샘플링이 없습니다",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "진단 인터페이스 펼치기",
+  "monitoring.networkHistory.sent": "누적 업로드",
+  "monitoring.networkHistory.received": "누적 다운로드",
+  "monitoring.networkHistory.unavailable": "이 기간에 기록된 누적 트래픽이 없습니다.",
 } as const

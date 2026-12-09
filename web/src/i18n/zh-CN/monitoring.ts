@@ -289,4 +289,7 @@ export default {
   "monitoring.monitoringView.address": "地址",
   "monitoring.monitoringView.leiJiJieShouFaSong": "累计接收 / 发送",
   "monitoring.monitoringView.jieShouFaSongSuLu": "接收 / 发送速率",
+  "monitoring.networkHistory.sent": "累计上行",
+  "monitoring.networkHistory.received": "累计下行",
+  "monitoring.networkHistory.unavailable": "所选时段暂无累计流量记录。",
 } as const

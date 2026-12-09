@@ -15,12 +15,22 @@ import (
 const MaxHistory = 720 * time.Hour
 
 type HistoryPoint struct {
-	At         time.Time          `json:"at"`
-	Resolution int                `json:"resolution"`
-	Values     map[string]float64 `json:"values"`
-	Minimum    map[string]float64 `json:"minimum"`
-	Maximum    map[string]float64 `json:"maximum"`
-	Samples    map[string]int     `json:"samples"`
+	At           time.Time          `json:"at"`
+	Resolution   int                `json:"resolution"`
+	Values       map[string]float64 `json:"values"`
+	Minimum      map[string]float64 `json:"minimum"`
+	Maximum      map[string]float64 `json:"maximum"`
+	Samples      map[string]int     `json:"samples"`
+	NetworkBytes *NetworkBytes      `json:"network_bytes,omitempty"`
+}
+
+// A bucket can contain measured bytes and still have an unobserved interval.
+// Decimal strings retain exact counter differences and sums on the wire.
+type NetworkBytes struct {
+	Sent          string    `json:"sent"`
+	Received      string    `json:"received"`
+	Complete      bool      `json:"complete"`
+	IntervalStart time.Time `json:"interval_start"`
 }
 
 type aggregate struct {
@@ -85,7 +95,10 @@ func queryHistory(ctx context.Context, db historyReader, host idgen.ID, agent st
 	for rows.Next() {
 		var at time.Time
 		var data []byte
-		if err := rows.Scan(&at, &data); err != nil {
+		var sent, received sql.NullString
+		var intervalStart sql.NullTime
+		var complete bool
+		if err := rows.Scan(&at, &data, &sent, &received, &intervalStart, &complete); err != nil {
 			return nil, err
 		}
 		stats := map[string]aggregate{}
@@ -93,6 +106,9 @@ func queryHistory(ctx context.Context, db historyReader, host idgen.ID, agent st
 			return nil, err
 		}
 		point := HistoryPoint{At: at, Resolution: seconds, Values: map[string]float64{}, Minimum: map[string]float64{}, Maximum: map[string]float64{}, Samples: map[string]int{}}
+		if sent.Valid && received.Valid && intervalStart.Valid {
+			point.NetworkBytes = &NetworkBytes{Sent: sent.String, Received: received.String, Complete: complete, IntervalStart: intervalStart.Time}
+		}
 		for key, stat := range stats {
 			if stat.Count > 0 {
 				point.Values[key] = stat.Sum / float64(stat.Count)

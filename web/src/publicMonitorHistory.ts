@@ -29,17 +29,38 @@ export function livePoint(
 // per older display bucket, carrying any discontinuity across that bucket.
 export function trimMonitorHistory(points: ChartPoint[], end: number, hours: number) {
   const span = hours * 3600000
-  const retained = points.filter((point) => Date.parse(point.at) >= end - span)
+  const start = end - span
+  const retained = points.filter((point) => {
+    const at = Date.parse(point.at)
+    // The display bucket may overlap the window even when its timestamp does not.
+    // The cumulative series checks the actual recorded interval separately.
+    return at >= start || (point.network_bytes && at + point.resolution * 1000 > start)
+  })
   if (retained.length <= 1200) return retained
-  const buckets = new Map<number, ChartPoint>()
+  const older: ChartPoint[] = []
+  const width = Math.ceil(span / 599)
+  let bucket: number | undefined
+  let prior: ChartPoint | undefined
   for (const point of retained.slice(0, -200)) {
-    const bucket = Math.floor(Date.parse(point.at) / Math.ceil(span / 599))
-    const prior = buckets.get(bucket)
+    const next = Math.floor(Date.parse(point.at) / width)
+    if (point.network_bytes || next !== bucket) {
+      if (prior) older.push(prior)
+      prior = undefined
+      bucket = next
+    }
+    // Stored byte observations contribute to the total even when several fall
+    // in one display bucket. Thin only the observations without recorded bytes.
+    if (point.network_bytes) {
+      older.push(point)
+      continue
+    }
     // Break conservatively if thinning would otherwise hide a missing field.
+    const previous = prior
     const gap =
-      prior &&
-      (prior.break_before || Object.keys(point.values).some((key) => prior.values[key] === undefined))
-    buckets.set(bucket, { ...point, break_before: Boolean(point.break_before || gap) })
+      previous &&
+      (previous.break_before || Object.keys(point.values).some((key) => previous.values[key] === undefined))
+    prior = { ...point, break_before: Boolean(point.break_before || gap) }
   }
-  return [...buckets.values(), ...retained.slice(-200)]
+  if (prior) older.push(prior)
+  return [...older, ...retained.slice(-200)]
 }

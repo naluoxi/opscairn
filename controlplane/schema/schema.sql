@@ -79,7 +79,9 @@ CREATE TABLE agent_metric_latest (
     memory_usage double precision NOT NULL,
     disk_usage double precision NOT NULL,
     uptime_seconds bigint NOT NULL,
-    details jsonb
+    details jsonb,
+    network_reported_at bigint,
+    network_counter_baseline jsonb
 );
 
 CREATE TABLE agent_smart_streams (
@@ -1815,7 +1817,10 @@ CREATE TABLE agent_metric_samples (
     partial_send double precision,
     partial_recv double precision,
     net_send double precision,
-    net_recv double precision
+    net_recv double precision,
+    net_sent_bytes numeric(20,0),
+    net_received_bytes numeric(20,0),
+    net_interval_start timestamptz
 );
 CREATE INDEX idx_agent_metric_samples_agent_time ON agent_metric_samples (agent_id, sampled_at DESC);
 CREATE INDEX idx_agent_metric_samples_time ON agent_metric_samples (sampled_at);
@@ -1890,6 +1895,10 @@ CREATE TABLE agent_metric_rollups (
     partial_recv_count integer,
     net_send_count integer,
     net_recv_count integer,
+    net_sent_bytes numeric,
+    net_received_bytes numeric,
+    net_observation_count bigint,
+    net_interval_start timestamptz,
     PRIMARY KEY (agent_id, bucket_at, resolution)
 );
 CREATE INDEX idx_agent_metric_rollups_time ON agent_metric_rollups (bucket_at);

@@ -419,6 +419,7 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 					DiskUsage:   m.GetDiskUsage(),
 					UptimeSecs:  m.GetUptimeSeconds(),
 					Details:     m.GetDetails(),
+					ReportUnix:  m.GetUnixTime(),
 				}); err != nil {
 					log.Printf("[agent] failed to store metrics agent_id=%s: %v", agent.ID, err)
 					accepted, reason = false, "指标持久化失败"

@@ -289,4 +289,7 @@ export default {
   "monitoring.monitoringView.address": "Address",
   "monitoring.monitoringView.leiJiJieShouFaSong": "Total received / sent",
   "monitoring.monitoringView.jieShouFaSongSuLu": "Received / sent rate",
+  "monitoring.networkHistory.sent": "Total upload",
+  "monitoring.networkHistory.received": "Total download",
+  "monitoring.networkHistory.unavailable": "No recorded byte totals in this window.",
 } as const

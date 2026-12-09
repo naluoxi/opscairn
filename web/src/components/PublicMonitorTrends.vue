@@ -4,10 +4,11 @@ import { isAxiosError } from 'axios'
 import { tr } from '@/i18n'
 import { percent, type ChartPoint } from '@/apis/monitoring'
 import { publicMonitorApi, type PublicNode } from '@/apis/publicMonitor'
-import { formatNetworkRates, networkRateChart } from '@/networkRates'
+import { formatNetworkRates, networkTrafficChart } from '@/networkRates'
 import { resourceMetrics } from '@/publicMonitorMetrics'
 import { livePoint, trimMonitorHistory } from '@/publicMonitorHistory'
 import MetricChart from './MetricChart.vue'
+import NetworkHistoryChart from './NetworkHistoryChart.vue'
 
 const props = defineProps<{ nodeKey: string; node?: PublicNode; revoked: boolean }>()
 const emit = defineEmits<{ unavailable: [] }>()
@@ -22,6 +23,7 @@ const windows = [
 ] as const
 const points = shallowRef<ChartPoint[]>([])
 const end = ref(0)
+const historyWindowStart = ref(0)
 const ready = ref(false)
 const error = ref(false)
 const retry = ref(0)
@@ -33,30 +35,47 @@ watch(
   [() => props.nodeKey, hours, retry, () => props.revoked],
   async ([key, range, , revoked], _previous, cleanup) => {
     const request = new AbortController()
-    cleanup(() => request.abort())
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    cleanup(() => {
+      request.abort()
+      clearTimeout(refreshTimer)
+    })
     points.value = []
     cutoff = 0
     ready.value = false
     error.value = false
     disconnected = false
     if (revoked) return
-    try {
-      const result = await publicMonitorApi.history(key, range, request.signal)
-      if (request.signal.aborted) return
-      cutoff = Date.parse(result.end)
-      end.value = cutoff
-      points.value = result.points.map((point, index, all) => ({
-        ...point,
-        break_before:
-          !index || Date.parse(point.at) - Date.parse(all[index - 1].at) > point.resolution * 1500,
-      }))
-      ready.value = true
-      append(props.node)
-    } catch (cause) {
-      if (request.signal.aborted) return
-      error.value = true
-      if (isAxiosError(cause) && cause.response?.status === 404) emit('unavailable')
+    async function load(refresh = false) {
+      try {
+        const result = await publicMonitorApi.history(key, range, request.signal)
+        if (request.signal.aborted) return
+        cutoff = Date.parse(result.end)
+        historyWindowStart.value = Date.parse(result.start)
+        const liveTail = points.value.filter(point => Date.parse(point.at) > cutoff)
+        end.value = Math.max(cutoff, Date.parse(liveTail[liveTail.length - 1]?.at ?? result.end))
+        points.value = [...result.points.map((point, index, all) => ({
+          ...point,
+          break_before:
+            !index || Date.parse(point.at) - Date.parse(all[index - 1].at) > point.resolution * 1500,
+        })), ...liveTail]
+        ready.value = true
+        append(props.node)
+      } catch (cause) {
+        if (request.signal.aborted) return
+        if (isAxiosError(cause) && cause.response?.status === 404) {
+          emit('unavailable')
+          return
+        }
+        if (!refresh) error.value = true
+      }
+      if (!request.signal.aborted && ready.value) {
+        // Polling the latest snapshot can skip intermediate Agent reports.
+        // Only the history endpoint can reconcile those recorded intervals.
+        refreshTimer = setTimeout(() => void load(true), 60_000)
+      }
     }
+    await load()
   },
   { immediate: true },
 )
@@ -76,14 +95,15 @@ function append(node?: PublicNode) {
   points.value = trimMonitorHistory([...points.value, point], end.value, hours.value)
 }
 watch(() => props.node, append)
-const networkChart = computed(() => networkRateChart(points.value, start.value, end.value))
+const networkChart = computed(() => networkTrafficChart(points.value, start.value, end.value, historyWindowStart.value))
 const liveRates = computed(() => formatNetworkRates(props.node, networkChart.value.scale))
+const resourcePoints = computed(() => points.value.filter(point => Date.parse(point.at) >= start.value))
 const charts = computed(() => [
   ...resourceMetrics.map((metric) => ({
     key: metric.key,
     name: metric.label(),
     value: percent(props.node?.[metric.key]),
-    points: points.value.some(point => point.values[metric.key] !== undefined) ? points.value : [],
+    points: resourcePoints.value.some(point => point.values[metric.key] !== undefined) ? resourcePoints.value : [],
     series: [{ key: metric.key, name: metric.label(), color: metric.color }],
   })),
   {
@@ -136,13 +156,24 @@ const charts = computed(() => [
         class="trend-panel"
         :class="{ active: active === chart.key, network: chart.key === 'network' }"
       >
+        <NetworkHistoryChart
+          fixed-height
+          v-if="chart.key === 'network'"
+          :chart="networkChart"
+          :rate-series="chart.series"
+          :start="start"
+          :end="end"
+        >
+          <template #title><h3>{{ chart.name }}</h3></template>
+          <template #readout><strong>{{ chart.value }}</strong></template>
+        </NetworkHistoryChart>
         <MetricChart
+          v-else
           :points="chart.points"
           :series="chart.series"
           :start="start"
           :end="end"
-          :percent="chart.key !== 'network'"
-          :network-rate-scale="chart.key === 'network' ? networkChart.scale : undefined"
+          percent
         >
           <template #title>
             <h3>{{ chart.name }}</h3>

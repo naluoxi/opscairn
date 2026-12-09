@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "執行時間",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "暫無每核心取樣",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "展開診斷介面",
+  "monitoring.networkHistory.sent": "累計上行",
+  "monitoring.networkHistory.received": "累計下行",
+  "monitoring.networkHistory.unavailable": "所選時段暫無累計流量記錄。",
 } as const

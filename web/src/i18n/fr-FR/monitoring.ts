@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "Durée de fonctionnement",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "Aucun échantillonnage par cœur pour le moment",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "Développer le point de terminaison de diagnostic",
+  "monitoring.networkHistory.sent": "Envoi cumulé",
+  "monitoring.networkHistory.received": "Réception cumulée",
+  "monitoring.networkHistory.unavailable": "Aucun total d’octets enregistré sur cette période.",
 } as const

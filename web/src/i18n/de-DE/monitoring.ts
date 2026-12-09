@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "Laufzeit",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "Noch keine Pro-Kern-Messwerte",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "Diagnoseschnittstelle ausklappen",
+  "monitoring.networkHistory.sent": "Upload gesamt",
+  "monitoring.networkHistory.received": "Download gesamt",
+  "monitoring.networkHistory.unavailable": "Keine aufgezeichneten Byte-Summen in diesem Zeitraum.",
 } as const
