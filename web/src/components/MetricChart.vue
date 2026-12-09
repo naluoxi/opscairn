@@ -6,7 +6,7 @@ import { formatNetworkRate, isNetworkRate, type NetworkRateScale } from '@/netwo
 
 const props = defineProps<{
   points: T[]
-  series: { key: string; name: string; color: string }[]
+  series: { key: string; name: string; color: string; dashed?: boolean }[]
   start: number
   end: number
   percent?: boolean
@@ -26,6 +26,7 @@ const tooltip = ref<HTMLElement>()
 const tooltipPosition = ref({ left: '0px', top: '0px' })
 const unit = computed(() => props.networkRateScale?.unit ?? props.unit)
 const divisor = computed(() => props.networkRateScale?.divisor ?? props.divisor ?? 1)
+const dashPattern = '6 4'
 
 function sampleValue(point: T, key: string) {
   const value = point.values[key]
@@ -196,7 +197,7 @@ const paths = computed(() =>
       path += run
       // Draw isolated observations with a round cap, independent of the series' stroke pattern.
       if (points.length === 1) isolated += `${run} l0,0`
-      if (last.x > first.x) {
+      if (!series.dashed && last.x > first.x) {
         const zero = zeroY.value
         area += `${run} L${coordinates({ x: last.x, y: zero })} L${coordinates({ x: first.x, y: zero })} Z`
       }
@@ -272,7 +273,10 @@ onBeforeUnmount(() => {
   <div class="metric-chart">
     <div class="chart-legend">
       <span v-for="line in series" :key="line.key">
-        <i :style="{ background: line.color }" />
+        <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
+          <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
+        </svg>
+        <i v-else aria-hidden="true" :style="{ background: line.color }" />
         {{ line.name }}{{ unit ? ` ${unit}` : '' }}
       </span>
     </div>
@@ -326,6 +330,7 @@ onBeforeUnmount(() => {
           fill="none"
           :stroke="line.color"
           stroke-width="2"
+          :stroke-dasharray="line.dashed ? dashPattern : undefined"
           stroke-linejoin="round"
           :stroke-linecap="points[0]?.break_before !== undefined ? 'round' : undefined"
         />
@@ -417,6 +422,12 @@ onBeforeUnmount(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+}
+
+.chart-legend svg {
+  width: 16px;
+  height: 8px;
+  flex-shrink: 0;
 }
 
 svg {
