@@ -43,6 +43,7 @@ const fixture = `<!doctype html>
       ]
       const dashed = ref(false)
       const network = ref(false)
+      const connectNulls = ref()
       const receive = { key: 'receive', name: 'Receive rate', color: '#4a7ec7' }
       const send = { key: 'send', name: 'Send rate', color: '#3a9a82' }
       const chartProps = { start, end: start + 600_000, points, unit: 'B/s' }
@@ -51,6 +52,24 @@ const fixture = `<!doctype html>
         dashed.value = useDashes
         network.value = useNetworkScale
       }
+      window.setConnectNulls = value => { connectNulls.value = value }
+      const gapPoint = (minute, value, breakBefore) => ({
+        ...point(minute, value, minute * 4),
+        break_before: breakBefore,
+        values: value === undefined ? { send: minute * 4 } : { receive: value, send: minute * 4 },
+      })
+      const gapPoints = [
+        gapPoint(0, 12), gapPoint(1, null), gapPoint(2, 0), gapPoint(3), gapPoint(4, 20),
+        gapPoint(7, null), gapPoint(8, 30, false), gapPoint(9, null, true), gapPoint(10, 40, false),
+        gapPoint(12, 50, true), gapPoint(15, 60, false), gapPoint(18, 70),
+      ]
+      const gapChart = () => h(MetricChart, {
+        ...chartProps,
+        end: start + 18 * 60_000,
+        points: gapPoints,
+        series: [receive, send],
+        ...(connectNulls.value !== undefined ? { connectNulls: connectNulls.value } : {}),
+      })
       if (location.search === '?gallery') root.classList.add('gallery')
       const examples = [
         { caption: 'One solid series · both slots', title: 'Receive rate', value: '20.00 B/s', series: [receive] },
@@ -76,6 +95,7 @@ const fixture = `<!doctype html>
       createApp({
         setup: () => {
           if (location.search === '?gallery') return gallery
+          if (location.search === '?nulls') return gapChart
           return () => h(MetricChart, {
             ...chartProps,
             series: [receive, { ...send, ...(dashed.value ? { dashed: true } : {}) }],
@@ -183,6 +203,38 @@ try {
     assert.equal(await areas.count(), 2)
     assert.ok((await shape(strokes)).every(path => path.includes(' C')), 'Network scale shares the default geometry')
 
+    await page.goto(url + '?nulls')
+    await strokes.last().waitFor()
+    const axis = await plot.locator('g > line').first().evaluate(line => [
+      Number(line.getAttribute('x1')), Number(line.getAttribute('x2')),
+    ])
+    const sampleX = minute => Number((axis[0] + (axis[1] - axis[0]) * minute / 18).toFixed(2))
+    const starts = path => [...path.matchAll(/M([\d.]+),/g)].map(match => Number(match[1]))
+    const endpoints = path => path.trim().split(/ [MC]/).map(segment => segment.split(' ').at(-1))
+    const defaultPaths = await shape(strokes)
+    assert.deepEqual(starts(defaultPaths[0]), [0, 2, 4, 8, 10, 12, 18].map(sampleX))
+    assert.ok(endpoints(defaultPaths[0]).includes(`${sampleX(2).toFixed(2)},180.00`), 'Zero remains a drawable sample')
+
+    await page.evaluate(() => window.setConnectNulls(true))
+    const connected = await shape(strokes)
+    assert.deepEqual(starts(connected[0]), [0, 8, 10, 12, 18].map(sampleX),
+      'Join short gaps. Keep time gaps and break_before on empty or valid samples.')
+    assert.deepEqual(endpoints(connected[0]), endpoints(defaultPaths[0]), 'Do not add or remove valid samples')
+    assert.equal(connected[1], defaultPaths[1], 'Series without nulls keeps its existing geometry')
+    assert.deepEqual(starts(connected[1]), [0, 7, 9, 12, 18].map(sampleX),
+      'Explicit false still takes priority over the time heuristic, as in SMART history')
+
+    for (const [minute, expected] of [[1, '—'], [3, '—'], [2, '0.00 B/s']]) {
+      await plot.evaluate((svg, x) => {
+        const point = new DOMPoint(x, 100).matrixTransform(svg.getScreenCTM())
+        svg.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: point.x, clientY: point.y }))
+      }, sampleX(minute))
+      assert.equal(await page.getByRole('tooltip').locator('strong').first().innerText(), expected)
+      assert.equal(await plot.locator('circle').count(), minute === 2 ? 2 : 1)
+    }
+    await page.evaluate(() => window.setConnectNulls(false))
+    assert.deepEqual(await shape(strokes), defaultPaths, 'Explicit false restores the default')
+
     await page.setViewportSize({ width: 1168, height: 820 })
     await page.goto(url + '?gallery')
     const rows = page.locator('.gallery .chart-header')
@@ -205,7 +257,7 @@ try {
     if (guides) {
       await page.screenshot({ path: process.env.OPSCAIRN_METRIC_CHART_GALLERY_SCREENSHOT, fullPage: true })
     }
-    console.log('Passed MetricChart breaks, line styles, fill, and header baselines in Chromium')
+    console.log('Passed MetricChart null connections, breaks, tooltip samples, line styles, fill, and header baselines in Chromium')
   } finally {
     await browser.close()
   }

@@ -1,4 +1,4 @@
-<script setup lang="ts" generic="T extends ChartPoint">
+<script setup lang="ts" generic="T extends Omit<ChartPoint, 'values'> & { values: Record<string, number | null | undefined> }">
 import { locale, punctuation, tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch, watchPostEffect } from 'vue'
 import type { ChartPoint } from '@/apis/monitoring'
@@ -14,6 +14,7 @@ const props = defineProps<{
   networkRateScale?: NetworkRateScale
   divisor?: number
   signed?: boolean
+  connectNulls?: boolean
 }>()
 const hovering = defineModel<T>('sample')
 const chartId = useId()
@@ -50,6 +51,7 @@ watchPostEffect((onCleanup) => {
 
 function sampleValue(point: T, key: string) {
   const value = point.values[key]
+  if (value == null) return undefined
   return props.networkRateScale && !isNetworkRate(value) ? undefined : value
 }
 
@@ -188,18 +190,19 @@ const paths = computed(() =>
     const runs: PlotPoint[][] = []
     let previous: T | undefined
     for (const point of props.points) {
+      const continuous =
+        previous && (point.break_before !== undefined
+          ? !point.break_before
+          : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
       const value = sampleValue(point, series.key)
       if (value === undefined) {
-        previous = undefined
+        // An empty observation can still mark a break before the next drawable sample.
+        if (!props.connectNulls || !continuous) previous = undefined
         continue
       }
       const x =
         plotLeft.value + ((new Date(point.at).getTime() - props.start) / (props.end - props.start)) * plotWidth.value
       const y = valueY(value)
-      const continuous =
-        previous && (point.break_before !== undefined
-          ? !point.break_before
-          : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
       if (!continuous) runs.push([])
       runs[runs.length - 1].push({ x, y })
       previous = point
@@ -427,7 +430,7 @@ onBeforeUnmount(() => {
         <div v-for="line in series" :key="line.key" class="tooltip-row">
           <i :style="{ background: line.color }" />
           <span>{{ line.name }}</span>
-          <strong>{{ formatValue(hovering.values[line.key]) }}</strong>
+          <strong>{{ formatValue(sampleValue(hovering, line.key)) }}</strong>
         </div>
       </div>
     </div>
