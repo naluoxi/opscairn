@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="T extends ChartPoint">
 import { locale, punctuation, tr } from '@/i18n'
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchPostEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch, watchPostEffect } from 'vue'
 import type { ChartPoint } from '@/apis/monitoring'
 import { formatNetworkRate, isNetworkRate, type NetworkRateScale } from '@/networkRates'
 
@@ -16,6 +16,7 @@ const props = defineProps<{
   signed?: boolean
 }>()
 const hovering = defineModel<T>('sample')
+const chartId = useId()
 const plot = ref<HTMLElement>()
 const tooltipY = ref<number>()
 const chartWidth = ref(980)
@@ -61,6 +62,9 @@ function valueY(value: number) {
   const { low, high } = bounds.value
   return 180 - ((Math.min(high, Math.max(low, value / divisor.value)) - low) / (high - low)) * 150
 }
+
+const zeroY = computed(() => valueY(0))
+const zeroOffset = computed(() => (zeroY.value - 30) / 150)
 
 const tickLabels = computed(() =>
   ticks.map((tick) => {
@@ -124,9 +128,43 @@ function formatValue(value: number | undefined): string {
   const formatted = scaled > 0 && scaled < 0.01 ? Number(scaled.toPrecision(2)) : scaled.toFixed(2)
   return `${formatted}${props.unit ? ` ${props.unit}` : ''}`
 }
+type PlotPoint = { x: number; y: number }
+
+function coordinates({ x, y }: PlotPoint) {
+  return `${x.toFixed(2)},${y.toFixed(2)}`
+}
+
+function tangent(before: number, after: number) {
+  // Keep turns at the sample and limit the slope on uneven intervals.
+  return Math.sign(before) === Math.sign(after)
+    ? Math.sign(before) * Math.min(Math.abs(before), Math.abs(after))
+    : 0
+}
+
+function smoothSegment(run: PlotPoint[], index: number) {
+  const left = run[index - 1]
+  const right = run[index]
+  const width = right.x - left.x
+  if (width <= 0) return ` L${coordinates(right)}`
+  const previous = run[index - 2]
+  const next = run[index + 1]
+  const slope = (right.y - left.y) / width
+  const leftSlope = previous && previous.x < left.x
+    ? tangent((left.y - previous.y) / (left.x - previous.x), slope)
+    : slope
+  const rightSlope = next && next.x > right.x
+    ? tangent(slope, (next.y - right.y) / (next.x - right.x))
+    : slope
+  // Short handles keep the curve local. Both controls stay between the sample heights.
+  const handle = width * 0.22
+  const first = coordinates({ x: left.x + handle, y: left.y + handle * leftSlope })
+  const second = coordinates({ x: right.x - handle, y: right.y - handle * rightSlope })
+  return ` C${first} ${second} ${coordinates(right)}`
+}
+
 const paths = computed(() =>
-  props.series.map((series) => {
-    let path = ''
+  props.series.map((series, index) => {
+    const runs: PlotPoint[][] = []
     let previous: T | undefined
     for (const point of props.points) {
       const value = sampleValue(point, series.key)
@@ -141,14 +179,32 @@ const paths = computed(() =>
         previous && (point.break_before !== undefined
           ? !point.break_before
           : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
-      path += `${continuous ? ' L' : ' M'}${x.toFixed(2)},${y.toFixed(2)}`
-      // A round zero-length stroke makes an isolated observation visible.
-      if (!continuous && point.break_before !== undefined) path += ' l0,0'
+      if (!continuous) runs.push([])
+      runs[runs.length - 1].push({ x, y })
       previous = point
     }
-    return { ...series, path }
+    let path = ''
+    let area = ''
+    let isolated = ''
+    for (const points of runs) {
+      const first = points[0]
+      const last = points[points.length - 1]
+      let run = ` M${coordinates(first)}`
+      for (let pointIndex = 1; pointIndex < points.length; pointIndex++) {
+        run += smoothSegment(points, pointIndex)
+      }
+      path += run
+      // Draw isolated observations with a round cap, independent of the series' stroke pattern.
+      if (points.length === 1) isolated += `${run} l0,0`
+      if (last.x > first.x) {
+        const zero = zeroY.value
+        area += `${run} L${coordinates({ x: last.x, y: zero })} L${coordinates({ x: first.x, y: zero })} Z`
+      }
+    }
+    return { ...series, path, area, isolated, gradientId: `${chartId}-area-${index}` }
   }),
 )
+const areaPaths = computed(() => paths.value.filter(line => line.area))
 
 function hover(event: PointerEvent) {
   if (!(event.currentTarget instanceof SVGSVGElement)) return
@@ -231,6 +287,22 @@ onBeforeUnmount(() => {
         @pointerup="pointerUp"
         @pointercancel="touchOrigin = undefined"
       >
+        <defs v-if="areaPaths.length">
+          <linearGradient
+            v-for="line in areaPaths"
+            :id="line.gradientId"
+            :key="line.key"
+            gradientUnits="userSpaceOnUse"
+            x1="0"
+            y1="30"
+            x2="0"
+            y2="180"
+          >
+            <stop v-if="zeroOffset > 0" offset="0" :stop-color="line.color" stop-opacity="0.20" />
+            <stop :offset="zeroOffset" :stop-color="line.color" stop-opacity="0" />
+            <stop v-if="zeroOffset < 1" offset="1" :stop-color="line.color" stop-opacity="0.20" />
+          </linearGradient>
+        </defs>
         <g v-for="(tick, index) in ticks" :key="tick">
           <line
             :x1="plotLeft"
@@ -244,6 +316,9 @@ onBeforeUnmount(() => {
             {{ tickLabels[index] }}
           </text>
         </g>
+        <g v-if="areaPaths.length" aria-hidden="true" pointer-events="none">
+          <path v-for="line in areaPaths" :key="line.key" :d="line.area" :fill="`url(#${line.gradientId})`" />
+        </g>
         <path
           v-for="line in paths"
           :key="line.key"
@@ -254,6 +329,17 @@ onBeforeUnmount(() => {
           stroke-linejoin="round"
           :stroke-linecap="points[0]?.break_before !== undefined ? 'round' : undefined"
         />
+        <g aria-hidden="true">
+          <path
+            v-for="line in paths.filter(line => line.isolated)"
+            :key="line.key"
+            :d="line.isolated"
+            fill="none"
+            :stroke="line.color"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </g>
         <g v-if="hovering">
           <line
             :x1="hoverX"
