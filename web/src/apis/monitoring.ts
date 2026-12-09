@@ -63,6 +63,8 @@ export interface ChartPoint {
   resolution: number
   break_before?: boolean
   values: Record<string, number>
+  network_bytes?: { sent: string; received: string; complete: boolean; interval_start?: string }
+  series_break_before?: Record<string, boolean>
 }
 
 export interface HistoryPoint extends ChartPoint {

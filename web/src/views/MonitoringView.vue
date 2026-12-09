@@ -6,9 +6,10 @@ import { useRoute } from 'vue-router'
 import * as consoleRuntime from '@/consoleRuntime'
 import { hostApi } from '@/apis/hosts'
 import { bytes, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
-import { formatNetworkRates, networkRateChart } from '@/networkRates'
+import { formatNetworkRates, networkTrafficChart } from '@/networkRates'
 import type { Host } from '@/apis/types'
 import MetricChart from '@/components/MetricChart.vue'
+import NetworkHistoryChart from '@/components/NetworkHistoryChart.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import DiskHealth from '@/components/DiskHealth.vue'
 
@@ -37,7 +38,7 @@ const networkRows = computed(() => {
   return rows.map(network => ({ ...network, rates: formatNetworkRates(network) }))
 })
 const uplinkRates = computed(() => formatNetworkRates(totals.value))
-const networkChart = computed(() => networkRateChart(points.value, start.value, end.value))
+const networkChart = computed(() => networkTrafficChart(points.value, start.value, end.value))
 
 const resources = [
   { key: 'cpu', name: 'CPU', color: '#4a7ec7' },
@@ -253,17 +254,16 @@ onUnmounted(() => {
           <MetricChart v-model:sample="activeSample" :points="points" :series="loads" :start="start" :end="end" />
         </div>
         <div v-loading="historyLoading" class="oc-panel data-panel">
-          <MetricChart
+          <NetworkHistoryChart
             v-if="networkChart.points.length"
             v-model:sample="activeSample"
-            :points="networkChart.points"
-            :series="[
+            :chart="networkChart"
+            :rate-series="[
               { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: '#4a7ec7' },
               { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: '#3a9a82' },
             ]"
             :start="start"
             :end="end"
-            :network-rate-scale="networkChart.scale"
           />
           <p v-else class="oc-collection-state">{{ tr('monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang') }}</p>
         </div>

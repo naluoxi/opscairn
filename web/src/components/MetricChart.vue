@@ -6,12 +6,14 @@ import { formatNetworkRate, isNetworkRate, type NetworkRateScale } from '@/netwo
 
 const props = defineProps<{
   points: T[]
-  series: { key: string; name: string; color: string; dashed?: boolean }[]
+  series: { key: string; name: string; color: string; dashed?: boolean; byteAxis?: boolean }[]
   start: number
   end: number
   percent?: boolean
   unit?: string
   networkRateScale?: NetworkRateScale
+  byteScale?: NetworkRateScale
+  fixedHeight?: boolean
   divisor?: number
   signed?: boolean
   connectNulls?: boolean
@@ -22,7 +24,15 @@ const plot = ref<HTMLElement>()
 const tooltipY = ref<number>()
 const chartWidth = ref(980)
 const compact = computed(() => chartWidth.value < 520)
-const chartHeight = computed(() => compact.value ? 232 : 215)
+const naturalChartHeight = computed(() => compact.value ? 232 : 215)
+const plotHeight = ref<number>()
+const chartHeight = computed(() => props.byteScale && props.fixedHeight && plotHeight.value
+  ? Math.min(naturalChartHeight.value, plotHeight.value)
+  : naturalChartHeight.value)
+const plotTop = 30
+const plotBottom = computed(() => 180 - (naturalChartHeight.value - chartHeight.value))
+const plotSpan = computed(() => plotBottom.value - plotTop)
+const timeLabelY = computed(() => plotBottom.value + 27)
 const tooltip = ref<HTMLElement>()
 const tooltipPosition = ref({ left: '0px', top: '0px' })
 const unit = computed(() => props.networkRateScale?.unit ?? props.unit)
@@ -61,7 +71,8 @@ const bounds = computed(() => {
   let low = 0
   let peak = 0
   for (const point of props.points) {
-    for (const { key } of props.series) {
+    for (const { key, byteAxis } of props.series) {
+      if (byteAxis) continue
       const raw = sampleValue(point, key)
       if (raw === undefined) continue
       const value = raw / divisor.value
@@ -81,13 +92,24 @@ function roundedBound(peak: number) {
   return Math.ceil(interval / magnitude) * magnitude * 2
 }
 
-function valueY(value: number) {
-  const { low, high } = bounds.value
-  return 180 - ((Math.min(high, Math.max(low, value / divisor.value)) - low) / (high - low)) * 150
+const byteHigh = computed(() => {
+  let peak = 0
+  for (const point of props.points) {
+    for (const line of props.series) {
+      if (line.byteAxis) peak = Math.max(peak, (sampleValue(point, line.key) ?? 0) / (props.byteScale?.divisor ?? 1))
+    }
+  }
+  return peak > 0 ? roundedBound(peak) : 1
+})
+
+function valueY(value: number, byteAxis?: boolean) {
+  const { low, high } = byteAxis ? { low: 0, high: byteHigh.value } : bounds.value
+  const scale = byteAxis ? props.byteScale?.divisor ?? 1 : divisor.value
+  return plotBottom.value - ((Math.min(high, Math.max(low, value / scale)) - low) / (high - low)) * plotSpan.value
 }
 
 const zeroY = computed(() => valueY(0))
-const zeroOffset = computed(() => (zeroY.value - 30) / 150)
+const zeroOffset = computed(() => (zeroY.value - plotTop) / plotSpan.value)
 
 const tickLabels = computed(() =>
   ticks.map((tick) => {
@@ -98,10 +120,14 @@ const tickLabels = computed(() =>
     return props.networkRateScale ? `${label} ${props.networkRateScale.unit}` : label
   }),
 )
-const plotLeft = computed(() =>
-  Math.max(45, 12 + 7 * Math.max(...tickLabels.value.map((label) => label.length))),
-)
-const plotWidth = computed(() => chartWidth.value - plotLeft.value - (compact.value ? 12 : 35))
+const axisLabelInset = 5
+const plotLeft = computed(() => props.byteScale ? 0
+  : Math.max(45, 12 + 7 * Math.max(...tickLabels.value.map((label) => label.length))))
+const byteLabels = computed(() => props.byteScale
+  ? ticks.map(tick => `${Number((tick * byteHigh.value).toPrecision(2))} ${props.byteScale?.unit}`)
+  : [])
+const plotRight = computed(() => chartWidth.value - (props.byteScale ? 0 : compact.value ? 12 : 35))
+const plotWidth = computed(() => plotRight.value - plotLeft.value)
 let observer: ResizeObserver | undefined
 let touchOrigin: { x: number; y: number; pointerId: number } | undefined
 const hoverX = computed(() =>
@@ -109,16 +135,19 @@ const hoverX = computed(() =>
     ? plotLeft.value + ((new Date(hovering.value.at).getTime() - props.start) / (props.end - props.start)) * plotWidth.value
     : 0,
 )
+const shownSample = computed(() => props.byteScale && hovering.value
+  ? props.points.find(point => point.at === hovering.value?.at) ?? hovering.value
+  : hovering.value)
 const markers = computed(() =>
-  hovering.value
+  shownSample.value
     ? props.series.flatMap((line) => {
-        const value = sampleValue(hovering.value!, line.key)
+        const value = sampleValue(shownSample.value!, line.key)
         return value === undefined
           ? []
           : [
               {
                 ...line,
-                y: valueY(value),
+                y: valueY(value, line.byteAxis),
               },
             ]
       })
@@ -132,9 +161,9 @@ watch(hovering, (sample) => {
 watchPostEffect(() => {
   if (!hovering.value || !plot.value || !tooltip.value) return
   const rect = plot.value.getBoundingClientRect()
-  const scale = rect.width / chartWidth.value
-  const x = hoverX.value * scale
-  const y = (tooltipY.value ?? 48) * scale
+  const scale = Math.min(rect.width / chartWidth.value, rect.height / chartHeight.value)
+  const x = hoverX.value * scale + (rect.width - chartWidth.value * scale) / 2
+  const y = (tooltipY.value ?? 48) * scale + (rect.height - chartHeight.value * scale) / 2
   const width = tooltip.value.offsetWidth
   const height = tooltip.value.offsetHeight
   tooltipPosition.value = {
@@ -143,13 +172,19 @@ watchPostEffect(() => {
   }
 })
 
-function formatValue(value: number | undefined): string {
+function formatValue(value: number | undefined, byteAxis?: boolean): string {
+  if (byteAxis) return formatNetworkRate(value, props.byteScale)
   if (props.networkRateScale) return formatNetworkRate(value, props.networkRateScale)
   if (value === undefined) return '—'
   const scaled = value / divisor.value
   if (props.percent) return `${scaled.toFixed(1)}%`
   const formatted = scaled > 0 && scaled < 0.01 ? Number(scaled.toPrecision(2)) : scaled.toFixed(2)
   return `${formatted}${props.unit ? ` ${props.unit}` : ''}`
+}
+
+function legendUnit(byteAxis?: boolean) {
+  const label = byteAxis ? props.byteScale?.unit : unit.value
+  return label ? ` ${label}` : ''
 }
 type PlotPoint = { x: number; y: number }
 
@@ -191,7 +226,7 @@ const paths = computed(() =>
     let previous: T | undefined
     for (const point of props.points) {
       const continuous =
-        previous && (point.break_before !== undefined
+        previous && !point.series_break_before?.[series.key] && (point.break_before !== undefined
           ? !point.break_before
           : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
       const value = sampleValue(point, series.key)
@@ -202,7 +237,7 @@ const paths = computed(() =>
       }
       const x =
         plotLeft.value + ((new Date(point.at).getTime() - props.start) / (props.end - props.start)) * plotWidth.value
-      const y = valueY(value)
+      const y = valueY(value, series.byteAxis)
       if (!continuous) runs.push([])
       runs[runs.length - 1].push({ x, y })
       previous = point
@@ -236,7 +271,7 @@ function hover(event: PointerEvent) {
   const matrix = svg.getScreenCTM()
   if (!matrix) return
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-  if (point.x < plotLeft.value || point.x > plotLeft.value + plotWidth.value || point.y < 30 || point.y > 180) {
+  if (point.x < plotLeft.value || point.x > plotRight.value || point.y < plotTop || point.y > plotBottom.value) {
     hovering.value = undefined
     return
   }
@@ -279,9 +314,8 @@ onMounted(() => {
     chartWidth.value = Math.max(240, Math.round(plot.value.getBoundingClientRect().width))
     observer = new ResizeObserver(([entry]) => {
       if (!entry) return
-      const width = Math.max(240, Math.round(entry.contentRect.width))
-      if (width === chartWidth.value) return
-      chartWidth.value = width
+      chartWidth.value = Math.max(240, Math.round(entry.contentRect.width))
+      plotHeight.value = entry.contentRect.height
     })
     observer.observe(plot.value)
   }
@@ -293,7 +327,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="metric-chart">
+  <div
+    class="metric-chart"
+    :class="{ 'metric-chart-dual-axis': byteScale }"
+    :style="byteScale && fixedHeight ? { '--chart-natural-height': `${naturalChartHeight}px` } : undefined"
+  >
     <div
       v-if="$slots.title || series.length || $slots.readout"
       ref="header"
@@ -310,7 +348,7 @@ onBeforeUnmount(() => {
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
             </svg>
             <i v-else aria-hidden="true" :style="{ background: line.color }" />
-            {{ line.name }}{{ unit ? ` ${unit}` : '' }}
+            {{ line.name }}{{ legendUnit(line.byteAxis) }}
           </span>
         </div>
       </div>
@@ -336,9 +374,9 @@ onBeforeUnmount(() => {
             :key="line.key"
             gradientUnits="userSpaceOnUse"
             x1="0"
-            y1="30"
+            :y1="plotTop"
             x2="0"
-            y2="180"
+            :y2="plotBottom"
           >
             <stop v-if="zeroOffset > 0" offset="0" :stop-color="line.color" stop-opacity="0.20" />
             <stop :offset="zeroOffset" :stop-color="line.color" stop-opacity="0" />
@@ -349,12 +387,12 @@ onBeforeUnmount(() => {
           <line
             :x1="plotLeft"
             :x2="plotLeft + plotWidth"
-            :y1="180 - tick * 150"
-            :y2="180 - tick * 150"
+            :y1="plotBottom - tick * plotSpan"
+            :y2="plotBottom - tick * plotSpan"
             stroke="var(--oc-border)"
             stroke-dasharray="4 4"
           />
-          <text :x="plotLeft - 9" :y="184 - tick * 150" text-anchor="end">
+          <text v-if="!byteScale" :x="plotLeft - 9" :y="plotBottom + 4 - tick * plotSpan" text-anchor="end">
             {{ tickLabels[index] }}
           </text>
         </g>
@@ -383,12 +421,22 @@ onBeforeUnmount(() => {
             stroke-linecap="round"
           />
         </g>
+        <g v-if="byteScale" class="chart-overlay-axis" pointer-events="none">
+          <g v-for="(tick, index) in ticks" :key="tick" :transform="`translate(0,${tick === 1 ? plotTop + 16 : plotBottom - 6 - tick * plotSpan})`">
+            <text :x="plotLeft + axisLabelInset">
+              {{ tickLabels[index] }}
+            </text>
+            <text :x="plotRight - axisLabelInset" text-anchor="end" class="chart-byte-tick">
+              {{ byteLabels[index] }}
+            </text>
+          </g>
+        </g>
         <g v-if="hovering">
           <line
             :x1="hoverX"
             :x2="hoverX"
-            y1="30"
-            y2="180"
+            :y1="plotTop"
+            :y2="plotBottom"
             stroke="var(--oc-muted)"
             stroke-dasharray="4 4"
           />
@@ -403,21 +451,21 @@ onBeforeUnmount(() => {
             stroke-width="2"
           />
         </g>
-        <text :x="plotLeft" y="207">
+        <text :x="plotLeft" :y="timeLabelY">
           <template v-if="compact">
             <tspan :x="plotLeft">{{ new Date(start).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
             <tspan :x="plotLeft" dy="16">{{ new Date(start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
           </template>
           <template v-else>{{ new Date(start).toLocaleString(locale) }}</template>
         </text>
-        <text :x="plotLeft + plotWidth" y="207" text-anchor="end">
+        <text :x="plotRight" :y="timeLabelY" text-anchor="end">
           <template v-if="compact">
             <tspan :x="plotLeft + plotWidth">{{ new Date(end).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
             <tspan :x="plotLeft + plotWidth" dy="16">{{ new Date(end).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
           </template>
           <template v-else>{{ new Date(end).toLocaleString(locale) }}</template>
         </text>
-        <text v-if="!points.length" :x="plotLeft + plotWidth / 2" y="110" text-anchor="middle">{{ tr('common.metricChart.ciTimeDuanZanWuCaiYangShuJu') }}</text>
+        <text v-if="!points.length" :x="plotLeft + plotWidth / 2" :y="plotTop + plotSpan / 2 + 5" text-anchor="middle">{{ tr('common.metricChart.ciTimeDuanZanWuCaiYangShuJu') }}</text>
       </svg>
       <div
         v-if="hovering"
@@ -430,7 +478,7 @@ onBeforeUnmount(() => {
         <div v-for="line in series" :key="line.key" class="tooltip-row">
           <i :style="{ background: line.color }" />
           <span>{{ line.name }}</span>
-          <strong>{{ formatValue(sampleValue(hovering, line.key)) }}</strong>
+          <strong>{{ formatValue(sampleValue(shownSample!, line.key), line.byteAxis) }}</strong>
         </div>
       </div>
     </div>
@@ -532,8 +580,20 @@ svg text {
   font-size: 11px;
 }
 
+.chart-overlay-axis text {
+  paint-order: stroke;
+  stroke: var(--oc-surface);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+
 .chart-plot {
   position: relative;
+}
+
+.metric-chart-dual-axis .chart-plot > svg {
+  /* Keep endpoint hover markers visible across the shared header and plot edges. */
+  overflow: visible;
 }
 
 .chart-tooltip {

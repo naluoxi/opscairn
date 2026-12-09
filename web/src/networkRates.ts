@@ -42,3 +42,51 @@ export function networkRateChart<T extends ChartPoint>(points: T[], start: numbe
   }
   return { points: peak === undefined ? [] : visible, scale: scaleFor(peak ?? 0) }
 }
+
+export const cumulativeSend = 'net_cumulative_sent'
+export const cumulativeReceive = 'net_cumulative_received'
+
+export function networkTrafficChart<T extends ChartPoint>(points: T[], start: number, end: number, historyStart = start) {
+  const rates = networkRateChart(points, start, end)
+  let sent = 0n
+  let received = 0n
+  let hasBytes = false
+  let previousComplete = false
+  let previousAt: number | undefined
+  const plotted = points.flatMap(point => {
+    const at = Date.parse(point.at)
+    if (at > end) return []
+    const bytes = point.network_bytes
+    const intervalStart = bytes?.interval_start ? Date.parse(bytes.interval_start) : undefined
+    // A display bucket can start before the window even though every included
+    // observation is within it. When the live window has moved, keep the bucket
+    // only if its earliest measured interval still fits.
+    const atBoundary = at < start && at + point.resolution * 1000 > start &&
+      (historyStart === start || (intervalStart !== undefined && intervalStart >= start))
+    if (at < start && !atBoundary) return []
+    if (!bytes || (intervalStart !== undefined && intervalStart < start)) {
+      previousComplete = false
+      return atBoundary ? [] : [point]
+    }
+    hasBytes = true
+    sent += BigInt(bytes.sent)
+    received += BigInt(bytes.received)
+    const gap = point.break_before || !previousComplete || !bytes.complete ||
+      previousAt === undefined || at - previousAt > point.resolution * 1000
+    previousComplete = bytes.complete
+    previousAt = at
+    return [{
+      ...point,
+      at: atBoundary ? new Date(start).toISOString() : point.at,
+      values: {
+        ...(atBoundary ? {} : point.values),
+        [cumulativeSend]: Number(sent),
+        [cumulativeReceive]: Number(received),
+      },
+      series_break_before: { [cumulativeSend]: gap, [cumulativeReceive]: gap },
+    }]
+  })
+  const scale = scaleFor(Math.max(Number(sent), Number(received)))
+  const byteScale = hasBytes ? { unit: scale.unit.slice(0, -2), divisor: scale.divisor } : undefined
+  return { points: hasBytes ? plotted : rates.points, scale: rates.scale, byteScale }
+}

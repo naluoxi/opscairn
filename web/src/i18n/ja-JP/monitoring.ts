@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "稼働時間",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "コアごとのサンプリングはまだありません",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "診断エンドポイントを展開",
+  "monitoring.networkHistory.sent": "上り累計",
+  "monitoring.networkHistory.received": "下り累計",
+  "monitoring.networkHistory.unavailable": "この期間の累計通信量は記録されていません。",
 } as const

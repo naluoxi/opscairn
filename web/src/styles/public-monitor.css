@@ -529,6 +529,25 @@
   padding: 15px 14px 10px 6px;
 }
 
+:where(.public-monitor) .trend-panel .metric-chart-dual-axis {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(150px, 1fr);
+  /* One 24px header row plus the normal plot and 25px of vertical padding. */
+  min-block-size: calc(var(--chart-natural-height) + 49px);
+  padding-inline: 18px;
+}
+
+:where(.public-monitor) .trend-panel .metric-chart-dual-axis .chart-plot > svg {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+}
+
+:where(.public-monitor) .trend-panel .metric-chart-dual-axis .chart-header {
+  margin-inline: 0;
+}
+
 :where(.public-monitor) .trend-panel:not(.network) .chart-legend {
   display: none;
 }

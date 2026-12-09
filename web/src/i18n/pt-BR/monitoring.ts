@@ -289,4 +289,7 @@ export default {
   "monitoring.workspaceStatus.yunXingTime": "Tempo de atividade",
   "monitoring.workspaceStatus.zanWuMeiHeXinCaiYang": "Ainda não há amostragem por núcleo",
   "monitoring.workspaceStatus.zhanKaiZhenDuanJieKou": "Expandir interface de diagnóstico",
+  "monitoring.networkHistory.sent": "Envio acumulado",
+  "monitoring.networkHistory.received": "Recebimento acumulado",
+  "monitoring.networkHistory.unavailable": "Não há totais de bytes registrados neste período.",
 } as const
