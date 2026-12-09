@@ -97,12 +97,13 @@ function append(node?: PublicNode) {
 watch(() => props.node, append)
 const networkChart = computed(() => networkTrafficChart(points.value, start.value, end.value, historyWindowStart.value))
 const liveRates = computed(() => formatNetworkRates(props.node, networkChart.value.scale))
+const resourcePoints = computed(() => points.value.filter(point => Date.parse(point.at) >= start.value))
 const charts = computed(() => [
   ...resourceMetrics.map((metric) => ({
     key: metric.key,
     name: metric.label(),
     value: percent(props.node?.[metric.key]),
-    points: points.value.some(point => point.values[metric.key] !== undefined) ? points.value : [],
+    points: resourcePoints.value.some(point => point.values[metric.key] !== undefined) ? resourcePoints.value : [],
     series: [{ key: metric.key, name: metric.label(), color: metric.color }],
   })),
   {

@@ -78,6 +78,32 @@ try {
   assert.equal(livePoint({ ...sample, reported_at: time(13) }, initial, true).break_before, true)
   assert.equal(livePoint({ ...sample, reported_at: time(16) }, initial, false).break_before, true)
 
+  // Use the same append, trim and chart pipeline as a public node left open.
+  const windowHours = 6
+  const boundary = {
+    ...recorded(0, 100, 50),
+    resolution: 60,
+    values: { net_uplink_send: 1024 ** 3 },
+    network_bytes: { sent: '100', received: '50', complete: true, interval_start: time(2) },
+  }
+  const inside = {
+    ...recorded(60, 10, 5),
+    resolution: 60,
+    network_bytes: { sent: '10', received: '5', complete: true, interval_start: time(59) },
+  }
+  const rolledHistory = (nextStart) => {
+    const latest = livePoint({ ...sample, reported_at: time(21600 + nextStart) }, inside, false)
+    const nextEnd = Date.parse(latest.at)
+    const retained = trimMonitorHistory([boundary, inside, latest], nextEnd, windowHours)
+    return networkTrafficChart(retained, nextEnd - 21600000, nextEnd, base)
+  }
+  const eligible = rolledHistory(1)
+  assert.equal(eligible.points[0].at, time(1))
+  assert.equal(eligible.points[0].values.net_uplink_send, undefined)
+  assert.equal(eligible.scale.unit, 'B/s')
+  assert.deepEqual(eligible.points.map(p => p.values[cumulativeSend]), [100, 110, undefined])
+  assert.deepEqual(rolledHistory(3).points.map(p => p.values[cumulativeSend]), [10, undefined])
+
   const observations = Array.from({ length: 4000 }, (_, index) => ({
     at: time(index * 3), resolution: 3, values: { cpu: index }, break_before: index === 1200,
   }))
@@ -91,6 +117,13 @@ try {
     assert.ok(retained.every(p => time(p.values.cpu * 3) === p.at))
     if (hours > 1) assert.ok(retained.some(p => p.break_before))
   }
+  const stored = [1, 2, 3].map(seconds => ({
+    ...recorded(seconds, 10, 5),
+    network_bytes: { sent: '10', received: '5', complete: true, interval_start: time(seconds) },
+  }))
+  const thinned = trimMonitorHistory([observations[0], ...stored, ...observations.slice(2)], end, windowHours)
+  assert.deepEqual(thinned.filter(p => p.network_bytes), stored, 'Keep exact stored observations sharing a thinning bucket')
+  assert.equal(networkTrafficChart(thinned, end - 21600000, end).points.filter(p => p.network_bytes).at(-1).values[cumulativeSend], 30)
 } finally {
   await server.close()
 }
