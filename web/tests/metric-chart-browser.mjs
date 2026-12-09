@@ -8,13 +8,19 @@ const fixture = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <title>MetricChart line styles</title>
+    <title>MetricChart header examples</title>
     <style>
       body { margin: 24px; font: 14px system-ui; }
-      #chart {
-        max-width: 840px; margin: auto;
+      #chart { max-width: 1120px; margin: auto; }
+      #chart:not(.gallery) { max-width: 840px; }
+      #chart:not(.gallery), .gallery .metric-chart {
         background: var(--oc-surface); border: 1px solid var(--oc-border); border-radius: 8px;
       }
+      .gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+      .gallery h1 { margin: 0 0 6px; font-size: 24px; }
+      .gallery p { margin: 0 0 12px; color: var(--oc-muted); }
+      .gallery .chart-title h2 { margin: 0; font-size: 21px; }
+      .gallery .chart-readout strong { font-size: 17px; }
     </style>
   </head>
   <body>
@@ -40,16 +46,42 @@ const fixture = `<!doctype html>
       const receive = { key: 'receive', name: 'Receive rate', color: '#4a7ec7' }
       const send = { key: 'send', name: 'Send rate', color: '#3a9a82' }
       const chartProps = { start, end: start + 600_000, points, unit: 'B/s' }
+      const root = document.querySelector('#chart')
       window.setChartOptions = (useDashes, useNetworkScale) => {
         dashed.value = useDashes
         network.value = useNetworkScale
       }
+      if (location.search === '?gallery') root.classList.add('gallery')
+      const examples = [
+        { caption: 'One solid series · both slots', title: 'Receive rate', value: '20.00 B/s', series: [receive] },
+        { caption: 'Solid and dashed · both slots', title: 'Network rates', value: '↑ 51.00 B/s',
+          series: [receive, { ...send, dashed: true }], networkRateScale: { unit: 'B/s', divisor: 1 } },
+        { caption: 'Title slot only · signed scale', title: 'SMART temperature', signed: true, unit: '°C',
+          series: [{ ...send, name: 'Temperature' }],
+          points: [point(0, 0, -12, true), point(1, 0, -8), point(2, 0, 6), point(3, 0, 12),
+            point(7, 0, 4, true), point(8, 0, -6), point(9, 0, -2), point(10, 0, 8)] },
+        { caption: 'Both slots omitted', series: [receive, { ...send, dashed: true }] },
+      ]
+      const gallery = () => [
+        h('h1', 'MetricChart header examples'),
+        h('p', 'Simulated samples. Dashed guides mark measured text baselines.'),
+        h('div', { class: 'gallery-grid' }, examples.map(({ caption, title, value, ...props }) => h('section', { key: caption }, [
+          h('p', caption),
+          h(MetricChart, { ...chartProps, ...props }, {
+            ...(title ? { title: () => h('h2', title) } : {}),
+            ...(value ? { readout: () => h('strong', value) } : {}),
+          }),
+        ]))),
+      ]
       createApp({
-        setup: () => () => h(MetricChart, {
-          ...chartProps,
-          series: [receive, { ...send, ...(dashed.value ? { dashed: true } : {}) }],
-          networkRateScale: network.value ? { unit: 'B/s', divisor: 1 } : undefined,
-        }),
+        setup: () => {
+          if (location.search === '?gallery') return gallery
+          return () => h(MetricChart, {
+            ...chartProps,
+            series: [receive, { ...send, ...(dashed.value ? { dashed: true } : {}) }],
+            networkRateScale: network.value ? { unit: 'B/s', divisor: 1 } : undefined,
+          })
+        },
       }).mount('#chart')
     </script>
   </body>
@@ -73,6 +105,37 @@ const server = await createServer({
     },
   }],
 })
+
+async function inspectHeader(row, showGuide) {
+  return row.evaluate((header, showGuide) => {
+    const baseline = element => {
+      const probe = document.createElement('span')
+      probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'
+      element.append(probe)
+      const y = probe.getBoundingClientRect().top
+      probe.remove()
+      return y
+    }
+    const items = [...header.querySelectorAll('h2, .chart-legend-item, strong')]
+    const baselines = items.map(baseline)
+    const markers = [...header.querySelectorAll('.chart-legend-item > :is(i, svg)')].map(marker => {
+      const box = marker.getBoundingClientRect()
+      return box.y + box.height / 2 - baseline(marker.parentElement)
+    })
+    if (showGuide) {
+      const guide = document.createElement('div')
+      guide.style.cssText = 'position:absolute;pointer-events:none;border-top:1px dashed #b45e75;opacity:.65'
+      const box = header.getBoundingClientRect()
+      Object.assign(guide.style, {
+        width: box.width + 'px',
+        left: box.left + window.scrollX + 'px',
+        top: baselines[0] + window.scrollY + 'px',
+      })
+      document.body.append(guide)
+    }
+    return { baselines, markers }
+  }, showGuide)
+}
 
 try {
   await server.listen(0)
@@ -120,7 +183,29 @@ try {
     assert.equal(await areas.count(), 2)
     assert.ok((await shape(strokes)).every(path => path.includes(' C')), 'Network scale shares the default geometry')
 
-    console.log('Passed MetricChart breaks, line styles, and fill in Chromium')
+    await page.setViewportSize({ width: 1168, height: 820 })
+    await page.goto(url + '?gallery')
+    const rows = page.locator('.gallery .chart-header')
+    await rows.last().waitFor()
+    assert.equal(await rows.count(), 4)
+    assert.equal(await rows.locator('h2').count(), 3)
+    assert.equal(await rows.locator('strong').count(), 2)
+    assert.equal(await rows.nth(2).locator('.chart-readout').count(), 0)
+    assert.equal(await rows.last().locator('.chart-title, .chart-readout').count(), 0)
+    const signedPlot = page.locator('.gallery section').nth(2).getByRole('img')
+    assert.equal(await signedPlot.locator('stop[stop-opacity="0"]').getAttribute('offset'), '0.5')
+    assert.equal((await signedPlot.locator('path[fill^="url("]').getAttribute('d')).match(/,105.00 Z/g)?.length, 2)
+    await page.evaluate(() => document.fonts.ready)
+    const guides = Boolean(process.env.OPSCAIRN_METRIC_CHART_GALLERY_SCREENSHOT)
+    for (const row of await rows.all()) {
+      const { baselines, markers } = await inspectHeader(row, guides)
+      assert.ok(Math.max(...baselines) - Math.min(...baselines) < 0.5, 'Mixed font sizes share a measured text baseline')
+      assert.ok(Math.max(...markers) - Math.min(...markers) < 0.5, 'Dots and dashes center at the same height relative to text')
+    }
+    if (guides) {
+      await page.screenshot({ path: process.env.OPSCAIRN_METRIC_CHART_GALLERY_SCREENSHOT, fullPage: true })
+    }
+    console.log('Passed MetricChart breaks, line styles, fill, and header baselines in Chromium')
   } finally {
     await browser.close()
   }

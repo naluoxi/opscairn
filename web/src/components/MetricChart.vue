@@ -27,6 +27,26 @@ const tooltipPosition = ref({ left: '0px', top: '0px' })
 const unit = computed(() => props.networkRateScale?.unit ?? props.unit)
 const divisor = computed(() => props.networkRateScale?.divisor ?? props.divisor ?? 1)
 const dashPattern = '6 4'
+const header = ref<HTMLElement>()
+const title = ref<HTMLElement>()
+const legend = ref<HTMLElement>()
+const readout = ref<HTMLElement>()
+const wrapLegend = ref(false)
+
+watchPostEffect((onCleanup) => {
+  if (!header.value || !legend.value) return
+  const row = header.value
+  const items = [title.value, legend.value, readout.value].filter(item => item !== undefined)
+  const observer = new ResizeObserver(() => {
+    // Observe the legend's contents so moving the legend to a new row does not change its measured width.
+    const widths = items.map(item => item.getBoundingClientRect().width).filter(width => width > 0)
+    const gap = parseFloat(getComputedStyle(row).columnGap)
+    wrapLegend.value = widths.length > 1
+      && widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1) > row.getBoundingClientRect().width
+  })
+  for (const item of [row, ...items]) observer.observe(item)
+  onCleanup(() => observer.disconnect())
+})
 
 function sampleValue(point: T, key: string) {
   const value = point.values[key]
@@ -271,14 +291,29 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="metric-chart">
-    <div class="chart-legend">
-      <span v-for="line in series" :key="line.key">
-        <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
-          <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
-        </svg>
-        <i v-else aria-hidden="true" :style="{ background: line.color }" />
-        {{ line.name }}{{ unit ? ` ${unit}` : '' }}
-      </span>
+    <div
+      v-if="$slots.title || series.length || $slots.readout"
+      ref="header"
+      class="chart-header"
+      :class="{ 'chart-header-wrap': wrapLegend }"
+    >
+      <div v-if="$slots.title" ref="title" class="chart-title">
+        <slot name="title" />
+      </div>
+      <div v-if="series.length" class="chart-legend">
+        <div ref="legend" class="chart-legend-items">
+          <span v-for="line in series" :key="line.key" class="chart-legend-item">
+            <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
+              <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
+            </svg>
+            <i v-else aria-hidden="true" :style="{ background: line.color }" />
+            {{ line.name }}{{ unit ? ` ${unit}` : '' }}
+          </span>
+        </div>
+      </div>
+      <div v-if="$slots.readout" ref="readout" class="chart-readout">
+        <slot name="readout" />
+      </div>
     </div>
     <div ref="plot" class="chart-plot">
       <svg
@@ -404,18 +439,66 @@ onBeforeUnmount(() => {
   padding: 20px;
 }
 
-.chart-legend {
+.chart-header {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 18px;
+  align-items: baseline;
+  gap: 6px 12px;
   margin-bottom: 10px;
+}
+
+.chart-title,
+.chart-readout,
+.chart-legend {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chart-title {
+  margin-inline-end: auto;
+}
+
+.chart-title:empty,
+.chart-readout:empty {
+  display: none;
+}
+
+.chart-legend,
+.chart-readout {
+  margin-inline-start: auto;
+}
+
+.chart-header:not(.chart-header-wrap) .chart-legend + .chart-readout {
+  margin-inline-start: 0;
+}
+
+.chart-header-wrap .chart-legend {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.chart-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  width: max-content;
+  max-width: 100%;
+  margin-inline-start: auto;
+  gap: 6px 12px;
   font-size: 12px;
 }
 
-.chart-legend span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.chart-legend-item {
+  max-width: 100%;
+}
+
+.chart-legend i,
+.chart-legend svg {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: middle;
 }
 
 .chart-legend i {
@@ -427,7 +510,6 @@ onBeforeUnmount(() => {
 .chart-legend svg {
   width: 16px;
   height: 8px;
-  flex-shrink: 0;
 }
 
 svg {
@@ -492,8 +574,7 @@ svg text {
     padding: 16px 12px;
   }
 
-  .chart-legend {
-    gap: 10px 16px;
+  .chart-legend-items {
     font-size: 13px;
   }
 
