@@ -157,12 +157,15 @@ func TestCumulativeNetworkTrafficAcrossRetentionTiers(t *testing.T) {
 	SELECT sampled_at FROM agent_metric_latest WHERE agent_id=$2
 ), moved AS (
 	UPDATE agent_metric_samples m SET sampled_at=$1 FROM selected s
-	WHERE m.agent_id=$2 AND m.sampled_at=s.sampled_at
+WHERE m.agent_id=$2 AND m.sampled_at=s.sampled_at
 )
 UPDATE agent_metric_latest
-SET network_counter_baseline=CASE WHEN (network_counter_baseline->>'At')::timestamptz=sampled_at
-	THEN jsonb_set(network_counter_baseline,'{At}',to_jsonb($1::timestamptz))
-	ELSE network_counter_baseline END, sampled_at=$1
+SET network_counter_baseline=jsonb_set(
+	CASE WHEN (network_counter_baseline->>'At')::timestamptz=sampled_at
+		THEN jsonb_set(network_counter_baseline,'{At}',to_jsonb($1::timestamptz))
+		ELSE network_counter_baseline END,
+	'{Last,At}',to_jsonb($1::timestamptz)),
+	sampled_at=$1
 WHERE agent_id=$2`, at, agent)
 		if err != nil {
 			t.Fatal(err)
@@ -193,27 +196,7 @@ FROM agent_metric_samples WHERE agent_id=$1 AND sampled_at=$2`, agent, at).Scan(
 	save(145, 5, uplinkDetails(true, uplink("a", 10, 15), uplink("c", 1304, 1307)), "6", "10")
 	save(148, 8, &agentv1.HostDetails{Networks: []*agentv1.NetworkStats{uplink("d", 1, 1)}}, "", "")
 	save(151, 11, uplinkDetails(true, uplink("a", 20, 35), uplink("c", 1400, 1400)), "", "")
-	// Competing copies of the same report must contribute the interval once.
-	results := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func() {
-			results <- inv.SaveMetrics(ctx, agent, inventory.Metric{
-				Details:    uplinkDetails(true, uplink("a", 21, 36), uplink("c", 1402, 1403)),
-				ReportUnix: base.Add(154 * time.Second).Unix(), UptimeSecs: 14,
-			})
-		}()
-	}
-	for i := 0; i < 2; i++ {
-		if err := <-results; err != nil {
-			t.Fatal(err)
-		}
-	}
-	movedSample(base.Add(154 * time.Second))
-	if err := inv.SaveMetrics(ctx, agent, inventory.Metric{
-		Details: uplinkDetails(true, uplink("a", 9, 9)), ReportUnix: base.Add(149 * time.Second).Unix(), UptimeSecs: 9,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	save(154, 14, uplinkDetails(true, uplink("a", 21, 36), uplink("c", 1402, 1403)), "3", "4")
 	save(310, 170, uplinkDetails(true, uplink("a", 21, 36), uplink("c", 1402, 1403)), "0", "0")
 	var rawCount int
 	if err := db.QueryRow(`SELECT count(*) FROM agent_metric_samples WHERE agent_id=$1`, agent).Scan(&rawCount); err != nil || rawCount != 12 {
@@ -269,4 +252,63 @@ FROM agent_metric_samples WHERE agent_id=$1 AND sampled_at=$2`, agent, at).Scan(
 	}
 	retain(now.Add(32 * 24 * time.Hour))
 	checkHistory("expired", begin, end, "0", "0", false)
+}
+
+func TestMetricIngestionAfterAgentClockRollback(t *testing.T) {
+	db, inv, _ := publishedFixture(t)
+	const agent = "agent-private"
+	wall := time.Now().Unix()
+	var previous time.Time
+	save := func(label string, unix, uptime int64, counter uint64, cpu float64, wantSent string) {
+		t.Helper()
+		details := uplinkDetails(true, uplink("a", counter, 2*counter))
+		details.NetworkUplinks.SendRate = proto.Float64(cpu + 4)
+		if err := inv.SaveMetrics(t.Context(), agent, inventory.Metric{
+			ReportUnix: unix, UptimeSecs: uptime, CPUUsage: cpu, MemoryUsage: cpu + 1, DiskUsage: cpu + 2, Details: details,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var at time.Time
+		var latestCPU, memory, disk, rate float64
+		var sent string
+		err := db.QueryRow(`SELECT l.sampled_at,l.cpu_usage,m.memory_usage,m.disk_usage,m.net_uplink_send,coalesce(m.net_sent_bytes::text,'')
+FROM agent_metric_latest l JOIN agent_metric_samples m USING (agent_id,sampled_at)
+WHERE l.agent_id=$1`, agent).Scan(&at, &latestCPU, &memory, &disk, &rate, &sent)
+		if err != nil || !at.After(previous) || latestCPU != cpu || memory != cpu+1 || disk != cpu+2 || rate != cpu+4 || sent != wantSent {
+			t.Fatalf("%s: got %v CPU %v memory %v disk %v rate %v bytes %q (%v)", label, at, latestCPU, memory, disk, rate, sent, err)
+		}
+		previous = at
+	}
+	save("first baseline", wall, 100, 100, 1, "")
+	save("normal report", wall+3, 103, 110, 2, "10")
+	save("clock corrected backward", wall-600, 106, 115, 3, "")
+	save("replay from before correction", wall+3, 103, 110, 4, "")
+	save("out of order after correction", wall-601, 105, 111, 5, "")
+	save("recovered before old wall time", wall-597, 109, 125, 6, "10")
+	save("duplicate with same uptime", wall-597, 109, 125, 7, "")
+	save("reboot with lower wall time", wall-800, 2, 3, 8, "")
+	save("delayed previous boot", wall-594, 112, 140, 9, "")
+	save("new boot accumulates", wall-797, 5, 8, 10, "5")
+
+	// Competing copies both enter ordinary history but contribute bytes once.
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			results <- inv.SaveMetrics(t.Context(), agent, inventory.Metric{
+				ReportUnix: wall - 794, UptimeSecs: 8, Details: uplinkDetails(true, uplink("a", 15, 30)),
+			})
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	var sent, received string
+	err := db.QueryRow(`SELECT count(*),sum(net_sent_bytes)::text,sum(net_received_bytes)::text
+FROM agent_metric_samples WHERE agent_id=$1`, agent).Scan(&count, &sent, &received)
+	if err != nil || count != 12 || sent != "32" || received != "64" {
+		t.Fatalf("history: got %d samples, %s sent, %s received (%v)", count, sent, received, err)
+	}
 }

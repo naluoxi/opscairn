@@ -133,29 +133,30 @@ UPDATE agents SET last_seen_at = clock_timestamp(), updated_at = clock_timestamp
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if reported.Valid && m.ReportUnix > 0 && m.ReportUnix <= reported.Int64 {
-		// Keep duplicate or out-of-order reports from moving the baseline or latest snapshot.
-		return tx.Commit()
-	}
-	var baseline *networkBaseline
+	var network networkState
 	if len(stored) > 0 {
-		if err := json.Unmarshal(stored, &baseline); err != nil {
+		// The embedded fields preserve the existing JSON baseline format.
+		network.networkBaseline = &networkBaseline{}
+		if err := json.Unmarshal(stored, &network); err != nil {
 			return err
+		}
+		if network.At.IsZero() {
+			network.networkBaseline = nil
 		}
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return err
 	}
-	baseline, delta := updateNetworkBaseline(baseline, host, m, at)
+	delta, accepted := network.observe(host, m, at, reported.Int64)
 	var storedBaseline, reportedAt, from, sent, received any
-	if baseline != nil {
-		raw, err := json.Marshal(baseline)
+	if network.Last != nil || network.networkBaseline != nil {
+		raw, err := json.Marshal(network)
 		if err != nil {
 			return err
 		}
 		storedBaseline = string(raw)
 	}
-	if m.ReportUnix > 0 {
+	if accepted {
 		reportedAt = m.ReportUnix
 	}
 	if delta != nil {
