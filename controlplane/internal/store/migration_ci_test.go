@@ -280,6 +280,9 @@ VALUES(1,'old',$1,20,30,60,99,'{"swap":0,"connections":4294967295,"net_send":22,
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_latest WHERE details->'system'->>'cpu_model'='test CPU' AND uptime_seconds=100", 1)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE id=1 AND disk_mount=25 AND partial_recv=0 AND connections=4294967295 AND processes IS NULL", 1)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE memory_count IS NULL AND disk_mount_count IS NULL AND net_recv_min=0", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_latest WHERE network_reported_at IS NULL AND network_counter_baseline IS NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE net_sent_bytes IS NULL AND net_received_bytes IS NULL AND net_interval_start IS NULL", 2)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE net_sent_bytes IS NULL AND net_received_bytes IS NULL AND net_observation_count IS NULL AND net_interval_start IS NULL", 1)
 
 	inv := inventory.NewStore(db, nil)
 	recent, err := inv.History(t.Context(), 1, base, base.Add(time.Minute))

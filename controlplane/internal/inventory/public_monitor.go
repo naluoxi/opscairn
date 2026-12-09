@@ -68,9 +68,10 @@ func (s *Store) publicRead(ctx context.Context) (*sql.Tx, error) {
 }
 
 type PublicTrendPoint struct {
-	At         time.Time          `json:"at"`
-	Resolution int                `json:"resolution"`
-	Values     map[string]float64 `json:"values"`
+	At           time.Time          `json:"at"`
+	Resolution   int                `json:"resolution"`
+	Values       map[string]float64 `json:"values"`
+	NetworkBytes *NetworkBytes      `json:"network_bytes,omitempty"`
 }
 
 func (s *Store) PublicHistory(ctx context.Context, key string, start, end time.Time) ([]PublicTrendPoint, error) {
@@ -106,7 +107,7 @@ func (s *Store) PublicHistory(ctx context.Context, key string, start, end time.T
 				values[key] = v
 			}
 		}
-		out = append(out, PublicTrendPoint{At: point.At, Resolution: point.Resolution, Values: values})
+		out = append(out, PublicTrendPoint{At: point.At, Resolution: point.Resolution, Values: values, NetworkBytes: point.NetworkBytes})
 	}
 	return out, nil
 }

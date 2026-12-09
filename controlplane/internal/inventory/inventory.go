@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
@@ -25,6 +26,7 @@ type Metric struct {
 	DiskUsage   float64
 	UptimeSecs  int64
 	Details     *agentv1.HostDetails
+	ReportUnix  int64
 }
 
 // Store 封装指标写入与资产列表聚合。
@@ -114,28 +116,64 @@ func (s *Store) SaveMetrics(ctx context.Context, agentID string, m Metric) error
 	defer tx.Rollback()
 	// Serialize ingestion with permanent identity retirement. A queued sample
 	// may commit before retirement, but cannot update history/latest afterwards.
-	var active string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM agents WHERE id=$1 AND revoked_at IS NULL FOR UPDATE`, agentID).Scan(&active); err != nil {
+	var host idgen.ID
+	if err := tx.QueryRowContext(ctx, `SELECT host_id FROM agents WHERE id=$1 AND revoked_at IS NULL FOR UPDATE`, agentID).Scan(&host); err != nil {
 		return err
 	}
 
 	if _, err := tx.ExecContext(ctx, `
-UPDATE agents SET last_seen_at = now(), updated_at = now() WHERE id = $1`, agentID); err != nil {
+UPDATE agents SET last_seen_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1`, agentID); err != nil {
 		return fmt.Errorf("更新 last_seen_at 失败: %w", err)
 	}
 	var at time.Time
 	var disk monitorDisk
+	var reported sql.NullInt64
+	var stored []byte
+	err = tx.QueryRowContext(ctx, `SELECT network_reported_at, network_counter_baseline FROM agent_metric_latest WHERE agent_id=$1`, agentID).Scan(&reported, &stored)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if reported.Valid && m.ReportUnix > 0 && m.ReportUnix <= reported.Int64 {
+		// Keep duplicate or out-of-order reports from moving the baseline or latest snapshot.
+		return tx.Commit()
+	}
+	var baseline *networkBaseline
+	if len(stored) > 0 {
+		if err := json.Unmarshal(stored, &baseline); err != nil {
+			return err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
+		return err
+	}
+	baseline, delta := updateNetworkBaseline(baseline, host, m, at)
+	var storedBaseline, reportedAt, from, sent, received any
+	if baseline != nil {
+		raw, err := json.Marshal(baseline)
+		if err != nil {
+			return err
+		}
+		storedBaseline = string(raw)
+	}
+	if m.ReportUnix > 0 {
+		reportedAt = m.ReportUnix
+	}
+	if delta != nil {
+		from, sent, received = delta.From, strconv.FormatUint(delta.Sent, 10), strconv.FormatUint(delta.Received, 10)
+	}
 	err = tx.QueryRowContext(ctx, `WITH latest AS (
-		INSERT INTO agent_metric_latest(agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds,details)
-		VALUES ($1,now(),$2,$3,$4,$5,$6)
+		INSERT INTO agent_metric_latest(agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,uptime_seconds,details,network_reported_at,network_counter_baseline)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (agent_id) DO UPDATE SET sampled_at=EXCLUDED.sampled_at, cpu_usage=EXCLUDED.cpu_usage,
 			memory_usage=EXCLUDED.memory_usage, disk_usage=EXCLUDED.disk_usage,
-			uptime_seconds=EXCLUDED.uptime_seconds, details=EXCLUDED.details
+			uptime_seconds=EXCLUDED.uptime_seconds, details=EXCLUDED.details,
+			network_reported_at=coalesce(EXCLUDED.network_reported_at,agent_metric_latest.network_reported_at),
+			network_counter_baseline=EXCLUDED.network_counter_baseline
 		RETURNING sampled_at,details
 	)
 	SELECT sampled_at,d.percent,coalesce(d.used_bytes::text,''),coalesce(d.total_bytes::text,'')
 	FROM latest CROSS JOIN LATERAL monitor_mount_usage(latest.details) d`,
-		agentID, m.CPUUsage, m.MemoryUsage, m.DiskUsage, m.UptimeSecs, extra,
+		agentID, at, m.CPUUsage, m.MemoryUsage, m.DiskUsage, m.UptimeSecs, extra, reportedAt, storedBaseline,
 	).Scan(&at, &disk.percent, &disk.capacity.Used, &disk.capacity.Total)
 	if err != nil {
 		return err
@@ -144,11 +182,11 @@ UPDATE agents SET last_seen_at = now(), updated_at = now() WHERE id = $1`, agent
 INSERT INTO agent_metric_samples (
 	id, agent_id, sampled_at, cpu_usage, memory_usage, disk_usage, disk_mount,
 	swap, load1, load5, load15, connections, processes,
-	net_uplink_send, net_uplink_recv, partial_send, partial_recv
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+	net_uplink_send, net_uplink_recv, partial_send, partial_recv, net_sent_bytes, net_received_bytes, net_interval_start
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::text::numeric,$19::text::numeric,$20)`,
 		s.ids.NewID(), agentID, at, m.CPUUsage, m.MemoryUsage, m.DiskUsage, disk.percent,
 		sample.swap, sample.load1, sample.load5, sample.load15, sample.connections, sample.processes,
-		sample.send, sample.recv, sample.partialSend, sample.partialRecv); err != nil {
+		sample.send, sample.recv, sample.partialSend, sample.partialRecv, sent, received, from); err != nil {
 		return fmt.Errorf("写入指标失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
