@@ -126,6 +126,7 @@ export const alertsApi = {
   }),
   events: (params: { kind?: string; device_id?: string; state: AlertState; host_id?: string; before_id?: string; limit?: number }, signal?: AbortSignal) =>
     request<AlertEventPage>({ url: '/api/alerts/events', params, signal }),
+  activeHostIDs: (signal?: AbortSignal) => request<string[]>({ url: '/api/alerts/active-hosts', signal }),
   webhook: (signal?: AbortSignal) => request<AlertWebhookConfig>({ url: '/api/alerts/webhook', signal }),
   saveWebhook: (data: AlertWebhookInput) => request<AlertWebhookConfig>({
     url: '/api/alerts/webhook', method: 'PUT', data,

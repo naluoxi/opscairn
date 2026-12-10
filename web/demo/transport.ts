@@ -2,6 +2,7 @@ import axios, { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
 import type { User } from '@/apis/types'
 import { panelBootstrap } from '../fixtures/panel.mjs'
 import { aiRequest } from './ai'
+import { dashboardRequest } from './dashboard'
 import { databaseRequest } from './database'
 import { hostRequest } from './hosts'
 import { json, problem, unavailable, type DemoRequest } from './http'
@@ -20,7 +21,7 @@ function startingLocale(): 'zh-CN' | 'en-US' {
 }
 
 const user: User = {
-  id: '5001', username: 'demo', nickname: 'Trailhead Books', role: 'user', enabled: true, locale: startingLocale(),
+  id: '5001', username: 'demo', nickname: 'Trailhead Books', role: 'admin', enabled: true, locale: startingLocale(),
 }
 const defaults = new Map<string, unknown>(Object.entries(panelBootstrap))
 defaults.set('/api/account/appearance', {
@@ -45,7 +46,7 @@ function handle(request: DemoRequest): Response {
     localStorage.setItem(localeKey, user.locale)
     return json({ locale: user.locale })
   }
-  return hostRequest(request) ?? databaseRequest(request) ?? aiRequest(request) ?? unavailable()
+  return dashboardRequest(request, user.role === 'admin') ?? hostRequest(request) ?? databaseRequest(request) ?? aiRequest(request) ?? unavailable()
 }
 
 function bodyOf(data: unknown): DemoRequest['body'] {

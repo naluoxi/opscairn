@@ -31,11 +31,12 @@ type Metric struct {
 
 // Store 封装指标写入与资产列表聚合。
 type Store struct {
-	live    liveMonitor
-	db      *sql.DB
-	ids     *idgen.Generator
-	manager *authz.Service
-	audit   *auth.Service
+	live      liveMonitor
+	dashboard dashboardTrafficCache
+	db        *sql.DB
+	ids       *idgen.Generator
+	manager   *authz.Service
+	audit     *auth.Service
 }
 
 func NewStore(db *sql.DB, ids *idgen.Generator) *Store {

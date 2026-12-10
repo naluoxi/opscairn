@@ -62,6 +62,14 @@ func (s *Server) registerAlertRoutes(group *gin.RouterGroup) {
 		}
 	})
 	alerts.GET("/events", s.handleAlertEvents)
+	alerts.GET("/active-hosts", func(c *gin.Context) {
+		hosts, err := s.alerts.ActiveHostIDs(c.Request.Context(), actorFrom(c))
+		if err != nil {
+			alertError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, hosts)
+	})
 	alerts.POST("/events/:event_id/ai", sameOriginMutation(), s.handleAlertDiagnostic)
 	alerts.GET("/hosts/:host_id", s.handleHostAlertSettings)
 	admin := alerts.Group("", s.requireUserAdmin())

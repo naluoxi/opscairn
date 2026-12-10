@@ -184,6 +184,37 @@ func (s *Service) Capacity(ctx context.Context, user idgen.ID) (int64, error) {
 	return capacity.effective(), err
 }
 
+type Usage struct {
+	UsedBytes     idgen.Long `json:"used_bytes"`
+	CapacityBytes idgen.Long `json:"capacity_bytes"`
+}
+
+// OwnUsage reads the authenticated user's quota and usage without provisioning
+// an empty personal space or touching another user's storage.
+func (s *Service) OwnUsage(ctx context.Context, actor *auth.User) (Usage, error) {
+	if actor == nil {
+		return Usage{}, authz.ErrDenied
+	}
+	if err := s.Authorize(ctx, actor, actor.ID); err != nil {
+		return Usage{}, err
+	}
+	defaultBytes, err := s.settings.PersonalSpaceDefault(ctx)
+	if err != nil {
+		return Usage{}, err
+	}
+	var usage Usage
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(
+		(SELECT capacity_bytes FROM personal_spaces WHERE user_id=$1),$2)`, actor.ID, defaultBytes).Scan(&usage.CapacityBytes); err != nil {
+		return Usage{}, err
+	}
+	space, err := s.owner.Stats(ctx, userKey(actor.ID))
+	if err != nil && spaceowner.Code(err) != "not_found" {
+		return Usage{}, err
+	}
+	usage.UsedBytes = idgen.Long(space.UsedBytes)
+	return usage, nil
+}
+
 func (s *Service) Record(ctx context.Context, actor *auth.User, action, target, path, outcome string) error {
 	if actor == nil || actor.ID <= 0 {
 		return authz.ErrDenied

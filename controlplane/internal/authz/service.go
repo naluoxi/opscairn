@@ -55,8 +55,40 @@ func (s *Service) IsAdmin(ctx context.Context, user *auth.User) (bool, error) {
 	return ok, err
 }
 
+const visibleHostQuery = `
+SELECT h.id FROM users u CROSS JOIN hosts h
+LEFT JOIN host_grants g ON g.user_id=u.id AND g.host_id=h.id
+WHERE u.id=$1 AND u.enabled AND h.removed_at IS NULL
+AND (u.role='admin' OR g.user_id IS NOT NULL)`
+
 func (s *Service) CanAccessHost(ctx context.Context, user *auth.User, host idgen.ID) (bool, error) {
-	return s.CanPerformHost(ctx, user, host, View)
+	if user == nil || user.ID <= 0 || host <= 0 {
+		return false, nil
+	}
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS ("+visibleHostQuery+" AND h.id=$2)", user.ID, host).Scan(&allowed)
+	return allowed, err
+}
+
+// VisibleHostIDs applies the host view policy in one read for aggregate views.
+func (s *Service) VisibleHostIDs(ctx context.Context, user *auth.User) ([]idgen.ID, error) {
+	if user == nil || user.ID <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, visibleHostQuery, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []idgen.ID
+	for rows.Next() {
+		var id idgen.ID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, id)
+	}
+	return hosts, rows.Err()
 }
 
 func (s *Service) CanPerformHost(ctx context.Context, user *auth.User, host idgen.ID, action Action) (bool, error) {
@@ -64,7 +96,9 @@ func (s *Service) CanPerformHost(ctx context.Context, user *auth.User, host idge
 		return false, nil
 	}
 	switch action {
-	case View, AgentTerminal, SSHTerminal, ManageSSH, VNCDesktop, RDPDesktop, DockerView, DockerLogs, DockerControl:
+	case View:
+		return s.CanAccessHost(ctx, user, host)
+	case AgentTerminal, SSHTerminal, ManageSSH, VNCDesktop, RDPDesktop, DockerView, DockerLogs, DockerControl:
 	default:
 		return false, nil
 	}

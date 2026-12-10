@@ -14,6 +14,8 @@ const props = defineProps<{
   networkRateScale?: NetworkRateScale
   byteScale?: NetworkRateScale
   fixedHeight?: boolean
+  showTimeTicks?: boolean
+  widePlotHeight?: number
   divisor?: number
   signed?: boolean
   connectNulls?: boolean
@@ -24,13 +26,14 @@ const plot = ref<HTMLElement>()
 const tooltipY = ref<number>()
 const chartWidth = ref(980)
 const compact = computed(() => chartWidth.value < 520)
-const naturalChartHeight = computed(() => compact.value ? 232 : 215)
+const baseChartHeight = computed(() => compact.value ? 232 : 215)
+const naturalChartHeight = computed(() => baseChartHeight.value + (compact.value ? 0 : (props.widePlotHeight ?? 150) - 150))
 const plotHeight = ref<number>()
 const chartHeight = computed(() => props.byteScale && props.fixedHeight && plotHeight.value
   ? Math.min(naturalChartHeight.value, plotHeight.value)
   : naturalChartHeight.value)
 const plotTop = 30
-const plotBottom = computed(() => 180 - (naturalChartHeight.value - chartHeight.value))
+const plotBottom = computed(() => 180 + chartHeight.value - baseChartHeight.value)
 const plotSpan = computed(() => plotBottom.value - plotTop)
 const timeLabelY = computed(() => plotBottom.value + 27)
 const tooltip = ref<HTMLElement>()
@@ -128,6 +131,15 @@ const byteLabels = computed(() => props.byteScale
   : [])
 const plotRight = computed(() => chartWidth.value - (props.byteScale ? 0 : compact.value ? 12 : 35))
 const plotWidth = computed(() => plotRight.value - plotLeft.value)
+const timeTicks = computed(() => {
+  if (!props.showTimeTicks || chartWidth.value < 280) return []
+  const fractions = compact.value ? [0.5] : [0.25, 0.5, 0.75]
+  return fractions.map(fraction => ({
+    x: plotLeft.value + plotWidth.value * fraction,
+    label: new Date(props.start + (props.end - props.start) * fraction)
+      .toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' }),
+  }))
+})
 let observer: ResizeObserver | undefined
 let touchOrigin: { x: number; y: number; pointerId: number } | undefined
 const hoverX = computed(() =>
@@ -395,6 +407,10 @@ onBeforeUnmount(() => {
           <text v-if="!byteScale" :x="plotLeft - 9" :y="plotBottom + 4 - tick * plotSpan" text-anchor="end">
             {{ tickLabels[index] }}
           </text>
+        </g>
+        <g v-for="tick in timeTicks" :key="tick.x" pointer-events="none">
+          <line :x1="tick.x" :x2="tick.x" :y1="plotTop" :y2="plotBottom" stroke="var(--oc-border)" stroke-dasharray="2 6" />
+          <text :x="tick.x" :y="timeLabelY" text-anchor="middle">{{ tick.label }}</text>
         </g>
         <g v-if="areaPaths.length" aria-hidden="true" pointer-events="none">
           <path v-for="line in areaPaths" :key="line.key" :d="line.area" :fill="`url(#${line.gradientId})`" />
