@@ -49,6 +49,7 @@ const status = computed(() => props.failed
       :end="end"
       :wide-plot-height="194"
       connect-nulls
+      match-tooltip-markers
       show-time-ticks
     />
     <MetricChart
@@ -59,6 +60,7 @@ const status = computed(() => props.failed
       :end="end"
       :network-rate-scale="chart.scale"
       :wide-plot-height="194"
+      match-tooltip-markers
       show-time-ticks
     />
     <p v-else class="traffic-empty" role="status">{{ status }}</p>

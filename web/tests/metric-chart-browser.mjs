@@ -75,11 +75,11 @@ const fixture = `<!doctype html>
       })
       if (location.search === '?gallery') root.classList.add('gallery')
       const examples = [
-        { caption: 'Readout only · left-aligned legend', value: '20.00 B/s', series: [receive] },
+        { caption: 'Readout only · left-aligned legend', value: '20.00 B/s', series: [{ ...receive, name: '内存' }] },
         { caption: 'Solid and dashed · both slots', title: 'Network rates', value: '↑ 51.00 B/s',
           series: [receive, { ...send, dashed: true }], networkRateScale: { unit: 'B/s', divisor: 1 } },
         { caption: 'Title slot only · signed scale', title: 'SMART temperature', signed: true, unit: '°C',
-          series: [{ ...send, name: 'Temperature' }],
+          series: [{ ...send, name: '温度' }],
           points: [point(0, 0, -12, true), point(1, 0, -8), point(2, 0, 6), point(3, 0, 12),
             point(7, 0, 4, true), point(8, 0, -6), point(9, 0, -2), point(10, 0, 8)] },
         { caption: 'Both slots omitted · left-aligned legend', conditional: true,
@@ -146,11 +146,12 @@ async function inspectHeader(row, showGuide) {
       probe.remove()
       return y
     }
-    const items = [...header.querySelectorAll('h2, .chart-legend-item, strong')]
+    const items = [...header.querySelectorAll('h2, .chart-legend-item > span, strong')]
     const baselines = items.map(baseline)
     const markers = [...header.querySelectorAll('.chart-legend-item > :is(i, svg)')].map(marker => {
       const box = marker.getBoundingClientRect()
-      return box.y + box.height / 2 - baseline(marker.parentElement)
+      const label = marker.nextElementSibling.getBoundingClientRect()
+      return box.y + box.height / 2 - (label.y + label.height / 2)
     })
     if (showGuide) {
       const guide = document.createElement('div')
@@ -272,7 +273,7 @@ try {
     for (const [index, row] of galleryRows.entries()) {
       const { baselines, markers, left, right, legend, readout } = await inspectHeader(row, guides)
       assert.ok(Math.max(...baselines) - Math.min(...baselines) < 0.5, 'Mixed font sizes share a measured text baseline')
-      assert.ok(Math.max(...markers) - Math.min(...markers) < 0.5, 'Dots and dashes center at the same height relative to text')
+      assert.ok(markers.every(offset => Math.abs(offset) < 0.5), 'Each marker is vertically centered on its own label')
       if (index === 0 || index === 3) {
         assert.ok(Math.abs(legend.left - left) < 0.5, 'Without a title, the legend stays left')
         if (readout) assert.ok(Math.abs(readout.right - right) < 0.5, 'Readout stays on the right')
@@ -308,6 +309,7 @@ try {
     assert.ok(narrow.baselines[1] > narrow.baselines[0] && narrow.baselines[2] > narrow.baselines[0],
       'Narrow headers wrap the legend below the title and readout')
     assert.ok(Math.abs(narrow.baselines[0] - narrow.baselines.at(-1)) < 0.5)
+    assert.ok(narrow.markers.every(offset => Math.abs(offset) < 0.5), 'Wrapped legends keep markers centered on their labels')
     console.log('Passed MetricChart null connections, breaks, tooltip samples, line styles, fill, and header baselines in Chromium')
   } finally {
     await browser.close()
