@@ -5,7 +5,7 @@ import type { DashboardTraffic } from '@/apis/dashboard'
 import { bytes } from '@/apis/monitoring'
 import type { Host } from '@/apis/types'
 import { tr } from '@/i18n'
-import { networkTrafficChart } from '@/networkRates'
+import { dashboardNetworkTrafficChart } from '@/networkRates'
 import AppIcon from './AppIcon.vue'
 import MetricChart from './MetricChart.vue'
 import NetworkHistoryChart from './NetworkHistoryChart.vue'
@@ -17,7 +17,7 @@ const props = defineProps<{
 }>()
 const start = computed(() => Date.parse(props.history?.start ?? ''))
 const end = computed(() => Date.parse(props.history?.end ?? ''))
-const chart = computed(() => networkTrafficChart(props.history?.points ?? [], start.value, end.value))
+const chart = computed(() => dashboardNetworkTrafficChart(props.history?.points ?? [], start.value, end.value))
 const series = computed(() => [
   { key: 'net_uplink_recv', name: tr('monitoring.public.download'), color: 'var(--oc-primary)' },
   { key: 'net_uplink_send', name: tr('monitoring.public.upload'), color: 'var(--oc-success)' },
@@ -48,6 +48,7 @@ const status = computed(() => props.failed
       :start="start"
       :end="end"
       :wide-plot-height="194"
+      connect-nulls
       show-time-ticks
     />
     <MetricChart

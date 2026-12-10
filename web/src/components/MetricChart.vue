@@ -237,10 +237,12 @@ const paths = computed(() =>
     const runs: PlotPoint[][] = []
     let previous: T | undefined
     for (const point of props.points) {
+      const seriesBreak = point.series_break_before?.[series.key]
       const continuous =
-        previous && !point.series_break_before?.[series.key] && (point.break_before !== undefined
-          ? !point.break_before
-          : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
+        previous && !seriesBreak && !point.break_before && (
+          point.break_before === false || (props.connectNulls && seriesBreak === false) ||
+          new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000
+        )
       const value = sampleValue(point, series.key)
       if (value === undefined) {
         // An empty observation can still mark a break before the next drawable sample.

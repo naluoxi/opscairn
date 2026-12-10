@@ -90,3 +90,42 @@ export function networkTrafficChart<T extends ChartPoint>(points: T[], start: nu
   const byteScale = hasBytes ? { unit: scale.unit.slice(0, -2), divisor: scale.divisor } : undefined
   return { points: hasBytes ? plotted : rates.points, scale: rates.scale, byteScale }
 }
+
+export function dashboardNetworkTrafficChart(points: ChartPoint[], start: number, end: number) {
+  const chart = networkTrafficChart(points, start, end)
+  let previous: ChartPoint | undefined
+  let hasRates = false
+  let hasCumulative = false
+  const plotted = chart.points.map(point => {
+    // Dashboard buckets are timestamped at their end. A skipped bucket is a gap.
+    const gap = point.break_before || !previous || Date.parse(point.at) - Date.parse(previous.at) !== point.resolution * 1000
+    const sendRate = isNetworkRate(point.values.net_uplink_send)
+    const receiveRate = isNetworkRate(point.values.net_uplink_recv)
+    const sendBreak = gap || !isNetworkRate(previous?.values.net_uplink_send) || !sendRate
+    const receiveBreak = gap || !isNetworkRate(previous?.values.net_uplink_recv) || !receiveRate
+    previous = point
+
+    // Keep a rate gap visibly empty. Its recorded bytes are already in later totals.
+    const values = { ...point.values }
+    if (!sendRate) delete values[cumulativeSend]
+    if (!receiveRate) delete values[cumulativeReceive]
+    hasRates ||= sendRate || receiveRate
+    hasCumulative ||= values[cumulativeSend] !== undefined || values[cumulativeReceive] !== undefined
+    return {
+      ...point,
+      values,
+      // Only a rate gap breaks the cumulative path. Missing byte values stay absent.
+      series_break_before: {
+        net_uplink_send: sendBreak,
+        net_uplink_recv: receiveBreak,
+        [cumulativeSend]: sendBreak,
+        [cumulativeReceive]: receiveBreak,
+      },
+    }
+  })
+  return {
+    points: hasRates ? plotted : [],
+    scale: chart.scale,
+    byteScale: hasCumulative ? chart.byteScale : undefined,
+  }
+}
