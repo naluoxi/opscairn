@@ -5,6 +5,7 @@ import type { HistoryPoint, NetworkStats } from '@/apis/monitoring'
 import type { Host, HostMetric } from '@/apis/types'
 import { copy, json, missing, problem, unavailable, type DemoRequest } from './http'
 import { bookshopCampaign, reportCutoff } from './database'
+import { demoNetworkCounters, demoNetworkInterval, demoNetworkRates, demoStartedAt, lastStagingSample } from './traffic'
 import { demoProductVersion } from './version'
 
 export const dockerHostID = '3'
@@ -18,15 +19,12 @@ const platform = {
   ubuntu: { name: 'Ubuntu', version: '24.04', kernel: '6.8.0-generic' },
   truenas: { name: 'TrueNAS SCALE', version: '25.10', kernel: '6.12.0' },
 } as const
-const started = Date.now()
+const started = demoStartedAt
 const stamp = (at = Date.now()) => new Date(at).toISOString()
 const hour = 3600000
 const retentionHours = 720
-const lastStagingSample = started - 2 * hour
 const storageHostID = '4'
 const pendingHostID = '6'
-const storageGapStart = started - 40 * 60000
-const storageGapEnd = started - 32 * 60000
 
 const assets = [
   { id: '1', name: 'bookshop-web', icon: 'debian', group: '11', cpu: 22, memory: 36, disk: 48, online: true, terminal: true },
@@ -128,39 +126,7 @@ function sample(asset: Asset, at: number) {
     load15: asset.cpu / 27,
     connections: 11 + Number(asset.id) * 6,
     processes: 119 + Number(asset.id) * 9,
-    net_uplink_recv: 100000 + (asset.cpu + shift) * 11000,
-    net_uplink_send: 60000 + (asset.cpu + shift) * 3200,
   }
-}
-
-function demoByteCounter(asset: Asset, at: number) {
-  // Integrate the same rate profile as sample(). Counter differences are
-  // therefore reproducible even when the requested display resolution changes.
-  const seconds = (at - started) / 1000
-  const variation = -40 * Math.cos(seconds / 8 + Number(asset.id)) - 6 * Math.cos(seconds / 3)
-  const activity = asset.cpu * seconds + variation
-  return {
-    sent: Math.round(60000 * seconds + 3200 * activity),
-    received: Math.round(100000 * seconds + 11000 * activity),
-  }
-}
-
-function demoNetworkBytes(asset: Asset, from: number, to: number): HistoryPoint['network_bytes'] {
-  const complete = asset.id !== storageHostID || to <= storageGapStart || from >= storageGapEnd
-  const intervals = complete ? [[from, to]] : [
-    [from, Math.min(to, storageGapStart)],
-    [Math.max(from, storageGapEnd), to],
-  ].filter(([start, end]) => start < end)
-  if (!intervals.length) return
-  let sent = 0
-  let received = 0
-  for (const [start, end] of intervals) {
-    const first = demoByteCounter(asset, start)
-    const last = demoByteCounter(asset, end)
-    sent += last.sent - first.sent
-    received += last.received - first.received
-  }
-  return { sent: String(sent), received: String(received), complete, interval_start: stamp(intervals[0][0]) }
 }
 
 function capacity(total: number, percent: number) {
@@ -172,9 +138,10 @@ function latest(asset: Asset): HostMetric {
   const at = asset.online ? Date.now() : lastStagingSample
   const values = sample(asset, at)
   const system = platform[asset.icon]
+  const uptime = 846924
   const networks = {
-    bytes_recv: '5649428053', bytes_sent: '1081824297',
-    recv_rate: values.net_uplink_recv, send_rate: values.net_uplink_send,
+    ...demoNetworkCounters(asset.id, at, uptime),
+    ...demoNetworkRates(asset.id, at),
   }
   const interfaces: NetworkStats[] = [
     { name: 'eth0', addresses: [`192.0.2.${10 + Number(asset.id)}/24`], role: 'NETWORK_ROLE_UPLINK', ...networks },
@@ -187,7 +154,7 @@ function latest(asset: Asset): HostMetric {
     cpu_usage: values.cpu,
     memory_usage: values.memory,
     disk_usage: values.disk,
-    uptime_seconds: '846924',
+    uptime_seconds: String(uptime),
     details: {
       system: {
         hostname: asset.name, os: 'linux', platform: system.name, platform_version: system.version,
@@ -248,10 +215,7 @@ export function hostMetricHistory(hostID: string, start: number, end: number) {
     if (first >= until) continue
     const point: HistoryPoint = { at: stamp(bucket), resolution, values: {}, minimum: {}, maximum: {}, samples: {} }
     for (let at = first; at < until; at += sampleInterval) {
-      // A historical receive-only reading is omitted from both private uplink series.
-      const partialUplink = hostID === storageHostID && at >= storageGapStart && at < storageGapEnd
       for (const [key, value] of Object.entries(sample(asset, at))) {
-        if (partialUplink && (key === 'net_uplink_send' || key === 'net_uplink_recv')) continue
         point.values[key] = (point.values[key] ?? 0) + value
         point.samples[key] = (point.samples[key] ?? 0) + 1
         point.minimum[key] = Math.min(point.minimum[key] ?? value, value)
@@ -260,9 +224,23 @@ export function hostMetricHistory(hostID: string, start: number, end: number) {
     }
     for (const key of Object.keys(point.values)) point.values[key] /= point.samples[key]
     const at = Math.max(start, bucket)
-    // The first displayed observation is the window's zero baseline.
     const from = points.length ? Math.max(start, bucket - width) : at
-    point.network_bytes = demoNetworkBytes(asset, from, at)
+    const traffic = demoNetworkInterval(hostID, from, at)
+    const rates = traffic ? {
+      send_rate: 1000 * traffic.sent / traffic.duration,
+      recv_rate: 1000 * traffic.received / traffic.duration,
+    } : from === at ? demoNetworkRates(hostID, at) : undefined
+    if (rates) {
+      // Each uplink observation is an average over the same interval as its byte count.
+      for (const [key, value] of Object.entries({ net_uplink_send: rates.send_rate, net_uplink_recv: rates.recv_rate })) {
+        point.values[key] = point.minimum[key] = point.maximum[key] = value
+        point.samples[key] = 1
+      }
+      point.network_bytes = {
+        sent: String(traffic?.sent ?? 0), received: String(traffic?.received ?? 0),
+        complete: traffic?.complete ?? true, interval_start: stamp(traffic?.start ?? at),
+      }
+    }
     points.push(point)
   }
   return points
