@@ -21,7 +21,7 @@ function startingLocale(): 'zh-CN' | 'en-US' {
 }
 
 const user: User = {
-  id: '5001', username: 'demo', nickname: 'Trailhead Books', role: 'user', enabled: true, locale: startingLocale(),
+  id: '5001', username: 'demo', nickname: 'Trailhead Books', role: 'admin', enabled: true, locale: startingLocale(),
 }
 const defaults = new Map<string, unknown>(Object.entries(panelBootstrap))
 defaults.set('/api/account/appearance', {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { locale } from '@/i18n'
+import { locale, tr } from '@/i18n'
 import { useAuth } from '@/stores/auth'
 import AppIcon from '@/components/AppIcon.vue'
 import { copy } from './http'
@@ -17,7 +17,7 @@ const website = computed(() => {
   return origin ? origin + (locale.value === 'zh-CN' ? '/zh-cn/' : '/') : undefined
 })
 const links = computed(() => [
-  { to: '/dashboard', label: copy('Monitoring', '监控总览') },
+  { to: '/dashboard', label: tr('navigation.app.dashboard') },
   { to: '/workspace/3', label: copy('Web terminal', '网页终端') },
   { to: '/workspace/database/21', label: copy('Database workspace', '数据库工作区') },
   { to: '/ai/new', label: copy('AI assistant', 'AI 助手') },

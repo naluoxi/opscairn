@@ -1,31 +1,66 @@
 <script setup lang="ts">
 import { locale, tr } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { hostApi } from '@/apis/hosts'
-import { alertsApi } from '@/apis/alerts'
+import { alertsApi, type AlertEvent } from '@/apis/alerts'
+import { dashboardApi, type DashboardStorage, type DashboardTraffic } from '@/apis/dashboard'
 import type { Host } from '@/apis/types'
 import { formatNetworkRates, isNetworkRate } from '@/networkRates'
 import { diskUsagePercent, percent } from '@/apis/monitoring'
+import { alertEventValue, alertKindLabel } from '@/alertPresentation'
 import AppIcon from '@/components/AppIcon.vue'
 import HostIcon from '@/components/HostIcon.vue'
 import CollectionState from '@/components/CollectionState.vue'
+import DashboardAssetStatus from '@/components/DashboardAssetStatus.vue'
+import DashboardStorageCard from '@/components/DashboardStorage.vue'
+import DashboardTrafficCards from '@/components/DashboardTraffic.vue'
+
+type AssetState = 'healthy' | 'alerting' | 'offline'
 
 const hosts = ref<Host[]>([])
 const search = ref('')
-const offlineOnly = ref(false)
-const activeAlerts = ref<string>()
+const statusFilter = ref<AssetState>()
+const alertItems = shallowRef<AlertEvent[]>()
 const alertsFailed = ref(false)
-const alertHosts = ref(new Set<string>())
-const alertRequest = new AbortController()
+const alertHosts = shallowRef<Set<string>>()
+const activeHostsFailed = ref(false)
+const requests = new AbortController()
 let alertTimer: ReturnType<typeof setTimeout> | undefined
 const loading = ref(true)
 const failed = ref(false)
 const updated = ref<Date>()
+const trafficHistory = shallowRef<DashboardTraffic>()
+const trafficFailed = ref(false)
+const storageUsage = shallowRef<DashboardStorage>()
+const storageFailed = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
-let stopped = false
+let trafficTimer: ReturnType<typeof setInterval> | undefined
 const deployed = computed(() => hosts.value.filter(host => host.agent_id))
 const online = computed(() => deployed.value.filter(host => host.online))
+const assetStates = computed(() => {
+  const counts = { healthy: 0, alerting: 0, offline: 0 }
+  const byHost = new Map<string, AssetState>()
+  for (const host of deployed.value) {
+    if (host.online && !alertHosts.value) continue
+    const status = !host.online ? 'offline' : alertHosts.value?.has(host.host_id) ? 'alerting' : 'healthy'
+    byHost.set(host.host_id, status)
+    counts[status]++
+  }
+  return { counts, byHost }
+})
+const assetStatus = computed(() => {
+  if (updated.value && assetStates.value.byHost.size === deployed.value.length) return assetStates.value.counts
+})
+const highestCPU = computed(() => {
+  let highest: { host: Host; value: number } | undefined
+  for (const host of online.value) {
+    const value = host.latest_metric?.cpu_usage
+    if (value === undefined || !Number.isFinite(value) || value < 0 || value > 100) continue
+    if (!highest || value > highest.value) highest = { host, value }
+  }
+  return highest
+})
 const traffic = computed(() => {
   let receive: number | undefined
   let send: number | undefined
@@ -41,290 +76,486 @@ const filtered = computed(() =>
     .filter((host) =>
       `${host.name} ${host.address}`.toLowerCase().includes(search.value.toLowerCase()),
     )
-    .filter(host => !offlineOnly.value || !host.online)
+    .filter(host => !statusFilter.value || assetStates.value.byHost.get(host.host_id) === statusFilter.value)
     .sort((a, b) => rank(a) - rank(b))
     .map(host => ({ host, rates: formatNetworkRates(host.latest_metric?.details?.network_uplinks) })),
 )
 function rank(host: Host) {
   const connectionRank = host.online ? 0 : 2
-  return connectionRank + (alertHosts.value.has(host.host_id) ? 0 : 1)
+  return connectionRank + (alertHosts.value?.has(host.host_id) ? 0 : 1)
 }
-async function refreshAlerts() {
-  try {
-    const page = await alertsApi.events({ state: 'active', limit: 50 }, alertRequest.signal)
-    if (stopped) return
-    alertsFailed.value = false
-    alertHosts.value = new Set(page.items.map(item => item.host_id))
-    activeAlerts.value = String(page.items.length) + (page.next_before_id ? '+' : '')
-  } catch {
-    if (stopped) return
-    alertsFailed.value = true
-    activeAlerts.value = undefined
-    alertHosts.value.clear()
-  } finally {
-    if (!stopped) alertTimer = setTimeout(refreshAlerts, 30000)
-  }
+function shareRefresh(load: () => Promise<void>) {
+  let pending: Promise<void> | undefined
+  return () => pending ??= load().finally(() => { pending = undefined })
 }
 
-async function refresh() {
+const refreshAlerts = shareRefresh(async () => {
+  const [events, active] = await Promise.allSettled([
+    alertsApi.events({ state: 'active', limit: 3 }, requests.signal),
+    alertsApi.activeHostIDs(requests.signal),
+  ])
+  if (requests.signal.aborted) return
+  alertsFailed.value = events.status === 'rejected'
+  alertItems.value = events.status === 'fulfilled' ? events.value.items : undefined
+  activeHostsFailed.value = active.status === 'rejected'
+  alertHosts.value = active.status === 'fulfilled' ? new Set(active.value) : undefined
+})
+
+const refreshHosts = shareRefresh(async () => {
   try {
-    hosts.value = await hostApi.list()
+    const result = await hostApi.list(requests.signal)
+    if (requests.signal.aborted) return
+    hosts.value = result
     failed.value = false
     updated.value = new Date()
   } catch {
-    failed.value = true
+    if (!requests.signal.aborted) failed.value = true
   } finally {
     loading.value = false
   }
+})
+
+const refreshTraffic = shareRefresh(async () => {
+  try {
+    const result = await dashboardApi.traffic(requests.signal)
+    if (requests.signal.aborted) return
+    trafficHistory.value = result
+    trafficFailed.value = false
+  } catch {
+    if (requests.signal.aborted) return
+    trafficHistory.value = undefined
+    trafficFailed.value = true
+  }
+})
+
+const refreshStorage = shareRefresh(async () => {
+  try {
+    const result = await dashboardApi.storage(requests.signal)
+    if (requests.signal.aborted) return
+    storageUsage.value = result
+    storageFailed.value = false
+  } catch {
+    if (requests.signal.aborted) return
+    storageUsage.value = undefined
+    storageFailed.value = true
+  }
+})
+
+function retryDashboard() {
+  return Promise.all([refreshHosts(), refreshAlerts(), refreshTraffic(), refreshStorage()])
+}
+
+function filterStatus(status: AssetState) {
+  statusFilter.value = statusFilter.value === status ? undefined : status
 }
 
 async function poll() {
-  await refresh()
-  if (!stopped) timer = setTimeout(poll, 3000)
+  await refreshHosts()
+  if (!requests.signal.aborted) timer = setTimeout(poll, 3000)
+}
+
+async function pollAlerts() {
+  await refreshAlerts()
+  if (!requests.signal.aborted) alertTimer = setTimeout(pollAlerts, 30000)
 }
 onMounted(() => {
   void poll()
-  void refreshAlerts()
+  void pollAlerts()
+  void refreshTraffic()
+  void refreshStorage()
+  trafficTimer = setInterval(refreshTraffic, 60000)
 })
 onUnmounted(() => {
-  stopped = true
+  requests.abort()
   clearTimeout(timer)
   clearTimeout(alertTimer)
-  alertRequest.abort()
+  clearInterval(trafficTimer)
 })
 </script>
 
 <template>
-  <section class="oc-page">
+  <section class="oc-page dashboard">
     <el-alert
       v-if="failed && updated"
       :title="tr('monitoring.dashboardView.refreshFailedXianShiShangCiShuJu', { updated: updated.toLocaleTimeString(locale) })"
       type="error"
       :closable="false"
     />
-    <div class="overview-stats">
-      <RouterLink to="/alerts">
-        <span>{{ tr('monitoring.dashboardView.jinXingZhongDeAlertShiJian') }}</span>
-        <strong v-if="alertsFailed" class="stat-unavailable">{{ tr('monitoring.dashboardView.zanUnavailable') }}</strong>
-        <strong v-else :class="{ danger: activeAlerts && activeAlerts !== '0' }">{{ activeAlerts ?? '—' }}</strong>
-      </RouterLink>
-      <button type="button" :aria-pressed="offlineOnly" :title="tr('monitoring.dashboardView.showOfflineOnly')" @click="offlineOnly = !offlineOnly">
-        <span>{{ tr('monitoring.dashboardView.onlineDeployed') }}</span>
-        <strong>{{ updated ? `${online.length}/${deployed.length}` : '—' }}</strong>
-      </button>
-      <div class="overview-traffic">
-        <span>{{ tr('monitoring.dashboardView.trafficOverview') }}</span>
-        <div class="overview-rates">
-          <strong>
-            <span class="oc-visually-hidden">{{ tr('monitoring.dashboardView.yiConfirmShangLianJieShouSuLu') }}</span>
-            <span aria-hidden="true">↓</span> {{ traffic.receive }}
-          </strong>
-          <strong>
-            <span class="oc-visually-hidden">{{ tr('monitoring.dashboardView.yiConfirmShangLianFaSongSuLu') }}</span>
-            <span aria-hidden="true">↑</span> {{ traffic.send }}
-          </strong>
-        </div>
-      </div>
-    </div>
-    <div class="dashboard-toolbar oc-list-toolbar">
-      <el-input v-model="search" class="oc-search" clearable :placeholder="tr('monitoring.dashboardView.searchAssetNameHuoAddress')">
-        <template #prefix><AppIcon name="search" :size="16" /></template>
-      </el-input>
-      <div class="dashboard-summary">
-        <span v-if="updated" class="oc-count">{{ tr('monitoring.dashboardView.taiKeJianAsset', { count: filtered.length }) }}</span>
-        <div class="dashboard-status">
-          <span class="dashboard-sampling">
-            <span class="status-light" :class="{ stale: failed }" aria-hidden="true" />
-            {{ failed ? tr('monitoring.dashboardView.refreshFailed') : tr('monitoring.dashboardView.value3MiaoCaiYang') }}
-          </span>
-          <time v-if="updated" :datetime="updated.toISOString()"
-            :title="updated.toLocaleString(locale, { dateStyle: 'full', timeStyle: 'long' })">
-            {{ updated.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' }) }}
-          </time>
-        </div>
-      </div>
-      <el-button class="dashboard-refresh" :loading="loading" @click="refresh">
-        <template #icon>
-          <AppIcon name="refresh" :size="15" />
-        </template>
-        {{ tr('monitoring.dashboardView.refresh') }}
-      </el-button>
-    </div>
-    <CollectionState :clear-label="tr('monitoring.dashboardView.qingChuShaiXuan')" :loading="loading" :error="failed && !updated ? tr('monitoring.dashboardView.monitoringLoadFailed') : ''" :count="filtered.length" :searching="!!search || offlineOnly" :empty-text="tr('monitoring.dashboardView.zanWuKeJianAsset')" @retry="refresh" @clear="search = ''; offlineOnly = false">
-      <div v-loading="loading" class="monitor-grid">
-        <RouterLink
-          v-for="{ host, rates } in filtered"
-          :key="host.host_id"
-          :to="`/monitoring/${host.host_id}`"
-          :aria-label="tr('monitoring.dashboardView.chaKanMonitoringXiangQing', { name: host.name, description: tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') })"
-          :title="tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline')"
-          :class="['monitor-card', { stale: !host.online, 'no-sample': !host.latest_metric }]"
-        >
-          <div class="monitor-card-heading">
-            <HostIcon :icon-key="host.icon_key" framed />
-            <div>
-              <span class="monitor-name">{{ host.name }}</span>
-              <span class="oc-cell-secondary">
-                {{ host.address || host.latest_metric?.details?.system?.hostname || tr('monitoring.dashboardView.weiSettingsAddress') }}
-              </span>
-            </div>
-            <span class="monitor-card-status">
-              <span v-if="alertHosts.has(host.host_id)" class="monitor-alert">{{ tr('monitoring.dashboardView.alertZhong') }}</span>
-              <span class="monitor-connection" :class="{ online: host.online }">
-                {{ tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') }}
-              </span>
-            </span>
-          </div>
-          <template v-if="host.latest_metric">
-            <span v-if="!host.online && host.last_seen_at" class="oc-cell-secondary">{{ tr('monitoring.dashboardView.zuiHouZaiXian', { date: new Date(host.last_seen_at).toLocaleString(locale) }) }}</span>
-            <div class="monitor-platform">
-              {{
-                host.latest_metric.details?.system?.platform ||
-                host.latest_metric.details?.system?.os ||
-                tr('monitoring.dashboardView.systemInformationDaiCaiJi')
-              }}
-              {{ host.latest_metric.details?.system?.platform_version }}
-              <span>{{ host.latest_metric.details?.system?.architecture }}</span>
-            </div>
-            <div class="resource-list">
-              <div
-                v-for="metric in [
-                  { name: 'CPU', value: host.latest_metric.cpu_usage },
-                  { name: tr('monitoring.dashboardView.neiCun'), value: host.latest_metric.memory_usage },
-                  {
-                    name: tr('monitoring.dashboardView.ciPan'),
-                    value: diskUsagePercent(host.latest_metric.details?.disks) ?? host.latest_metric.disk_usage,
-                  },
-                ]"
-                :key="metric.name"
-                class="resource-row"
-              >
-                <span>{{ metric.name }}</span>
-                <el-progress
-                  :percentage="Math.max(0, Math.min(100, metric.value))"
-                  :show-text="false"
-                  :stroke-width="5"
-                  :color="metric.value > 90 ? '#c57654' : '#4b82c6'"
-                />
-                <strong>{{ percent(metric.value) }}</strong>
-              </div>
-            </div>
-            <div class="monitor-extra">
-              <span :title="tr('monitoring.dashboardView.yiConfirmShangLianJieShouSuLu')">↓ {{ rates.receive }}</span>
-              <span :title="tr('monitoring.dashboardView.yiConfirmShangLianFaSongSuLu')">↑ {{ rates.send }}</span>
-              <span>{{ tr('monitoring.dashboardView.jinCheng', { description: host.latest_metric.details?.process_count ?? '—' }) }}</span>
-            </div>
-          </template>
-          <p v-else class="no-monitor">{{ tr('monitoring.dashboardView.zanWuMonitoringCaiYang') }}</p>
+
+    <div class="overview-stats oc-panel">
+      <DashboardAssetStatus
+        class="overview-metric"
+        :counts="assetStatus"
+        :failed="failed || (online.length > 0 && activeHostsFailed)"
+        :selected="statusFilter"
+        @select="filterStatus"
+      />
+      <section class="overview-metric overview-cpu">
+        <h2>{{ tr('monitoring.dashboardView.highestCPU') }}</h2>
+        <RouterLink v-if="highestCPU" class="overview-cpu-link" :to="`/monitoring/${highestCPU.host.host_id}`">
+          <strong class="overview-value">{{ percent(highestCPU.value) }}</strong>
+          <AppIcon name="arrowRight" :size="17" />
+          <span>{{ highestCPU.host.name }}</span>
         </RouterLink>
-      </div>
-    </CollectionState>
+        <strong v-else class="overview-value">—</strong>
+      </section>
+      <section class="overview-metric overview-traffic">
+        <h2>{{ tr('monitoring.dashboardView.liveRates') }}</h2>
+        <div class="overview-rates">
+          <div>
+            <span><AppIcon name="download" :size="15" />{{ tr('monitoring.public.download') }}</span>
+            <strong>{{ traffic.receive }}</strong>
+          </div>
+          <div>
+            <span><AppIcon name="arrowUp" :size="15" />{{ tr('monitoring.public.upload') }}</span>
+            <strong>{{ traffic.send }}</strong>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="dashboard-columns">
+      <DashboardTrafficCards :history="trafficHistory" :hosts="hosts" :failed="trafficFailed" />
+    </div>
+    <div class="dashboard-columns">
+      <section class="oc-panel dashboard-alerts" aria-labelledby="dashboard-alerts-title">
+        <header>
+          <h2 id="dashboard-alerts-title">{{ tr('navigation.app.alerts') }}</h2>
+          <RouterLink class="oc-text-link" to="/alerts">
+            {{ tr('monitoring.dashboardView.viewAllAlerts') }}
+            <AppIcon name="arrowRight" :size="14" />
+          </RouterLink>
+        </header>
+        <ul v-if="alertItems?.length" class="alert-preview">
+          <li v-for="event in alertItems" :key="event.id">
+            <RouterLink :to="{ path: '/alerts', query: { event: event.id } }">
+              <AppIcon name="warning" :size="17" class="alert-preview-icon" />
+              <div class="alert-preview-name">
+                <strong>{{ event.host_name }}</strong>
+                <span>{{ alertKindLabel(event.kind) }}</span>
+              </div>
+              <strong v-if="event.value !== null && event.value !== undefined" class="alert-preview-value">{{ alertEventValue(event) }}</strong>
+              <time v-if="event.occurred_at" :datetime="event.occurred_at">
+                {{ new Date(event.occurred_at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }}
+              </time>
+            </RouterLink>
+          </li>
+        </ul>
+        <p v-else class="dashboard-alert-state" role="status">{{
+          tr(alertsFailed ? 'monitoring.dashboardView.zanUnavailable'
+            : alertItems ? 'monitoring.dashboardView.noActiveAlerts' : 'common.collectionState.loading')
+        }}</p>
+      </section>
+      <DashboardStorageCard :usage="storageUsage" :failed="storageFailed" />
+    </div>
+
+    <section class="dashboard-assets" aria-labelledby="dashboard-assets-title">
+      <header class="dashboard-toolbar oc-list-toolbar">
+        <div class="dashboard-asset-title">
+          <h2 id="dashboard-assets-title">{{ tr('monitoring.dashboardView.assetCards') }}</h2>
+          <span v-if="updated" class="oc-count"
+            :aria-label="tr('monitoring.dashboardView.taiKeJianAsset', { count: filtered.length })">{{ filtered.length }}</span>
+        </div>
+        <el-input v-model="search" class="oc-search" clearable
+          :aria-label="tr('monitoring.dashboardView.searchAssetNameHuoAddress')"
+          :placeholder="tr('monitoring.dashboardView.searchAssetNameHuoAddress')">
+          <template #prefix><AppIcon name="search" :size="16" /></template>
+        </el-input>
+      </header>
+      <CollectionState
+        :clear-label="tr('monitoring.dashboardView.qingChuShaiXuan')"
+        :loading="loading"
+        :error="failed && !updated ? tr('monitoring.dashboardView.monitoringLoadFailed') : ''"
+        :count="filtered.length"
+        :searching="!!search || statusFilter !== undefined"
+        :empty-text="tr('monitoring.dashboardView.zanWuKeJianAsset')"
+        @retry="retryDashboard"
+        @clear="search = ''; statusFilter = undefined"
+      >
+        <div v-loading="loading" class="monitor-grid">
+          <RouterLink
+            v-for="{ host, rates } in filtered"
+            :key="host.host_id"
+            :to="`/monitoring/${host.host_id}`"
+            :aria-label="tr('monitoring.dashboardView.chaKanMonitoringXiangQing', { name: host.name, description: tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') })"
+            :title="tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline')"
+            :class="['monitor-card', { stale: !host.online, 'no-sample': !host.latest_metric }]"
+          >
+            <div class="monitor-card-heading">
+              <HostIcon :icon-key="host.icon_key" framed />
+              <div>
+                <span class="monitor-name">{{ host.name }}</span>
+                <span class="oc-cell-secondary">
+                  {{ host.address || host.latest_metric?.details?.system?.hostname || tr('monitoring.dashboardView.weiSettingsAddress') }}
+                </span>
+              </div>
+              <span class="monitor-card-status">
+                <span v-if="alertHosts?.has(host.host_id)" class="monitor-alert">{{ tr('monitoring.dashboardView.alertZhong') }}</span>
+                <span class="monitor-connection" :class="{ online: host.online }">
+                  {{ tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') }}
+                </span>
+              </span>
+            </div>
+            <template v-if="host.latest_metric">
+              <span v-if="!host.online && host.last_seen_at" class="oc-cell-secondary">{{ tr('monitoring.dashboardView.zuiHouZaiXian', { date: new Date(host.last_seen_at).toLocaleString(locale) }) }}</span>
+              <div class="monitor-platform">
+                {{
+                  host.latest_metric.details?.system?.platform ||
+                  host.latest_metric.details?.system?.os ||
+                  tr('monitoring.dashboardView.systemInformationDaiCaiJi')
+                }}
+                {{ host.latest_metric.details?.system?.platform_version }}
+                <span>{{ host.latest_metric.details?.system?.architecture }}</span>
+              </div>
+              <div class="resource-list">
+                <div
+                  v-for="metric in [
+                    { name: 'CPU', value: host.latest_metric.cpu_usage },
+                    { name: tr('monitoring.dashboardView.neiCun'), value: host.latest_metric.memory_usage },
+                    {
+                      name: tr('monitoring.dashboardView.ciPan'),
+                      value: diskUsagePercent(host.latest_metric.details?.disks) ?? host.latest_metric.disk_usage,
+                    },
+                  ]"
+                  :key="metric.name"
+                  class="resource-row"
+                >
+                  <span>{{ metric.name }}</span>
+                  <el-progress
+                    :percentage="Math.max(0, Math.min(100, metric.value))"
+                    :show-text="false"
+                    :stroke-width="5"
+                    :color="metric.value > 90 ? '#c57654' : '#4b82c6'"
+                  />
+                  <strong>{{ percent(metric.value) }}</strong>
+                </div>
+              </div>
+              <div class="monitor-extra">
+                <span :title="tr('monitoring.dashboardView.yiConfirmShangLianJieShouSuLu')">↓ {{ rates.receive }}</span>
+                <span :title="tr('monitoring.dashboardView.yiConfirmShangLianFaSongSuLu')">↑ {{ rates.send }}</span>
+                <span>{{ tr('monitoring.dashboardView.jinCheng', { description: host.latest_metric.details?.process_count ?? '—' }) }}</span>
+              </div>
+            </template>
+            <p v-else class="no-monitor">{{ tr('monitoring.dashboardView.zanWuMonitoringCaiYang') }}</p>
+          </RouterLink>
+        </div>
+      </CollectionState>
+    </section>
   </section>
 </template>
 
 <style scoped>
-.dashboard-summary,
-.dashboard-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  min-width: 0;
-}
-
-.dashboard-status {
-  color: var(--oc-muted);
-  font-size: 11px;
-}
-
-.dashboard-summary {
-  flex: 1;
-}
-
-.dashboard-sampling {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.status-light {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--oc-success);
-}
-
-.status-light.stale {
-  background: var(--oc-muted);
+.dashboard {
+  display: grid;
+  gap: 20px;
 }
 
 .overview-stats {
+  --overview-divider-inset: 24px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr);
-  background: var(--oc-surface);
-  border: 1px solid var(--oc-border);
-  border-radius: 8px;
-  padding: 24px 0;
-  margin-bottom: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .78fr) minmax(0, 1.42fr);
+  background: color-mix(in srgb, var(--oc-bg) 62%, var(--oc-surface));
 }
 
-.overview-stats > * {
-  padding: 0 26px;
-  border-right: 1px solid var(--oc-border);
+.overview-metric {
+  min-width: 0;
+  padding: 13px 19px 14px;
 }
 
-.overview-stats > div:last-child {
-  border: 0;
+.overview-metric + .overview-metric {
+  position: relative;
 }
 
-.overview-stats > * > span {
-  display: block;
-  margin-bottom: 10px;
-  color: var(--oc-muted);
+.overview-metric + .overview-metric::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--overview-divider-inset);
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--oc-border);
+  pointer-events: none;
+}
+
+.overview-metric h2 {
+  margin: 0 0 6px;
+  color: var(--oc-secondary);
   font-size: 12px;
+  font-weight: 550;
 }
 
-.overview-stats strong {
-  font-size: 26px;
-  font-weight: 500;
+.overview-value {
+  color: var(--oc-text);
+  font-size: 29px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
 
+.overview-cpu-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 6px;
+  color: var(--oc-secondary);
+  text-decoration: none;
+}
+
+.overview-cpu-link span {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.overview-cpu-link:hover,
+.overview-cpu-link:focus-visible {
+  color: var(--oc-action-ink);
+}
+
+.overview-cpu-link:hover span,
+.overview-cpu-link:focus-visible span {
+  text-decoration: underline;
+}
+
 .overview-rates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+}
+
+.overview-rates span {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
+  align-items: center;
+  gap: 4px;
+  color: var(--oc-secondary);
+  font-size: 12px;
+}
+
+.overview-rates > div:first-child svg {
+  color: var(--oc-primary);
+}
+
+.overview-rates > div:last-child svg {
+  color: var(--oc-success);
 }
 
 .overview-rates strong {
-  font-size: 18px;
-  white-space: nowrap;
+  display: block;
+  margin-top: 3px;
+  font-size: 19px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.overview-rates [aria-hidden="true"] {
-  color: var(--oc-muted);
+.dashboard-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr);
+  gap: 16px;
 }
 
-.overview-stats .stat-unavailable {
-  font-size: 14px;
-  color: var(--oc-muted);
+.dashboard-alerts {
+  min-width: 0;
+  padding: 16px 20px;
 }
 
-.overview-stats small {
+.dashboard-alerts header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.dashboard-alerts h2,
+.dashboard-asset-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.dashboard-alerts header a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
-  color: var(--oc-muted);
 }
 
-.success {
-  color: var(--oc-success);
+.alert-preview {
+  margin: 8px -7px -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.alert-preview a {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 7px;
+  border-radius: var(--oc-radius-control);
+  color: var(--oc-text);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.alert-preview a:hover {
+  background: var(--oc-hover);
+}
+
+.alert-preview a:focus-visible {
+  outline-offset: -2px;
+}
+
+.alert-preview-icon,
+.alert-preview-value {
+  color: var(--oc-danger);
+}
+
+.alert-preview-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.alert-preview-name span,
+.alert-preview time,
+.dashboard-alert-state {
+  color: var(--oc-muted);
+  font-size: 12px;
+}
+
+.alert-preview time {
+  grid-column: 4;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 
 .dashboard-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 10px 14px;
   align-items: center;
+  margin-bottom: 12px;
+}
+
+.dashboard-asset-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.dashboard-asset-title h2 {
+  font-size: 17px;
+  scroll-margin-top: 10px;
+}
+
+.dashboard-asset-title .oc-count {
+  color: var(--oc-muted);
+  font-size: 12px;
 }
 
 .monitor-grid {
@@ -492,46 +723,40 @@ onUnmounted(() => {
   opacity: 0.55;
 }
 
-@media (max-width: 760px) {
-  .overview-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 0;
-    padding: 20px 0;
-    margin-bottom: 20px;
-  }
-
-  .overview-stats > * {
-    padding: 0 16px;
-  }
-
-  .overview-stats > :nth-child(2) {
-    border-right: 0;
-  }
-
-  .overview-traffic {
-    grid-column: 1 / -1;
-  }
-
-  .overview-stats > * > span {
-    line-height: 1.5;
-  }
-
-  .dashboard-toolbar {
+@media (min-width: 761px) and (pointer: fine) {
+  .overview-metric {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
+    grid-template-rows: auto 1fr;
+    row-gap: 6px;
   }
 
-  .dashboard-toolbar .oc-search {
-    grid-column: 1 / -1;
-    width: 100%;
+  .overview-metric h2 {
+    margin-bottom: 0;
   }
 
-  .dashboard-refresh {
-    justify-self: end;
-    min-height: 44px;
+  .overview-metric > :not(h2) {
+    align-self: center;
+  }
+}
+
+@media (max-width: 900px) {
+  .dashboard-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+
+@media (max-width: 760px) {
+  .dashboard {
+    gap: 16px;
+  }
+
+  .overview-stats {
+    --overview-divider-inset: 20px;
+  }
+
+  .overview-metric {
     padding-inline: 12px;
-    margin-left: 0;
   }
 
   .monitor-card {
@@ -548,35 +773,49 @@ onUnmounted(() => {
   .monitor-card-heading {
     align-items: flex-start;
   }
+}
 
-  .dashboard-status {
-    line-height: 1.5;
+@media (max-width: 600px) {
+  .overview-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 760px) and (hover: none) {
-  .dashboard-refresh:hover:not(:active, :focus-visible, :disabled, .is-loading) {
-    background-color: var(--el-button-bg-color);
-    border-color: var(--el-button-border-color);
-    color: var(--el-button-text-color);
+  .overview-value {
+    font-size: 25px;
   }
-}
 
-.overview-stats > a,
-.overview-stats > button {
-  text-align: left;
-  color: inherit;
-  text-decoration: none;
-  font: inherit;
-  background: transparent;
-  border: 0;
-  border-right: 1px solid var(--oc-border);
-  cursor: pointer;
-}
-.overview-stats > button[aria-pressed="true"] {
-  background: var(--oc-selected);
-}
-.overview-stats .danger {
-  color: var(--oc-danger);
+  .overview-stats .overview-traffic {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--oc-border);
+  }
+
+  .overview-stats .overview-traffic::before {
+    display: none;
+  }
+
+  .overview-rates strong {
+    font-size: 16px;
+  }
+
+  .dashboard-alerts {
+    padding-inline: 14px;
+  }
+
+  .dashboard-alerts .alert-preview-name {
+    display: grid;
+  }
+
+  .alert-preview a {
+    gap: 4px 8px;
+  }
+
+  .alert-preview time {
+    font-size: 11px;
+  }
+
+  .dashboard-toolbar .oc-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 </style>

@@ -61,7 +61,8 @@ function inventory(actions: ScenarioActions) {
 function assetMetrics(actions: ScenarioActions, asset: Asset) {
   return actions.read('asset_get_metrics', { host_id: asset.id }, () => {
     const host = hosts().find(item => item.host_id === asset.id)!
-    const metric = host.latest_metric!
+    const metric = host.latest_metric
+    if (!metric) return { host_id: host.host_id, name: host.name, agent_online: host.online, metrics: null }
     const details = metric.details
     return {
       host_id: host.host_id, name: host.name, agent_online: host.online,
@@ -168,6 +169,10 @@ async function checkResources(turn: AITurn, actions: ScenarioActions) {
       ? copy(`I’ll use the workspace target, \`${host.name}\`, for this check.`, `这次检查以当前工作区的 \`${host.name}\` 为目标。`)
       : copy(`I’ll check \`${host.name}\`, which runs the bookshop’s report jobs.`, `我会检查运行书店报表任务的 \`${host.name}\`。`))
   const { metrics, agent_online } = await assetMetrics(actions, host)
+  if (!metrics) {
+    await actions.say(copy('This host has not reported a monitoring sample yet.', '这台主机还没有上报监控采样。'))
+    return
+  }
   const minutes = agent_online ? 60 : 180
   await actions.say(agent_online
     ? copy('The latest sample is in. I’ll compare it with the last hour to see whether load is sustained or brief.', '已取得最新采样。我会与过去一小时对比，看看负载是持续偏高还是短时波动。')

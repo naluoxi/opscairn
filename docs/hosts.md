@@ -11,11 +11,11 @@ Add hosts under **Assets**. A host can have an Agent, several SSH connections, a
 
 ## Monitoring
 
-**Monitoring overview** lists every host you can see with its latest CPU, memory, disk and network figures. Open a host for system details and charts covering anything from the last hour to the last 30 days. The Panel keeps raw samples for 24 hours, 1-minute averages for 7 days and 5-minute averages for 30 days.
+The **Dashboard** shows Agent availability, unresolved alerts, live uplink rates and monitored assets. The network chart and traffic ranking use the 24 hours ending at the most recent 15-minute boundary and include records for hosts visible to your account. The ranking orders hosts by their combined recorded upload and download bytes. Storage shows your personal space usage and quota. Administrators can also see the size of the Panel's PostgreSQL database.
+
+Open a host for CPU, memory, disk and network figures and charts covering anything from the last hour to the last 30 days. The Panel keeps raw samples for 24 hours, 1-minute averages for 7 days and 5-minute averages for 30 days.
 
 Network charts on host and public node detail pages show upload and download rates on the left and recorded byte totals for the selected window as dashed lines on the right. The Panel can recover the total bytes across a gap when successive reports establish the same host boot and uplink counters. It assigns the difference to the ending sample without reconstructing the intervening speeds. An interval must fit entirely within the window to contribute. Archived sums are excluded if their bucket or any interval in it crosses a window boundary.
-
-![Monitoring overview with six hosts](assets/en/monitoring.webp)
 
 ![Host details with system information and resource history](assets/en/host.webp)
 

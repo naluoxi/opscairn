@@ -46,7 +46,7 @@ const navigationGroups = computed(() => [
     label: tr('navigation.app.workbench'),
     items: [
       { label: tr('navigation.app.assistant'), to: '/ai/new', icon: 'chat', routes: ['ai-chat'] },
-      { label: tr('navigation.app.monitoring'), to: '/dashboard', icon: 'chart', routes: ['dashboard', 'monitoring'] },
+      { label: tr('navigation.app.dashboard'), to: '/dashboard', icon: 'chart', routes: ['dashboard', 'monitoring'] },
       { label: tr('navigation.app.alerts'), to: '/alerts', icon: 'serverAlert', routes: ['alerts'] },
       { label: tr('navigation.app.personalSpace'), to: '/personal-space', icon: 'folder', routes: ['personal-space'] },
       { label: tr('navigation.app.memory'), to: '/memories', icon: 'brain', routes: ['memories', 'personal-memories', 'environment-memories'] },

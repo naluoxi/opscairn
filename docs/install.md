@@ -90,7 +90,7 @@ Open `http://<PANEL_IP>:8080` and sign in as `admin`. Then change the password f
 
 1. Open **Assets**, add a host and go to its **Agent** tab.
 2. Choose the operating system and generate the install command. Run it on the host, as root or with `sudo` on Linux. The command downloads the installer from port 8080, checks its SHA-256 digest and enrolls the Agent over port 9091.
-3. Within a few seconds the host shows as online, and **Monitoring overview** starts showing its metrics.
+3. Within a few seconds the host shows as online, and **Dashboard** starts showing its metrics.
 
 If the installer downloads but the host stays offline, check that the host can reach `agent_endpoint` and that this address is listed in `tls_sans`. On Linux, `sudo journalctl -u opscairn-agent -n 50` shows the Agent log.
 

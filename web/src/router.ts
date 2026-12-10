@@ -95,7 +95,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('./views/DashboardView.vue'),
-    meta: { titleKey: 'navigation.router.monitoring' },
+    meta: { titleKey: 'navigation.router.dashboard' },
   },
   {
     path: '/personal-space',

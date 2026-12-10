@@ -90,7 +90,7 @@ docker compose logs controlplane | grep -A1 admin
 
 1. 打开**资产管理**，添加主机，进入该主机的 **Agent** 页。
 2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。该命令从 8080 端口下载安装文件并校验 SHA-256，然后通过 9091 端口完成注册。
-3. 数秒后主机显示为在线，**监控总览**中开始显示其指标。
+3. 数秒后主机显示为在线，**仪表盘**中开始显示其指标。
 
 如果安装文件可以下载但主机始终离线，请确认目标主机能够访问 `agent_endpoint`，且该地址已列入 `tls_sans`。在 Linux 上可通过 `sudo journalctl -u opscairn-agent -n 50` 查看 Agent 日志。
 

@@ -11,6 +11,8 @@ const props = defineProps<{
   start: number
   end: number
   fixedHeight?: boolean
+  showTimeTicks?: boolean
+  widePlotHeight?: number
 }>()
 const sample = defineModel<T>('sample')
 const series = computed(() => {
@@ -38,6 +40,8 @@ const series = computed(() => {
     :network-rate-scale="chart.scale"
     :byte-scale="chart.byteScale"
     :fixed-height="fixedHeight"
+    :show-time-ticks="showTimeTicks"
+    :wide-plot-height="widePlotHeight"
   >
     <template v-if="$slots.title" #title><slot name="title" /></template>
     <template v-if="$slots.readout" #readout><slot name="readout" /></template>

@@ -24,6 +24,7 @@ const hour = 3600000
 const retentionHours = 720
 const lastStagingSample = started - 2 * hour
 const storageHostID = '4'
+const pendingHostID = '6'
 const storageGapStart = started - 40 * 60000
 const storageGapEnd = started - 32 * 60000
 
@@ -33,6 +34,7 @@ const assets = [
   { id: dockerHostID, name: 'bookshop-reports', icon: 'ubuntu', group: '11', cpu: 43, memory: 75, disk: 83, online: true, terminal: true },
   { id: storageHostID, name: 'bookshop-storage', icon: 'truenas', group: '12', cpu: 12, memory: 45, disk: 62, online: true, terminal: false },
   { id: '5', name: 'bookshop-staging', icon: 'ubuntu', group: '20', cpu: 15, memory: 20, disk: 31, online: false, terminal: true },
+  { id: pendingHostID, name: 'bookshop-index', icon: 'debian', group: '11', cpu: 0, memory: 0, disk: 0, online: true, terminal: false },
 ] as const
 
 type Asset = typeof assets[number]
@@ -212,15 +214,16 @@ export function hosts(): Host[] {
     copy('Sales reports and Docker services', '销售报表与 Docker 服务'),
     copy('Storage and backup host', '文件存储与备份'),
     copy('Staging host, offline for maintenance', '预发布主机，维护离线'),
+    copy('Indexing host awaiting its first sample', '索引主机，等待首次采样'),
   ]
   return assets.map((asset, index) => {
     const docker = asset.id === dockerHostID
-    const metric = latest(asset)
+    const metric = asset.id === pendingHostID ? null : latest(asset)
     return {
       host_id: asset.id, name: asset.name, address: `192.0.2.${11 + index}`,
       description: descriptions[index], group_id: asset.group, icon_key: asset.icon,
       created_at: '2026-11-08T00:00:00Z', agent_id: `demo-agent-${asset.id}`,
-      agent_version: demoProductVersion.slice(1), agent_os: 'linux', last_seen_at: metric.sampled_at,
+      agent_version: demoProductVersion.slice(1), agent_os: 'linux', last_seen_at: metric?.sampled_at ?? stamp(),
       online: asset.online, latest_metric: metric, can_agent_terminal: asset.terminal,
       can_ssh_terminal: false, can_manage_ssh: false, ssh_count: 0,
       allow_personal_space_mount: false, smart_enabled: false, can_rdp: false, can_vnc: false,
@@ -231,7 +234,7 @@ export function hosts(): Host[] {
 
 export function hostMetricHistory(hostID: string, start: number, end: number) {
   const asset = assets.find(item => item.id === hostID)
-  if (!asset) return []
+  if (!asset || hostID === pendingHostID) return []
   const duration = end - start
   const minimumResolution = duration > 7 * 24 * hour ? 300 : start < Date.now() - 24 * hour ? 60 : 3
   const resolution = Math.max(minimumResolution, Math.ceil(duration / 600000))
