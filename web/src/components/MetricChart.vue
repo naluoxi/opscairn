@@ -19,6 +19,7 @@ const props = defineProps<{
   divisor?: number
   signed?: boolean
   connectNulls?: boolean
+  matchTooltipMarkers?: boolean
 }>()
 const hovering = defineModel<T>('sample')
 const chartId = useId()
@@ -124,18 +125,14 @@ const tickLabels = computed(() =>
   }),
 )
 const axisLabelInset = 5
-const plotLeft = computed(() => props.byteScale ? 0
-  : Math.max(45, 12 + 7 * Math.max(...tickLabels.value.map((label) => label.length))))
 const byteLabels = computed(() => props.byteScale
   ? ticks.map(tick => `${Number((tick * byteHigh.value).toPrecision(2))} ${props.byteScale?.unit}`)
   : [])
-const plotRight = computed(() => chartWidth.value - (props.byteScale ? 0 : compact.value ? 12 : 35))
-const plotWidth = computed(() => plotRight.value - plotLeft.value)
 const timeTicks = computed(() => {
   if (!props.showTimeTicks || chartWidth.value < 280) return []
   const fractions = compact.value ? [0.5] : [0.25, 0.5, 0.75]
   return fractions.map(fraction => ({
-    x: plotLeft.value + plotWidth.value * fraction,
+    x: chartWidth.value * fraction,
     label: new Date(props.start + (props.end - props.start) * fraction)
       .toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' }),
   }))
@@ -143,9 +140,7 @@ const timeTicks = computed(() => {
 let observer: ResizeObserver | undefined
 let touchOrigin: { x: number; y: number; pointerId: number } | undefined
 const hoverX = computed(() =>
-  hovering.value
-    ? plotLeft.value + ((new Date(hovering.value.at).getTime() - props.start) / (props.end - props.start)) * plotWidth.value
-    : 0,
+  hovering.value ? sampleX(hovering.value.at) : 0,
 )
 const shownSample = computed(() => props.byteScale && hovering.value
   ? props.points.find(point => point.at === hovering.value?.at) ?? hovering.value
@@ -200,6 +195,10 @@ function legendUnit(byteAxis?: boolean) {
 }
 type PlotPoint = { x: number; y: number }
 
+function sampleX(at: string) {
+  return (Date.parse(at) - props.start) / (props.end - props.start) * chartWidth.value
+}
+
 function coordinates({ x, y }: PlotPoint) {
   return `${x.toFixed(2)},${y.toFixed(2)}`
 }
@@ -237,18 +236,19 @@ const paths = computed(() =>
     const runs: PlotPoint[][] = []
     let previous: T | undefined
     for (const point of props.points) {
+      const seriesBreak = point.series_break_before?.[series.key]
       const continuous =
-        previous && !point.series_break_before?.[series.key] && (point.break_before !== undefined
-          ? !point.break_before
-          : new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000)
+        previous && !seriesBreak && !point.break_before && (
+          point.break_before === false || (props.connectNulls && seriesBreak === false) ||
+          new Date(point.at).getTime() - new Date(previous.at).getTime() <= point.resolution * 2000
+        )
       const value = sampleValue(point, series.key)
       if (value === undefined) {
         // An empty observation can still mark a break before the next drawable sample.
         if (!props.connectNulls || !continuous) previous = undefined
         continue
       }
-      const x =
-        plotLeft.value + ((new Date(point.at).getTime() - props.start) / (props.end - props.start)) * plotWidth.value
+      const x = sampleX(point.at)
       const y = valueY(value, series.byteAxis)
       if (!continuous) runs.push([])
       runs[runs.length - 1].push({ x, y })
@@ -283,11 +283,11 @@ function hover(event: PointerEvent) {
   const matrix = svg.getScreenCTM()
   if (!matrix) return
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-  if (point.x < plotLeft.value || point.x > plotRight.value || point.y < plotTop || point.y > plotBottom.value) {
+  if (point.x < 0 || point.x > chartWidth.value || point.y < plotTop || point.y > plotBottom.value) {
     hovering.value = undefined
     return
   }
-  const instant = props.start + ((point.x - plotLeft.value) / plotWidth.value) * (props.end - props.start)
+  const instant = props.start + point.x / chartWidth.value * (props.end - props.start)
   const nearest = props.points.reduce<T | undefined>(
     (best, item) =>
       !best ||
@@ -299,7 +299,7 @@ function hover(event: PointerEvent) {
   )
   // Touch targets allow a small pixel radius without selecting across large data gaps.
   const pixelTolerance = event.pointerType !== 'mouse' ? 12 : nearest?.break_before !== undefined ? 6 : 0
-  const timeTolerance = (props.end - props.start) / plotWidth.value * pixelTolerance
+  const timeTolerance = (props.end - props.start) / chartWidth.value * pixelTolerance
   if (!nearest || Math.abs(new Date(nearest.at).getTime() - instant) > Math.max(nearest.resolution * 2000, timeTolerance)) {
     hovering.value = undefined
     return
@@ -360,7 +360,7 @@ onBeforeUnmount(() => {
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
             </svg>
             <i v-else aria-hidden="true" :style="{ background: line.color }" />
-            {{ line.name }}{{ legendUnit(line.byteAxis) }}
+            <span>{{ line.name }}{{ legendUnit(line.byteAxis) }}</span>
           </span>
         </div>
       </div>
@@ -395,18 +395,15 @@ onBeforeUnmount(() => {
             <stop v-if="zeroOffset < 1" offset="1" :stop-color="line.color" stop-opacity="0.20" />
           </linearGradient>
         </defs>
-        <g v-for="(tick, index) in ticks" :key="tick">
+        <g v-for="tick in ticks" :key="tick">
           <line
-            :x1="plotLeft"
-            :x2="plotLeft + plotWidth"
+            x1="0"
+            :x2="chartWidth"
             :y1="plotBottom - tick * plotSpan"
             :y2="plotBottom - tick * plotSpan"
             stroke="var(--oc-border)"
             stroke-dasharray="4 4"
           />
-          <text v-if="!byteScale" :x="plotLeft - 9" :y="plotBottom + 4 - tick * plotSpan" text-anchor="end">
-            {{ tickLabels[index] }}
-          </text>
         </g>
         <g v-for="tick in timeTicks" :key="tick.x" pointer-events="none">
           <line :x1="tick.x" :x2="tick.x" :y1="plotTop" :y2="plotBottom" stroke="var(--oc-border)" stroke-dasharray="2 6" />
@@ -437,12 +434,12 @@ onBeforeUnmount(() => {
             stroke-linecap="round"
           />
         </g>
-        <g v-if="byteScale" class="chart-overlay-axis" pointer-events="none">
+        <g class="chart-overlay-axis" pointer-events="none">
           <g v-for="(tick, index) in ticks" :key="tick" :transform="`translate(0,${tick === 1 ? plotTop + 16 : plotBottom - 6 - tick * plotSpan})`">
-            <text :x="plotLeft + axisLabelInset">
+            <text :x="axisLabelInset">
               {{ tickLabels[index] }}
             </text>
-            <text :x="plotRight - axisLabelInset" text-anchor="end" class="chart-byte-tick">
+            <text v-if="byteScale" :x="chartWidth - axisLabelInset" text-anchor="end" class="chart-byte-tick">
               {{ byteLabels[index] }}
             </text>
           </g>
@@ -467,21 +464,21 @@ onBeforeUnmount(() => {
             stroke-width="2"
           />
         </g>
-        <text :x="plotLeft" :y="timeLabelY">
+        <text x="0" :y="timeLabelY">
           <template v-if="compact">
-            <tspan :x="plotLeft">{{ new Date(start).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
-            <tspan :x="plotLeft" dy="16">{{ new Date(start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
+            <tspan x="0">{{ new Date(start).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
+            <tspan x="0" dy="16">{{ new Date(start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
           </template>
           <template v-else>{{ new Date(start).toLocaleString(locale) }}</template>
         </text>
-        <text :x="plotRight" :y="timeLabelY" text-anchor="end">
+        <text :x="chartWidth" :y="timeLabelY" text-anchor="end">
           <template v-if="compact">
-            <tspan :x="plotLeft + plotWidth">{{ new Date(end).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
-            <tspan :x="plotLeft + plotWidth" dy="16">{{ new Date(end).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
+            <tspan :x="chartWidth">{{ new Date(end).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }) }}</tspan>
+            <tspan :x="chartWidth" dy="16">{{ new Date(end).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }}</tspan>
           </template>
           <template v-else>{{ new Date(end).toLocaleString(locale) }}</template>
         </text>
-        <text v-if="!points.length" :x="plotLeft + plotWidth / 2" :y="plotTop + plotSpan / 2 + 5" text-anchor="middle">{{ tr('common.metricChart.ciTimeDuanZanWuCaiYangShuJu') }}</text>
+        <text v-if="!points.length" :x="chartWidth / 2" :y="plotTop + plotSpan / 2 + 5" text-anchor="middle">{{ tr('common.metricChart.ciTimeDuanZanWuCaiYangShuJu') }}</text>
       </svg>
       <div
         v-if="hovering"
@@ -492,7 +489,12 @@ onBeforeUnmount(() => {
       >
         <div class="tooltip-time">{{ new Date(hovering.at).toLocaleString(locale) }}</div>
         <div v-for="line in series" :key="line.key" class="tooltip-row">
-          <i :style="{ background: line.color }" />
+          <span class="tooltip-marker" :class="{ 'tooltip-marker-wide': matchTooltipMarkers }" aria-hidden="true">
+            <svg v-if="matchTooltipMarkers && line.dashed" viewBox="0 0 16 8">
+              <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
+            </svg>
+            <i v-else :style="{ background: line.color }" />
+          </span>
           <span>{{ line.name }}</span>
           <strong>{{ formatValue(sampleValue(shownSample!, line.key), line.byteAxis) }}</strong>
         </div>
@@ -564,14 +566,15 @@ onBeforeUnmount(() => {
 }
 
 .chart-legend-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 4px;
   max-width: 100%;
 }
 
-.chart-legend i,
-.chart-legend svg {
-  display: inline-block;
-  margin-inline-end: 4px;
-  vertical-align: middle;
+.chart-legend-item > :is(i, svg) {
+  align-self: center;
 }
 
 .chart-legend i {
@@ -641,11 +644,25 @@ svg text {
   margin-top: 8px;
 }
 
-.tooltip-row i {
+.tooltip-marker {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.tooltip-marker-wide {
+  width: 16px;
+}
+
+.tooltip-marker i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  flex-shrink: 0;
+}
+
+.tooltip-marker svg {
+  width: 16px;
+  height: 8px;
 }
 
 .tooltip-row strong {

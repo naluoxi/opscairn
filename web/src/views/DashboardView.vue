@@ -241,10 +241,13 @@ onUnmounted(() => {
             </RouterLink>
           </li>
         </ul>
-        <p v-else class="dashboard-alert-state" role="status">{{
-          tr(alertsFailed ? 'monitoring.dashboardView.zanUnavailable'
-            : alertItems ? 'monitoring.dashboardView.noActiveAlerts' : 'common.collectionState.loading')
-        }}</p>
+        <p v-else class="dashboard-alert-state" role="status">
+          <AppIcon v-if="alertItems && !alertsFailed" name="shield" :size="20" class="dashboard-alert-empty-icon" />
+          <span>{{
+            tr(alertsFailed ? 'monitoring.dashboardView.zanUnavailable'
+              : alertItems ? 'monitoring.dashboardView.noActiveAlerts' : 'common.collectionState.loading')
+          }}</span>
+        </p>
       </section>
       <DashboardStorageCard :usage="storageUsage" :failed="storageFailed" />
     </div>
@@ -524,6 +527,23 @@ onUnmounted(() => {
 .dashboard-alert-state {
   color: var(--oc-muted);
   font-size: 12px;
+}
+
+.dashboard-alerts:has(.dashboard-alert-empty-icon) {
+  display: flex;
+  flex-direction: column;
+}
+
+.dashboard-alert-state:has(> .dashboard-alert-empty-icon) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  /* The icon and gap use the previous paragraph's 24px of margins. */
+  margin: 0;
+  text-align: center;
 }
 
 .alert-preview time {

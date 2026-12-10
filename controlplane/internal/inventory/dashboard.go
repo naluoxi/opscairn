@@ -12,7 +12,10 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
-const dashboardBucketWidth = 15 * time.Minute
+const (
+	dashboardWindow      = 24 * time.Hour
+	dashboardBucketWidth = 5 * time.Minute
+)
 
 type DashboardTraffic struct {
 	Start   time.Time              `json:"start"`
@@ -50,7 +53,7 @@ type dashboardTrafficCache struct {
 // must supply the currently authorized host IDs on every read.
 func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now time.Time) (DashboardTraffic, error) {
 	end := now.UTC().Truncate(dashboardBucketWidth)
-	start := end.Add(-24 * time.Hour)
+	start := end.Add(-dashboardWindow)
 	result := DashboardTraffic{Start: start, End: end, Points: []HistoryPoint{}, Ranking: []DashboardTrafficRank{}}
 	if len(visible) == 0 {
 		return result, nil
@@ -94,7 +97,7 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 		}
 	}
 
-	trend := make(map[time.Time]*dashboardBucket, 96)
+	trend := make(map[time.Time]*dashboardBucket, int(dashboardWindow/dashboardBucketWidth))
 	type rankedHost struct {
 		DashboardTrafficRank
 		total big.Int
@@ -128,10 +131,6 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 		bucket := trend[at]
 		if bucket == nil {
 			continue
-		}
-		if at.Equal(start) && !bucket.intervalStart.IsZero() {
-			seed := &dashboardBucket{dashboardHostPart: dashboardHostPart{intervalStart: start}}
-			result.Points = append(result.Points, seed.point(start))
 		}
 		result.Points = append(result.Points, bucket.point(at.Add(dashboardBucketWidth)))
 	}
@@ -202,7 +201,7 @@ func (b *dashboardBucket) point(at time.Time) HistoryPoint {
 }
 
 func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64, from []time.Time, end time.Time) (map[idgen.ID][]dashboardHostPart, error) {
-	rows, err := db.QueryContext(ctx, dashboardTrafficSQL, ids, from, end)
+	rows, err := db.QueryContext(ctx, dashboardTrafficSQL, ids, from, end, int(dashboardBucketWidth/time.Second))
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +231,7 @@ func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64
 	return result, rows.Err()
 }
 
-// Group byte intervals by their starting quarter-hour as well as their end
+// Group byte intervals by their starting five-minute bucket as well as their end
 // bucket. When the 24-hour window advances, only the intervals crossing the
 // new boundary are excluded, even when they share a bucket with newer bytes.
 const dashboardTrafficSQL = `
@@ -258,11 +257,11 @@ WITH requested AS (
   JOIN agent_metric_rollups m ON m.agent_id=a.id AND m.bucket_at>=r.from_at AND m.bucket_at<$3
        AND m.bucket_at + m.resolution * interval '1 second'<=$3
 )
-SELECT host_id, date_bin(interval '15 minutes',at,'1970-01-01'::timestamptz) AS bucket,
+SELECT host_id, date_bin($4::integer * interval '1 second',at,'1970-01-01'::timestamptz) AS bucket,
        coalesce(sum(send_sum),0), coalesce(sum(recv_sum),0), sum(send_count), sum(recv_count),
        sum(sent)::text, sum(received)::text, min(interval_start), sum(observed)::bigint, sum(samples)
 FROM source
-GROUP BY host_id,bucket,date_bin(interval '15 minutes',interval_start,'1970-01-01'::timestamptz)
+GROUP BY host_id,bucket,date_bin($4::integer * interval '1 second',interval_start,'1970-01-01'::timestamptz)
 ORDER BY host_id,bucket`
 
 func (s *Store) PanelDatabaseBytes(ctx context.Context) (idgen.Long, error) {

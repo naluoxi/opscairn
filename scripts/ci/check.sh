@@ -46,7 +46,7 @@ TIMEFORMAT='Frontend tests: %3R s elapsed, %3U s user, %3S s system'
 time pnpm --dir web exec node --test --test-concurrency=2 \
   tests/i18n.mjs tests/router.mjs tests/dialogs.mjs tests/audit-presentation.mjs \
   tests/file-permissions.mjs tests/file-management.mjs tests/file-clipboard.mjs \
-  tests/capacity.mjs tests/public-monitor.mjs tests/alerts.mjs tests/account-agent.mjs \
+  tests/capacity.mjs tests/public-monitor.mjs tests/dashboard-traffic.mjs tests/alerts.mjs tests/account-agent.mjs \
   tests/appearance.mjs tests/memory.mjs tests/database-csv.mjs \
   tests/database-grid.mjs tests/database-insert.mjs tests/sql-completion.mjs \
   tests/sql-formatting.mjs tests/ai-activity.mjs tests/ai-file-diff.mjs \

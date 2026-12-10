@@ -513,7 +513,7 @@
 }
 
 :where(.public-monitor) .trend-panel .chart-header {
-  margin: 0 4px 0 12px;
+  margin: 0;
 }
 
 :where(.public-monitor) .trend-panel .chart-readout strong {
@@ -526,7 +526,7 @@
 }
 
 :where(.public-monitor) .trend-panel .metric-chart {
-  padding: 15px 14px 10px 6px;
+  padding: 15px 18px 10px;
 }
 
 :where(.public-monitor) .trend-panel .metric-chart-dual-axis {
@@ -535,17 +535,12 @@
   grid-template-rows: auto minmax(150px, 1fr);
   /* One 24px header row plus the normal plot and 25px of vertical padding. */
   min-block-size: calc(var(--chart-natural-height) + 49px);
-  padding-inline: 18px;
 }
 
 :where(.public-monitor) .trend-panel .metric-chart-dual-axis .chart-plot > svg {
   position: absolute;
   inset: 0;
   block-size: 100%;
-}
-
-:where(.public-monitor) .trend-panel .metric-chart-dual-axis .chart-header {
-  margin-inline: 0;
 }
 
 :where(.public-monitor) .trend-panel:not(.network) .chart-legend {

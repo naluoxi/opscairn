@@ -11,6 +11,8 @@ const props = defineProps<{
   start: number
   end: number
   fixedHeight?: boolean
+  connectNulls?: boolean
+  matchTooltipMarkers?: boolean
   showTimeTicks?: boolean
   widePlotHeight?: number
 }>()
@@ -40,6 +42,8 @@ const series = computed(() => {
     :network-rate-scale="chart.scale"
     :byte-scale="chart.byteScale"
     :fixed-height="fixedHeight"
+    :connect-nulls="connectNulls"
+    :match-tooltip-markers="matchTooltipMarkers"
     :show-time-ticks="showTimeTicks"
     :wide-plot-height="widePlotHeight"
   >
