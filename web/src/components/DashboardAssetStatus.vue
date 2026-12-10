@@ -109,15 +109,17 @@ h2 {
 }
 
 .asset-status-filter {
+  --status-inline-padding: 4px;
+  position: relative;
   display: grid;
   grid-template-columns: 7px minmax(0, 1fr) auto;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   width: 100%;
   min-height: 24px;
   border: 0;
   border-radius: 4px;
-  padding: 3px 4px;
+  padding: 3px var(--status-inline-padding);
   background: transparent;
   color: var(--oc-secondary);
   font: inherit;
@@ -131,7 +133,28 @@ h2 {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--asset-status-color);
+  background-color: var(--asset-status-color);
+  transition: background-color 160ms ease;
+}
+
+.asset-status-filter > span {
+  color: var(--asset-status-label-color, inherit);
+  transform: skewX(var(--asset-status-label-skew, 0deg));
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.asset-status-filter::after {
+  position: absolute;
+  inset-inline: var(--status-inline-padding);
+  /* The one-pixel rule sits half a pixel below the row midpoint. */
+  top: 50%;
+  height: 1px;
+  content: '';
+  background-color: var(--oc-muted);
+  pointer-events: none;
+  transform: translate3d(0, 0, 0) scaleX(var(--asset-status-strike, 0));
+  transform-origin: left center;
+  transition: transform 160ms ease;
 }
 
 .asset-status-healthy {
@@ -146,10 +169,11 @@ h2 {
   --asset-status-color: var(--asset-offline);
 }
 
-.asset-status-filter:hover,
-.asset-status-filter[aria-pressed="true"] {
-  color: var(--oc-action-ink);
-  background: var(--oc-selected);
+.asset-status-counts:has([aria-pressed="true"]) .asset-status-filter[aria-pressed="false"] {
+  --asset-status-color: color-mix(in srgb, var(--oc-muted) 80%, var(--oc-bg));
+  --asset-status-label-color: var(--oc-muted);
+  --asset-status-label-skew: -12deg;
+  --asset-status-strike: 1;
 }
 
 .asset-status-filter strong {
@@ -161,6 +185,21 @@ h2 {
   margin: 12px 0 0;
   color: var(--oc-muted);
   font-size: 12px;
+}
+
+@media (hover: hover) {
+  .asset-status-filter:hover {
+    color: var(--oc-action-ink);
+    background: var(--oc-selected);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asset-status-filter::before,
+  .asset-status-filter::after,
+  .asset-status-filter > span {
+    transition: none;
+  }
 }
 
 @media (min-width: 761px) and (pointer: fine) {
