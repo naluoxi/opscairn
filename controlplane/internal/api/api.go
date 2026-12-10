@@ -144,6 +144,7 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	s.registerUserRoutes(authed)
 	s.registerAssetRoutes(authed)
 	s.registerMonitoringRoutes(authed)
+	s.registerDashboardRoutes(authed)
 	s.registerAlertRoutes(authed)
 	s.registerDatabaseRoutes(authed)
 	s.registerGatewayRoutes(authed)

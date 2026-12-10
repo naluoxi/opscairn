@@ -246,4 +246,43 @@ FROM generate_series(8201,8205) AS id`); err != nil {
 	if last.NextCursor != "" {
 		t.Fatal("last page returned another cursor")
 	}
+
+	// Active host IDs are independent of event pagination and require a current
+	// deployment and grant. Several incidents on a host still yield one ID.
+	if _, err := db.Exec(`
+INSERT INTO hosts(id,name) VALUES (8103,'undeployed'),(8104,'recovered'),(8105,'removed');
+UPDATE hosts SET removed_at=now() WHERE id=8105;
+INSERT INTO agents(id,host_id,credential_hash) VALUES
+  ('host-a',8101,'a'),('host-b',8102,'b'),('host-d',8104,'d'),('host-e',8105,'e');
+INSERT INTO monitor_alert_incidents(id,host_id,host_name,agent_id,kind,rule_version,threshold,recovery_threshold,hold_seconds,state,opened_at,closed_at,close_reason) VALUES
+  (8301,8101,'visible','host-a','cpu',1,90,80,0,'active',now(),NULL,NULL),
+  (8302,8101,'visible','host-a','memory',1,90,80,0,'active',now(),NULL,NULL),
+  (8303,8102,'hidden','host-b','cpu',1,90,80,0,'active',now(),NULL,NULL),
+  (8304,8103,'undeployed','previous-agent','cpu',1,90,80,0,'active',now(),NULL,NULL),
+  (8305,8104,'recovered','host-d','cpu',1,90,80,0,'recovered',now(),now(),'recovered'),
+  (8306,8105,'removed','host-e','cpu',1,90,80,0,'active',now(),NULL,NULL)
+`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO host_grants(user_id,host_id) VALUES($1,8101),($1,8103),($1,8104)`, reader.ID); err != nil {
+		t.Fatal(err)
+	}
+	const activePath = "/api/alerts/active-hosts"
+	request("", "GET", activePath, "", "", 401)
+	assertActive := func(token string, want ...idgen.ID) {
+		t.Helper()
+		var hosts []idgen.ID
+		if err := json.Unmarshal(request(token, "GET", activePath, "", "", 200), &hosts); err != nil {
+			t.Fatal(err)
+		}
+		if hosts == nil || !slices.Equal(hosts, want) {
+			t.Fatalf("active host IDs = %v, want %v", hosts, want)
+		}
+	}
+	assertActive(adminToken, 8101, 8102)
+	assertActive(readerToken, 8101)
+	if _, err := db.Exec(`DELETE FROM host_grants WHERE user_id=$1 AND host_id=8101`, reader.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertActive(readerToken)
 }

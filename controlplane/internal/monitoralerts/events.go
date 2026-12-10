@@ -92,6 +92,36 @@ ORDER BY e.id DESC LIMIT $5`, actor.ID, query.HostID, query.BeforeID, query.Stat
 	return page, nil
 }
 
+// ActiveHostIDs includes each visible, deployed host at most once, regardless of
+// how many incidents are active or how the event list is paginated.
+func (s *Service) ActiveHostIDs(ctx context.Context, actor *auth.User) ([]idgen.ID, error) {
+	if actor == nil || actor.ID <= 0 {
+		return nil, ErrDenied
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT i.host_id
+FROM monitor_alert_incidents i
+JOIN hosts h ON h.id=i.host_id
+JOIN agents a ON a.host_id=h.id
+JOIN users u ON u.id=$1
+WHERE i.state='active' AND h.removed_at IS NULL AND u.enabled
+AND (u.role='admin' OR EXISTS(SELECT 1 FROM host_grants g WHERE g.user_id=u.id AND g.host_id=h.id))
+ORDER BY i.host_id`, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hosts := []idgen.ID{}
+	for rows.Next() {
+		var host idgen.ID
+		if err := rows.Scan(&host); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, host)
+	}
+	return hosts, rows.Err()
+}
+
 func (s *Service) saveEvent(ctx context.Context, tx *sql.Tx, event Event) error {
 	var muted bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM monitor_alert_maintenance

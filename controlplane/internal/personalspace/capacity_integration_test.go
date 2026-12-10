@@ -228,3 +228,49 @@ INSERT INTO personal_spaces(user_id,capacity_bytes) VALUES (103,3221225472)`); e
 		t.Fatalf("disabled administrator cleared override: %v", err)
 	}
 }
+
+func TestOwnUsageReadsOnlyCurrentSpace(t *testing.T) {
+	db := capacityTestDB(t)
+	ctx := t.Context()
+	if _, err := db.Exec(`
+INSERT INTO users (id,username,password_hash,role) VALUES
+  (101,'usage-admin','unused','admin'), (102,'usage-user','unused','user'), (103,'usage-empty','unused','user');
+INSERT INTO personal_spaces(user_id,capacity_bytes) VALUES(101,3221225472), (102,536870912)`); err != nil {
+		t.Fatal(err)
+	}
+	backend := &capacityOwnerBackend{spaces: map[string]spaceowner.Space{
+		"u101": {UsedBytes: 8128},
+		"u102": {UsedBytes: 4096},
+	}}
+	owner, err := spaceowner.NewService(backend, "127.0.0.1:1445")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(db, owner, nil, nil, authz.NewService(db, nil, nil), nil,
+		config.PersonalSpace{Enabled: true, DefaultCapacityBytes: 1 << 30}, 1)
+	t.Cleanup(service.Close)
+	for _, tc := range []struct {
+		user     idgen.ID
+		used     idgen.Long
+		capacity idgen.Long
+	}{
+		{101, 8128, 3 << 30},
+		{102, 4096, 512 << 20},
+		{103, 0, 1 << 30},
+	} {
+		got, err := service.OwnUsage(ctx, &auth.User{ID: tc.user})
+		if err != nil || got != (Usage{UsedBytes: tc.used, CapacityBytes: tc.capacity}) {
+			t.Fatalf("user %d: usage %+v (%v)", tc.user, got, err)
+		}
+	}
+	var provisioned bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM personal_spaces WHERE user_id=103)").Scan(&provisioned); err != nil || provisioned {
+		t.Fatalf("dashboard provisioned a space: %v (%v)", provisioned, err)
+	}
+	if _, err := owner.Stats(ctx, "u103"); spaceowner.Code(err) != "not_found" {
+		t.Fatalf("dashboard created a directory: %v", err)
+	}
+	if _, err := service.OwnUsage(ctx, &auth.User{ID: 999}); err == nil {
+		t.Fatal("a missing user received storage statistics")
+	}
+}
