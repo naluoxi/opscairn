@@ -285,6 +285,9 @@ export function hostRequest({ url, method, body, signal }: DemoRequest): Respons
   if (method === 'GET') {
     if (url.pathname === '/api/hosts') return json(hosts())
     if (url.pathname === '/api/asset-groups') return json(groups())
+    if (url.pathname === '/api/alerts/active-hosts') {
+      return json([...new Set(alerts().filter(item => item.incident_state === 'active').map(item => item.host_id))])
+    }
     if (url.pathname === '/api/alerts/events') {
       const host = url.searchParams.get('host_id')
       const state = url.searchParams.get('state')
