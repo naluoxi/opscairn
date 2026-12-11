@@ -260,19 +260,25 @@ func (s *Server) registerAppearanceRoutes(group *gin.RouterGroup) {
 			s.appearanceError(c, err)
 			return
 		}
-		etag := `"` + media.ID + `"`
-		c.Header("Cache-Control", "private, no-cache")
-		c.Header("ETag", etag)
-		c.Header("Vary", "Cookie")
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("Cross-Origin-Resource-Policy", "same-origin")
-		for _, candidate := range strings.Split(c.GetHeader("If-None-Match"), ",") {
-			candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
-			if candidate == "*" || candidate == etag {
-				c.Status(http.StatusNotModified)
-				return
-			}
-		}
-		c.Data(200, media.MediaType, data)
+		servePrivateImage(c, media.ID, media.MediaType, data)
 	})
+}
+
+// Call only after authorizing the current session and resolving the image.
+// Matching validators save the response body, never the permission check.
+func servePrivateImage(c *gin.Context, id, mediaType string, data []byte) {
+	etag := `"` + id + `"`
+	c.Header("Cache-Control", "private, no-cache")
+	c.Header("ETag", etag)
+	c.Header("Vary", "Cookie")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	for _, candidate := range strings.Split(c.GetHeader("If-None-Match"), ",") {
+		candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
+		if candidate == "*" || candidate == etag {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	c.Data(200, mediaType, data)
 }

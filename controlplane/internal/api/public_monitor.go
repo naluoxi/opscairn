@@ -116,6 +116,12 @@ func (s *Server) monitorWallpaper(public bool) gin.HandlerFunc {
 			monitorError(c, err)
 			return
 		}
+		if !public {
+			servePrivateImage(c, c.Param("id"), kind, data)
+			return
+		}
+		// The uncached board selects the current UUID. Replacements get a new URL.
+		c.Header("Cache-Control", "private, max-age=86400, immutable")
 		c.Header("Cross-Origin-Resource-Policy", "same-origin")
 		c.Data(200, kind, data)
 	}

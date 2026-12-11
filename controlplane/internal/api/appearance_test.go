@@ -202,6 +202,25 @@ func appearanceHTTPRequest(t *testing.T, f *selfPasswordFixture, method, path st
 	return body, response.Header
 }
 
+func checkPrivateWallpaperCache(t *testing.T, f *selfPasswordFixture, path string, cookie *http.Cookie) string {
+	t.Helper()
+	image, headers := appearanceHTTPRequest(t, f, "GET", path, nil, "", cookie, "", "", 200)
+	etag := headers.Get("ETag")
+	if len(image) == 0 || etag == "" || headers.Get("Cache-Control") != "private, no-cache" || headers.Get("Vary") != "Cookie" {
+		t.Fatal("private wallpaper requires a session-scoped validator")
+	}
+	body, headers := appearanceHTTPRequest(t, f, "GET", path, nil, "", cookie, etag, "", 304)
+	if len(body) != 0 || headers.Get("ETag") != etag || headers.Get("Cache-Control") != "private, no-cache" || headers.Get("Vary") != "Cookie" {
+		t.Fatal("conditional response must preserve the validator and cache policy without sending image data")
+	}
+	if err := f.auth.RevokeSession(t.Context(), cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	appearanceHTTPRequest(t, f, "GET", path, nil, "", cookie, etag, "", 401)
+	t.Log("private image: 200 initially, 304 without body when authorized, 401 after session revocation")
+	return etag
+}
+
 func TestAccountAppearanceHTTPMediaAuthorizationAndCache(t *testing.T) {
 	f := newSelfPasswordFixture(t)
 	ctx := t.Context()
@@ -217,7 +236,10 @@ func TestAccountAppearanceHTTPMediaAuthorizationAndCache(t *testing.T) {
 	adminCookie := f.login(t, admin.Username, adminPassword, 200)
 	const path = "/api/account/appearance"
 	appearanceHTTPRequest(t, f, "GET", path, nil, "", nil, "", "", 401)
-	body, _ := appearanceHTTPRequest(t, f, "GET", path, nil, "", cookie, "", "", 200)
+	body, metadata := appearanceHTTPRequest(t, f, "GET", path, nil, "", cookie, "", "", 200)
+	if metadata.Get("Cache-Control") != "private, no-store" {
+		t.Fatal("the current wallpaper selection must not be cached")
+	}
 	var initial auth.Appearance
 	if err := json.Unmarshal(body, &initial); err != nil || initial.Version != 0 || initial.PageMaskOpacity != 80 ||
 		initial.TerminalTextOpacity != 100 || len(initial.Media) != 7 || initial.Mobile != initial.AppearanceOpacities {
@@ -225,14 +247,21 @@ func TestAccountAppearanceHTTPMediaAuthorizationAndCache(t *testing.T) {
 	}
 	settings := appearanceHTTPSettings()
 	settings["media"].(map[string]string)["avatar"] = "replace"
+	settings["media"].(map[string]string)["page"] = "replace"
 	encoded, _ := json.Marshal(settings)
-	data, contentType := appearanceHTTPForm(t, encoded, map[string][]byte{"avatar": appearanceHTTPPNG(t)}, "")
+	picture := appearanceHTTPPNG(t)
+	data, contentType := appearanceHTTPForm(t, encoded, map[string][]byte{"avatar": picture, "page": picture}, "")
 	appearanceHTTPRequest(t, f, "PUT", path, data, contentType, cookie, "", "https://untrusted.example", 403)
 	body, _ = appearanceHTTPRequest(t, f, "PUT", path, data, contentType, cookie, "", f.server.URL, 200)
 	var saved auth.Appearance
-	if err := json.Unmarshal(body, &saved); err != nil || saved.Version != 1 || saved.Media["avatar"] == nil {
+	if err := json.Unmarshal(body, &saved); err != nil || saved.Version != 1 || saved.Media["avatar"] == nil || saved.Media["page"] == nil {
 		t.Fatalf("save: %s: %v", body, err)
 	}
+	wallpaper := saved.Media["page"].URL
+	wallpaperETag := checkPrivateWallpaperCache(t, f, wallpaper, cookie)
+	appearanceHTTPRequest(t, f, "GET", wallpaper, nil, "", adminCookie, wallpaperETag, "", 404)
+	appearanceHTTPRequest(t, f, "GET", wallpaper, nil, "", nil, wallpaperETag, "", 401)
+	cookie = f.login(t, owner.Username, password, 200)
 	url := saved.Media["avatar"].URL
 	imageData, headers := appearanceHTTPRequest(t, f, "GET", url, nil, "", cookie, "", "", 200)
 	if headers.Get("Cache-Control") != "private, no-cache" || headers.Get("X-Content-Type-Options") != "nosniff" || headers.Get("Content-Type") != "image/png" || len(imageData) != saved.Media["avatar"].SizeBytes {
@@ -253,10 +282,15 @@ func TestAccountAppearanceHTTPMediaAuthorizationAndCache(t *testing.T) {
 	settings = appearanceHTTPSettings()
 	settings["version"] = "1"
 	settings["media"].(map[string]string)["avatar"] = "remove"
+	settings["media"].(map[string]string)["page"] = "remove"
 	encoded, _ = json.Marshal(settings)
 	data, contentType = appearanceHTTPForm(t, encoded, nil, "")
 	appearanceHTTPRequest(t, f, "PUT", path, data, contentType, cookie, "", f.server.URL, 200)
 	appearanceHTTPRequest(t, f, "GET", url, nil, "", cookie, etag, "", 404)
+	_, missing := appearanceHTTPRequest(t, f, "GET", wallpaper, nil, "", cookie, wallpaperETag, "", 404)
+	if missing.Get("Cache-Control") != "private, no-store" {
+		t.Fatal("missing wallpaper must not be cached")
+	}
 	if _, err := f.db.Exec("UPDATE users SET enabled=false WHERE id=$1", owner.ID); err != nil {
 		t.Fatal(err)
 	}
