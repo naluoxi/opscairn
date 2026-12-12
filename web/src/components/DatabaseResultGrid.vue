@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SegmentedControl from './SegmentedControl.vue'
-import { tr } from '@/i18n'
+import { locale, tr } from '@/i18n'
 import { resultWidths } from '@/utils/resultWidths'
 import { formatResultText } from '@/utils/resultText'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -52,11 +52,13 @@ watch(host, el => {
   }
 }, { flush: 'post' })
 onBeforeUnmount(() => observer.disconnect())
-const canvas = document.createElement('canvas').getContext('2d')!
+const context = document.createElement('canvas').getContext('2d')!
 const autoWidths = computed(() => {
-  canvas.font = font.value
+  // A detached canvas does not inherit the page language for font fallback.
+  context.canvas.lang = locale.value
+  context.font = font.value
   return resultWidths(props.result.columns, props.result.column_comments, props.result.rows, available.value,
-    text => canvas.measureText(text).width)
+    text => context.measureText(text).width)
 })
 function widthAt(index: number) { return props.widths[index] ?? autoWidths.value[index] ?? 100 }
 function setWidth(index: number, pixels: number) { emit('resize', index, Math.round(Math.max(52, Math.min(1600, pixels)))) }

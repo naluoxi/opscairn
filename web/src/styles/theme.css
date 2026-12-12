@@ -599,15 +599,20 @@ html:is(.personal-page-wallpaper, .personal-workspace-wallpaper) :is(.app-shell,
   }
 }
 
-/* Monaco paints its scrollable text layer and gutter separately. Tint its host once. */
+/* SQL text and ordinary result rows share the workspace's single masked canvas.
+   Keep the table header, hover and selection surfaces independent. */
 html.personal-workspace-wallpaper .editor-pane .monaco-editor {
   --vscode-editor-background: transparent;
   --vscode-editorGutter-background: transparent;
-  background-color: color-mix(in srgb, #191919 var(--wallpaper-strong), transparent);
+  background-color: transparent;
 }
 
-html.personal-page-wallpaper .app-main :is(.incident-list li, .el-result),
-html.personal-workspace-wallpaper .standalone-workspace .result-text {
+html.personal-workspace-wallpaper .standalone-workspace .result-grid .el-table {
+  --wallpaper-reading-surface: transparent;
+  background: transparent;
+}
+
+html.personal-page-wallpaper .app-main :is(.incident-list li, .el-result) {
   background-color: var(--wallpaper-reading-surface);
 }
 
