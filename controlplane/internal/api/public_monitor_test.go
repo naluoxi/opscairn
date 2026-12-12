@@ -256,3 +256,39 @@ disk_sum,disk_min,disk_max,disk_count) VALUES('agent-private',$1,60,11,11,11,1,9
 		t.Errorf("unexpected window status %d", got.Code)
 	}
 }
+
+func TestPublicMonitorWallpaperCache(t *testing.T) {
+	f := newSelfPasswordFixture(t)
+	admin, password, err := f.auth.CreateUserWithRole(t.Context(), "wallpaper-admin", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := f.login(t, admin.Username, password, 200)
+	_, err = f.db.Exec(`INSERT INTO public_monitor_wallpapers(slot,media_id,media_type,content)
+		VALUES ('mobile','fixture','image/png',$1)`, appearanceHTTPPNG(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const preview = "/api/settings/public-monitor/wallpaper/fixture"
+	const public = "/api/public/monitor/wallpaper/fixture"
+	f.request(t, "GET", preview, nil, nil, "", 401)
+	checkPrivateWallpaperCache(t, f, preview, cookie)
+	response, _ := f.request(t, "GET", public, nil, nil, "", 404)
+	if !strings.Contains(response.Header.Get("Cache-Control"), "no-store") {
+		t.Fatal("disabled publication must not be cached")
+	}
+	if _, err := f.db.Exec("UPDATE public_monitor_settings SET enabled=true"); err != nil {
+		t.Fatal(err)
+	}
+	response, _ = f.request(t, "GET", public, nil, nil, "", 200)
+	if response.Header.Get("Cache-Control") != "private, max-age=86400, immutable" || strings.Contains(response.Header.Get("Vary"), "Cookie") {
+		t.Fatal("public wallpaper must be reusable independently of login")
+	}
+	if _, err := f.db.Exec("UPDATE public_monitor_settings SET enabled=false"); err != nil {
+		t.Fatal(err)
+	}
+	_, headers := appearanceHTTPRequest(t, f, "GET", public, nil, "", nil, "*", "", 404)
+	if !strings.Contains(headers.Get("Cache-Control"), "no-store") {
+		t.Fatal("closing the public monitor must stop serving its wallpaper")
+	}
+}
