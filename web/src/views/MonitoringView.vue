@@ -248,19 +248,20 @@ onUnmounted(() => {
       </p>
       <div v-else ref="historyCharts">
         <div v-loading="historyLoading" class="oc-panel data-panel">
-          <MetricChart v-model:sample="activeSample" :points="points" :series="resources" :start="start" :end="end" percent />
+          <MetricChart v-model:sample="activeSample" detail :points="points" :series="resources" :start="start" :end="end" percent />
         </div>
         <div v-loading="historyLoading" class="oc-panel data-panel">
-          <MetricChart v-model:sample="activeSample" :points="points" :series="loads" :start="start" :end="end" />
+          <MetricChart v-model:sample="activeSample" detail :points="points" :series="loads" :start="start" :end="end" />
         </div>
         <div v-loading="historyLoading" class="oc-panel data-panel">
           <NetworkHistoryChart
             v-if="networkChart.points.length"
             v-model:sample="activeSample"
             :chart="networkChart"
+            detail
             :rate-series="[
-              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: '#4a7ec7' },
-              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: '#3a9a82' },
+              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: 'var(--oc-network-upload)' },
+              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: 'var(--oc-network-download)' },
             ]"
             :start="start"
             :end="end"

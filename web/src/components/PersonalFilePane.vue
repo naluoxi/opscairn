@@ -275,23 +275,25 @@ onUnmounted(() => {
   <div class="personal-file-pane" :class="{ 'split-pane': split }">
     <section class="oc-collection" :aria-label="tr('files.personalFilePane.geRenSpaceFile')">
       <p v-if="statusError" role="alert">{{ statusError }}</p>
-      <form v-if="status?.enabled" class="space-path file-navigation" @submit.prevent="load(inputPath)">
-        <FileIconButton class="nav-back" :label="tr('files.personalFilePane.houTui')" icon="arrowLeft" :disabled="!history.previous.value || !!controller || operationBusy || loading" @click="load(history.previous.value!.path, history.previous.value!.index)" />
-        <FileIconButton class="nav-forward" :label="tr('files.personalFilePane.qianJin')" icon="arrowRight" :disabled="!history.next.value || !!controller || operationBusy || loading" @click="load(history.next.value!.path, history.next.value!.index)" />
-        <FileIconButton :label="tr('files.personalFilePane.shangJiDirectory')" icon="arrowUp" :disabled="currentPath === '/' || !!controller || operationBusy || loading" @click="parent" />
-        <FilePathInput v-model="inputPath" :disabled="!!controller || operationBusy || loading" @submit="load(inputPath)" />
-        <FileIconButton :label="tr('files.personalFilePane.refreshDirectory')" icon="refresh" :loading="statusLoading || loading" :disabled="!!controller || operationBusy" @click="refresh(true)" />
-      </form>
       <div v-if="status?.enabled" class="space-toolbar file-toolbar">
-        <AppDropdown v-if="!split" align="start" :disabled="blocked">
-          <template #trigger="{ trigger }">
-            <FileIconButton v-bind="trigger" :label="tr('files.personalFilePane.shangChuanHuoCongAssetCopy')" icon="upload" :tooltip="false" :disabled="blocked" />
-          </template>
-          <AppDropdownItem @click="picker?.click()">{{ tr('files.personalFilePane.shangChuanBenJiFile') }}</AppDropdownItem>
-          <AppDropdownItem @click="copyFromAsset = true">{{ tr('files.personalFilePane.congAssetCopy') }}</AppDropdownItem>
-        </AppDropdown>
-        <FileIconButton v-else :label="tr('files.personalFilePane.shangChuanFile')" icon="upload" :disabled="blocked" @click="picker?.click()" />
-        <FileIconButton :label="tr('files.personalFilePane.xinJianDirectory')" icon="folderPlus" :disabled="blocked" @click="mkdir" />
+        <form class="space-path file-navigation" @submit.prevent="load(inputPath)">
+          <FileIconButton class="nav-back" :label="tr('files.personalFilePane.houTui')" icon="arrowLeft" :disabled="!history.previous.value || !!controller || operationBusy || loading" @click="load(history.previous.value!.path, history.previous.value!.index)" />
+          <FileIconButton class="nav-forward" :label="tr('files.personalFilePane.qianJin')" icon="arrowRight" :disabled="!history.next.value || !!controller || operationBusy || loading" @click="load(history.next.value!.path, history.next.value!.index)" />
+          <FileIconButton :label="tr('files.personalFilePane.shangJiDirectory')" icon="arrowUp" :disabled="currentPath === '/' || !!controller || operationBusy || loading" @click="parent" />
+          <FilePathInput v-model="inputPath" :disabled="!!controller || operationBusy || loading" @submit="load(inputPath)" />
+          <FileIconButton :label="tr('files.personalFilePane.refreshDirectory')" icon="refresh" :loading="statusLoading || loading" :disabled="!!controller || operationBusy" @click="refresh(true)" />
+        </form>
+        <div class="space-actions">
+          <AppDropdown v-if="!split" align="start" :disabled="blocked">
+            <template #trigger="{ trigger }">
+              <FileIconButton v-bind="trigger" :label="tr('files.personalFilePane.shangChuanHuoCongAssetCopy')" icon="upload" :tooltip="false" :disabled="blocked" />
+            </template>
+            <AppDropdownItem @click="picker?.click()">{{ tr('files.personalFilePane.shangChuanBenJiFile') }}</AppDropdownItem>
+            <AppDropdownItem @click="copyFromAsset = true">{{ tr('files.personalFilePane.congAssetCopy') }}</AppDropdownItem>
+          </AppDropdown>
+          <FileIconButton v-else :label="tr('files.personalFilePane.shangChuanFile')" icon="upload" :disabled="blocked" @click="picker?.click()" />
+          <FileIconButton :label="tr('files.personalFilePane.xinJianDirectory')" icon="folderPlus" :disabled="blocked" @click="mkdir" />
+        </div>
         <FileClipboardActions :endpoint="!blocked && inputPath === currentPath ? { kind: 'personal', path: currentPath } : undefined" :files="selection.map(file => ({ name: file.name, directory: file.directory, path: join(currentPath, file.name) }))" />
         <div v-if="selection.length" class="file-selection" role="status">
           <span>{{ tr('files.personalFilePane.selectedXiang', { count: selection.length }) }}</span>
@@ -334,7 +336,7 @@ onUnmounted(() => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="tr('files.personalFilePane.daXiao')" :width="split ? 88 : 120">
+          <el-table-column :label="tr('files.personalFilePane.daXiao')" class-name="space-size" :width="split ? 88 : 120">
             <template #default="{ row }">{{ row.name === '..' ? '' : row.directory ? '—' : bytes(row.size) }}</template>
           </el-table-column>
           <el-table-column v-if="!split" :label="tr('files.personalFilePane.editTime')" width="190">
@@ -378,13 +380,21 @@ onUnmounted(() => {
 }
 
 .space-path {
-  padding: 0 0 8px;
+  flex: 1 1 340px;
+  min-width: 0;
 }
 .space-path :deep(.el-input) {
   min-width: 0;
 }
+.space-actions {
+  display: flex;
+  gap: 6px;
+}
 .space-toolbar {
   margin-bottom: 8px;
+}
+.space-toolbar :deep(.file-clipboard-actions:empty) {
+  display: none;
 }
 
 .file-picker {
@@ -433,13 +443,26 @@ onUnmounted(() => {
   text-decoration: underline;
 }
 
+@media (max-width: 1023px) {
+  .space-path {
+    flex-basis: 100%;
+  }
+}
+
 @media (max-width: 1024px) {
-  .space-entry,
+  .personal-file-pane :deep([data-responsive-table] tr:has(.directory-link) td.space-size) {
+    display: none;
+  }
+
   .directory-link {
+    min-height: 44px;
+  }
+
+  .space-entry {
     align-items: flex-start;
   }
 
-  .space-entry svg {
+  .space-entry > svg {
     margin-top: 4px;
   }
 

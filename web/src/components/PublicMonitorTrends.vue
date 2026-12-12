@@ -112,8 +112,8 @@ const charts = computed(() => [
     name: tr('monitoring.public.network'),
     value: `↑ ${liveRates.value.send}　↓ ${liveRates.value.receive}`,
     series: [
-      { key: 'net_uplink_send', name: tr('monitoring.public.upload'), color: 'var(--oc-primary)' },
-      { key: 'net_uplink_recv', name: tr('monitoring.public.download'), color: 'var(--oc-success)' },
+      { key: 'net_uplink_send', name: tr('monitoring.public.upload'), color: 'var(--oc-network-upload)' },
+      { key: 'net_uplink_recv', name: tr('monitoring.public.download'), color: 'var(--oc-network-download)' },
     ],
   },
 ])
@@ -158,6 +158,7 @@ const charts = computed(() => [
       >
         <NetworkHistoryChart
           fixed-height
+          detail
           v-if="chart.key === 'network'"
           :chart="networkChart"
           :rate-series="chart.series"
@@ -169,6 +170,7 @@ const charts = computed(() => [
         </NetworkHistoryChart>
         <MetricChart
           v-else
+          detail
           :points="chart.points"
           :series="chart.series"
           :start="start"

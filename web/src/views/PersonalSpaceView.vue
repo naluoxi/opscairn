@@ -135,7 +135,7 @@ html.personal-page-wallpaper .personal-space {
   --space-reading-surface: color-mix(in srgb, var(--wallpaper-paper) 92%, transparent);
 }
 html.personal-page-wallpaper .space-header,
-html.personal-page-wallpaper .space-content :deep(:is(.asset-files-toolbar, .file-navigation, .file-toolbar)) {
+html.personal-page-wallpaper .space-content :deep(:is(.asset-files-toolbar, .workspace-files .file-navigation, .file-toolbar)) {
   background-color: var(--space-reading-surface);
 }
 html.personal-page-wallpaper .space-header,
@@ -146,25 +146,24 @@ html.personal-page-wallpaper .space-header,
 html.personal-page-wallpaper .space-content :deep(.endpoint-pane:not(:has(.file-navigation)) .asset-files-toolbar) {
   border-radius: var(--oc-radius-control);
 }
-html.personal-page-wallpaper .space-content :deep(:is(.asset-files-toolbar, .file-navigation)) {
+html.personal-page-wallpaper .space-content :deep(.asset-files-toolbar) {
   border-start-start-radius: var(--oc-radius-control);
   border-start-end-radius: var(--oc-radius-control);
-}
-html.personal-page-wallpaper .space-content :deep(.asset-files-toolbar) {
   margin-bottom: 0;
 }
-html.personal-page-wallpaper .space-content :deep(.file-navigation) {
-  padding: 8px 8px 6px;
-}
-html.personal-page-wallpaper .space-content :deep(.endpoint-pane .file-navigation) {
+html.personal-page-wallpaper .space-content :deep(.workspace-files .file-navigation) {
   border-radius: 0;
-  padding-block-start: 0;
+  padding: 0 8px 6px;
 }
 html.personal-page-wallpaper .space-content :deep(.file-toolbar) {
   border-end-start-radius: var(--oc-radius-control);
   border-end-end-radius: var(--oc-radius-control);
   margin-bottom: 8px;
   padding: 0 8px 8px;
+}
+html.personal-page-wallpaper .space-content :deep(.personal-file-pane:not(.split-pane) .space-toolbar) {
+  padding-top: 8px;
+  border-radius: var(--oc-radius-control);
 }
 html.personal-page-wallpaper .space-content :deep(.workspace-files.embedded) {
   gap: 0;

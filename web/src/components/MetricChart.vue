@@ -13,6 +13,7 @@ const props = defineProps<{
   unit?: string
   networkRateScale?: NetworkRateScale
   byteScale?: NetworkRateScale
+  detail?: boolean
   fixedHeight?: boolean
   showTimeTicks?: boolean
   widePlotHeight?: number
@@ -277,6 +278,35 @@ const paths = computed(() =>
 )
 const areaPaths = computed(() => paths.value.filter(line => line.area))
 
+// Estimate the space occupied by inset labels without measuring SVG text on every update.
+function labelWidth(labels: string[]) {
+  return labels.length ? axisLabelInset + Math.max(...labels.map(label => label.length)) * 7 + 3 : 0
+}
+
+const tickPositions = computed(() => {
+  const heights: number[] = []
+  if (props.detail) {
+    const left = labelWidth(tickLabels.value)
+    const right = chartWidth.value - labelWidth(byteLabels.value)
+    for (const point of props.points) {
+      const x = sampleX(point.at)
+      if (x < 0 || x > chartWidth.value || (x > left && (!props.byteScale || x < right))) continue
+      for (const line of props.series) {
+        const value = sampleValue(point, line.key)
+        if (value !== undefined) heights.push(valueY(value, line.byteAxis))
+      }
+    }
+  }
+  // Keep both axes aligned. Try small shifts inside the plot, closest to the original first.
+  return ticks.map(tick => {
+    const grid = plotBottom.value - tick * plotSpan.value
+    const offsets = tick === 1 ? [16, 12, 11, 26] : tick === 0 ? [-6, -7, -14, -22] : [-6, 15]
+    // Allow 10 px above and 2 px below the text baseline for the 11–12 px tick font.
+    const clear = offsets.find(dy => heights.every(y => y < grid + dy - 10 || y > grid + dy + 2))
+    return grid + (clear ?? offsets[0])
+  })
+})
+
 function hover(event: PointerEvent) {
   if (!(event.currentTarget instanceof SVGSVGElement)) return
   const svg = event.currentTarget
@@ -341,7 +371,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="metric-chart"
-    :class="{ 'metric-chart-dual-axis': byteScale }"
+    :class="{ 'metric-chart-dual-axis': byteScale, 'monitor-history': detail }"
     :style="byteScale && fixedHeight ? { '--chart-natural-height': `${naturalChartHeight}px` } : undefined"
   >
     <div
@@ -354,7 +384,7 @@ onBeforeUnmount(() => {
         <slot name="title" />
       </div>
       <div v-if="series.length" class="chart-legend">
-        <div ref="legend" class="chart-legend-items">
+        <div ref="legend" class="chart-legend-items" :class="{ 'chart-legend-pairs': detail && byteScale && compact }">
           <span v-for="line in series" :key="line.key" class="chart-legend-item">
             <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
@@ -435,7 +465,7 @@ onBeforeUnmount(() => {
           />
         </g>
         <g class="chart-overlay-axis" pointer-events="none">
-          <g v-for="(tick, index) in ticks" :key="tick" :transform="`translate(0,${tick === 1 ? plotTop + 16 : plotBottom - 6 - tick * plotSpan})`">
+          <g v-for="(y, index) in tickPositions" :key="index" :transform="`translate(0,${y})`">
             <text :x="axisLabelInset">
               {{ tickLabels[index] }}
             </text>
@@ -606,6 +636,28 @@ svg text {
   stroke-linejoin: round;
 }
 
+.monitor-history .chart-overlay-axis text {
+  stroke-width: 3.5px;
+}
+
+.monitor-history .chart-plot > svg > path[stroke-dasharray] {
+  stroke-width: 1.5px;
+  stroke-opacity: 0.72;
+}
+
+.chart-legend-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.chart-legend-pairs .chart-legend-item {
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+
+.chart-legend-pairs i {
+  justify-self: center;
+}
+
 .chart-plot {
   position: relative;
 }
@@ -686,6 +738,13 @@ svg text {
 
   .chart-tooltip {
     font-size: 13px;
+  }
+}
+
+@media (max-width: 360px) {
+  .chart-legend-items.chart-legend-pairs {
+    column-gap: 4px;
+    font-size: 12px;
   }
 }
 </style>
