@@ -61,6 +61,8 @@
   --oc-selected: #edf3fc;
   --oc-primary: #326bc0;
   --oc-success: #2c9272;
+  --oc-network-upload: #326bc0;
+  --oc-network-download: #2c9272;
   --oc-danger: #b64545;
   --oc-button-bg: #edf0f4;
   --oc-button-hover-bg: #e2e7ed;

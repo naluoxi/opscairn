@@ -260,8 +260,8 @@ onUnmounted(() => {
             :chart="networkChart"
             detail
             :rate-series="[
-              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: 'var(--oc-primary)' },
-              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: 'var(--oc-success)' },
+              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: 'var(--oc-network-upload)' },
+              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: 'var(--oc-network-download)' },
             ]"
             :start="start"
             :end="end"
