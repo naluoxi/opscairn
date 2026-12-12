@@ -10,6 +10,7 @@ const props = defineProps<{
   rateSeries: { key: string; name: string; color: string }[]
   start: number
   end: number
+  detail?: boolean
   fixedHeight?: boolean
   connectNulls?: boolean
   matchTooltipMarkers?: boolean
@@ -41,9 +42,10 @@ const series = computed(() => {
     :end="end"
     :network-rate-scale="chart.scale"
     :byte-scale="chart.byteScale"
+    :detail="detail"
     :fixed-height="fixedHeight"
     :connect-nulls="connectNulls"
-    :match-tooltip-markers="matchTooltipMarkers"
+    :match-tooltip-markers="detail || matchTooltipMarkers"
     :show-time-ticks="showTimeTicks"
     :wide-plot-height="widePlotHeight"
   >
