@@ -56,7 +56,7 @@ func TestExecutionV9ReadOnlyToolsKeepCurrentAuthorization(t *testing.T) {
 	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=9 WHERE id=$1", f.conversation); err != nil {
 		t.Fatal(err)
 	}
-	query := operation.ExecutionRequest{DatabaseID: f.database, SQL: "SELECT 1", Description: "Read a constant", Reason: "Verify V9 authorization"}
+	query := operation.ExecutionRequest{DatabaseID: f.database, SQL: "SELECT count(*), 'TOKEN=fixture' AS password FROM pg_catalog.pg_proc", Description: "Read the catalog", Reason: "Verify TOKEN=fixture"}
 	for _, mode := range []operation.Mode{operation.RequestApproval, operation.ApproveForMe, operation.FullAccess} {
 		if err := f.execution.SetMode(ctx, f.actor, f.token, f.conversation, mode, true); err != nil {
 			t.Fatal(err)
@@ -69,6 +69,14 @@ func TestExecutionV9ReadOnlyToolsKeepCurrentAuthorization(t *testing.T) {
 		})
 		if err != nil || outcome.Failed {
 			t.Fatalf("query in %s: %s %v", mode, outcome.Data, err)
+		}
+		var data struct {
+			Result struct {
+				Rows [][]string `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(outcome.Data, &data); err != nil || len(data.Result.Rows) != 1 || len(data.Result.Rows[0]) != 2 || data.Result.Rows[0][1] != "TOKEN=fixture" {
+			t.Fatalf("query in %s changed the business value: %s", mode, outcome.Data)
 		}
 		readCommitted, writable := "read committed", false
 		readOperationDatabaseContext(t, ctx, f, "idle", &readCommitted, &writable)

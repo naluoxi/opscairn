@@ -390,13 +390,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	request.SessionID = item.binding.ID
-	if mode != FullAccess && (action == "execute_sql" || action == "query_sql") && (executionSQLContainsSecret(item.binding.DatabaseEngine, request) ||
-		dbworkspace.ExecutionSQLAdmissionForTransport(item.binding.DatabaseEngine, item.binding.DatabaseJDBCDriverID, request.SQL, false) == "sql_secret_channel_required") {
-		if err := s.audit.Audit(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), "secret_channel_required"); err != nil {
-			return outcome, err
-		}
-		return outcome, executionFailure("secret_channel_required", "此操作包含凭据，需要受控秘密通道")
-	}
 	if action == "get_execution_status" && item.binding.ExecutionID != 0 && item.job != nil && !item.job.isActive() {
 		// The retained command's result and terminal status were committed
 		// together. Reuse that authorized fact instead of deriving success from

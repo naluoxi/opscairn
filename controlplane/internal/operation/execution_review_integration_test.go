@@ -597,6 +597,38 @@ func TestExecutionReviewRecoveryClosesPendingReview(t *testing.T) {
 	}
 }
 
+func TestApprovedSQLPreservesApplicationValues(t *testing.T) {
+	f := newApprovalReviewFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Exec("ALTER TABLE review_probe ADD COLUMN password text"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.execution.SetMode(ctx, f.actor, f.token, f.conversation, operation.RequestApproval, false); err != nil {
+		t.Fatal(err)
+	}
+	request := operation.ExecutionRequest{
+		SessionID: f.session, SQL: "UPDATE review_probe SET password='fixture-value' WHERE id=1",
+		Description: "Update fixture", Reason: "Verify TOKEN=fixture",
+	}
+	approved := false
+	outcome, err := f.execute(ctx, "execute_sql", request, func(view operation.ApprovalView) error {
+		if view.Decision == "pending" {
+			if view.Request.SQL != request.SQL || view.Request.Reason != request.Reason {
+				t.Fatal("approval changed the requested SQL or intent")
+			}
+			approved = true
+		}
+		return f.approve(ctx, view)
+	})
+	if err != nil || outcome.Failed || !approved {
+		t.Fatal("application SQL did not follow manual approval", err)
+	}
+	var value string
+	if err := f.db.QueryRow("SELECT password FROM review_probe WHERE id=1").Scan(&value); err != nil || value != "fixture-value" {
+		t.Fatal("approved application value was not preserved", err)
+	}
+}
+
 func TestExecutionReviewSensitiveInputNeverCallsReviewer(t *testing.T) {
 	for _, history := range []bool{false, true} {
 		t.Run(fmt.Sprintf("historical_user_secret_%v", history), func(t *testing.T) {
@@ -624,14 +656,10 @@ func TestExecutionReviewSensitiveInputNeverCallsReviewer(t *testing.T) {
 			if f.reviewer.calls.Load() != 0 {
 				t.Fatal("sensitive payload reached reviewer", err, f.reviewer.calls.Load())
 			}
-			if history {
-				if !errors.Is(err, operation.ErrPending) {
-					t.Fatal("unsafe historical input did not stay manual", err)
-				}
-				f.notDispatched(t, id)
-			} else if operation.ExecutionErrorCode(err) != "secret_channel_required" || id != 0 {
-				t.Fatal("new plaintext secret reached operation preparation", err)
+			if !errors.Is(err, operation.ErrPending) || id == 0 {
+				t.Fatal("review fallback did not reach manual approval", err)
 			}
+			f.notDispatched(t, id)
 		})
 	}
 }
