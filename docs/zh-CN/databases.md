@@ -38,6 +38,8 @@ AI 助手通过以下两种方式执行 SQL：
 - **只读查询**使用独立的连接，在 READ ONLY 事务中执行，因此无法看到手动事务中尚未提交的修改。PostgreSQL 按连接账号的权限返回数据。人工只读工作区和 AI 只读查询都会拒绝取消后台查询、终止后台会话或改变 advisory lock 状态的函数调用。MySQL 和 MariaDB 的两个只读入口也会拒绝改变命名锁状态的调用。
 - **在会话中执行 SQL** 使用该会话的连接，并遵循所选的[执行模式](ai.md#执行模式)。
 
+独立只读查询无需逐条审批。PostgreSQL 可按账号权限查询 `pg_catalog.pg_proc` 和 `pg_catalog.pg_settings`。MySQL 和 MariaDB 可单独查询 `information_schema`，请将元数据和业务表拆成两条查询。Oracle 业务表支持 `SELECT *` 和 `SELECT t.*`，查询受支持的 `SYS` 目录视图时需明确列名。
+
 模型可能收到授权查询返回的值，包括 `token`、`password` 或 `api_key` 等列的内容。请只查询任务需要的列。返回行数和结果大小仍有限制。
 
 展开工具调用，可以查看连接、访问方式、SQL 和返回的数据行。

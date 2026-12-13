@@ -38,6 +38,8 @@ The assistant runs SQL in one of two ways:
 - A **read-only query** runs on its own connection inside a READ ONLY transaction. It cannot see changes you have not committed yet in a manual transaction. In PostgreSQL, the database account controls data access. Both the read-only workspace and the AI query tool reject calls to cancel or terminate a backend or change an advisory lock. For MySQL and MariaDB, both reject named lock changes.
 - **Executing SQL** in a session uses that session's connection and follows the [execution mode](ai.md#execution-modes) you chose.
 
+Independent read-only queries run without individual approval. PostgreSQL allows queries on `pg_catalog.pg_proc` and `pg_catalog.pg_settings` subject to the account’s privileges. For MySQL and MariaDB, query `information_schema` separately from application tables. Oracle supports `SELECT *` and `SELECT t.*` on application tables. Specify columns explicitly for supported `SYS` catalog views.
+
 The model can receive values returned by an authorized query, including columns named `token`, `password` or `api_key`. Select only the columns needed for the task. Row and result size limits still apply.
 
 Expand a tool call to see the connection, the access mode, the SQL and the rows it returned.
