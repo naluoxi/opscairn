@@ -149,12 +149,12 @@ func matchesDisclosureField(text, key, value string) bool {
 		path := disclosureText(value)
 		// The filesystem root carries no asset detail and occurs in URL schemes.
 		return path != "/" && containsDisclosureValue(text, path)
-	case "address", "hostname", "database_name", "password", "token", "secret", "api_key", "private_key":
+	case "address", "database_name", "password", "token", "secret", "api_key", "private_key":
 		return containsDisclosureValue(text, disclosureText(value))
 	case "id", "host_id", "database_id", "connection_id", "memory_id", "session_id", "execution_id", "related_host_ids":
 		// Resource IDs are long decimal strings. Avoid matching ordinary numbers.
 		return len(value) >= 12 && containsDisclosureValue(text, value)
-	case "name", "host_name", "connection_name", "database":
+	case "name", "hostname", "host_name", "connection_name", "database":
 		name := disclosureText(value)
 		// Bare product names are ambiguous, even if used as an asset label.
 		return strings.ContainsAny(name, " -_.") && containsDisclosureValue(text, name)

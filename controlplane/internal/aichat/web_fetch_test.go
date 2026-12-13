@@ -31,7 +31,7 @@ func TestTavilyExtractBoundary(t *testing.T) {
 		"timeout":       float64(10),
 		"include_usage": true,
 	}
-	for _, addr := range []string{"10.0.0.2", "127.0.0.1", "::1", "::ffff:192.168.0.1", "100.64.1.1", "198.18.0.2", "2001:db8::4", "fe80::1", "fd00::1"} {
+	for _, addr := range []string{"10.0.0.2", "127.0.0.1", "::1", "::ffff:192.168.0.1", "100.64.1.1", "198.18.0.2", "2001:db8::4", "2001:2::d6", "fe80::1", "fd00::1"} {
 		if publicWebIP(netip.MustParseAddr(addr)) {
 			t.Errorf("private or reserved DNS address accepted: %s", addr)
 		}
@@ -62,7 +62,11 @@ func TestTavilyExtractBoundary(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.raw))}, nil
 			})
 			client := tavilyClient{client: &http.Client{Transport: transport}, lookup: syntheticWebDNS}
-			got, err := client.extract(t.Context(), []byte("fixture-only"), page, extractionURL(page))
+			address, err := extractionURL(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.extract(t.Context(), []byte("fixture-only"), page, address)
 			if !errors.Is(err, tc.want) {
 				t.Fatal("unexpected error", err)
 			}
@@ -76,7 +80,7 @@ func TestTavilyExtractBoundary(t *testing.T) {
 				t.Error("private destination forwarded to Tavily")
 				return nil, errWebRejected
 			})
-			if _, err := client.extract(t.Context(), []byte("fixture-only"), page, extractionURL(page)); err != errWebRejected {
+			if _, err := client.extract(t.Context(), []byte("fixture-only"), page, address); err != errWebNonPublic {
 				t.Fatal(err)
 			}
 		})
@@ -108,6 +112,9 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 	dns := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 		if host == managedHost {
 			t.Error("managed asset hostname was sent to DNS")
+		}
+		if host == "broken.example.org" {
+			return nil, errors.New("internal resolver detail")
 		}
 		if host == "private-dns.example.org" {
 			return []netip.Addr{netip.MustParseAddr("10.1.0.7")}, nil
@@ -150,6 +157,7 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 		t.Fatal("quoted public URL with a workspace reference was not delivered")
 	}
 	reply(fixture("selected", selected), fixture("private", "https://dashboard.internal/"),
+		fixture("broken", "https://broken.example.org/"), fixture("invalid", "ftp://example.org/"),
 		fixture("private-dns", "https://private-dns.example.org/"), fixture("asset", "https://"+managedHost+"/"),
 		fixture("userinfo", "https://user:fixture-password@go.dev/ref/spec"),
 		fixture("encoded-token", "https://go.dev/ref/spec?%74oken=fixture-private"),
@@ -170,11 +178,28 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 	if result.Status != "completed" || !strings.Contains(result.Output, candidates[0].ID) {
 		t.Fatal("extracted source was not citable", result.Status)
 	}
-	for _, id := range []string{"private", "private-dns", "asset", "userinfo", "encoded-token", "signed"} {
-		if !slices.ContainsFunc(result.Tools, func(tool ToolView) bool {
-			return tool.CallID == id && tool.Status == "failed" && strings.Contains(string(tool.Result), "public_input_required")
-		}) {
-			t.Errorf("expected fetch %s to record a preflight rejection", id)
+	for id, reason := range map[string]string{
+		"broken": "web_dns_failed", "invalid": "web_invalid_url", "private-dns": "web_non_public_address",
+		"private": "web_disclosure_rejected", "asset": "web_disclosure_rejected", "userinfo": "web_disclosure_rejected",
+		"encoded-token": "web_disclosure_rejected", "signed": "web_disclosure_rejected",
+	} {
+		index := slices.IndexFunc(result.Tools, func(tool ToolView) bool { return tool.CallID == id })
+		if index < 0 || result.Tools[index].Status != "failed" {
+			t.Fatalf("expected fetch %s to record a preflight rejection", id)
+		}
+		var outcome struct {
+			Error struct {
+				Code   string
+				Reason string `json:"reason_code"`
+			}
+		}
+		raw := result.Tools[index].Result
+		code := "public_input_required"
+		if id == "broken" {
+			code = "web_dns_failed"
+		}
+		if err := json.Unmarshal(raw, &outcome); err != nil || outcome.Error.Code != code || outcome.Error.Reason != reason || strings.Contains(string(raw), "internal resolver detail") {
+			t.Errorf("unexpected failure for %s: %s", id, raw)
 		}
 	}
 }

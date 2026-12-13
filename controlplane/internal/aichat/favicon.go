@@ -96,7 +96,7 @@ func faviconHostname(sourceURL string) string {
 }
 
 func (s *Service) fetchSourceIcon(ctx context.Context, host string) []byte {
-	if s.settings == nil || !s.web.checkPublicDNS(ctx, host) {
+	if s.settings == nil || s.web.checkPublicDNS(ctx, host) != nil {
 		return nil
 	}
 	proxy, err := s.settings.IconServiceProxy(ctx)

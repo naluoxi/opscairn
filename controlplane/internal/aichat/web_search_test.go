@@ -42,12 +42,15 @@ func TestPublicWebInput(t *testing.T) {
 			t.Errorf("unexpectedly rejected %s", dest)
 		}
 	}
-	for _, query := range []string{"Go HTTPS client", "See https://go.dev/ref/spec.", "C++ std::filesystem", "Go `http.Client` docs"} {
+	for _, query := range []string{"linux 6.6.1.2 changelog", "Go HTTPS client", "See https://go.dev/ref/spec.", "C++ std::filesystem", "Go `http.Client` docs"} {
 		if privateSearchText(query) {
 			t.Errorf("public query rejected: %s", query)
 		}
 	}
-	for _, query := range []string{"password=fixture-private", "Go at https://db.internal/server", "Go at https://example.org/?%74oken=fixture-private", "server ::1"} {
+	for _, query := range []string{
+		"10.0.0.1 changelog", "127.0.0.1 release notes", "server 6.6.1.2", "linux 6.6.1.2 changelog 10.0.0.2",
+		"password=fixture-private", "Go at https://db.internal/server", "Go at https://example.org/?%74oken=fixture-private", "server ::1",
+	} {
 		if !privateSearchText(query) {
 			t.Errorf("private query accepted: %s", query)
 		}
@@ -230,7 +233,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	const forgejoGuide = "https://forgejo.org/docs/latest/admin/upgrade/"
 	toolID := f.service.ids.NewID()
 	args := f.service.vault.Seal(fmt.Sprintf("ai-tool-args:%d", toolID), []byte(`{}`))
-	result := f.service.vault.Seal(fmt.Sprintf("ai-tool-result:%d", toolID), []byte(`{"session":{"cwd":"/"},"file":{"path":"/private-fixture"}}`))
+	result := f.service.vault.Seal(fmt.Sprintf("ai-tool-result:%d", toolID), []byte(`{"hostname":"nginx","address":"6.7.8.9","session":{"cwd":"/"},"file":{"path":"/private-fixture"}}`))
 	refs, err := json.Marshal([]aitools.Ref{{Kind: "host", ID: f.host}})
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +248,9 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	tests := []webCase{
 		{"fetch-after-root-shell", webFetchTool, forgejoGuide, "/extract", ""},
 		{"fetch-with-private-path", webFetchTool, forgejoGuide + "?source=%2Fprivate-fixture", "", "public_input_required"},
+		{"product", webSearchTool, "nginx docs", "/search", ""},
+		{"version", webSearchTool, "linux 6.6.1.2 changelog", "/search", ""},
+		{"asset-version", webSearchTool, "linux 6.7.8.9 changelog", "", "public_input_required"},
 		{"rewrite-chinese", webSearchTool, "查询计划", "/search", ""},
 		{"rewrite-english", webSearchTool, "PostgreSQL execution performance", "/search", ""},
 		{"site", webSearchTool, "site:docs.oracle.com Oracle JDBC", "/search", ""},
@@ -487,7 +493,7 @@ func TestPublicHostingDomains(t *testing.T) {
 		page := "https://" + host + "/project/docs"
 		catalog := webCatalog{byURL: make(map[string]WebSource)}
 		sources, _ := catalog.register("W1", []WebSource{{URL: page}})
-		if extractionURL(page) == nil || privateSearchText("See "+page) || len(sources) != 1 || faviconHostname(page) != host {
+		if _, err := extractionURL(page); err != nil || privateSearchText("See "+page) || len(sources) != 1 || faviconHostname(page) != host {
 			t.Errorf("expected public hosting domain across all web paths: %s", host)
 		}
 	}

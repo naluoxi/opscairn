@@ -33,10 +33,12 @@ const (
 
 var (
 	errWebUnavailable = errors.New("web retrieval is unavailable")
+	errWebURL         = errors.New("invalid or unsupported web URL")
 	errWebRejected    = errors.New("external input is not public")
 	errWebProvider    = errors.New("web retrieval provider failed")
 	webSecrets        = regexp.MustCompile(`(?i)(-----BEGIN |(?:tvly-|sk-)[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{12,}|(?:authorization|password|passwd|secret|token|api[-_ ]?key)\s*[:=]\s*\S+|bearer\s+\S+)`)
 	webPrivateText    = regexp.MustCompile(`(?i)(https?://|\b(?:localhost|[a-z0-9-]+\.(?:local|internal|lan|home|localhost|corp|test))\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|[a-z0-9_+.%-]+@[a-z0-9.-]+\.[a-z]{2,}|[/\\][a-z0-9_.-]+[/\\])`)
+	webReleaseVersion = regexp.MustCompile(`(?i)\b\d{1,3}(?:\.\d{1,3}){3}\s+(?:changelog|release notes)\b`)
 	webIPv6Text       = regexp.MustCompile(`(?i)[a-z0-9_:]+:[a-z0-9_:]+`)
 	webSecretParam    = regexp.MustCompile(`(?i)^(?:(?:(?:access|refresh|id|auth|session)[-_])?(?:token|secret|password|passwd|credential|authorization|auth|api[-_]?key|signature|sig|session(?:[-_]id)?|jwt)|(?:x-amz|x-goog)[-_](?:signature|credential|security[-_]token))$`)
 	searchURLInText   = regexp.MustCompile(`(?i)https?://[^\s<>"'\x60，。！？；]+`)
@@ -99,60 +101,71 @@ func (w *webCatalog) register(scope string, in []WebSource) (results, added []We
 }
 
 func publicWebURL(raw string) (string, bool) {
-	if len(raw) > 2048 || strings.ContainsAny(raw, "\\\r\n\t ") || webSecrets.MatchString(raw) {
+	u, err := parseWebURL(raw)
+	if err != nil {
 		return "", false
 	}
+	return u.String(), true
+}
+
+func parseWebURL(raw string) (*url.URL, error) {
+	if len(raw) > 2048 || strings.ContainsAny(raw, "\\\r\n\t ") {
+		return nil, errWebURL
+	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || u.Opaque != "" {
-		return "", false
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" {
+		return nil, errWebURL
+	}
+	if u.User != nil || webSecrets.MatchString(raw) {
+		return nil, errWebRejected
 	}
 	host := strings.ToLower(u.Hostname())
 	// Private suffixes identify hosted tenants. Check the registry at the TLD,
 	// then require a registrable name under the full suffix below.
 	_, icann := publicsuffix.PublicSuffix(host[strings.LastIndexByte(host, '.')+1:])
 	if !icann || net.ParseIP(host) != nil {
-		return "", false
+		return nil, errWebRejected
 	}
 	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
-		return "", false
+		return nil, errWebURL
 	}
 	for _, label := range strings.Split(host, ".") {
 		if label == "" || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-			return "", false
+			return nil, errWebURL
 		}
 	}
 	if strings.IndexFunc(u.Path+u.Fragment, unicode.IsControl) >= 0 {
-		return "", false
+		return nil, errWebURL
 	}
 	if u.Port() != "" && !(u.Scheme == "https" && u.Port() == "443" || u.Scheme == "http" && u.Port() == "80") {
-		return "", false
+		return nil, errWebURL
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return "", false
+		return nil, errWebURL
 	}
 	if query.Has("state") && query.Has("code") {
-		return "", false
+		return nil, errWebRejected
 	}
 	for name, values := range query {
 		if webSecretParam.MatchString(name) {
-			return "", false
+			return nil, errWebRejected
 		}
 		for _, value := range values {
 			if webSecrets.MatchString(value) || privateWebText(value) {
-				return "", false
+				return nil, errWebRejected
 			}
 		}
 	}
 	if webSecrets.MatchString(u.Path) || webSecrets.MatchString(u.Fragment) {
-		return "", false
+		return nil, errWebRejected
 	}
 	u.Host = host
 	if u.Path == "" {
 		u.Path = "/"
 	}
 	// Explicit empty query strings, encoded paths and fragment spelling survive.
-	return u.String(), true
+	return u, nil
 }
 
 func privateWebText(text string) bool {
@@ -174,34 +187,46 @@ func privateSearchText(text string) bool {
 	// Exempt validated public URLs from the private address and path heuristic.
 	// Validate the full candidate and leave the original query intact for Tavily.
 	outsideURLs := searchURLInText.ReplaceAllStringFunc(text, func(candidate string) string {
-		if disclosableWebURL(candidate) != nil || disclosableWebURL(strings.TrimRight(candidate, ".,!?;:)]")) != nil {
+		_, err := disclosableWebURL(candidate)
+		if err != nil {
+			_, err = disclosableWebURL(strings.TrimRight(candidate, ".,!?;:)]"))
+		}
+		if err == nil {
 			return " "
 		}
 		return candidate
 	})
+	// Only relax the address heuristic in release queries. Disclosure checks
+	// still compare the original argument against managed addresses and history.
+	outsideURLs = webReleaseVersion.ReplaceAllStringFunc(outsideURLs, func(match string) string {
+		ip, err := netip.ParseAddr(strings.Fields(match)[0])
+		if err == nil && publicWebIP(ip) {
+			return " "
+		}
+		return match
+	})
 	return privateWebText(outsideURLs)
 }
 
-func disclosableWebURL(raw string) *url.URL {
-	normalized, valid := publicWebURL(raw)
-	if !valid {
-		return nil
+func disclosableWebURL(raw string) (*url.URL, error) {
+	u, err := parseWebURL(raw)
+	if err != nil {
+		return nil, err
 	}
-	u, err := url.Parse(normalized)
-	if err != nil || privateWebText(u.Host) || privateWebText(u.Fragment) {
-		return nil
+	if privateWebText(u.Host) || privateWebText(u.Fragment) {
+		return nil, errWebRejected
 	}
 	for _, segment := range strings.Split(u.Path, "/") {
 		if privateWebText(segment) {
-			return nil
+			return nil, errWebRejected
 		}
 	}
 	for name := range u.Query() {
 		if webSecrets.MatchString(name) || privateWebText(name) {
-			return nil
+			return nil, errWebRejected
 		}
 	}
-	return u
+	return u, nil
 }
 
 type tavilyClient struct {

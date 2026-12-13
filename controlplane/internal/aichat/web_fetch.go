@@ -15,6 +15,8 @@ import (
 const webFetchTool = "web_fetch"
 
 var (
+	errWebDNS           = errors.New("web DNS lookup failed")
+	errWebNonPublic     = errors.New("web DNS returned a non-public address")
 	errWebExtraction    = errors.New("web page extraction failed")
 	excludedWebPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
@@ -50,22 +52,25 @@ func publicWebIP(address netip.Addr) bool {
 	return true
 }
 
-func (t *tavilyClient) checkPublicDNS(ctx context.Context, host string) bool {
+func (t *tavilyClient) checkPublicDNS(ctx context.Context, host string) error {
 	if t.lookup == nil {
-		return false
+		return errWebDNS
 	}
 	dnsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	addresses, err := t.lookup(dnsCtx, "ip", host)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || len(addresses) == 0 {
-		return false
+		return errWebDNS
 	}
 	for _, address := range addresses {
 		if !publicWebIP(address) {
-			return false
+			return errWebNonPublic
 		}
 	}
-	return true
+	return nil
 }
 
 type webFetchResult struct {
@@ -74,17 +79,20 @@ type webFetchResult struct {
 	Credits *int      `json:"credits,omitempty"`
 }
 
-func extractionURL(target string) *url.URL {
-	address := disclosableWebURL(target)
-	if address != nil {
+func extractionURL(target string) (*url.URL, error) {
+	address, err := disclosableWebURL(target)
+	if err == nil {
 		address.Fragment, address.RawFragment = "", ""
 	}
-	return address
+	return address, err
 }
 
 func (t *tavilyClient) extract(ctx context.Context, key []byte, target string, address *url.URL) (webFetchResult, error) {
-	if address == nil || !t.checkPublicDNS(ctx, address.Hostname()) {
-		return webFetchResult{}, errWebRejected
+	if address == nil {
+		return webFetchResult{}, errWebURL
+	}
+	if err := t.checkPublicDNS(ctx, address.Hostname()); err != nil {
+		return webFetchResult{}, err
 	}
 	pageURL := address.String()
 	response, err := t.post(ctx, "/extract", key, map[string]any{
@@ -123,9 +131,9 @@ func (r *Run) executeWebFetch(call aitools.Call, emit func(Event) error) (aitool
 		return aitools.Outcome{}, err
 	}
 	target := strings.TrimSpace(input.URL)
-	address := extractionURL(target)
-	if address == nil {
-		return aitools.Outcome{}, errWebRejected
+	address, err := extractionURL(target)
+	if err != nil {
+		return aitools.Outcome{}, err
 	}
 	// Fragments remain local for citations and are never sent to Extract.
 	if err := r.checkWebDisclosure(address.String()); err != nil {
