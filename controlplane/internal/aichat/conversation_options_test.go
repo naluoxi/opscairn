@@ -54,11 +54,19 @@ func TestConversationCapabilityParameters(t *testing.T) {
 }
 
 func TestPortableHistoryAndSummaryExcludeOpaqueState(t *testing.T) {
-	turn := Turn{Output: "answer", ReasoningSummary: "visible reasoning", native: json.RawMessage(`{"encrypted_content":"opaque-state"}`)}
+	turn := Turn{
+		Output: "answer", ReasoningSummary: "visible reasoning",
+		native: json.RawMessage(`{"encrypted_content":"opaque-state"}`),
+		Tools:  []ToolView{{Name: "database_query_sql", Result: json.RawMessage(`{"password":"fixture-value"}`)}},
+	}
 	for _, protocol := range []string{"responses", "chat-completions", "anthropic"} {
-		raw := portableHistory(protocol, turn)
-		if strings.Contains(string(raw), "opaque-state") || !strings.Contains(string(raw), "visible reasoning") {
-			t.Fatal("portable boundary violated")
+		for _, raw := range []json.RawMessage{portableHistory(protocol, turn), summaryHistoryItems(Model{Protocol: protocol}, turn)} {
+			if strings.Contains(string(raw), "opaque-state") || !strings.Contains(string(raw), "fixture-value") {
+				t.Fatal("model switch or summary lost business data or exposed opaque state")
+			}
+		}
+		if !strings.Contains(string(portableHistory(protocol, turn)), "visible reasoning") {
+			t.Fatal("portable history lost visible reasoning")
 		}
 	}
 	raw := json.RawMessage(`{"role":"assistant","content":[{"type":"thinking","thinking":"signed-secret","signature":"signature-value"},{"type":"redacted_thinking","data":"opaque-state"},{"type":"text","text":"visible"}]}`)
