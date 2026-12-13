@@ -162,7 +162,7 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 	if err := s.finish(actor, view.ID, status, encoded); err != nil {
 		return outcome, ErrOutcomeUnknown
 	}
-	outcome.Data = publicHostManagementResult(encoded)
+	outcome.Data = currentResultVersion.project(encoded, false)
 	outcome.Refs = []ResourceRef{item.binding.Resource}
 	outcome.Failed, outcome.Stop = dispatchErr != nil || unknown, unknown
 	return outcome, nil
@@ -202,18 +202,6 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 AND (actio
 	var data map[string]json.RawMessage
 	err = json.Unmarshal(plainResult, &data)
 	return sealed, data, err
-}
-
-func publicHostManagementResult(encoded []byte) json.RawMessage {
-	var data map[string]json.RawMessage
-	if json.Unmarshal(encoded, &data) != nil {
-		return json.RawMessage(`{"error":"执行结果无法安全解析"}`)
-	}
-	delete(data, "private_credential")
-	delete(data, "file_snapshot")
-	public, _ := json.Marshal(data)
-	redacted, _ := redactExecutionData(public)
-	return redacted
 }
 
 // A transport failure is never permission to resend the original mutation.
@@ -260,7 +248,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, acto
 	if status == "unknown" || status == "running" {
 		response, err := s.hub.ExchangeExecution(ctx, sealed.Binding.AgentID, execution.Request{Action: "manage_result", Instance: sealed.Binding.Instance, Session: sealed.Binding.RemoteID, Management: &execution.ManagementRequest{ID: fmt.Sprint(id)}})
 		if err != nil || response.Management == nil || !response.Management.OutcomeKnown {
-			outcome.Data = publicHostManagementResult(result)
+			outcome.Data = sealed.ResultVersion.project(result, false)
 			outcome.Failed, outcome.Stop = true, true
 			return outcome, true, nil
 		}
@@ -270,9 +258,9 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, acto
 		}
 		defer clear(encoded)
 		status = nextStatus
-		outcome.Data = publicHostManagementResult(encoded)
+		outcome.Data = sealed.ResultVersion.project(encoded, false)
 	} else {
-		outcome.Data = publicHostManagementResult(result)
+		outcome.Data = sealed.ResultVersion.project(result, false)
 	}
 	outcome.Refs = []ResourceRef{sealed.Binding.Resource}
 	outcome.Failed = status != "completed"

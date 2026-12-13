@@ -75,16 +75,11 @@ func (s *ExecutionService) ExecutionProgress(ctx context.Context, actor *auth.Us
 			Status: view.Status, Description: view.Description, Reason: view.Reason, Result: view.Result,
 		}
 		if background {
-			raw, _ := json.Marshal(ExecutionBackgroundTask{
-				Asset: job.binding.Name, Summary: view.Description, StartedAt: job.startedAt,
+			task := ExecutionBackgroundTask{
+				Asset:   backgroundTaskText(job.binding.Name),
+				Summary: backgroundTaskText(view.Description), StartedAt: job.startedAt,
 				DeadlineReached: errors.Is(job.ctx.Err(), context.DeadlineExceeded),
-			})
-			redacted, _ := redactExecutionData(raw)
-			var task ExecutionBackgroundTask
-			if err := json.Unmarshal(redacted, &task); err != nil {
-				return nil, err
 			}
-			task.Asset, task.Summary = backgroundTaskText(task.Asset), backgroundTaskText(task.Summary)
 			progress.BackgroundTask = &task
 			backgroundBindings[view.ExecutionID] = job.binding
 		}
@@ -125,14 +120,11 @@ AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancel
 			if err != nil {
 				return nil, err
 			}
-			view.Result = boundedShellOutput(plain)
+			view.Result = sealed.ResultVersion.project(plain, true)
 			clear(plain)
 		}
-		encoded, _ := json.Marshal(view)
-		encoded, _ = redactExecutionData(encoded)
-		if err := json.Unmarshal(encoded, &view); err != nil {
-			return nil, err
-		}
+		view.Description = sealed.ResultVersion.text(view.Description)
+		view.Reason = sealed.ResultVersion.text(view.Reason)
 		views[view.ExecutionID] = view
 	}
 	if err := rows.Err(); err != nil {

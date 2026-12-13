@@ -217,7 +217,7 @@ func executionDefinitionsForMode(version int, mode operation.Mode) []aitools.Def
 	if version == operation.InlineSessionToolVersion {
 		definitions = append(definitions, aitools.Definition{
 			Name:        "execution_list",
-			Description: "Refresh the current conversation's active background Shell tasks. Call with {} when you need current status or an execution_id before using execution_get_output or execution_cancel. Returns executions with execution_id, session_id, status and a short redacted description. An empty array means no visible active background tasks. Treat unknown status as unconfirmed. This call returns immediately and does not read command output or affect execution.",
+			Description: "Refresh the current conversation's active background Shell tasks. Call with {} when you need current status or an execution_id before using execution_get_output or execution_cancel. Returns executions with execution_id, session_id, status and a short description. An empty array means no visible active background tasks. Treat unknown status as unconfirmed. This call returns immediately and does not read command output or affect execution.",
 			Parameters:  json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		})
 	}

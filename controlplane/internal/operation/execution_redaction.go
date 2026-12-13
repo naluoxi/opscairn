@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
-
-	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 )
 
 const redactedExecutionValue = "[REDACTED]"
@@ -26,6 +24,14 @@ var executionSecretPatterns = []struct {
 	{regexp.MustCompile(`(://[^/\s:@]+:)[^@\s]+@`), `${1}` + redactedExecutionValue + `@`},
 }
 
+// Used only for preflight inspection and unversioned ledger replay.
+func redactExecutionText(text string) string {
+	for _, rule := range executionSecretPatterns {
+		text = rule.pattern.ReplaceAllString(text, rule.replace)
+	}
+	return text
+}
+
 func executionContainsSecret(request ExecutionRequest) bool {
 	request.Command = shellCredentialMaterial(request.Command, false)
 	if request.SQL != "" {
@@ -37,8 +43,7 @@ func executionContainsSecret(request ExecutionRequest) bool {
 	if err != nil || reviewURLCredentials.Match(encoded) {
 		return true
 	}
-	_, changed := redactExecutionData(encoded)
-	return changed
+	return inspectionContainsSecret(encoded)
 }
 
 // A validated SQL statement can appear verbatim in the human-readable
@@ -74,71 +79,42 @@ func secretExecutionField(name string) bool {
 	return false
 }
 
-// This is a best-effort output boundary, not a detector for arbitrary secrets.
-// It runs before preview truncation so a truncated PEM cannot escape matching.
-// The original execution fact remains encrypted in the operation ledger.
-func redactExecutionData(raw []byte) ([]byte, bool) {
+func inspectionContainsSecret(raw []byte) bool {
 	var data any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if decoder.Decode(&data) != nil {
-		return []byte(`{"error":"执行结果无法安全解析"}`), true
+		return true
 	}
+	_, changed := maskLegacyValue(data)
+	return changed
+}
+
+// Only use on a disposable inspection copy or an old Shell/file receipt.
+// New tool output never passes through these heuristics.
+func maskLegacyValue(value any) (any, bool) {
 	changed := false
-	var redact func(any) any
-	redact = func(value any) any {
-		switch item := value.(type) {
-		case map[string]any:
-			// This internal envelope is never model, history or progress data,
-			// including when byte slices have been encoded as innocuous base64.
-			if _, present := item["private_credential"]; present {
-				delete(item, "private_credential")
+	switch item := value.(type) {
+	case map[string]any:
+		for key, child := range item {
+			if key == "private_credential" {
+				delete(item, key)
 				changed = true
+			} else if child != nil && secretExecutionField(key) {
+				item[key], changed = redactedExecutionValue, true
+			} else if masked, ok := maskLegacyValue(child); ok {
+				item[key], changed = masked, true
 			}
-			// Tabular SQL results carry names and cell values separately.
-			columns, _ := item["columns"].([]any)
-			rows, _ := item["rows"].([]any)
-			for index, column := range columns {
-				name, _ := column.(string)
-				if !secretExecutionField(name) && !dbworkspace.SensitiveResultColumn(name) {
-					continue
-				}
-				for _, row := range rows {
-					if cells, ok := row.([]any); ok && index < len(cells) && cells[index] != nil {
-						cells[index], changed = redactedExecutionValue, true
-					}
-				}
-			}
-			for key, child := range item {
-				if secretExecutionField(key) && child != nil {
-					item[key], changed = redactedExecutionValue, true
-				} else {
-					item[key] = redact(child)
-				}
-			}
-		case []any:
-			for index, child := range item {
-				item[index] = redact(child)
-			}
-		case string:
-			for _, rule := range executionSecretPatterns {
-				next := rule.pattern.ReplaceAllString(item, rule.replace)
-				changed = changed || next != item
-				item = next
-			}
-			return item
 		}
-		return value
-	}
-	data = redact(data)
-	if changed {
-		if object, ok := data.(map[string]any); ok {
-			object["sensitive_output_redacted"] = true
+	case []any:
+		for i, child := range item {
+			if masked, ok := maskLegacyValue(child); ok {
+				item[i], changed = masked, true
+			}
 		}
+	case string:
+		masked := redactExecutionText(item)
+		return masked, masked != item
 	}
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return []byte(`{"error":"执行结果无法安全编码"}`), true
-	}
-	return encoded, changed
+	return value, changed
 }

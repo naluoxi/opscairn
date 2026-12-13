@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -89,26 +88,8 @@ func (j *shellExecutionJob) snapshotLocked() BackgroundExecutionView {
 	}
 	view := BackgroundExecutionView{ExecutionID: j.id, SessionID: j.binding.ID, Status: j.status,
 		Description: j.request.Description, Reason: j.request.Reason, Result: payload}
-	encoded, _ := json.Marshal(view)
-	encoded, _ = redactExecutionData(encoded)
-	_ = json.Unmarshal(encoded, &view)
-	view.Result = boundedShellOutput(shellStopResult(view.Result, j.stopRequestedBy))
+	view.Result = currentResultVersion.project(shellStopResult(view.Result, j.stopRequestedBy), true)
 	return view
-}
-
-func boundedShellOutput(raw json.RawMessage) json.RawMessage {
-	redacted, changed := redactExecutionData(raw)
-	if len(redacted) <= 48*1024 {
-		return redacted
-	}
-	var payload map[string]json.RawMessage
-	if json.Unmarshal(redacted, &payload) != nil {
-		return json.RawMessage(`{"error":"invalid_execution_result"}`)
-	}
-	preview, _ := json.Marshal(map[string]any{"truncated": true, "preview": string(redacted[:16*1024]), "sensitive_output_redacted": changed})
-	payload["result"] = preview
-	encoded, _ := json.Marshal(payload)
-	return encoded
 }
 
 // WithCompletionHandler registers the delivery hook before tools can start.
@@ -521,17 +502,7 @@ func (s *ExecutionService) BackgroundExecutions(ctx context.Context, actor *auth
 		}
 		view := BackgroundExecutionSummary{ExecutionID: job.id, SessionID: job.binding.ID,
 			Status: job.status, Description: job.request.Description, resource: job.binding.Resource}
-		command := strings.TrimSpace(job.request.Command)
 		job.mu.Unlock()
-		// The description is model-authored and may repeat the exact command.
-		if command != "" {
-			view.Description = strings.ReplaceAll(view.Description, command, "[REDACTED]")
-		}
-		raw, _ := json.Marshal(view)
-		redacted, _ := redactExecutionData(raw)
-		if err := json.Unmarshal(redacted, &view); err != nil {
-			return nil, err
-		}
 		view.Description = backgroundTaskText(view.Description)
 		views = append(views, view)
 	}
@@ -743,7 +714,7 @@ WHERE id=$1 AND stop_requested_by='' AND status='unknown' RETURNING stop_request
 				payload["cancel_requested"] = true
 			}
 			encoded, _ := json.Marshal(payload)
-			return ExecutionOutcome{Data: boundedShellOutput(encoded), Refs: []ResourceRef{binding.Resource}, Failed: status == "failed" || status == "cancelled", Stop: status == "unknown"}, nil
+			return ExecutionOutcome{Data: sealed.ResultVersion.project(encoded, true), Refs: []ResourceRef{binding.Resource}, Failed: status == "failed" || status == "cancelled", Stop: status == "unknown"}, nil
 		}
 	}
 	var plain []byte
@@ -756,6 +727,5 @@ WHERE id=$1 AND stop_requested_by='' AND status='unknown' RETURNING stop_request
 	} else {
 		plain, _ = json.Marshal(map[string]any{"execution_id": request.ExecutionID, "running": false, "status": status})
 	}
-	redacted := boundedShellOutput(plain)
-	return ExecutionOutcome{Data: redacted, Refs: []ResourceRef{sealed.Binding.Resource}, Failed: status == "failed" || status == "cancelled", Stop: status == "unknown"}, nil
+	return ExecutionOutcome{Data: sealed.ResultVersion.project(plain, true), Refs: []ResourceRef{sealed.Binding.Resource}, Failed: status == "failed" || status == "cancelled", Stop: status == "unknown"}, nil
 }

@@ -36,8 +36,8 @@ func TestPrivateJobPayloadRetainsOnlyEncryptedTransientState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(stored)
-	public, changed := redactExecutionData(stored)
-	if !changed || bytes.Contains(public, []byte("private_credential")) || bytes.Contains(public, []byte(content)) ||
+	public := currentResultVersion.project(stored, true)
+	if bytes.Contains(public, []byte("private_credential")) || bytes.Contains(public, []byte(content)) ||
 		bytes.Contains(public, []byte(base64.StdEncoding.EncodeToString([]byte(content)))) || bytes.Contains(public, []byte("private-test-generated-secret")) {
 		t.Fatal("model/progress boundary retained private bytes or their base64 envelope")
 	}
@@ -109,14 +109,6 @@ func TestPrivateJobOutputLimitDoesNotDiscardRecoverySecret(t *testing.T) {
 	}
 }
 
-func TestPrivateEnvelopeIsRemovedRecursivelyBeforeOutputTruncation(t *testing.T) {
-	raw := []byte(`{"result":{"private_credential":{"content":"cHJpdmF0ZQ==","secret":"c2VjcmV0"}},"items":[{"private_credential":"another-shape"}],"credential_artifact":{"id":"42","label":"Private result"}}`)
-	public, changed := redactExecutionData(raw)
-	if !changed || bytes.Contains(public, []byte("private_credential")) || bytes.Contains(public, []byte("cHJpdmF0ZQ==")) || bytes.Contains(public, []byte("c2VjcmV0")) {
-		t.Fatal("an internal envelope shape bypassed recursive public redaction")
-	}
-}
-
 func TestPrivateRuntimeReferenceFollowsTheSelectedApprovalMode(t *testing.T) {
 	binding := executionBinding{ExecutionSessionView: ExecutionSessionView{CWD: "/root"}}
 	request := ExecutionRequest{PrivateOutput: true, Command: `printf 'Password: %s\n' "$OPSCAIRN_GENERATED_SECRET" >&3`}
@@ -149,6 +141,23 @@ CREATE USER example IDENTIFIED BY 'literal-password';
 SQL`} {
 		if privateShellTemplateSafe(command) {
 			t.Fatal("private output admitted identified literal credential material")
+		}
+	}
+}
+
+func TestPublicExecutionResultSeparatesLedgerAndBusinessFields(t *testing.T) {
+	raw := []byte(`{"private_credential":{"content":"private-bytes"},"file_snapshot":{"content":"snapshot-bytes"},"result":{"rows":[[{"private_credential":"business","file_snapshot":42}]]},"credential_artifact":{"id":"42"}}`)
+	got := currentResultVersion.project(raw, false)
+	clear(raw)
+	want := `{"credential_artifact":{"id":"42"},"result":{"rows":[[{"private_credential":"business","file_snapshot":42}]]}}`
+	if string(got) != want {
+		t.Fatalf("unexpected public projection: %s", got)
+	}
+	for _, malformed := range []string{"null", "[]", `{"private_credential":`, `{}{}`} {
+		for _, version := range []resultVersion{0, currentResultVersion} {
+			if string(version.project([]byte(malformed), false)) != `{"error":"invalid_execution_result"}` {
+				t.Fatal("accepted invalid execution envelope")
+			}
 		}
 	}
 }

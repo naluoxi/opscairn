@@ -421,11 +421,6 @@ func sqlSecretIdentifier(name string) bool {
 	return strings.HasSuffix(name, "_password") || strings.HasSuffix(name, "_passwd") || strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token") || strings.HasSuffix(name, "_private_key") || strings.HasSuffix(name, "_api_key")
 }
 
-// SensitiveResultColumn marks tabular values for the model-output boundary.
-func SensitiveResultColumn(name string) bool {
-	return sqlSecretIdentifier(name) || strings.EqualFold(name, "authentication_string")
-}
-
 func sqlSecretRelation(schema, name string) bool {
 	if schema == "pg_catalog" {
 		switch name {

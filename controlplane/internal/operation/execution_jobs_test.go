@@ -245,12 +245,12 @@ VALUES(1,'test','responses','http://127.0.0.1:1/v1','test','test',1,'default',''
 	}
 }
 
-func TestExecutionBackgroundOutputRedactedAndBounded(t *testing.T) {
+func TestExecutionBackgroundOutputPreservesTextAndBoundsPreview(t *testing.T) {
 	job := backgroundJob()
 	defer job.cancel()
-	job.result.Stdout = "TOKEN=do-not-expose\n" + strings.Repeat("long output\n", 10000)
+	job.result.Stdout = "TOKEN=fixture-page\n" + strings.Repeat("long output\n", 10000)
 	view := job.snapshot()
-	if len(view.Result) > 48*1024 || strings.Contains(string(view.Result), "do-not-expose") || !strings.Contains(string(view.Result), `"execution_id":"41"`) || !strings.Contains(string(view.Result), `"truncated":true`) {
+	if len(view.Result) > 48*1024 || !strings.Contains(string(view.Result), "fixture-page") || !strings.Contains(string(view.Result), `"execution_id":"41"`) || !strings.Contains(string(view.Result), `"truncated":true`) {
 		t.Fatalf("unsafe or unbounded output: bytes=%d", len(view.Result))
 	}
 }

@@ -14,8 +14,8 @@ func TestFindPrintfOptionIsNotAnAttachedDatabasePassword(t *testing.T) {
 		t.Fatal("a literal find output option must allow review of the original request")
 	}
 	encoded, _ := json.Marshal(map[string]string{"stdout": search})
-	if _, redacted := redactExecutionData(encoded); !redacted {
-		t.Fatal("a command-specific inspection exception was applied to arbitrary output")
+	if !inspectionContainsSecret(encoded) {
+		t.Fatal("a command-specific inspection exception was applied outside command inspection")
 	}
 	for _, command := range []string{
 		search + "; mysql -pfixture-value",

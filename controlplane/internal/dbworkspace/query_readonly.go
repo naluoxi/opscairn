@@ -20,7 +20,7 @@ var ErrReadOnlySQL = errors.New("only supported read-only queries are allowed")
 
 // QueryReadOnly opens an independent physical connection at the sealed target
 // version. It never borrows an execution or manual workspace transaction. The
-// caller still owns Operation admission/audit and result redaction for AI.
+// caller still owns operation admission, auditing and AI result limits.
 func (s *Service) QueryReadOnly(ctx context.Context, actor *auth.User, token string, connection idgen.ID, expectedVersion idgen.Long, statement string) (Result, error) {
 	if expectedVersion <= 0 {
 		return Result{}, ErrInvalid
