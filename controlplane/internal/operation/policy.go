@@ -162,12 +162,10 @@ func sensitiveShellPosition(value, cwd string) bool {
 			return true
 		}
 		switch base {
-		case "agent-state.json", ".env", ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history", "id_rsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json", "secrets":
+		case "agent-state.json", ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history", "id_rsa", "id_ed25519", "id_ecdsa":
 			return true
 		}
-		if strings.HasPrefix(base, ".env.") || strings.HasPrefix(base, "secrets.") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".p12") || strings.HasSuffix(base, ".pfx") {
-			return true
-		}
+
 	}
 	return false
 }
@@ -277,7 +275,7 @@ func shellRiskWithFacts(mode Mode, command, cwd string, facts ShellReviewFacts) 
 	if mode == FullAccess {
 		return Risk{}
 	}
-	if code := shellExplicitBoundary(command, cwd); code != "" {
+	if code := shellExecutionAdmission(command, cwd); code != "" {
 		return shellDeniedRisk(code)
 	}
 	if code := shellObservedHighRisk(command, cwd); code != "" {

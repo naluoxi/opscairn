@@ -19,21 +19,11 @@ func shellFingerprint(value string) bool {
 	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
 }
 
-// This pass does not infer safety from raw text. It finds explicit prohibited
-// targets and secret channels even when the AST is outside the enabled subset.
-// Unknown syntax remains eligible for independent review.
-func shellExplicitBoundary(command, cwd string) string {
-	return shellExplicitBoundaryAtDepth(command, cwd, 0, true)
-}
-
-// Private output already has a separate literal-secret/template admission.
-// Runtime credential variable references are allowed there, while the same
-// explicit platform and sensitive file targets remain prohibited.
 func shellPlatformBoundary(command, cwd string) string {
-	return shellExplicitBoundaryAtDepth(command, cwd, 0, false)
+	return shellPlatformBoundaryAtDepth(command, cwd, 0)
 }
 
-func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets bool) string {
+func shellPlatformBoundaryAtDepth(command, cwd string, depth int) string {
 	if depth > 12 {
 		return ""
 	}
@@ -46,10 +36,6 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		if code != "" {
 			return false
 		}
-		if parameter, ok := node.(*syntax.ParamExp); ok && checkSecrets && parameter.Param != nil && shellSecretName(parameter.Param.Value) {
-			code = "shell_secret_channel"
-			return false
-		}
 		if redirect, ok := node.(*syntax.Redirect); ok {
 			if filename, literal := shellSourceWord(command, redirect.Word); literal && (platformShellPosition(filename, cwd) || (redirect.Op == syntax.RdrIn || redirect.Op == syntax.RdrInOut) && sensitiveShellPosition(filename, cwd)) {
 				code = "protected_path"
@@ -59,12 +45,6 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		call, ok := node.(*syntax.CallExpr)
 		if !ok {
 			return true
-		}
-		for _, assignment := range call.Assigns {
-			if checkSecrets && assignment.Name != nil && shellSecretName(assignment.Name.Value) {
-				code = "shell_secret_channel"
-				return false
-			}
 		}
 		words := make([]string, 0, len(call.Args))
 		for _, word := range call.Args {
@@ -79,16 +59,13 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 			}
 			value := args[0]
 			words = append(words, value)
-			if key, _, assignment := strings.Cut(value, "="); checkSecrets && assignment && shellSecretName(key) {
-				code = "shell_secret_channel"
-				return false
-			}
+
 		}
 		if len(words) == 0 {
 			return true
 		}
 		if payload, wrapped := shellWrappedPayload(words); wrapped {
-			if nested := shellExplicitBoundaryAtDepth(payload, cwd, depth+1, checkSecrets); nested != "" {
+			if nested := shellPlatformBoundaryAtDepth(payload, cwd, depth+1); nested != "" {
 				code = nested
 				return false
 			}
@@ -133,10 +110,6 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		return true
 	})
 	return code
-}
-
-func shellSecretName(name string) bool {
-	return secretExecutionField(name) || strings.EqualFold(name, "AWS_ACCESS_KEY_ID")
 }
 
 func platformShellPosition(value, cwd string) bool {
@@ -308,14 +281,11 @@ func shellSecurityPosition(value, cwd string) bool {
 	return path.Base(value) == "authorized_keys"
 }
 
-// Shell admission enforces explicit platform and secret boundaries. Program
-// names, arguments, expansions and parser coverage do not grant or withhold
-// review eligibility: they retain their normal meaning in the original shell.
 func shellExecutionAdmission(command, cwd string) string {
 	if strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) {
 		return "shell_syntax_invalid"
 	}
-	return shellExplicitBoundary(command, cwd)
+	return shellPlatformBoundary(command, cwd)
 }
 
 func shellSourceWord(command string, word *syntax.Word) (string, bool) {

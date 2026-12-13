@@ -266,18 +266,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 		}
 	}
-	secretInput := request
-	if action == "execute_sql" || action == "query_sql" {
-		// Check SQL using the dialect of the authorized connection below.
-		secretInput.SQL, secretInput.Description, secretInput.Reason = "", "", ""
-	}
-	if request.PrivateOutput {
-		secretInput.Command = ""
-	}
-	// Full access delegates command contents to the authorized target account.
-	// Private output remains available to keep generated credentials out of
-	// model-visible arguments and results; it does not add another approval mode.
-	if mode != FullAccess && (executionContainsSecret(secretInput) || request.PrivateOutput && !privateShellTemplateSafe(request.Command)) {
+	if mode != FullAccess && requiresSecretChannel(action, request) {
 		code, message := "secret_channel_required", "此操作包含凭据，需要受控秘密通道"
 		if request.PrivateOutput {
 			code = "private_credential_check_failed"
@@ -467,20 +456,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 		sqlFacts = &facts
 		risk = executionSQLRisk(mode, action, request, item.binding, sqlFacts)
-	}
-	if action == "execute_shell" && (mode == FullAccess || item.binding.Shell == execution.PowerShell) {
-		// Full access relies on the authorized target account and original
-		// session. PowerShell approval uses its dialect-specific risk above.
-	} else if action == "execute_shell" && request.PrivateOutput {
-		if code := shellPlatformBoundary(request.Command, item.binding.CWD); code != "" {
-			risk = Risk{Denied: true, Code: code}
-		}
-	} else if action == "execute_shell" {
-		if code := shellExecutionAdmission(request.Command, item.binding.CWD); code != "" {
-			risk = Risk{Denied: true, Code: code}
-		} else {
-			risk = shellRisk(mode, request.Command, item.binding.CWD)
-		}
 	}
 	if shellReasonOptional && missingReason && (risk.Approval || risk.Mandatory) {
 		return outcome, executionFailure("execution_intent_required", "此操作需要批准，请提供执行原因")

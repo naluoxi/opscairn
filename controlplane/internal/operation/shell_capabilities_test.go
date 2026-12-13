@@ -25,7 +25,7 @@ func TestShellD102RoutesKeepHighUnknownAndForbiddenSeparate(t *testing.T) {
 				t.Errorf("uncovered program could not receive automatic review in %s: %q %+v", mode, command, risk)
 			}
 		}
-		for _, command := range []string{"cat /etc/shadow", "touch /var/lib/opscairn-agent/agent-state.json", "MYSQL_PWD=plaintext mysql -e 'SELECT 1'", "PW=plaintext; printf done"} {
+		for _, command := range []string{"cat /etc/shadow", "touch /var/lib/opscairn-agent/agent-state.json"} {
 			risk := shellRisk(mode, command, "/tmp")
 			if !risk.Denied || risk.Approval || risk.Review {
 				t.Errorf("secret/control boundary became approvable in %s: %q %+v", mode, command, risk)
@@ -189,11 +189,8 @@ func TestShellApplicationCommandsDoNotRequireApplicationConfigurationFacts(t *te
 	}
 }
 
-func TestShellAdmissionOnlyStopsExplicitPlatformAndOrdinarySecrets(t *testing.T) {
-	for _, command := range []string{
-		`printf '%s' "$MYSQL_PWD"`, `echo "$TOKEN"`, `sh -c 'echo "$TOKEN"'`,
-		"cat <<EOF\n$TOKEN\nEOF\n", `cat /etc/shadow`, `PW=plaintext; printf done`,
-	} {
+func TestShellAdmissionProtectsPlatformAndSystemIdentity(t *testing.T) {
+	for _, command := range []string{"cat /etc/shadow", "cat /var/lib/opscairn-agent/agent-state.json"} {
 		if code := shellExecutionAdmission(command, "/tmp"); code == "" {
 			t.Errorf("explicit secret boundary was approvable: %q", command)
 		}

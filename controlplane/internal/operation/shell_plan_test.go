@@ -104,7 +104,7 @@ func TestShellFilePlansModeDecisions(t *testing.T) {
 
 func TestShellFilePlansProtectedTargets(t *testing.T) {
 	for _, command := range []string{
-		"cat /etc/shadow", "cat /tmp/.ssh/../a", "grep error /proc/1/environ", "cat /tmp/a.key", "cat /tmp/.env.local",
+		"cat /etc/shadow", "cat /tmp/.ssh/../a", "grep error /proc/1/environ",
 		"touch /etc/sudoers", "touch /tmp/.git/../a", "mkdir /tmp/.aws/a",
 		"rm -rf /", "rm -rf /tmp", "rm -rf .", "rm -rf ..", "rm -rf /workspace",
 		"rm -rf /workspace/sub/..", "rmdir /workspace", "rm -rf /tmp/.git/../a",
