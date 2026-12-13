@@ -30,13 +30,18 @@ func TestMySQLExecutionModesKeepDialectAndCapabilityBoundaries(t *testing.T) {
 				t.Errorf("Full acquired an effect-risk admission gate: %s %s", statement, code)
 			}
 		}
-		for _, statement := range []string{"SELECT @@wsrep_sst_auth", "SELECT @@some_password"} {
-			if code := ExecutionSQLAdmissionForEngine(engine, statement); code != "sql_secret_channel_required" {
-				t.Errorf("secret SQL admitted: %s %s", statement, code)
+		for _, statement := range []string{"SELECT LOAD_FILE('/tmp/sample')", "CREATE USER 'sample'@'localhost' IDENTIFIED BY 'fixture'", "SELECT * FROM mysql.user"} {
+			if code := ExecutionSQLAdmissionForEngine(engine, statement); code != "sql_resource_scope_unavailable" {
+				t.Errorf("server scope was not enforced: %s %s", statement, code)
 			}
 		}
-		if code := QuerySQLAdmissionForEngine(engine, "SELECT @@wsrep_sst_auth"); code != "sql_secret_channel_required" {
-			t.Fatal("independent query exposed a credential-bearing setting", code)
+		for _, statement := range []string{"SELECT @@wsrep_sst_auth", "SELECT @@some_password"} {
+			if code := ExecutionSQLAdmissionForEngine(engine, statement); code != "" {
+				t.Errorf("variable read rejected: %s %s", statement, code)
+			}
+		}
+		if code := QuerySQLAdmissionForEngine(engine, "SELECT @@wsrep_sst_auth"); code != "" {
+			t.Fatal("independent variable read rejected", code)
 		}
 	}
 }
@@ -64,7 +69,7 @@ func TestMySQLExecutionExplicitDatabaseScope(t *testing.T) {
 func TestMySQLOriginalReadRefusesImplicitSystemDatabase(t *testing.T) {
 	for _, database := range []string{"mysql", "sys", "information_schema", "performance_schema"} {
 		_, guard, err := (&executionDatabaseSession{}).mySQLReadFacts(context.Background(), "SELECT id FROM items", ExecutionSQLFacts{Database: database})
-		if !errors.Is(err, ErrSQLSecret) || guard != nil {
+		if !errors.Is(err, ErrSQLResourceScope) || guard != nil {
 			t.Fatal("unqualified system-database read reached object pinning", database, err)
 		}
 	}

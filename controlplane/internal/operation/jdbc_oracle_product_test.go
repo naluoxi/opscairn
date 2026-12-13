@@ -75,12 +75,12 @@ func TestOracleJDBCProductQueryAndSchema(t *testing.T) {
 		if string(data["isolated"]) != "true" || string(data["read_only"]) != "true" || len(result.Rows) < 4 || result.TransactionState != "rollback_acknowledged" || f.reviewer.calls.Load() != before {
 			t.Fatal("independent Oracle catalog query lost original read-only policy")
 		}
-		business := mysqlJDBCProductResult(t, oracleJDBCProductCall(t, f, "query_sql", operation.ExecutionRequest{DatabaseID: f.database, SQL: "SELECT ID,VALUE FROM AI_COUNTER ORDER BY ID"}, nil))
+		business := mysqlJDBCProductResult(t, oracleJDBCProductCall(t, f, "query_sql", operation.ExecutionRequest{DatabaseID: f.database, SQL: "SELECT t.* FROM AI_COUNTER t ORDER BY ID"}, nil))
 		if len(business.Rows) != 10 || business.TransactionState != "rollback_acknowledged" || f.reviewer.calls.Load() != before {
 			t.Fatal("AS IS business query changed existing query approval or cleanup")
 		}
-		for _, statement := range []string{"UPDATE AI_COUNTER SET VALUE=99", "SELECT ID FROM AI_COUNTER FOR UPDATE", "SELECT COUNTED_EFFECT(0) FROM SYS.DUAL", "SELECT COUNTED_EFFECT FROM SYS.DUAL", "SELECT * FROM SYS.ALL_TAB_COLUMNS", "SELECT PASSWORD FROM SECRET_PROBE"} {
-			outcome, err := f.execute(ctx, "query_sql", operation.ExecutionRequest{DatabaseID: f.database, SQL: statement, Description: "验证未覆盖对象拒绝", Reason: "独立只读不能认可自主事务或秘密读取"}, nil)
+		for _, statement := range []string{"UPDATE AI_COUNTER SET VALUE=99", "SELECT ID FROM AI_COUNTER FOR UPDATE", "SELECT COUNTED_EFFECT(0) FROM SYS.DUAL", "SELECT COUNTED_EFFECT FROM SYS.DUAL", "SELECT * FROM SYS.ALL_TAB_COLUMNS"} {
+			outcome, err := f.execute(ctx, "query_sql", operation.ExecutionRequest{DatabaseID: f.database, SQL: statement, Description: "验证未覆盖对象拒绝", Reason: "核对事务和系统目录限制"}, nil)
 			if err == nil && !outcome.Failed {
 				t.Fatalf("unsupported independent Oracle query executed: %s", statement)
 			}
@@ -105,7 +105,7 @@ func TestOracleJDBCProductQueryAndSchema(t *testing.T) {
 	if _, err := registry.Execute(ctx, f.actor, aitools.Call{Name: "get_database_schema", Arguments: arguments}); err == nil {
 		t.Fatal("Oracle AI Schema accepted no original login")
 	}
-	t.Log("PASS three-mode independent catalog/business query through original SSH/TLS JDBC, direct write/lock/secret refusal, 500-row budget and AI Schema login/three-column projection")
+	t.Log("PASS three-mode independent catalog/business query through original SSH/TLS JDBC, direct write, lock and unsupported catalog refusal, 500-row budget and AI Schema login/three-column projection")
 }
 
 func TestOracleJDBCProductASISQuery(t *testing.T) {

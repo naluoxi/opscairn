@@ -35,9 +35,6 @@ func executionSQLAdmission(statement string, jdbc bool) string {
 		if root["TransactionStmt"] != nil {
 			return "sql_transaction_tool_required"
 		}
-		if sqlSecretNode(root) {
-			return "sql_secret_channel_required"
-		}
 		if code := sqlNativeScope(root); code != "" {
 			return code
 		}
@@ -145,60 +142,6 @@ func aiSQLRoots(statement string) ([]map[string]any, error) {
 		roots = append(roots, entry.Statement)
 	}
 	return roots, nil
-}
-
-func sqlSecretNode(node any) bool {
-	switch value := node.(type) {
-	case []any:
-		for _, child := range value {
-			if sqlSecretNode(child) {
-				return true
-			}
-		}
-	case map[string]any:
-		if setting, ok := value["VariableSetStmt"].(map[string]any); ok {
-			name, _ := setting["name"].(string)
-			parts := strings.Split(name, ".")
-			if sqlSecretIdentifier(parts[len(parts)-1]) {
-				return true
-			}
-		}
-		if relation, ok := value["RangeVar"].(map[string]any); ok {
-			schema, _ := relation["schemaname"].(string)
-			name, _ := relation["relname"].(string)
-			if sqlSecretRelation(schema, name) {
-				return true
-			}
-		}
-		if show, ok := value["VariableShowStmt"].(map[string]any); ok {
-			name, _ := show["name"].(string)
-			if name == "all" || sqlSecretIdentifier(name) || name == "primary_conninfo" || name == "ssl_passphrase_command" {
-				return true
-			}
-		}
-		if call, ok := value["FuncCall"].(map[string]any); ok {
-			name, valid := aiName(call["funcname"])
-			if valid && name.Name == "current_setting" && !aiSafeSettingCall(name, call) {
-				return true
-			}
-		}
-		if option, ok := value["DefElem"].(map[string]any); ok {
-			name, _ := option["defname"].(string)
-			if sqlSecretIdentifier(name) && option["arg"] != nil {
-				// NULL removes a password and contains no secret. All other
-				// encodings, including dollar/escape quoted literals, are opaque.
-				if argument, ok := option["arg"].(map[string]any); !ok || argument["Null"] == nil {
-					return true
-				}
-			}
-		}
-		for _, child := range value {
-			if sqlSecretNode(child) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func aiSQLPlanFor(statement string, query bool) (aiSQLPlan, string) {
@@ -409,26 +352,6 @@ func (p *aiSQLPlan) inspect(node any, depth int, query bool) string {
 		}
 	}
 	return ""
-}
-
-func sqlSecretIdentifier(name string) bool {
-	name = strings.ToLower(name)
-	switch name {
-	case "password", "passwd", "pw", "rolpassword", "token", "secret", "private_key", "api_key", "access_key",
-		"secret_access_key", "prosrc", "probin", "proconfig", "subconninfo", "srvoptions", "ftoptions", "umoptions":
-		return true
-	}
-	return strings.HasSuffix(name, "_password") || strings.HasSuffix(name, "_passwd") || strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token") || strings.HasSuffix(name, "_private_key") || strings.HasSuffix(name, "_api_key")
-}
-
-func sqlSecretRelation(schema, name string) bool {
-	if schema == "pg_catalog" {
-		switch name {
-		case "pg_authid", "pg_shadow", "pg_proc", "pg_subscription", "pg_foreign_server", "pg_foreign_table", "pg_user_mapping", "pg_user_mappings", "pg_settings":
-			return true
-		}
-	}
-	return schema == "information_schema" && (name == "routines" || name == "user_mapping_options" || name == "foreign_server_options" || name == "foreign_table_options")
 }
 
 func aiSQLNodeCovered(kind string) bool {

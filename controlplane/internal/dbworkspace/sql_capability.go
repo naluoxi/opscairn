@@ -13,7 +13,6 @@ import (
 )
 
 var ErrQueryCapability = errors.New("query capability unavailable; submit an explicit execute request")
-var ErrSQLSecret = errors.New("SQL secret material cannot enter the model channel")
 var ErrSQLBatch = errors.New("SQL batch has unresolved intermediate effects; submit separate execution requests")
 var ErrSQLResourceScope = errors.New("native SQL capability lacks target resource authority")
 
@@ -294,9 +293,6 @@ func (i *sqlCatalogInspector) relation(name aiSQLName, depth int, inherits, crea
 	if i.seen[object.OID] {
 		return nil
 	}
-	if sqlSecretRelation(object.Schema, object.Name) {
-		return ErrSQLSecret
-	}
 	if i.strong && (subclass || (object.Kind != "r" && object.Kind != "v" && object.Kind != "m")) {
 		// Cascading/inherited/index effects need their own complete target
 		// manifest. A human click does not manufacture that execution guard.
@@ -351,9 +347,6 @@ func (i *sqlCatalogInspector) relation(name aiSQLName, depth int, inherits, crea
 			return err
 		}
 		admission := ExecutionSQLAdmission(definition)
-		if admission == "sql_secret_channel_required" {
-			return ErrSQLSecret
-		}
 		if admission == "sql_resource_scope_unavailable" {
 			return ErrSQLResourceScope
 		}

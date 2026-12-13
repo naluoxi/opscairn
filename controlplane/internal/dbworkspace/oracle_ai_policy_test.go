@@ -9,6 +9,8 @@ func TestOracleQueryKeepsNativeReadOnlyCapabilityBoundary(t *testing.T) {
 		`SELECT "DUMMY" FROM "SYS"."DUAL"`,
 		"SELECT OWNER,OBJECT_NAME,OBJECT_TYPE FROM SYS.ALL_OBJECTS WHERE OWNER='JDBC_USER' ORDER BY OBJECT_NAME",
 		"SELECT COLUMN_NAME,DATA_TYPE FROM SYS.ALL_TAB_COLUMNS WHERE TABLE_NAME='META_ITEMS'",
+		"SELECT PASSWORD FROM SECRET_PROBE",
+		"SELECT * FROM orders", "SELECT t.* FROM orders t",
 		"SELECT ID FROM META_ITEMS",
 		"SELECT DUMMY FROM DUAL",
 		"SELECT ID,VALUE FROM JDBC_USER.META_ITEMS_VIEW",
@@ -32,8 +34,6 @@ func TestOracleQueryKeepsNativeReadOnlyCapabilityBoundary(t *testing.T) {
 		"SET TRANSACTION READ WRITE",
 		"BEGIN NULL; END;",
 		"SELECT ID FROM META_ITEMS; DELETE FROM META_ITEMS",
-		"SELECT PASSWORD FROM SECRET_PROBE",
-		"SELECT * FROM META_ITEMS",
 		"SELECT ID FROM META_ITEMS@REMOTE",
 		"SELECT DUMMY FROM SYS.DUAL@REMOTE",
 		"SELECT DUMMY FROM SYS.DUAL FOR UPDATE",
@@ -60,6 +60,7 @@ func TestOracleQueryKeepsNativeReadOnlyCapabilityBoundary(t *testing.T) {
 
 func TestOracleExecutionRetainsApprovalAndLifecycleBoundaries(t *testing.T) {
 	for _, statement := range []string{
+		"SELECT PASSWORD FROM ACCOUNTS", "SELECT * FROM orders", "SELECT t.* FROM orders t",
 		"SELECT ID,VALUE FROM META_ITEMS",
 		"SELECT 'password;@remote' AS text FROM SYS.DUAL",
 		"UPDATE META_ITEMS SET VALUE='approved' WHERE ID=1",
@@ -81,9 +82,9 @@ func TestOracleExecutionRetainsApprovalAndLifecycleBoundaries(t *testing.T) {
 			t.Errorf("Full bypassed managed Oracle lifecycle: %s", statement)
 		}
 	}
-	for _, statement := range []string{"SELECT PASSWORD FROM ACCOUNTS", "SELECT * FROM META_ITEMS", "SELECT a.* FROM META_ITEMS a", "SELECT SPARE4 FROM SYS.USER$", "SELECT ID FROM META_ITEMS@REMOTE"} {
+	for _, statement := range []string{"SELECT * FROM SYS.ALL_TABLES", "SELECT SPARE4 FROM SYS.USER$", "SELECT ID FROM META_ITEMS@REMOTE"} {
 		if code := oracleAIAdmission(statement, false); code == "" {
-			t.Errorf("uncovered secret/scope boundary admitted: %s", statement)
+			t.Errorf("uncovered catalog/scope boundary admitted: %s", statement)
 		}
 		if code := oracleAIAdmission(statement, true); code != "" {
 			t.Errorf("Full gained a content-risk gate: %s: %s", statement, code)

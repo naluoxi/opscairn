@@ -46,7 +46,7 @@ func TestSQLToolRejectionCannotBecomeApproval(t *testing.T) {
 		}
 	}
 	for _, mode := range []Mode{RequestApproval, ApproveForMe} {
-		for _, statement := range []string{"CREATE ROLE sample PASSWORD $$not-a-real-secret$$", "SELECT * FROM pg_catalog.pg_authid", "SELECT pg_read_file('/etc/shadow')", "SELECT pg_terminate_backend(123)"} {
+		for _, statement := range []string{"CREATE ROLE sample PASSWORD $$not-a-real-secret$$", "SELECT pg_read_file('/etc/shadow')", "SELECT pg_terminate_backend(123)"} {
 			risk := executionSQLRisk(mode, "execute_sql", ExecutionRequest{SQL: statement}, executionBinding{}, &dbworkspace.ExecutionSQLFacts{Automatic: true})
 			if !risk.Denied || risk.Approval || risk.Review {
 				t.Errorf("assisted execution prerequisite bypass mode=%s sql=%s risk=%+v", mode, statement, risk)
