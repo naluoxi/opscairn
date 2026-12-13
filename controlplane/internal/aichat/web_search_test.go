@@ -481,3 +481,19 @@ func TestWebSearchTurnEvidenceAndReuse(t *testing.T) {
 		t.Fatal("another account could read sources")
 	}
 }
+
+func TestPublicHostingDomains(t *testing.T) {
+	for _, host := range []string{"github.com", "docs.github.com", "raw.githubusercontent.com", "example.github.io", "example.pages.dev"} {
+		page := "https://" + host + "/project/docs"
+		catalog := webCatalog{byURL: make(map[string]WebSource)}
+		sources, _ := catalog.register("W1", []WebSource{{URL: page}})
+		if extractionURL(page) == nil || privateSearchText("See "+page) || len(sources) != 1 || faviconHostname(page) != host {
+			t.Errorf("expected public hosting domain across all web paths: %s", host)
+		}
+	}
+	for _, host := range []string{"demo.unknownsuffix", "example.local", "com", "co.uk", "127.0.0.1", "bad-.github.io"} {
+		if _, ok := publicWebURL("https://" + host); ok {
+			t.Errorf("unexpected public host: %s", host)
+		}
+	}
+}
