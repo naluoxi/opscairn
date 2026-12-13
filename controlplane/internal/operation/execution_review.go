@@ -149,11 +149,9 @@ func (s *ExecutionService) review(ctx context.Context, actor *auth.User, token s
 		errorCode = "review_context_unavailable"
 		err = s.reviewConversationContext(ctx, actor, conversation, anchor, &input)
 	}
-	if err == nil {
-		if !safeReviewInputForEngine(input, sealed.Binding.DatabaseEngine) {
-			err = ErrExecution
-			errorCode = "review_input_unavailable"
-		}
+	if err == nil && !safeReviewInput(input) {
+		err = ErrExecution
+		errorCode = "review_input_unavailable"
 	}
 	var result ReviewResult
 	if err == nil {
@@ -396,70 +394,14 @@ func failedReviewResult(result ReviewResult, code string) ReviewResult {
 	return ReviewResult{Decision: "ask", Risk: "unknown", ErrorCode: code, Usage: usage}
 }
 
-func safeReviewInputForEngine(input ReviewInput, engine string) bool {
+// The ordinary request and authenticated history are review evidence. Private
+// execution resolves its value after approval, outside the review payload.
+func safeReviewInput(input ReviewInput) bool {
+	if input.Request.PrivateOutput && (input.Action != "execute_shell" || !privateShellTemplateSafe(input.Request.Command)) {
+		return false
+	}
 	encoded, err := json.Marshal(input)
-	if err != nil || len(encoded) > maxReviewInputBytes {
-		return false
-	}
-	checkedCommand := input.Request.Command
-	if input.Request.PrivateOutput {
-		if input.Action != "execute_shell" || !privateShellTemplateSafe(input.Request.Command) {
-			return false
-		}
-		// Only the public runtime expression is sent to the reviewer. Its value
-		// is created/resolved after the approval is consumed.
-		checkedCommand = ""
-	} else if input.Action == "execute_shell" {
-		checkedCommand = shellCredentialMaterial(input.Request.Command, false)
-	}
-	if checkedCommand != input.Request.Command {
-		input.Request.Command = checkedCommand
-		encoded, err = json.Marshal(input)
-		if err != nil {
-			return false
-		}
-	}
-	if reviewURLCredentials.Match(encoded) {
-		return false
-	}
-	var checked []ReviewContextMessage
-	for i, message := range input.ConversationContext {
-		if message.Source != redactedHistorySource {
-			continue
-		}
-		if message.Role != "user" {
-			return false
-		}
-		_, remaining, ok := projectHistoryAssignments(message.Content, true)
-		if !ok {
-			return false
-		}
-		if checked == nil {
-			checked = append([]ReviewContextMessage(nil), input.ConversationContext...)
-		}
-		checked[i].Content = remaining
-	}
-	if checked != nil {
-		input.ConversationContext = checked
-		encoded, err = json.Marshal(input)
-		if err != nil {
-			return false
-		}
-	}
-
-	var material any
-	if json.Unmarshal(encoded, &material) != nil {
-		return false
-	}
-	// The review still receives the original request, including its SQL.
-	// A verbatim repeat in prose has the same credential classification.
-	var checkedSQL string
-	if engine == "" || engine == "postgres" || engine == "mysql" || engine == "mariadb" {
-		if secret, parsed := reviewSQLSecretForEngine(engine, input.Request.SQL); parsed && !secret {
-			checkedSQL = input.Request.SQL
-		}
-	}
-	return !reviewMaterialSecret(material, 0, engine, checkedSQL)
+	return err == nil && len(encoded) <= maxReviewInputBytes
 }
 
 func (s *ExecutionService) transactionReviewCalls(ctx context.Context, actor *auth.User, conversation, session, operation idgen.ID) ([]ReviewCall, error) {

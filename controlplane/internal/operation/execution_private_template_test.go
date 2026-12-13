@@ -28,7 +28,7 @@ func TestFindPrintfOptionIsNotAnAttachedDatabasePassword(t *testing.T) {
 		`echo 'find /data -name mysql -printf %p'`,
 	} {
 		request.Command = command
-		if !executionContainsSecret(request) || safeReviewInput(ReviewInput{Action: "execute_shell", Request: request}) {
+		if !executionContainsSecret(request) || !safeReviewInput(ReviewInput{Action: "execute_shell", Request: request}) {
 			t.Errorf("a recognized credential pattern outside the find option was exempted: %q", command)
 		}
 	}

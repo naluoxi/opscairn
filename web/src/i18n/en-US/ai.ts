@@ -739,6 +739,7 @@ export default {
   "ai.aiModelsView.gengGaiEnableStatus": "Change enabled status · {name}",
   "ai.aiModelsView.shiJueSettingsWeiConfirmQingListHeShi": "Vision settings unconfirmed; refresh the model list to verify.",
   "ai.aiModelsView.gengGaiShiJueSettings": "Change vision settings · {name}",
+  "ai.aiModelsView.providerTrust": "Choose trusted providers for both models. The main model receives credentials pasted into chat verbatim. The reviewer may also receive them with relevant messages and operation arguments. Private delivery keeps the delivered value out of both models.",
   "ai.aiModelsView.geModel": "{count} models",
   "ai.aiModelsView.refresh": "Refresh",
   "ai.aiModelsView.tianJiaModel": "Add model",

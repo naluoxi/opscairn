@@ -234,6 +234,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
       </CollectionState>
+      <p class="field-help">{{ tr('ai.aiModelsView.providerTrust') }}</p>
     </div>
     <ReviewModelSettings :models="models" :models-ready="!failed && !loading" />
     <AIWebSearchSettings />

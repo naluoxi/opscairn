@@ -20,6 +20,10 @@ Choose a model that supports tool calls. Users pick the model, and the reasoning
 
 The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Ordinary tool results can include sensitive values. OpsCairn does not mask them based on column names or text patterns. Choose a provider permitted to process this data. Store connection passwords in credentials or database connections.
 
+The main model receives passwords and tokens you paste into chat verbatim. Conversation history may be used to generate titles and summaries or sent to a model you switch to. Credentials in commands may also appear in approval details and logs on the target host. The independent reviewer may also receive relevant user messages, operation arguments and transaction history. Check that both providers are suitable for this data. The assistant avoids asking for plaintext credentials. When you supply them for a specific purpose, it can use them within your permissions and selected execution mode.
+
+Agent private delivery keeps a generated credential out of both models during delivery. Pasting a credential into chat does not enable private delivery. A later authorized file read, command or database query can still return the stored value to the model.
+
 ## Execution modes
 
 Choose a mode in the message box. A change takes effect on the next turn.

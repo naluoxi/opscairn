@@ -177,5 +177,5 @@ func privateShellTemplateSafe(command string) bool {
 		safe = false
 		return match
 	})
-	return safe && !reviewPlainTextSecret(sanitized)
+	return safe && !privateTemplateContainsSecret(sanitized)
 }

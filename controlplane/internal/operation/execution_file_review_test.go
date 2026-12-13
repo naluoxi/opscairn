@@ -44,7 +44,7 @@ func TestFileReviewFactsIncludeSealedCompleteChange(t *testing.T) {
 	}
 }
 
-func TestFileReviewSealedAfterRetainsSecretAndSizeAdmission(t *testing.T) {
+func TestFileReviewAcceptsApplicationValuesWithinBudget(t *testing.T) {
 	for _, after := range []string{
 		"API_KEY=fixture-value\n",
 		"https://fixture-user:fixture-value@example.test/config\n",
@@ -56,8 +56,8 @@ func TestFileReviewSealedAfterRetainsSecretAndSizeAdmission(t *testing.T) {
 				File: &execution.FileSnapshot{Path: "/etc/example.conf", Content: "key=old\n"}, After: &after, Replacements: 1,
 			},
 		}
-		if safeReviewInput(ReviewInput{Action: "edit_file", BackendFacts: reviewBackendFacts(sealed)}) {
-			t.Fatal("sensitive or oversized complete after content became eligible for external review")
+		if safeReviewInput(ReviewInput{Action: "edit_file", BackendFacts: reviewBackendFacts(sealed)}) != (len(after) < maxReviewInputBytes) {
+			t.Fatal("file review did not respect the input budget")
 		}
 	}
 }

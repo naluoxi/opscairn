@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "Digite um endereço HTTP ou HTTPS completo, sem usuário e senha",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "Digite um limite de saída válido",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "Digite um limite de contexto válido",
+  "ai.aiModelsView.providerTrust": "Escolha provedores confiáveis para ambos os modelos. O modelo principal recebe as credenciais coladas no chat sem alterações. O revisor também pode recebê-las com mensagens e parâmetros relevantes. A entrega privada não envia o valor a nenhum dos modelos.",
   "ai.aiModelsView.geModel": "{count} modelos",
   "ai.aiModelsView.gengGaiEnableStatus": "Alterar status de ativação · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "Alterar configurações visuais · {name}",
