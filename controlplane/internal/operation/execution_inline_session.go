@@ -113,7 +113,7 @@ func (s *ExecutionService) openFirstSession(ctx context.Context, actor *auth.Use
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	_, _, err = s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, "", nil, mode, 0)
+	_, _, err = s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, nil, mode, 0)
 	if err != nil || item.binding.State != "active" {
 		// Even a lost open acknowledgement can have left an idle Agent session.
 		item.binding.State = "lost"

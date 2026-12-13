@@ -39,10 +39,6 @@ type shellExecutionJob struct {
 	item               *managedExecution
 	binding            executionBinding
 	request            ExecutionRequest
-	command            string
-	guarded            string
-	guardedCompound    bool
-	facts              *ShellExecutionFacts
 	ctx                context.Context
 	cancel             context.CancelFunc
 	done               chan struct{}
@@ -73,13 +69,9 @@ func (j *shellExecutionJob) snapshot() BackgroundExecutionView {
 func (j *shellExecutionJob) snapshotLocked() BackgroundExecutionView {
 	payload := j.payload
 	if len(payload) == 0 {
-		result := j.result
-		if j.facts != nil && j.facts.TargetCreation != nil {
-			result.Stderr, _ = shellTargetCreationMarkerResult(result.Stderr)
-		}
 		value := map[string]any{
 			"execution_id": j.id, "running": j.active && j.status == "running", "status": j.status,
-			"session": j.binding.ExecutionSessionView, "result": result,
+			"session": j.binding.ExecutionSessionView, "result": j.result,
 		}
 		if j.request.PrivateOutput {
 			value["credential_artifact"] = credentialArtifact(j.id, j.request.Description)
@@ -146,13 +138,10 @@ func (s *ExecutionService) completeBackground(job *shellExecutionJob) {
 func (s *ExecutionService) startShellExecution(item *managedExecution, actor *auth.User, token string, conversation idgen.ID, view ApprovalView, sealed sealedExecution) (*shellExecutionJob, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.shellMaxDuration)
 	job := &shellExecutionJob{id: view.ID, toolID: view.ToolID, actor: *actor, token: token, conversation: conversation,
-		item: item, binding: item.binding, request: sealed.Request, guarded: sealed.DispatchCommand, guardedCompound: sealed.GuardedCompound,
-		command: sealed.Request.Command, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		status: "running", active: true, result: execution.Result{ExitCode: -1}, facts: sealed.ShellFacts}
+		item: item, binding: item.binding, request: sealed.Request,
+		ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		status: "running", active: true, result: execution.Result{ExitCode: -1}}
 
-	if job.guarded != "" {
-		job.command = job.guarded
-	}
 	if job.request.PrivateOutput {
 		var err error
 		job.privateCipher, err = s.preparePrivateShell(ctx, actor, token, conversation, view.ID, sealed.Request, item.binding)
@@ -208,7 +197,7 @@ func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 	if job.request.PrivateOutput {
 		result, privateArtifact, cancelled, err = s.runPrivateShellExecution(job)
 	} else if job.binding.Transport == "ssh" {
-		result, err = s.ssh.RunExecutionObserved(job.ctx, &job.actor, job.binding.SSH, job.binding.CWD, job.command, func(partial execution.Result) {
+		result, err = s.ssh.RunExecutionObserved(job.ctx, &job.actor, job.binding.SSH, job.binding.CWD, job.request.Command, func(partial execution.Result) {
 			partial.Sequence = job.binding.Sequence
 			job.mu.Lock()
 			job.result = partial
@@ -217,7 +206,7 @@ func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 		result.Sequence = job.binding.Sequence
 	} else {
 		request := execution.Request{Action: "run", Instance: job.binding.Instance, Session: job.binding.RemoteID,
-			Sequence: job.binding.Sequence, Command: job.command, ExecutionID: fmt.Sprint(job.id), WaitMS: 1}
+			Sequence: job.binding.Sequence, Command: job.request.Command, ExecutionID: fmt.Sprint(job.id), WaitMS: 1}
 		for {
 			response, exchangeErr := s.hub.ExchangeExecution(job.ctx, job.binding.AgentID, request)
 			valid := exchangeErr == nil && response.Result.Sequence == job.binding.Sequence
@@ -307,18 +296,7 @@ func (s *ExecutionService) finishShellExecution(job *shellExecutionJob, result e
 		status, item.binding.State = "unknown", "lost"
 	}
 	stop()
-	targetCreation := shellTargetCreationResult(job.facts, job.request, job.binding.CWD, result)
-	if job.facts != nil && job.facts.TargetCreation != nil {
-		result.Stderr, _ = shellTargetCreationMarkerResult(result.Stderr)
-	}
-	payload := shellGuardResult(result, job.request.Command, job.guarded, job.guardedCompound)
-	if status == "completed" && shellGuardFailed(payload) {
-		status = "failed"
-	}
-	if status == "completed" && targetCreation != nil {
-		payload["target_creation"] = targetCreation
-	}
-
+	payload := map[string]any{"result": result}
 	payload["session"], payload["execution_id"], payload["running"], payload["status"] = item.binding.ExecutionSessionView, job.id, false, status
 	if cancelled && status != "unknown" {
 		payload["cancelled"] = true

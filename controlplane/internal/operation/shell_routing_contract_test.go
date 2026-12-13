@@ -3,7 +3,12 @@ package operation
 import "testing"
 
 func routingContractRisk(mode Mode, command string) Risk {
-	return executionRisk(mode, "execute_shell", ExecutionRequest{Command: command}, executionBinding{ExecutionSessionView: ExecutionSessionView{CWD: "/tmp"}})
+	return shellRisk(mode, command, "/tmp")
+}
+
+func shellRisk(mode Mode, command, cwd string) Risk {
+	binding := executionBinding{ExecutionSessionView: ExecutionSessionView{CWD: cwd}}
+	return executionRisk(mode, "execute_shell", ExecutionRequest{Command: command}, binding)
 }
 
 func TestShellRoutingContractUnknownApplicationCanReceiveAutomaticReview(t *testing.T) {
@@ -23,9 +28,6 @@ func TestShellRoutingContractUnknownApplicationCanReceiveAutomaticReview(t *test
 		"opscairn-vendor-tool; tail -n12",
 	} {
 		t.Run(command, func(t *testing.T) {
-			if _, enabled := planReviewShellCommand(command, "/tmp"); enabled {
-				t.Fatal("test no longer exercises an application outside automatic capability coverage")
-			}
 			for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 				risk := routingContractRisk(mode, command)
 				if risk.Denied || risk.Approval != (mode != FullAccess) || risk.Mandatory || risk.Review != (mode == ApproveForMe) {
@@ -47,9 +49,6 @@ func TestShellRoutingContractCoveredCompositionKeepsThreeModes(t *testing.T) {
 		"mariadbd --version",
 	} {
 		t.Run(command, func(t *testing.T) {
-			if _, enabled := planReviewShellCommand(command, "/tmp"); !enabled {
-				t.Fatal("supported syntax and arguments lost their consumption plan")
-			}
 			for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 				risk := routingContractRisk(mode, command)
 				if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
@@ -121,7 +120,7 @@ func TestShellRoutingContractMissingCompilerDoesNotWithholdReview(t *testing.T) 
 		for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 			risk := routingContractRisk(mode, command)
 			if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
-				t.Errorf("legacy compiler coverage gated the original Shell request in %s: %q %+v", mode, command, risk)
+				t.Errorf("unexpected routing for the original Shell request in %s: %q %+v", mode, command, risk)
 			}
 		}
 	}

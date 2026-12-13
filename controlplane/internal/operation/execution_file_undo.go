@@ -333,7 +333,7 @@ func (s *ExecutionService) runFileUndo(actor *auth.User, token string, conversat
 		s.failPreparedFileUndo(actor, id, "access_denied")
 		return
 	}
-	_, _, err := s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, "", nil, RequestApproval, 0)
+	_, _, err := s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, nil, RequestApproval, 0)
 	if err != nil || item.binding.State != "active" {
 		s.failPreparedFileUndo(actor, id, "file_undo_session_unavailable")
 		return

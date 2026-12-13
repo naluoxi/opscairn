@@ -84,16 +84,8 @@ func TestShellFilePlansModeDecisions(t *testing.T) {
 		"cat /tmp/a", "cat /etc/os-release", "grep error /tmp/log", "systemctl status nginx",
 		"touch /tmp/a", "mkdir /tmp/a", "mkdir -p /tmp/a/b", "rm -rf /tmp/a", "rmdir /tmp/a",
 	} {
-		plan, ok := planShellCommand(command)
-		if !ok {
-			t.Fatalf("fixture did not produce a plan: %s", command)
-		}
-		facts := ShellReviewFacts{}
-		if plan.Delete {
-			facts.Targets = []ShellTargetReviewFact{{Path: plan.Paths[0], Fingerprint: strings.Repeat("a", 64), Owned: true}}
-		}
 		for _, mode := range []Mode{RequestApproval, ApproveForMe} {
-			risk := shellRiskWithFacts(mode, command, "/workspace", facts)
+			risk := shellRisk(mode, command, "/workspace")
 			wantApproval := mode != FullAccess
 			if risk.Denied || risk.Mandatory || risk.Approval != wantApproval {
 				t.Errorf("%s %q: %+v wantApproval=%t", mode, command, risk, wantApproval)

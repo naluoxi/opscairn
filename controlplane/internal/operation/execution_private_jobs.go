@@ -28,7 +28,7 @@ func (s *ExecutionService) runPrivateShellExecution(job *shellExecutionJob) (exe
 		return result, nil, false, err
 	}
 	request := execution.Request{Action: "manage", Instance: job.binding.Instance, Session: job.binding.RemoteID, WaitMS: 1,
-		Management: &execution.ManagementRequest{ID: fmt.Sprint(job.id), Kind: "private_shell", CWD: job.binding.CWD, Command: job.command, Secret: secret}}
+		Management: &execution.ManagementRequest{ID: fmt.Sprint(job.id), Kind: "private_shell", CWD: job.binding.CWD, Command: job.request.Command, Secret: secret}}
 	defer clear(secret)
 	for {
 		response, exchangeErr := s.hub.ExchangeExecution(job.ctx, job.binding.AgentID, request)
