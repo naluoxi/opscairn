@@ -1,47 +1,6 @@
 package dbworkspace
 
-import (
-	"regexp"
-	"strings"
-
-	"github.com/pingcap/tidb/pkg/parser/ast"
-	"github.com/pingcap/tidb/pkg/parser/format"
-)
-
-// MySQLCredentialReviewSQL renders identifiers and literals unambiguously for
-// the shared credential inspector. Only the original SQL is ever dispatched.
-func MySQLCredentialReviewSQL(statement string) (string, []string, bool) {
-	parts, err := mysqlStatements(statement)
-	if err != nil {
-		return "", nil, false
-	}
-	var text strings.Builder
-	for i, part := range parts {
-		if i != 0 {
-			text.WriteString(";\n")
-		}
-		flags := format.RestoreStringSingleQuotes | format.RestoreNameDoubleQuotes | format.RestoreStringWithoutDefaultCharset
-		if err := part.Restore(format.NewRestoreCtx(flags, &text)); err != nil {
-			return "", nil, false
-		}
-	}
-	// Restore drops comments. Keep their contents in the review, ignoring
-	// comment markers inside MySQL strings and quoted identifiers.
-	var comments []string
-	for _, token := range mysqlReviewTokens.FindAllString(statement, -1) {
-		switch {
-		case strings.HasPrefix(token, "#"):
-			comments = append(comments, token[1:])
-		case strings.HasPrefix(token, "--"):
-			comments = append(comments, token[2:])
-		case strings.HasPrefix(token, "/*"):
-			comments = append(comments, strings.TrimSuffix(token[2:], "*/"))
-		}
-	}
-	return text.String(), comments, true
-}
-
-var mysqlReviewTokens = regexp.MustCompile("(?s)`(?:``|[^`])*`" + `|'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|#[^\r\n]*|--(?:[\x00-\x09\x0b\x0c\x0e-\x20][^\r\n]*|[\r\n]|$)|/\*.*?(?:\*/|$)`)
+import "github.com/pingcap/tidb/pkg/parser/ast"
 
 // The first MySQL execution capability retains the manual SQL grammar and
 // managed lifecycle. It does not reuse PostgreSQL's parser or catalog evidence.

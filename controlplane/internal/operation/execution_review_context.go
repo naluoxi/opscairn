@@ -79,7 +79,7 @@ func (s *ExecutionService) reviewConversationContext(ctx context.Context, actor 
 	// Reserve the exact request, transaction/trigger facts and all possible gap
 	// labels before spending bytes on optional history. Count encoded JSON.
 	base := *input
-	base.HistoryGaps = []string{"budget", "selection_unresolved", "origin_unavailable", "withheld"}
+	base.HistoryGaps = []string{"budget", "selection_unresolved", "origin_unavailable"}
 	encoded, err := json.Marshal(base)
 	if err != nil {
 		return err
@@ -97,32 +97,15 @@ ORDER BY turn_id DESC,message_id DESC`, actor.ID, conversation, anchor.turn, anc
 	if err != nil {
 		return err
 	}
-	withheldBytes := 0
 	for rows.Next() {
 		message := ReviewContextMessage{Role: "user", Source: "authenticated_user"}
 		if err := rows.Scan(&message.TurnID, &message.MessageID, &message.Content); err != nil {
 			rows.Close()
 			return err
 		}
-		authorizing := message.TurnID == input.UserRequestTurnID && message.MessageID == input.UserRequestMessageID
 		if len(message.Content) > maxReviewInputBytes {
 			input.addHistoryGap("budget")
 			break
-		}
-		if message.TurnID != anchor.turn && !authorizing {
-			safe, withheld := reviewHistoryText(message.Content)
-			if withheld {
-				input.addHistoryGap("withheld")
-				withheldBytes += len(message.Content) + 1
-				if withheldBytes >= maxReviewInputBytes {
-					input.addHistoryGap("budget")
-					break
-				}
-				continue
-			}
-			if safe != message.Content {
-				message.Source, message.Content = redactedHistorySource, safe
-			}
 		}
 		encoded, err := json.Marshal(message)
 		if err != nil {

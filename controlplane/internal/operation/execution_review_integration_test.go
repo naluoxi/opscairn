@@ -480,7 +480,6 @@ VALUES($1,$2,$3,'background notification is not a user choice','completed','exec
 
 func TestExecutionReviewHistoryGapsRequireHumanDecision(t *testing.T) {
 	for _, tc := range []struct{ reason, content string }{
-		{"withheld", "-----BEGIN PRIVATE KEY-----\nfixture-value"},
 		{"budget", strings.Repeat("x", 32*1024+1)},
 		{"selection_unresolved", "选 2"},
 	} {
@@ -629,39 +628,32 @@ func TestApprovedSQLPreservesApplicationValues(t *testing.T) {
 	}
 }
 
-func TestExecutionReviewSensitiveInputNeverCallsReviewer(t *testing.T) {
-	for _, history := range []bool{false, true} {
-		t.Run(fmt.Sprintf("historical_user_secret_%v", history), func(t *testing.T) {
-			f := newApprovalReviewFixture(t)
-			ctx := context.Background()
-			request := operation.ExecutionRequest{SessionID: f.session, SQL: "UPDATE review_probe SET password='fixture-value', value=1 WHERE id=1"}
-			action := "execute_sql"
-			if history {
-				if _, err := f.db.Exec("UPDATE ai_turns SET input='MYSQL_PWD=SYNTHETIC_VALUE' WHERE id=$1", f.turn); err != nil {
-					t.Fatal(err)
-				}
-				request.SQL = "UPDATE review_probe SET value=1 WHERE id=1"
-			}
-			var id idgen.ID
-			_, err := f.execute(ctx, action, request, func(view operation.ApprovalView) error {
-				id = view.ID
-				if view.ReviewStatus == "failed" {
-					return f.execution.Decide(ctx, f.actor, f.token, f.conversation, view.ID, view.Digest, false)
-				}
-				if view.ReviewStatus != "reviewing" {
-					return errors.New("sensitive review did not fall back to human approval")
-				}
-				return nil
-			})
-			if f.reviewer.calls.Load() != 0 {
-				t.Fatal("sensitive payload reached reviewer", err, f.reviewer.calls.Load())
-			}
-			if !errors.Is(err, operation.ErrPending) || id == 0 {
-				t.Fatal("review fallback did not reach manual approval", err)
-			}
-			f.notDispatched(t, id)
-		})
+func TestExecutionReviewReceivesOriginalIntentAndSQL(t *testing.T) {
+	f := newApprovalReviewFixture(t)
+	const intent = "Set the test value using TOKEN=fixture without touching other rows"
+	if _, err := f.db.Exec("UPDATE ai_turns SET input=$1 WHERE id=$2", intent, f.turn); err != nil {
+		t.Fatal(err)
 	}
+	const statement = "UPDATE review_probe SET value=1 WHERE id=1 /* TOKEN=fixture */"
+	f.reviewer.apply = func(_ context.Context, input operation.ReviewInput) (operation.ReviewResult, error) {
+		if input.UserRequest != intent || input.Request.SQL != statement {
+			t.Error("review lost the actual user instruction or SQL")
+		}
+		return operation.ReviewResult{Decision: "ask", Risk: "unknown"}, nil
+	}
+	var id idgen.ID
+	ctx := t.Context()
+	_, err := f.execute(ctx, "execute_sql", operation.ExecutionRequest{SessionID: f.session, SQL: statement}, func(view operation.ApprovalView) error {
+		if view.ReviewStatus == "ask" {
+			id = view.ID
+			return f.execution.Decide(ctx, f.actor, f.token, f.conversation, view.ID, view.Digest, false)
+		}
+		return nil
+	})
+	if !errors.Is(err, operation.ErrPending) || id == 0 || f.reviewer.calls.Load() != 1 {
+		t.Fatal("uncertain review did not reach human approval", err)
+	}
+	f.notDispatched(t, id)
 }
 
 func TestExecutionReviewPrivateCredentialCheckPrecedesApproval(t *testing.T) {

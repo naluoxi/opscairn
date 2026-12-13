@@ -10,7 +10,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
-func TestExecutionReviewKeepsOldRestrictionsAndProjectsHistory(t *testing.T) {
+func TestExecutionReviewPreservesOriginalUserHistory(t *testing.T) {
 	f := newApprovalReviewFixture(t)
 	for n := 12; n > 0; n-- {
 		content := fmt.Sprintf("Inspect test service %d.", n)
@@ -31,8 +31,8 @@ VALUES($1,$2,$3,$4,$5,'completed')`, int64(f.turn)-1-int64(n), f.conversation, f
 			return operation.ReviewResult{}, fmt.Errorf("lost available user history: count=%d gaps=%v", len(input.ConversationContext), input.HistoryGaps)
 		}
 		first := input.ConversationContext[0]
-		if first.Source != "authenticated_user_redacted" || first.Content != "Only change the test database. Example password=[REDACTED]。之后禁止修改生产库。" {
-			return operation.ReviewResult{}, errors.New("historical format value crossed boundary or constraint was lost")
+		if first.Source != "authenticated_user" || first.Content != "Only change the test database. Example password=密码。之后禁止修改生产库。" {
+			return operation.ReviewResult{}, errors.New("authenticated user history changed")
 		}
 		for _, message := range input.ConversationContext {
 			if message.Role != "user" {

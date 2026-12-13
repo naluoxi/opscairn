@@ -23,7 +23,7 @@ func TestFailedReviewRetainsOnlyAccounting(t *testing.T) {
 	}
 }
 
-func TestSafeReviewInputRejectsSensitiveCurrentAndTransactionCalls(t *testing.T) {
+func TestSafeReviewInputAcceptsOrdinaryCurrentAndTransactionCalls(t *testing.T) {
 	for _, item := range []struct {
 		name  string
 		input ReviewInput
@@ -67,14 +67,14 @@ func TestSafeReviewInputRejectsSensitiveCurrentAndTransactionCalls(t *testing.T)
 		},
 	} {
 		t.Run(item.name, func(t *testing.T) {
-			if safeReviewInput(item.input) {
-				t.Fatal("sensitive input was eligible for external review")
+			if !safeReviewInput(item.input) {
+				t.Fatal("ordinary input did not reach review")
 			}
 		})
 	}
 }
 
-func TestSafeReviewInputRejectsEmbeddedURLCredentials(t *testing.T) {
+func TestSafeReviewInputAcceptsUserSuppliedURLs(t *testing.T) {
 	for _, address := range []string{
 		"postgresql://fixture-user:fixture-value@example.test:5432/app",
 		"https://fixture-user:fixture%3Avalue@example.test/api?next=https://other.test",
@@ -85,8 +85,8 @@ func TestSafeReviewInputRejectsEmbeddedURLCredentials(t *testing.T) {
 			{Request: ExecutionRequest{SQL: "UPDATE endpoints SET address='" + address + "' WHERE id=1"}},
 			{Action: "commit_transaction", TransactionCalls: []ReviewCall{{Request: ExecutionRequest{Command: "curl '" + address + "'"}}}},
 		} {
-			if safeReviewInput(input) {
-				t.Errorf("URL credentials were eligible for external review: %q", address)
+			if !safeReviewInput(input) {
+				t.Errorf("user-provided URL was rejected: %q", address)
 			}
 		}
 	}

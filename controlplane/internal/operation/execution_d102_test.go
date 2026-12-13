@@ -41,8 +41,8 @@ func TestExecutionSecretAdmissionAndReviewerOutputBoundary(t *testing.T) {
 		if !executionContainsSecret(ExecutionRequest{Command: command}) {
 			t.Errorf("secret admission missed %q", command)
 		}
-		if safeReviewInput(ReviewInput{Request: ExecutionRequest{Command: command}}) {
-			t.Errorf("secret could leave reviewer boundary: %q", command)
+		if !safeReviewInput(ReviewInput{Action: "execute_shell", Request: ExecutionRequest{Command: command}}) {
+			t.Errorf("ordinary command was blocked before review: %q", command)
 		}
 	}
 	if executionContainsSecret(ExecutionRequest{Command: "printf '%s' ordinary", Reason: "Check password policy documentation"}) {

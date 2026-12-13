@@ -51,11 +51,6 @@ func requiresSecretChannel(action string, request ExecutionRequest) bool {
 
 func executionContainsSecret(request ExecutionRequest) bool {
 	request.Command = shellCredentialMaterial(request.Command, false)
-	if request.SQL != "" {
-		if secret, _ := reviewSQLSecret(request.SQL); secret {
-			return true
-		}
-	}
 	encoded, err := json.Marshal(request)
 	if err != nil || reviewURLCredentials.Match(encoded) {
 		return true
@@ -115,4 +110,24 @@ func maskLegacyValue(value any) (any, bool) {
 		return masked, masked != item
 	}
 	return value, changed
+}
+
+var privateQuotedAttribute = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_.-]*)['"]\s*:\s*['"][^'"]+['"]`)
+
+func privateTemplateContainsSecret(text string) bool {
+	encoded, err := json.Marshal(map[string]string{"value": text})
+	if err != nil || reviewURLCredentials.Match(encoded) {
+		return true
+	}
+	if inspectionContainsSecret(encoded) {
+		return true
+	}
+	// Non-JSON snippets (for example Python dictionaries) still contain an
+	// actual key/value pair. Matching a name without its value never suffices.
+	for _, match := range privateQuotedAttribute.FindAllStringSubmatch(text, -1) {
+		if secretExecutionField(match[1][strings.LastIndexByte(match[1], '.')+1:]) {
+			return true
+		}
+	}
+	return false
 }
