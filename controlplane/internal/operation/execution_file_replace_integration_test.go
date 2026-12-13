@@ -36,6 +36,32 @@ VALUES($1,$2,$3,8,21,$4,$5,'partial-file-fixture','request',1,3,false,false,'','
 	}
 }
 
+func TestApplicationFileApprovalModes(t *testing.T) {
+	f := newExecutionProgressFixture(t)
+	snapshot := seedFileSnapshot(t, f, 43, true)
+	snapshot.Path = snapshot.ParentPath + "/.env.example"
+	const prefix = "\ufeffrequire_password=false\r\nDB_PASSWORD=${DB_PASSWORD}\r\npassword: null\r\nTOKEN=fixture\r\n"
+	snapshot.Content = prefix + "PORT=8080\r\n"
+	snapshot.Size = int64(len(snapshot.Content))
+	snapshot.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte(snapshot.Content)))
+	seedPartialFileReceipt(t, f, 44, sealedExecution{Action: "read_file", Binding: f.job.item.binding}, map[string]any{"file_snapshot": snapshot}, "completed")
+	for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
+		read := ExecutionRequest{Path: snapshot.Path}
+		_, risk, err := f.service.prepareHostManagement(t.Context(), f.actor, f.token, 8, f.job.item, "read_file", &read, InlineSessionToolVersion, mode)
+		if err != nil || risk != (Risk{}) {
+			t.Fatalf("%s read required approval: %+v %v", mode, risk, err)
+		}
+		edit := ExecutionRequest{SnapshotID: 44, OldString: fileEditString("PORT=8080"), NewString: fileEditString("PORT=8081")}
+		plan, risk, err := f.service.prepareHostManagement(t.Context(), f.actor, f.token, 8, f.job.item, "edit_file", &edit, InlineSessionToolVersion, mode)
+		if err != nil || risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
+			t.Fatalf("%s edit routing: %+v %v", mode, risk, err)
+		}
+		if plan.After == nil || *plan.After != prefix+"PORT=8081\r\n" || plan.File.Content != snapshot.Content || plan.Replacements != 1 {
+			t.Fatal("edit changed unrelated content or its baseline")
+		}
+	}
+}
+
 func TestPartialFileEditPreparationKeepsVersionContracts(t *testing.T) {
 	f := newExecutionProgressFixture(t)
 	snapshot := seedFileSnapshot(t, f, 43, true)
@@ -255,7 +281,7 @@ UPDATE host_grants SET agent_terminal=false WHERE host_id=7`); err != nil {
 		{"edit_file", ExecutionRequest{SnapshotID: 43, OldString: fileEditString("mysqld"), NewString: fileEditString("server")}},
 	} {
 		tc.request.SessionID = f.job.binding.ID
-		tc.request.Description, tc.request.Reason = "Access the test file", "Verify revoked access"
+		tc.request.Description, tc.request.Reason = "Access the test file", "Verify TOKEN=fixture after access revocation"
 		raw, err := json.Marshal(tc.request)
 		if err != nil {
 			t.Fatal(err)

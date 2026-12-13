@@ -34,6 +34,8 @@ In every mode the assistant can only reach the hosts and databases your account 
 
 Shell commands follow the selected mode even when they only read files with `cat` or `grep`. An assignment such as `TOKEN=example` in a regular command or its reason, or a reference to an application’s `.env.example`, does not by itself block the request. Check the target and the full command before approving.
 
+The Agent file reader can open authorized application configuration files such as `.env.example` without a separate approval. Edits follow the selected mode. The model provider receives the file contents, including any passwords or tokens in the file. The tool accepts regular UTF-8 files up to 16 KiB. If the file changes after a read, read it again and check the proposed edit.
+
 ![A command waiting for approval, with Deny and Allow once buttons](assets/en/ai-approval.webp)
 
 ## Working with the assistant

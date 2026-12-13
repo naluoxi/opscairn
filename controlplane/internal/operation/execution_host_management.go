@@ -54,9 +54,6 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 	if !first && (request.SessionID <= 0 || request.Transport != "" || request.HostID != 0 || request.ConnectionID != 0 || request.DatabaseID != 0 || request.CWD != "") || request.ExecutionID != 0 || request.Command != "" || request.SQL != "" || request.PrivateOutput || request.CredentialRef != 0 || strings.TrimSpace(request.Description) == "" || strings.TrimSpace(request.Reason) == "" {
 		return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
-	if executionContainsSecret(request) {
-		return outcome, executionFailure("secret_channel_required", "此操作包含凭据，需要受控秘密通道")
-	}
 	var item *managedExecution
 	if first {
 		item, err = s.reserveSession(ctx, actor, token, conversation, target)

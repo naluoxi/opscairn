@@ -15,11 +15,7 @@ func fileEditRisk(mode Mode, snapshot execution.FileSnapshot, content string) Ri
 	if snapshot.Mode&0111 != 0 || securityConfigurationPath(snapshot.Path) || securityConfigurationPath(physical) || addsAuthenticationBypass(snapshot.Content, content) {
 		return Risk{Approval: true, Mandatory: true, Review: true, Level: "high", Code: "security_configuration_change"}
 	}
-	risk := ordinaryExecutionRisk(mode)
-	if mode == ApproveForMe {
-		risk.Review = true
-	}
-	return risk
+	return ordinaryExecutionRisk(mode)
 }
 
 func securityConfigurationPath(filename string) bool {

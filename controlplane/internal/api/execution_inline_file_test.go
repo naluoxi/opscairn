@@ -33,13 +33,22 @@ func TestInlineAgentFileReadBindsEditToItsSession(t *testing.T) {
 	if err := app.fixture.db.QueryRow("SELECT host_id FROM agents WHERE id=$1", app.fixture.agentID).Scan(&host); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(app.directory, "preserve-me")
+	path := filepath.Join(app.directory, ".env.example")
+	const prefix = "\ufeffrequire_password=false\r\nDB_PASSWORD=${DB_PASSWORD}\r\n"
+	const before = prefix + "TOKEN=fixture-old\r\n"
+	const after = prefix + "TOKEN=fixture-new\r\n"
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var approvals int
 	call := func(action string, request operation.ExecutionRequest) (operation.ExecutionOutcome, error) {
-		request.Description, request.Reason = "Inspect test file", "Check file edit binding"
+		request.Description, request.Reason = "Inspect test file", "Check TOKEN=fixture-old"
 		raw, _ := json.Marshal(request)
 		return app.execution.Execute(ctx, actor, app.token, conversation.ID, 0, action, raw, func(view operation.ApprovalView) error {
 			if view.Decision == "pending" {
+				if action != "edit_file" || view.FileDiff == nil || view.FileDiff.Before != before || view.FileDiff.After != after {
+					t.Fatal("unexpected approval or altered file diff")
+				}
 				approvals++
 				return app.execution.Decide(ctx, actor, app.token, conversation.ID, view.ID, view.Digest, true)
 			}
@@ -54,7 +63,7 @@ func TestInlineAgentFileReadBindsEditToItsSession(t *testing.T) {
 			Snapshot idgen.ID `json:"snapshot_id"`
 			Content  string
 		}
-		if err != nil || out.Failed || json.Unmarshal(out.Data, &data) != nil || data.Session.ID == 0 || data.Snapshot == 0 || data.Content != "retained" {
+		if err != nil || out.Failed || json.Unmarshal(out.Data, &data) != nil || data.Session.ID == 0 || data.Snapshot == 0 || data.Content != before {
 			t.Fatal("first Read did not return its session and snapshot", string(out.Data), err)
 		}
 		return data.Session.ID, data.Snapshot
@@ -64,7 +73,7 @@ func TestInlineAgentFileReadBindsEditToItsSession(t *testing.T) {
 	if other == session {
 		t.Fatal("two explicit first reads shared an implicit session")
 	}
-	old, replacement := "retained", "edited"
+	old, replacement := "TOKEN=fixture-old", "TOKEN=fixture-new"
 	edit := operation.ExecutionRequest{SessionID: other, SnapshotID: baseline, OldString: &old, NewString: &replacement}
 	if _, err := call("edit_file", edit); operation.ExecutionErrorCode(err) != "file_snapshot_invalid" {
 		t.Fatal("a different session used the snapshot", err)
@@ -74,7 +83,7 @@ func TestInlineAgentFileReadBindsEditToItsSession(t *testing.T) {
 	if err != nil || out.Failed || approvals != 1 {
 		t.Fatal("bound edit failed", string(out.Data), approvals, err)
 	}
-	if content, err := os.ReadFile(path); err != nil || string(content) != "edited" {
+	if content, err := os.ReadFile(path); err != nil || string(content) != after {
 		t.Fatal("file edit did not reach the original file", err)
 	}
 	if _, err := app.fixture.db.Exec("DELETE FROM host_grants WHERE user_id=$1 AND host_id=$2", actor.ID, host); err != nil {
