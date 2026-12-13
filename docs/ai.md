@@ -18,7 +18,7 @@ Choose a model that supports tool calls. Users pick the model, and the reasoning
 
 ## What the provider receives
 
-The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Use a provider that is permitted to process this data. Do not paste passwords into conversations; store them as credentials or in database connections.
+The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Ordinary tool results can include sensitive values. OpsCairn does not mask them based on column names or text patterns. Choose a provider permitted to process this data. Store connection passwords in credentials or database connections.
 
 ## Execution modes
 
