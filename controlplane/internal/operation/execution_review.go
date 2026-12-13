@@ -389,8 +389,7 @@ func safeReviewResult(result ReviewResult) bool {
 	if err != nil || reviewURLCredentials.Match(encoded) {
 		return false
 	}
-	_, changed := redactExecutionData(encoded)
-	return !changed
+	return !inspectionContainsSecret(encoded)
 }
 
 // Failed reviews retain reported token accounting without retaining partial

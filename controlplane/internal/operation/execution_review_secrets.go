@@ -104,8 +104,7 @@ func reviewPlainTextSecret(text string) bool {
 	if err != nil || reviewURLCredentials.Match(encoded) {
 		return true
 	}
-	_, redacted := redactExecutionData(encoded)
-	if redacted {
+	if inspectionContainsSecret(encoded) {
 		return true
 	}
 	// Non-JSON snippets (for example Python dictionaries) still contain an

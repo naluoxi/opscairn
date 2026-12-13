@@ -149,7 +149,7 @@ func TestPartialFileEditNewBaselineRequiresConfirmedActualSnapshot(t *testing.T)
 				t.Fatalf("confirmed edit did not supply its actual new baseline: data=%+v err=%v", data, err)
 			}
 			encoded, _ := json.Marshal(data)
-			public := publicHostManagementResult(encoded)
+			public := currentResultVersion.project(encoded, false)
 			if strings.Contains(string(public), "file_snapshot") || strings.Contains(string(public), "new-inode") || !strings.Contains(string(public), "snapshot_id") || !strings.Contains(string(public), "replacements") {
 				t.Fatalf("public result leaked identity or removed the usable baseline/count: %s", public)
 			}

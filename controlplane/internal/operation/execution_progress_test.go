@@ -35,6 +35,11 @@ type executionProgressFixture struct {
 // job is a fixture; no model, Agent or remote shell is started by these tests.
 func newExecutionProgressFixture(t *testing.T) *executionProgressFixture {
 	t.Helper()
+	return executionProgressFixtureForVersion(t, currentResultVersion)
+}
+
+func executionProgressFixtureForVersion(t *testing.T, version resultVersion) *executionProgressFixture {
+	t.Helper()
 	db := backgroundDatabase(t)
 	schema, err := os.ReadFile("../../schema/schema.sql")
 	if err != nil {
@@ -107,7 +112,7 @@ VALUES(21,$1,$2,8,'agent','host',7,$3,'active',3)`, actor.ID, secrets.Hash(token
 		original := binding
 		original.Sequence, original.ExecutionID = 0, 0
 		sealed, err := json.Marshal(sealedExecution{
-			Action: "execute_shell", Binding: original, PolicyVersion: 1,
+			Action: "execute_shell", Binding: original, PolicyVersion: 1, ResultVersion: version,
 			Request: ExecutionRequest{SessionID: 21, Command: "fixture command", Description: operation.description, Reason: "Check original execution"},
 		})
 		if err != nil {
@@ -268,9 +273,9 @@ func TestExecutionProgressAuthorization(t *testing.T) {
 	}
 }
 
-func TestExecutionProgressRedactsAndBoundsOutput(t *testing.T) {
+func TestExecutionProgressPreservesAndBoundsOutput(t *testing.T) {
 	f := newExecutionProgressFixture(t)
-	stdout := "TOKEN=progress-secret-do-not-expose\n" + strings.Repeat("ordinary output line\n", 20000)
+	stdout := "TOKEN=fixture-pagination\n" + strings.Repeat("ordinary output line\n", 20000)
 	f.job.mu.Lock()
 	f.job.result.Stdout = stdout
 	f.job.mu.Unlock()
@@ -292,11 +297,11 @@ func TestExecutionProgressRedactsAndBoundsOutput(t *testing.T) {
 		t.Fatal("missing running or retained terminal output")
 	}
 	for _, view := range views {
-		if !json.Valid(view.Result) || len(view.Result) > 48*1024 || strings.Contains(string(view.Result), "progress-secret-do-not-expose") {
+		if !json.Valid(view.Result) || len(view.Result) > 48*1024 || !strings.Contains(string(view.Result), "fixture-pagination") {
 			t.Fatalf("unsafe or unbounded execution %v output: bytes=%d", view.ExecutionID, len(view.Result))
 		}
-		if !strings.Contains(string(view.Result), "[REDACTED]") || !strings.Contains(string(view.Result), "truncated") {
-			t.Fatalf("execution %v lost the redaction or truncation marker", view.ExecutionID)
+		if strings.Contains(string(view.Result), "[REDACTED]") || !strings.Contains(string(view.Result), "truncated") {
+			t.Fatalf("execution %v altered output or lost the truncation marker", view.ExecutionID)
 		}
 	}
 }
@@ -321,7 +326,7 @@ func TestCancelBackgroundShellScopesSignalAndProgress(t *testing.T) {
 	f.job.mu.Lock()
 	f.job.background = true
 	f.job.startedAt = startedAt
-	f.job.request.Description = "TOKEN=do-not-publish and " + f.job.request.Command
+	f.job.request.Description = "TOKEN=fixture-page and " + f.job.request.Command
 	f.job.mu.Unlock()
 	views, err := f.service.ExecutionProgress(ctx, f.actor, f.token, 8)
 	if err != nil {
@@ -337,8 +342,8 @@ func TestCancelBackgroundShellScopesSignalAndProgress(t *testing.T) {
 		}
 	}
 	if active == nil || !active.StartedAt.Equal(startedAt) ||
-		strings.Contains(active.Summary, "do-not-publish") || !strings.Contains(active.Summary, "[REDACTED]") {
-		t.Fatalf("background task projection lost time or disclosed unsafe summary: %+v", active)
+		active.Summary != f.job.request.Description {
+		t.Fatalf("background task projection changed time or summary: %+v", active)
 	}
 
 	_, otherLogin, err := f.audit.Authenticate(ctx, f.actor.Username, f.password)
@@ -347,8 +352,8 @@ func TestCancelBackgroundShellScopesSignalAndProgress(t *testing.T) {
 	}
 	current, err := f.service.BackgroundExecutions(ctx, f.actor, f.token, 8)
 	if err != nil || len(current) != 2 || current[0].ExecutionID != f.job.id ||
-		(strings.Contains(current[0].Description, "do-not-publish") || strings.Contains(current[0].Description, f.job.request.Command)) {
-		t.Fatal("current model snapshot must contain exactly the authorized, redacted jobs", err)
+		current[0].Description != active.Summary {
+		t.Fatal("current model snapshot must contain exactly the authorized jobs", err)
 	}
 	for _, scope := range []struct {
 		token        string
@@ -514,4 +519,34 @@ func TestShellStopSourceAndOutcomeAreIndependent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLegacyShellOutputKeepsOriginalMaskOnReplay(t *testing.T) {
+	f := executionProgressFixtureForVersion(t, 0)
+	raw := []byte(`{"status":"completed","result":{"stdout":"TOKEN=legacy-fixture\nordinary text","stderr":"password=legacy-fixture"}}`)
+	if _, err := f.db.Exec("UPDATE execution_operations SET encrypted_result=$1 WHERE id=42", f.vault.Seal("execution-result:42", raw)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(data json.RawMessage) {
+		t.Helper()
+		if strings.Contains(string(data), "legacy-fixture") || !strings.Contains(string(data), "[REDACTED]") || !strings.Contains(string(data), "ordinary text") {
+			t.Fatal("legacy replay changed visibility")
+		}
+	}
+	out, err := f.service.executionOutput(t.Context(), f.actor, f.token, 8, ExecutionRequest{ExecutionID: 42}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(out.Data)
+	views, err := f.service.ExecutionProgress(t.Context(), f.actor, f.token, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range views {
+		if view.ExecutionID == 42 {
+			check(view.Result)
+			return
+		}
+	}
+	t.Fatal("missing retained progress")
 }

@@ -615,14 +615,13 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 			encoded = []byte(unknownCopy)
 		}
 	}
-	modelResult, redacted := redactExecutionData(encoded)
+	modelResult := currentResultVersion.project(encoded, false)
 	outcome.Data = modelResult
 	if len(modelResult) > 48*1024 {
 		outcome.Data, _ = json.Marshal(map[string]any{
-			"session":                   item.binding.ExecutionSessionView,
-			"truncated":                 true,
-			"preview":                   string(modelResult[:32*1024]),
-			"sensitive_output_redacted": redacted,
+			"session":   item.binding.ExecutionSessionView,
+			"truncated": true,
+			"preview":   string(modelResult[:32*1024]),
 		})
 	}
 	outcome.Failed, outcome.Stop = failed || unknown, unknown

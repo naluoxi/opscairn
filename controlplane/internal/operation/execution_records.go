@@ -37,6 +37,8 @@ func (s *ExecutionService) prepare(ctx context.Context, actor *auth.User, token 
 	if sealed.Review != nil && sealed.ReviewPurpose == "" {
 		sealed.ReviewPurpose = reviewPurpose(risk)
 	}
+	// Bind replay semantics to the authenticated request, including late Agent receipts.
+	sealed.ResultVersion = currentResultVersion
 	plain, err := json.Marshal(sealed)
 	if err != nil {
 		return view, err

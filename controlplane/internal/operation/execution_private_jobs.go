@@ -123,7 +123,7 @@ func (s *ExecutionService) retainedPrivateShellOutput(ctx context.Context, actor
 	}
 	response, exchangeErr := s.hub.ExchangeExecution(ctx, sealed.Binding.AgentID, wire)
 	if exchangeErr != nil || response.Management == nil || response.Management.ID != fmt.Sprint(id) {
-		return ExecutionOutcome{Data: boundedShellOutput(plain), Refs: []ResourceRef{sealed.Binding.Resource}, Failed: true, Stop: true}, nil
+		return ExecutionOutcome{Data: sealed.ResultVersion.project(plain, true), Refs: []ResourceRef{sealed.Binding.Resource}, Failed: true, Stop: true}, nil
 	}
 	managed := response.Management
 	defer clear(managed.PrivateArtifact)
@@ -180,7 +180,7 @@ WHERE id=$1 AND user_id=$4 AND status='unknown'`, id, status, s.vault.Seal("exec
 			return ExecutionOutcome{}, err
 		}
 		defer clear(latest)
-		return ExecutionOutcome{Data: boundedShellOutput(latest), Refs: []ResourceRef{sealed.Binding.Resource},
+		return ExecutionOutcome{Data: sealed.ResultVersion.project(latest, true), Refs: []ResourceRef{sealed.Binding.Resource},
 			Failed: status == "failed" || status == "cancelled" || status == "unknown", Stop: status == "unknown"}, nil
 	}
 	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), "retained_private_result"); err != nil {
@@ -189,5 +189,5 @@ WHERE id=$1 AND user_id=$4 AND status='unknown'`, id, status, s.vault.Seal("exec
 	if err := tx.Commit(); err != nil {
 		return ExecutionOutcome{}, err
 	}
-	return ExecutionOutcome{Data: public, Refs: []ResourceRef{sealed.Binding.Resource}, Failed: status != "completed", Stop: status == "unknown"}, nil
+	return ExecutionOutcome{Data: sealed.ResultVersion.project(public, true), Refs: []ResourceRef{sealed.Binding.Resource}, Failed: status != "completed", Stop: status == "unknown"}, nil
 }

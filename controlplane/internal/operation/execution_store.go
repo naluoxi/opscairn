@@ -15,6 +15,7 @@ import (
 )
 
 type sealedExecution struct {
+	ResultVersion   resultVersion                  `json:"result_version,omitempty"`
 	Action          string                         `json:"action"`
 	Request         ExecutionRequest               `json:"request"`
 	Binding         executionBinding               `json:"binding"`
