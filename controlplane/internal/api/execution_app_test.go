@@ -45,6 +45,7 @@ type executionApp struct {
 	host           idgen.ID
 	directory      string
 	sshConnections *atomic.Int32
+	allowSQL       func(*testing.T)
 }
 
 // A deterministic SSE provider supplies tool calls; every operational hop uses
@@ -92,8 +93,7 @@ func newExecutionApp(t *testing.T, browser bool) *executionApp {
 	if err != nil || cfg.Host != "127.0.0.1" {
 		t.Fatal("disposable loopback PG required")
 	}
-	empty := ""
-	database, err := databases.Save(ctx, admin, 0, dbworkspace.Input{Name: "事务验收数据库", Engine: "postgres", Address: cfg.Host, Port: int(cfg.Port), Database: cfg.Database, Username: cfg.User, TLSMode: "disable", Password: &empty})
+	database, err := databases.Save(ctx, admin, 0, dbworkspace.Input{Name: "事务验收数据库", Engine: "postgres", Address: cfg.Host, Port: int(cfg.Port), Database: cfg.Database, Username: cfg.User, TLSMode: "disable", Password: &cfg.Password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,18 @@ func newExecutionApp(t *testing.T, browser bool) *executionApp {
 		t.Fatal(err)
 	}
 	app := &executionApp{username: owner.Username, password: password, token: token, host: host, directory: dir, sshConnections: connections}
+	// Only the transaction and SQLSTATE scenarios need an original write session.
+	app.allowSQL = func(t *testing.T) {
+		t.Helper()
+		setAccess := func(level authz.DatabaseAccess) {
+			t.Helper()
+			if err := access.SetDatabaseGrants(ctx, admin, database, []authz.DatabaseGrant{{UserID: owner.ID, Access: level}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setAccess(authz.DatabaseReadWrite)
+		t.Cleanup(func() { setAccess(authz.DatabaseReadOnly) })
+	}
 	provider := executionAppProvider(t, host, otherHost, database, connection.ID, dir)
 	chat := aichat.New(f.db, ids, vault, access, f.auth)
 	t.Cleanup(chat.Close)

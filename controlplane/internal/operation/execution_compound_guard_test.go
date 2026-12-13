@@ -8,25 +8,17 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
-// The shell guard itself is exercised with a real /bin/sh in the independent
-// tests. These use real PostgreSQL/auth to check how its retained result reaches
-// the execution ledger and the model, without launching a replacement Agent.
-func TestExecutionCompoundGuardFailurePersistsThroughTerminalReads(t *testing.T) {
-	for _, truncated := range []bool{false, true} {
-		name := "denied"
-		if truncated {
-			name = "truncated"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newExecutionProgressFixture(t)
-			f.job.guarded, f.job.guardedCompound = "compiled-dispatch", true
-			result := execution.Result{Sequence: 1, ExitCode: 0, OutcomeKnown: true, StatePreserved: true, CWD: "/tmp", Stdout: "later successful pipeline", Truncated: truncated}
-			if !truncated {
-				result.Stderr = "\x1eopscairn-denied:protected_path\nordinary diagnostic\n"
-			}
-			f.service.finishShellExecution(f.job, result, false, nil)
-			assertCompoundGuardLedgerFailure(t, f, truncated)
-		})
+func TestCurrentShellTreatsLegacyMarkersAsOutput(t *testing.T) {
+	f := newExecutionProgressFixture(t)
+	const marker = "\x1eopscairn-denied:protected_path\n"
+	result := execution.Result{Sequence: 1, OutcomeKnown: true, StatePreserved: true, CWD: "/tmp", Stderr: marker}
+	f.service.finishShellExecution(f.job, result, false, nil)
+	out, err := f.service.executionOutput(t.Context(), f.actor, f.token, f.job.conversation, ExecutionRequest{ExecutionID: f.job.id}, false)
+	var payload struct {
+		Result execution.Result `json:"result"`
+	}
+	if err != nil || out.Failed || json.Unmarshal(out.Data, &payload) != nil || payload.Result.Stderr != marker {
+		t.Fatal("current Shell output was interpreted as a legacy receipt", err)
 	}
 }
 

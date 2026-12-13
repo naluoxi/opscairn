@@ -118,6 +118,26 @@ func TestExecutionRealAgentPolicyPreservesFullAccessBoundaries(t *testing.T) {
 	if err := executor.SetMode(ctx, actor, token, conversation.ID, operation.RequestApproval, false); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".env.example"), []byte("TOKEN=fixture-page"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{`TOKEN=fixture-page; test -n "$TOKEN"`, `printf '%s' "$TOKEN"; cat .env.example`} {
+		request := operation.ExecutionRequest{SessionID: result.Session.ID, Command: command, Description: "Check TOKEN=fixture-page", Reason: "Compare TOKEN=fixture-page"}
+		approved := false
+		out, err := call("execute_shell", request, func(view operation.ApprovalView) error {
+			if view.Decision != "pending" || view.Request.Command != command || view.Request.Reason != request.Reason {
+				return errors.New("ordinary Shell request changed before approval")
+			}
+			approved = true
+			return executor.Decide(ctx, actor, token, conversation.ID, view.ID, view.Digest, true)
+		})
+		if err != nil || !approved || out.Failed {
+			t.Fatalf("ordinary Shell approval failed: %v %s", err, out.Data)
+		}
+		if strings.HasPrefix(command, "printf") && !strings.Contains(string(out.Data), "fixture-pageTOKEN=fixture-page") {
+			t.Fatal("approved command lost session state or application file contents")
+		}
+	}
 	_, err = call("execute_shell", operation.ExecutionRequest{SessionID: result.Session.ID, Command: "rm -f " + quote(marker)}, func(view operation.ApprovalView) error {
 		pending = view
 		if view.Decision != "pending" || view.Mode != operation.RequestApproval {

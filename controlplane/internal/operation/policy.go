@@ -3,6 +3,8 @@ package operation
 import (
 	"path"
 	"strings"
+
+	"github.com/naluoxi/opscairn/proto/execution"
 )
 
 type Mode string
@@ -162,12 +164,10 @@ func sensitiveShellPosition(value, cwd string) bool {
 			return true
 		}
 		switch base {
-		case "agent-state.json", ".env", ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history", "id_rsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json", "secrets":
+		case "agent-state.json", ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history", "id_rsa", "id_ed25519", "id_ecdsa":
 			return true
 		}
-		if strings.HasPrefix(base, ".env.") || strings.HasPrefix(base, "secrets.") || strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".p12") || strings.HasSuffix(base, ".pfx") {
-			return true
-		}
+
 	}
 	return false
 }
@@ -207,6 +207,9 @@ func shellPlanRisk(mode Mode, plan shellCommandPlan, cwd string) Risk {
 				return shellReviewRisk(mode, "shell_path_review_required")
 			}
 		}
+	}
+	if plan.Delete {
+		return shellReviewRisk(mode, "shell_target_ownership_unverified")
 	}
 	return shellOrdinaryRisk(mode)
 }
@@ -269,51 +272,36 @@ func printfAssignsVariable(args []string) bool {
 	return false
 }
 
-func shellRisk(mode Mode, command, cwd string) Risk {
-	return shellRiskWithFacts(mode, command, cwd, ShellReviewFacts{})
-}
-
-func shellRiskWithFacts(mode Mode, command, cwd string, facts ShellReviewFacts) Risk {
+func shellExecutionRisk(mode Mode, request ExecutionRequest, binding executionBinding) Risk {
 	if mode == FullAccess {
 		return Risk{}
 	}
-	if code := shellExplicitBoundary(command, cwd); code != "" {
+	if binding.Shell == execution.PowerShell {
+		// POSIX analysis cannot establish the effect of PowerShell.
+		return shellReviewRisk(mode, "shell_syntax_unresolved")
+	}
+	command, cwd := request.Command, binding.CWD
+	if code := shellExecutionAdmission(command, cwd); code != "" {
 		return shellDeniedRisk(code)
 	}
 	if code := shellObservedHighRisk(command, cwd); code != "" {
 		return shellHumanRisk(code, "high")
 	}
+	if request.PrivateOutput {
+		return shellReviewRisk(mode, "private_execution")
+	}
 	if shellPrintfStateChange(command) {
 		return shellReviewRisk(mode, "shell_variable_assignment")
 	}
-	if plan, ok := planShellCommand(command); ok && plan.Delete {
-		if _, owned := ownedShellTarget(plan, facts); !owned {
-			return shellReviewRisk(mode, "shell_target_ownership_unverified")
-		}
-	}
-	if plan, ok := planReviewShellCommandWithFacts(command, cwd, facts); ok {
-		if plan.GuardUnavailable {
-			return shellReviewRisk(mode, "shell_semantic_review_required")
-		}
-		if plan.PackageOperation || plan.ServiceOperation {
-			if mode == RequestApproval {
-				return shellOrdinaryRisk(mode)
-			}
-			// Application commands can require a semantic assessment of the task
-			// and impact without inspecting the application's own configuration.
-			return Risk{Approval: true, Review: true, Level: "unknown", Code: "approval_required"}
-		}
-		return shellOrdinaryRisk(mode)
-	}
-	return literalShellRisk(mode, command, cwd, false)
-}
-
-func literalShellRisk(mode Mode, command, cwd string, _ bool) Risk {
-	require := func(code string) Risk { return shellReviewRisk(mode, code) }
 	args, literal := literalCommand(command)
 	if !literal {
-		return require("shell_syntax_unresolved")
+		return shellReviewRisk(mode, "shell_syntax_unresolved")
 	}
+	return shellArgumentRisk(mode, args, cwd)
+}
+
+func shellArgumentRisk(mode Mode, args []string, cwd string) Risk {
+	require := func(code string) Risk { return shellReviewRisk(mode, code) }
 	name, trusted := trustedShellName(args[0])
 	if !trusted {
 		return require("shell_executable_untrusted")
@@ -321,7 +309,7 @@ func literalShellRisk(mode Mode, command, cwd string, _ bool) Risk {
 	if shellFileMetadataProbe(name, args[1:]) {
 		return shellOrdinaryRisk(mode)
 	}
-	if plan, ok := planShellCommand(command); ok {
+	if plan, ok := planShellArguments(args); ok {
 		return shellPlanRisk(mode, plan, cwd)
 	}
 	switch name {
@@ -392,7 +380,7 @@ func literalShellRisk(mode Mode, command, cwd string, _ bool) Risk {
 				return require("protected_path")
 			}
 		}
-		// Unrecognized options cannot be compiled into a bounded remote plan.
+		// Unknown options leave the affected paths unresolved.
 		return require("shell_path_unresolved")
 	default:
 		return require("shell_command_unrecognized")
@@ -427,6 +415,19 @@ func shellDateMutation(args []string) bool {
 		if strings.Trim(date, "0123456789") == "" {
 			return true
 		}
+	}
+	return false
+}
+
+// Metadata has no file operand or mutation to bind. Only a complete standalone
+// long flag is accepted: short flags such as sort -V may have another meaning.
+func shellFileMetadataProbe(name string, args []string) bool {
+	if len(args) != 1 || args[0] != "--help" && args[0] != "--version" {
+		return false
+	}
+	switch name {
+	case "rm", "rmdir", "touch", "mkdir", "mv", "cp", "install", "tee", "truncate", "dd", "mkfs", "wipefs", "shred", "chmod", "chown", "mount", "umount", "find", "cat", "grep", "head", "tail", "wc", "sort", "sed":
+		return true
 	}
 	return false
 }

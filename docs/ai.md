@@ -32,6 +32,8 @@ Choose a mode in the message box. A change takes effect on the next turn.
 
 In every mode the assistant can only reach the hosts and databases your account has been granted, and its actions are recorded in the audit log.
 
+Shell commands follow the selected mode even when they only read files with `cat` or `grep`. An assignment such as `TOKEN=example` in a regular command or its reason, or a reference to an application’s `.env.example`, does not by itself block the request. Check the target and the full command before approving.
+
 ![A command waiting for approval, with Deny and Allow once buttons](assets/en/ai-approval.webp)
 
 ## Working with the assistant

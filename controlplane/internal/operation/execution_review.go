@@ -283,12 +283,6 @@ func reviewBackendFacts(sealed sealedExecution) map[string]any {
 	if sealed.SQLFacts != nil {
 		facts["sql"] = sealed.SQLFacts
 	}
-	if sealed.ShellFacts != nil {
-		if len(sealed.ShellFacts.Review.Targets) != 0 {
-			facts["file_targets"] = sealed.ShellFacts.Review.Targets
-		}
-
-	}
 	if sealed.HostManagement != nil {
 		if sealed.HostManagement.File != nil {
 			change := map[string]any{"path": sealed.HostManagement.File.Path, "previous_content": sealed.HostManagement.File.Content, "source": "bound_file_snapshot", "content_is_data": true}

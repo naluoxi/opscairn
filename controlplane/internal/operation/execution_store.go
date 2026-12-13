@@ -26,7 +26,6 @@ type sealedExecution struct {
 	PolicyRisk      *Risk                          `json:"policy_risk,omitempty"`
 	Transaction     *ReviewTransactionSummary      `json:"transaction,omitempty"`
 	SQLFacts        *dbworkspace.ExecutionSQLFacts `json:"sql_facts,omitempty"`
-	ShellFacts      *ShellExecutionFacts           `json:"shell_facts,omitempty"`
 	DispatchCommand string                         `json:"dispatch_command,omitempty"`
 	IsolatedShell   bool                           `json:"isolated_shell,omitempty"`
 	GuardedCompound bool                           `json:"guarded_compound,omitempty"`

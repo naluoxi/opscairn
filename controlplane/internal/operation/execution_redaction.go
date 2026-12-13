@@ -32,6 +32,24 @@ func redactExecutionText(text string) string {
 	return text
 }
 
+func requiresSecretChannel(action string, request ExecutionRequest) bool {
+	switch action {
+	case "execute_shell":
+		// Ordinary commands and their intent go through the selected approval mode.
+		if !request.PrivateOutput {
+			return false
+		}
+		if !privateShellTemplateSafe(request.Command) {
+			return true
+		}
+		request.Command = ""
+	case "execute_sql", "query_sql":
+		// Check SQL using the dialect of the authorized connection later.
+		request.SQL, request.Description, request.Reason = "", "", ""
+	}
+	return executionContainsSecret(request)
+}
+
 func executionContainsSecret(request ExecutionRequest) bool {
 	request.Command = shellCredentialMaterial(request.Command, false)
 	if request.SQL != "" {

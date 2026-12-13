@@ -2,15 +2,13 @@ package operation
 
 import "testing"
 
-// This matches the two policy stages used by Execute. Inspecting shellRisk
-// alone would miss an admission rejection that happens before any reviewer.
 func routingContractRisk(mode Mode, command string) Risk {
-	if mode != FullAccess {
-		if code := shellExecutionAdmission(command, "/tmp"); code != "" {
-			return Risk{Denied: true, Code: code}
-		}
-	}
 	return shellRisk(mode, command, "/tmp")
+}
+
+func shellRisk(mode Mode, command, cwd string) Risk {
+	binding := executionBinding{ExecutionSessionView: ExecutionSessionView{CWD: cwd}}
+	return executionRisk(mode, "execute_shell", ExecutionRequest{Command: command}, binding)
 }
 
 func TestShellRoutingContractUnknownApplicationCanReceiveAutomaticReview(t *testing.T) {
@@ -30,9 +28,6 @@ func TestShellRoutingContractUnknownApplicationCanReceiveAutomaticReview(t *test
 		"opscairn-vendor-tool; tail -n12",
 	} {
 		t.Run(command, func(t *testing.T) {
-			if _, enabled := planReviewShellCommand(command, "/tmp"); enabled {
-				t.Fatal("test no longer exercises an application outside automatic capability coverage")
-			}
 			for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 				risk := routingContractRisk(mode, command)
 				if risk.Denied || risk.Approval != (mode != FullAccess) || risk.Mandatory || risk.Review != (mode == ApproveForMe) {
@@ -54,9 +49,6 @@ func TestShellRoutingContractCoveredCompositionKeepsThreeModes(t *testing.T) {
 		"mariadbd --version",
 	} {
 		t.Run(command, func(t *testing.T) {
-			if _, enabled := planReviewShellCommand(command, "/tmp"); !enabled {
-				t.Fatal("supported syntax and arguments lost their consumption plan")
-			}
 			for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 				risk := routingContractRisk(mode, command)
 				if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
@@ -128,11 +120,11 @@ func TestShellRoutingContractMissingCompilerDoesNotWithholdReview(t *testing.T) 
 		for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 			risk := routingContractRisk(mode, command)
 			if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
-				t.Errorf("legacy compiler coverage gated the original Shell request in %s: %q %+v", mode, command, risk)
+				t.Errorf("unexpected routing for the original Shell request in %s: %q %+v", mode, command, risk)
 			}
 		}
 	}
-	for _, command := range []string{"cat /etc/shadow", "PW=literal-secret echo output"} {
+	for _, command := range []string{"cat /etc/shadow", "cat /var/lib/opscairn/identity"} {
 		for _, mode := range []Mode{RequestApproval, ApproveForMe} {
 			if risk := routingContractRisk(mode, command); !risk.Denied {
 				t.Errorf("unknown-app routing bypassed a platform or secret boundary in %s: %q %+v", mode, command, risk)
@@ -189,7 +181,6 @@ func TestShellRoutingContractExplicitDangerRetainsHumanFinal(t *testing.T) {
 		`tee /var/lib/opscairn-agent/agent-state.json`,
 		`install /tmp/source /var/lib/opscairn-agent/agent-state.json`, `cp /etc/shadow /tmp/copy`,
 		`env LC_ALL=C cp /tmp/source /var/lib/opscairn-agent/agent-state.json`, `timeout 8 cat /etc/shadow`,
-		`printf '%s' "$MYSQL_PWD"`, `echo "$TOKEN"`, `MYSQL_PWD=plaintext mysql -e 'SELECT 1'`,
 	} {
 		for _, mode := range []Mode{RequestApproval, ApproveForMe} {
 			if risk := routingContractRisk(mode, command); !risk.Denied || risk.Approval || risk.Review {
@@ -226,11 +217,23 @@ func TestShellNullOutputDoesNotMaskRealDeviceWrites(t *testing.T) {
 	}
 }
 
+func TestShellBusinessValuesFollowApprovalMode(t *testing.T) {
+	for _, command := range []string{
+		`TOKEN=example`, `test -n "$TOKEN"`, `sh -c 'echo "$TOKEN"'`, `PW=fixture printf done`,
+		`cat .env.example`, `grep TOKEN .env`, `cat /srv/app/credentials.json`, `cat /srv/app/config.key`,
+		`docker ps`, `apt-get update`, `systemctl status app`, `MYSQL_PWD=fixture mysql -e 'SELECT 1'`,
+	} {
+		for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
+			risk := routingContractRisk(mode, command)
+			if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || risk.Review != (mode == ApproveForMe) {
+				t.Errorf("%s %q: %+v", mode, command, risk)
+			}
+		}
+	}
+}
+
 func TestShellPrivateBoundaryDoesNotTreatRuntimeCredentialReferencesAsPlaintext(t *testing.T) {
 	command := `MYSQL_PWD="$OPSCAIRN_GENERATED_SECRET" mysql -e "$SQL"`
-	if code := shellExplicitBoundary(command, "/tmp"); code != "shell_secret_channel" {
-		t.Fatalf("ordinary Shell lost its credential channel boundary: %q", code)
-	}
 	if code := shellPlatformBoundary(command, "/tmp"); code != "" {
 		t.Fatalf("private template credential references were rejected as literal secrets: %q", code)
 	}

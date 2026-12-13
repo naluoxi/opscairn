@@ -166,27 +166,6 @@ func executionRisk(mode Mode, action string, request ExecutionRequest, binding e
 		}
 		return Risk{}
 	}
-	if action == "execute_shell" && binding.Shell == execution.PowerShell {
-		if mode == FullAccess {
-			return Risk{}
-		}
-		// POSIX static analysis cannot establish the effect of PowerShell.
-		return shellReviewRisk(mode, "shell_syntax_unresolved")
-	}
-	if action == "execute_shell" && request.PrivateOutput {
-		if mode == FullAccess {
-			return Risk{}
-		}
-		if code := shellPlatformBoundary(request.Command, binding.CWD); code != "" {
-			return shellDeniedRisk(code)
-		}
-		if code := shellObservedHighRisk(request.Command, binding.CWD); code != "" {
-			return shellHumanRisk(code, "high")
-		}
-		// The supplied variable is resolved only after approval. Review the
-		// public script without treating that reference as plaintext material.
-		return shellReviewRisk(mode, "private_execution")
-	}
 	if action == "get_execution_status" || action == "get_database_session_context" {
 		return Risk{}
 	}
@@ -197,7 +176,7 @@ func executionRisk(mode Mode, action string, request ExecutionRequest, binding e
 		return executionSQLRisk(mode, action, request, binding, nil)
 	}
 	if action == "execute_shell" {
-		return shellRisk(mode, request.Command, binding.CWD)
+		return shellExecutionRisk(mode, request, binding)
 	}
 	if action == "open_execution_session" || action == "close_execution_session" && binding.Transport != "database" {
 		return Risk{}
@@ -266,18 +245,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 		}
 	}
-	secretInput := request
-	if action == "execute_sql" || action == "query_sql" {
-		// Check SQL using the dialect of the authorized connection below.
-		secretInput.SQL, secretInput.Description, secretInput.Reason = "", "", ""
-	}
-	if request.PrivateOutput {
-		secretInput.Command = ""
-	}
-	// Full access delegates command contents to the authorized target account.
-	// Private output remains available to keep generated credentials out of
-	// model-visible arguments and results; it does not add another approval mode.
-	if mode != FullAccess && (executionContainsSecret(secretInput) || request.PrivateOutput && !privateShellTemplateSafe(request.Command)) {
+	if mode != FullAccess && requiresSecretChannel(action, request) {
 		code, message := "secret_channel_required", "此操作包含凭据，需要受控秘密通道"
 		if request.PrivateOutput {
 			code = "private_credential_check_failed"
@@ -468,20 +436,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		sqlFacts = &facts
 		risk = executionSQLRisk(mode, action, request, item.binding, sqlFacts)
 	}
-	if action == "execute_shell" && (mode == FullAccess || item.binding.Shell == execution.PowerShell) {
-		// Full access relies on the authorized target account and original
-		// session. PowerShell approval uses its dialect-specific risk above.
-	} else if action == "execute_shell" && request.PrivateOutput {
-		if code := shellPlatformBoundary(request.Command, item.binding.CWD); code != "" {
-			risk = Risk{Denied: true, Code: code}
-		}
-	} else if action == "execute_shell" {
-		if code := shellExecutionAdmission(request.Command, item.binding.CWD); code != "" {
-			risk = Risk{Denied: true, Code: code}
-		} else {
-			risk = shellRisk(mode, request.Command, item.binding.CWD)
-		}
-	}
 	if shellReasonOptional && missingReason && (risk.Approval || risk.Mandatory) {
 		return outcome, executionFailure("execution_intent_required", "此操作需要批准，请提供执行原因")
 	}
@@ -498,9 +452,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	sealed := sealedExecution{Action: action, Request: request, Binding: item.binding, PolicyVersion: version,
 		Review: s.reviewConfiguration(ctx, mode, risk), ReviewPurpose: reviewPurpose(risk), Transaction: transaction,
 		SQLFacts: sqlFacts, PolicyRisk: &risk}
-	// Shell authorization and review bind the exact original request. Compiled
-	// utility profiles must not replace PATH, functions, variables, options or
-	// working-directory behavior in the user's continuing execution session.
 	view, err := s.prepare(ctx, actor, token, conversation, tool, sealed, mode, risk, newSession)
 	if err != nil {
 		return outcome, err
@@ -558,7 +509,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return s.waitShellExecution(ctx, job)
 	}
 	go s.watch(ctx, cancel, actor, token, item.binding)
-	data, unknown, dispatchErr := s.dispatch(ctx, actor, token, item, action, request, sealed.DispatchCommand, sealed.SQLFacts, mode, view.ID)
+	data, unknown, dispatchErr := s.dispatch(ctx, actor, token, item, action, request, sealed.SQLFacts, mode, view.ID)
 	if newSession && action != "query_sql" && action != "personal_copy_file" && dispatchErr != nil {
 		item.binding.State = "lost"
 	}
@@ -591,13 +542,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		encoded = []byte(`{"error":"执行结果无法编码"}`)
 	}
 	failed := dispatchErr != nil
-	if action == "execute_shell" {
-		if payload, ok := data.(map[string]any); ok {
-			if result, ok := payload["result"].(execution.Result); ok && result.OutcomeKnown && result.ExitCode != 0 {
-				failed = true
-			}
-		}
-	}
 	status := "completed"
 	if failed {
 		status = "failed"
@@ -703,7 +647,7 @@ func (s *ExecutionService) removeSession(item *managedExecution) {
 	s.mu.Unlock()
 }
 
-func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token string, item *managedExecution, action string, request ExecutionRequest, dispatchCommand string, sqlFacts *dbworkspace.ExecutionSQLFacts, mode Mode, operationID idgen.ID) (any, bool, error) {
+func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token string, item *managedExecution, action string, request ExecutionRequest, sqlFacts *dbworkspace.ExecutionSQLFacts, mode Mode, operationID idgen.ID) (any, bool, error) {
 	b := &item.binding
 	if action == "personal_copy_file" {
 		b.State = "closed"
@@ -739,10 +683,6 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		}
 		return map[string]any{"result": result, "read_only": true, "isolated": true}, false, err
 	}
-	command := request.Command
-	if dispatchCommand != "" {
-		command = dispatchCommand
-	}
 	if action == "close_execution_session" {
 		if item.database != nil {
 			item.database.Close()
@@ -763,9 +703,6 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		switch action {
 		case "open_execution_session":
 			wire.Action, wire.CWD = "open", b.CWD
-		case "execute_shell":
-			b.Sequence++
-			wire.Action, wire.Sequence, wire.Command = "run", b.Sequence, command
 		case "get_execution_status":
 			if b.Sequence == 0 {
 				return map[string]any{"session": b.ExecutionSessionView}, false, nil
@@ -780,13 +717,13 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		response, err := s.hub.ExchangeExecution(ctx, b.AgentID, wire)
 		if err != nil {
 			b.State = "lost"
-			return nil, action == "execute_shell", err
+			return nil, false, err
 		}
 		if response.Error != "" {
 			if !response.Running {
 				b.State = "lost"
 			}
-			return response, action == "execute_shell" && !response.Result.OutcomeKnown, ErrExecution
+			return response, false, ErrExecution
 		}
 		if response.Result.CWD != "" {
 			b.CWD = response.Result.CWD
@@ -802,7 +739,7 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 				return response, true, err
 			}
 		}
-		payload := shellGuardResult(response.Result, request.Command, dispatchCommand)
+		payload := map[string]any{"result": response.Result}
 		payload["session"] = b.ExecutionSessionView
 		if b.ExecutionID != 0 {
 			payload["execution_id"], payload["running"] = b.ExecutionID, response.Running
@@ -814,16 +751,7 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			b.State = "active"
 			return map[string]any{"session": b.ExecutionSessionView, "notice": execution.SSHStateNotice}, false, nil
 		}
-		if action != "execute_shell" {
-			return nil, false, ErrExecution
-		}
-		result, err := s.ssh.RunExecution(ctx, actor, b.SSH, b.CWD, command)
-		if err != nil && !result.OutcomeKnown {
-			b.State = "lost"
-		}
-		payload := shellGuardResult(result, request.Command, dispatchCommand)
-		payload["session"] = b.ExecutionSessionView
-		return payload, err != nil && !result.OutcomeKnown, err
+		return nil, false, ErrExecution
 	}
 	if b.Transport == "database" {
 		if action == "get_database_session_context" {

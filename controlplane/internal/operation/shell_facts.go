@@ -2,38 +2,16 @@ package operation
 
 import (
 	"path"
-	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// ShellReviewFacts is collected after resource authorization. It must never be
-// populated from the assistant's tool parameters. Fingerprints detect changes;
-// they do not prove ordinary impact, ownership, or task authorization.
-type ShellReviewFacts struct {
-	Targets []ShellTargetReviewFact `json:"targets,omitempty"`
-}
-
-func shellFingerprint(value string) bool {
-	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
-}
-
-// This pass does not infer safety from raw text. It finds explicit prohibited
-// targets and secret channels even when the AST is outside the enabled subset.
-// Unknown syntax remains eligible for independent review.
-func shellExplicitBoundary(command, cwd string) string {
-	return shellExplicitBoundaryAtDepth(command, cwd, 0, true)
-}
-
-// Private output already has a separate literal-secret/template admission.
-// Runtime credential variable references are allowed there, while the same
-// explicit platform and sensitive file targets remain prohibited.
 func shellPlatformBoundary(command, cwd string) string {
-	return shellExplicitBoundaryAtDepth(command, cwd, 0, false)
+	return shellPlatformBoundaryAtDepth(command, cwd, 0)
 }
 
-func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets bool) string {
+func shellPlatformBoundaryAtDepth(command, cwd string, depth int) string {
 	if depth > 12 {
 		return ""
 	}
@@ -46,10 +24,6 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		if code != "" {
 			return false
 		}
-		if parameter, ok := node.(*syntax.ParamExp); ok && checkSecrets && parameter.Param != nil && shellSecretName(parameter.Param.Value) {
-			code = "shell_secret_channel"
-			return false
-		}
 		if redirect, ok := node.(*syntax.Redirect); ok {
 			if filename, literal := shellSourceWord(command, redirect.Word); literal && (platformShellPosition(filename, cwd) || (redirect.Op == syntax.RdrIn || redirect.Op == syntax.RdrInOut) && sensitiveShellPosition(filename, cwd)) {
 				code = "protected_path"
@@ -60,35 +34,15 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		if !ok {
 			return true
 		}
-		for _, assignment := range call.Assigns {
-			if checkSecrets && assignment.Name != nil && shellSecretName(assignment.Name.Value) {
-				code = "shell_secret_channel"
-				return false
-			}
-		}
-		words := make([]string, 0, len(call.Args))
-		for _, word := range call.Args {
-			start, end := int(word.Pos().Offset()), int(word.End().Offset())
-			if start < 0 || start >= end || end > len(command) {
-				continue
-			}
-			args, literal := literalCommand(command[start:end])
-			if !literal || len(args) != 1 {
-				words = append(words, "")
-				continue
-			}
-			value := args[0]
-			words = append(words, value)
-			if key, _, assignment := strings.Cut(value, "="); checkSecrets && assignment && shellSecretName(key) {
-				code = "shell_secret_channel"
-				return false
-			}
+		words := make([]string, len(call.Args))
+		for index, word := range call.Args {
+			words[index], _ = shellSourceWord(command, word)
 		}
 		if len(words) == 0 {
 			return true
 		}
 		if payload, wrapped := shellWrappedPayload(words); wrapped {
-			if nested := shellExplicitBoundaryAtDepth(payload, cwd, depth+1, checkSecrets); nested != "" {
+			if nested := shellPlatformBoundaryAtDepth(payload, cwd, depth+1); nested != "" {
 				code = nested
 				return false
 			}
@@ -97,9 +51,7 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		if len(words) == 0 {
 			return true
 		}
-		var quoted strings.Builder
-		writeShellArguments(&quoted, words)
-		if plan, ok := planShellCommand(quoted.String()); ok {
+		if plan, ok := planShellArguments(words); ok {
 			for _, filename := range plan.Paths {
 				if plan.Name != "systemctl" && (platformShellPosition(filename, cwd) || !plan.Write && sensitiveShellPosition(filename, cwd)) {
 					code = "protected_path"
@@ -133,10 +85,6 @@ func shellExplicitBoundaryAtDepth(command, cwd string, depth int, checkSecrets b
 		return true
 	})
 	return code
-}
-
-func shellSecretName(name string) bool {
-	return secretExecutionField(name) || strings.EqualFold(name, "AWS_ACCESS_KEY_ID")
 }
 
 func platformShellPosition(value, cwd string) bool {
@@ -235,9 +183,7 @@ func shellObservedHighRiskAtDepth(command, cwd string, depth int) string {
 		for current, depth := args, 0; len(current) > 0 && depth < 12; depth++ {
 			name, _ := trustedShellName(current[0])
 			if name == "sudo" || name == "su" {
-				var quoted strings.Builder
-				writeShellArguments(&quoted, current)
-				if risk := literalShellRisk(FullAccess, quoted.String(), cwd, false); risk.Level == "high" {
+				if risk := shellArgumentRisk(FullAccess, current, cwd); risk.Level == "high" {
 					code = risk.Code
 					return false
 				}
@@ -282,9 +228,7 @@ func shellObservedHighRiskAtDepth(command, cwd string, depth int) string {
 				return false
 			}
 		}
-		var quoted strings.Builder
-		writeShellArguments(&quoted, base)
-		risk := literalShellRisk(FullAccess, quoted.String(), cwd, false)
+		risk := shellArgumentRisk(FullAccess, base, cwd)
 		if risk.Level == "high" {
 			code = risk.Code
 		}
@@ -308,14 +252,11 @@ func shellSecurityPosition(value, cwd string) bool {
 	return path.Base(value) == "authorized_keys"
 }
 
-// Shell admission enforces explicit platform and secret boundaries. Program
-// names, arguments, expansions and parser coverage do not grant or withhold
-// review eligibility: they retain their normal meaning in the original shell.
 func shellExecutionAdmission(command, cwd string) string {
 	if strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) {
 		return "shell_syntax_invalid"
 	}
-	return shellExplicitBoundary(command, cwd)
+	return shellPlatformBoundary(command, cwd)
 }
 
 func shellSourceWord(command string, word *syntax.Word) (string, bool) {
@@ -331,121 +272,6 @@ func shellSourceWord(command string, word *syntax.Word) (string, bool) {
 		return "", false
 	}
 	return args[0], true
-}
-
-// ShellTargetReviewFact binds a supported human-reviewed file operation to the
-// same physical target and parent that were inspected after authorization.
-type ShellTargetReviewFact struct {
-	Path        string `json:"path"`
-	Fingerprint string `json:"fingerprint"`
-	Owned       bool   `json:"owned,omitempty"`
-}
-
-func ownedShellTarget(plan shellCommandPlan, facts ShellReviewFacts) (*ShellTargetReviewFact, bool) {
-	if !plan.Delete || len(plan.Paths) != 1 {
-		return nil, false
-	}
-	for index := range facts.Targets {
-		fact := &facts.Targets[index]
-		if fact.Path == plan.Paths[0] && fact.Owned && shellFingerprint(fact.Fingerprint) {
-			return fact, true
-		}
-	}
-	return nil, false
-}
-
-func humanShellTargetPlan(plan shellCommandPlan) bool {
-	return plan.Write && len(plan.Paths) == 1 && (plan.Name == "touch" || plan.Name == "rm" || plan.Name == "rmdir")
-}
-
-// ShellTargetSnapshotCommand intentionally excludes creation, symlink leaves,
-// devices, and multi-target operations. Its digest contains physical paths and
-// metadata, never file contents. Failure is a missing prerequisite, not a reason
-// to run the unguarded original command after a human click.
-func ShellTargetSnapshotCommand(command, cwd string) (string, bool) {
-	plan, ok := planShellCommand(command)
-	if !ok || !humanShellTargetPlan(plan) || platformShellPosition(plan.Paths[0], cwd) {
-		return "", false
-	}
-	var script strings.Builder
-	script.WriteString(shellPathGuard + shellSensitiveGuard + shellIdentityGuard + shellHumanTargetGuard)
-	script.WriteString("\n_oc_base=" + quoteShell(cwd) + "\ncd -P \"$_oc_base\" || _oc_deny shell_path_unresolved\n")
-	follow := 1
-	if plan.Delete {
-		follow = 0
-	}
-	scriptText := script.String()
-	return "ENV= BASH_ENV= LD_PRELOAD= LD_LIBRARY_PATH= DYLD_INSERT_LIBRARIES= DYLD_LIBRARY_PATH= /bin/sh -p -c " +
-		quoteShell(scriptText+"\n_oc_resolve "+quoteShell(plan.Paths[0])+" "+strconv.Itoa(follow)+" || exit $?\n_oc_human_target_check\n_oc_target_fingerprint\n"), true
-}
-
-const shellHumanTargetGuard = `
-_oc_platform_target() {
-    case "$(_oc_fold "$1")/" in
-        */var/lib/opscairn/*|*/var/lib/opscairn-agent/*|*/.codex/*|*/.agents/*|*/agent-state.json/)
-            return 0 ;;
-    esac
-    return 1
-}
-
-_oc_human_target_check() {
-    _oc_platform_target "$_oc_target" && _oc_deny protected_path
-    [ ! -L "./$_oc_leaf" ] || _oc_deny shell_path_unresolved
-    [ -f "./$_oc_leaf" ] || [ -d "./$_oc_leaf" ] || _oc_deny shell_path_unresolved
-}
-
-_oc_creation_fingerprint() {
-    [ ! -e "./$_oc_leaf" ] && [ ! -L "./$_oc_leaf" ] || _oc_deny shell_path_changed
-    _oc_parent_identity=$(_oc_file_identity .) || return 1
-    case "$(/usr/bin/uname -s)" in
-        Linux) printf '%s\000' "$_oc_target" "$_oc_parent_identity" absent | /usr/bin/sha256sum ;;
-        Darwin) printf '%s\000' "$_oc_target" "$_oc_parent_identity" absent | /usr/bin/shasum -a 256 ;;
-        *) return 1 ;;
-    esac
-}
-
-_oc_target_fingerprint() {
-    _oc_parent_identity=$(_oc_file_identity .) || return 1
-    _oc_target_identity=$(_oc_file_identity "./$_oc_leaf") || return 1
-    _oc_kind=file
-    [ ! -d "./$_oc_leaf" ] || _oc_kind=directory
-    case "$(/usr/bin/uname -s)" in
-        Linux) printf '%s\000' "$_oc_target" "$_oc_parent_identity" "$_oc_target_identity" "$_oc_kind" | /usr/bin/sha256sum ;;
-        Darwin) printf '%s\000' "$_oc_target" "$_oc_parent_identity" "$_oc_target_identity" "$_oc_kind" | /usr/bin/shasum -a 256 ;;
-        *) return 1 ;;
-    esac
-}
-`
-
-func shellDatabaseClient(args []string) bool {
-	args = unwrappedShellArguments(args)
-	if len(args) == 0 {
-		return false
-	}
-	name, _ := trustedShellName(args[0])
-	switch name {
-	case "psql", "mysql", "mariadb", "mysqladmin", "mariadb-admin", "pg_dump", "pg_dumpall", "pg_restore", "mysqldump", "mariadb-dump":
-		if _, trusted := trustedShellName(args[0]); trusted && shellDatabaseVersionProbe(name, args[1:]) {
-			return false
-		}
-		return true
-	}
-	if payload, wrapped := shellWrappedPayload(args); wrapped {
-		return shellExecutionAdmission(payload, "/") == "shell_database_endpoint_unverified"
-	}
-	return false
-}
-
-func shellDatabaseVersionProbe(name string, args []string) bool {
-	if len(args) != 1 || args[0] != "--version" && args[0] != "-V" {
-		return false
-	}
-	switch name {
-	case "psql", "mysql", "mariadb", "mysqladmin", "mariadb-admin", "pg_dump", "pg_dumpall", "pg_restore", "mysqldump", "mariadb-dump", "mariadbd", "mysqld":
-		return true
-	default:
-		return false
-	}
 }
 
 func shellWrappedPayload(args []string) (string, bool) {
@@ -531,55 +357,4 @@ func unwrapShellArguments(args []string) ([]string, bool) {
 		return nil, false
 	}
 	return args[index:], true
-}
-
-func shellTargetCreationPlan(plan shellCommandPlan) bool {
-	return len(plan.Paths) == 1 && (plan.Name == "touch" && !containsShellOption(plan.Options, "-c") ||
-		plan.Name == "mkdir" && !containsShellOption(plan.Options, "-p"))
-}
-
-func ShellTargetCreationSnapshotCommand(command, cwd string) (string, bool) {
-	plan, ok := planShellCommand(command)
-	if !ok || !shellTargetCreationPlan(plan) || protectedPosition(plan.Paths[0], cwd) {
-		return "", false
-	}
-	script := shellPathGuard + shellSensitiveGuard + shellIdentityGuard + shellHumanTargetGuard +
-		"\n_oc_base=" + quoteShell(cwd) + "\ncd -P \"$_oc_base\" || _oc_deny shell_path_unresolved\n" +
-		"_oc_resolve " + quoteShell(plan.Paths[0]) + " 1 || exit $?\n" +
-		"_oc_protected_write \"$_oc_target\" && _oc_deny protected_path\n_oc_creation_fingerprint\n"
-	return "ENV= BASH_ENV= LD_PRELOAD= LD_LIBRARY_PATH= DYLD_INSERT_LIBRARIES= DYLD_LIBRARY_PATH= /bin/sh -p -c " + quoteShell(script), true
-}
-
-func shellWrapperUnbound(args []string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	name, _ := trustedShellName(args[0])
-	if name == "env" {
-		index := 1
-		for index < len(args) {
-			if args[index] == "--" {
-				index++
-				break
-			}
-			if strings.HasPrefix(args[index], "-") {
-				return true
-			}
-			key, _, assignment := strings.Cut(args[index], "=")
-			if !assignment {
-				break
-			}
-			switch key {
-			case "PATH", "CDPATH", "IFS", "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH":
-				return true
-			}
-			index++
-		}
-		return index < len(args) && shellWrapperUnbound(args[index:])
-	}
-	if name == "sudo" || name == "timeout" || name == "command" {
-		unwrapped, wrapped := unwrapShellArguments(args)
-		return wrapped && shellWrapperUnbound(unwrapped)
-	}
-	return false
 }

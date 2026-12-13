@@ -6,9 +6,8 @@ import (
 	"strings"
 )
 
-// A plan contains only literal operands and a bounded set of utility options.
-// Paths retain their original spelling: cleaning symlink/.. before the remote
-// physical-path check would change which object the user requested.
+// Plans identify literal operands for risk assessment and legacy receipts.
+// Execution always sends the approved command verbatim.
 type shellCommandPlan struct {
 	Name    string
 	Action  string
@@ -29,6 +28,10 @@ func planShellCommand(command string) (shellCommandPlan, bool) {
 	if !literal {
 		return shellCommandPlan{}, false
 	}
+	return planShellArguments(args)
+}
+
+func planShellArguments(args []string) (shellCommandPlan, bool) {
 	name, trusted := trustedShellName(args[0])
 	if !trusted {
 		return shellCommandPlan{}, false
@@ -233,7 +236,7 @@ func planSystemctl(values []string) (shellCommandPlan, bool) {
 		value := values[index]
 		switch value {
 		case "--no-pager", "--no-ask-password":
-			// The dispatch guard enforces these for every accepted call.
+			// These flags do not change the target or operation.
 		case "--full", "-l":
 			plan.Options = append(plan.Options, "--full")
 		case "--lines", "-n":
