@@ -51,6 +51,7 @@ func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 		{"ssh", "验收 SSH 状态隔离", operation.RequestApproval, 2},
 		{"database", "验收数据库事务", operation.RequestApproval, 6},
 		{"database-error", "SQLSTATE 验收", operation.RequestApproval, 1},
+		{"database-read-only", "验收数据库事务", operation.FullAccess, 1},
 		{"denied", "危险操作验收", operation.RequestApproval, 1},
 		{"unbound-variable", "未绑定变量验收", operation.FullAccess, 1},
 		{"unbound-delete", "未绑定组合删除验收", operation.FullAccess, 1},
@@ -65,6 +66,9 @@ func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 		{"request-failed-with-reason", "理由验收 保留 失败命令", operation.RequestApproval, 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.name == "database" || scenario.name == "database-error" {
+				app.allowSQL(t)
+			}
 			var conversation aichat.Conversation
 			if err := json.Unmarshal(app.request(t, "POST", "/api/ai/conversations", map[string]any{"model_id": app.model}, 201), &conversation); err != nil {
 				t.Fatal(err)
@@ -144,7 +148,7 @@ func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 					continue
 				}
 				expected := "completed"
-				if (scenario.name == "denied" || scenario.name == "database-error") && index == 0 {
+				if (scenario.name == "denied" || scenario.name == "database-error" || scenario.name == "database-read-only") && index == 0 {
 					expected = "failed"
 				}
 				if tool.Status != expected {
@@ -164,6 +168,10 @@ func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 			case "ssh":
 				if approved != 2 || app.sshConnections.Load()-beforeSSH != 2 || !bytes.Contains(turn.Tools[1].Result, []byte(app.directory)) || !bytes.Contains(turn.Tools[1].Result, []byte("不保留")) {
 					t.Fatal("SSH state boundary missing", approved, string(turn.Tools[1].Result))
+				}
+			case "database-read-only":
+				if approved != 0 || len(records.Operations) != 0 || !bytes.Contains(turn.Tools[0].Result, []byte(`"code":"access_denied"`)) {
+					t.Fatal("full access exceeded the read-only grant")
 				}
 			case "database":
 				before, after := executionRows(turn.Tools[3].Result), executionRows(turn.Tools[5].Result)
@@ -339,7 +347,7 @@ func checkShellProbeProviderRequest(t *testing.T, input []map[string]json.RawMes
 				t.Errorf("model-facing Shell schema lost %s", field)
 			}
 		}
-		for _, want := range []string{"Ordinary Agent execution", "SSH uses a new connection for each call", "do not use exit, exec", "do not wrap every command in a subshell", "withholds stdout/stderr and delivers FD3 text only"} {
+		for _, want := range []string{"Agent execution retains its working directory (cwd), variables, and functions", "SSH uses a new POSIX shell each call", "do not use exit, exec", "do not wrap every command in a subshell", "withholds stdout/stderr and delivers FD3 text only"} {
 			if !strings.Contains(tool.Description, want) {
 				t.Errorf("sent Shell tool description is missing %q", want)
 			}
