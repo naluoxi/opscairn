@@ -69,6 +69,28 @@ func (h *Hub) ManagementExecutionInstance(agentID string) (string, error) {
 // ExchangeExecution is internal transport, not an authorization entry point.
 // Unknown results must be queried with action=result, never resent as a run.
 func (h *Hub) ExchangeExecution(ctx context.Context, agentID string, request execution.Request) (execution.Response, error) {
+	response, err := h.exchangeExecution(ctx, agentID, request)
+	if request.Action != "manage" || request.Management == nil || request.Management.Kind != "file_read" || ctx.Err() != nil {
+		return response, err
+	}
+	if !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return response, err
+	}
+	// Recover the original snapshot, including for an undo preflight. A new
+	// read could observe a different file. Never replay the operation.
+	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	receipt, lookupErr := h.exchangeExecution(lookup, agentID, execution.Request{
+		Action: "manage_result", Instance: request.Instance, Session: request.Session,
+		Management: &execution.ManagementRequest{ID: request.Management.ID},
+	})
+	if lookupErr != nil || !receipt.Management.OutcomeKnown {
+		return execution.Response{}, err
+	}
+	return receipt, nil
+}
+
+func (h *Hub) exchangeExecution(ctx context.Context, agentID string, request execution.Request) (execution.Response, error) {
 	var response execution.Response
 	instance, err := h.ExecutionInstance(agentID)
 	if err != nil {

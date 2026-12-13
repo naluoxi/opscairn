@@ -35,6 +35,17 @@ func TestManagementExecutionRequiresCapabilityBeforeDispatch(t *testing.T) {
 // Exercise the real RPC stream and one-use admission. The peer supplies only a
 // retained receipt; this verifies transport without executing a target command.
 func TestManagementLostReplyUsesReceiptWithoutResendingPayload(t *testing.T) {
+	for _, kind := range []string{"private_shell", "file_read", "file_edit"} {
+		t.Run(kind, func(t *testing.T) {
+			checkLostManagementReply(t, kind, true)
+		})
+	}
+	t.Run("file_read_missing_receipt", func(t *testing.T) {
+		checkLostManagementReply(t, "file_read", false)
+	})
+}
+
+func checkLostManagementReply(t *testing.T, kind string, known bool) {
 	hub := NewHub()
 	instance, session := strings.Repeat("a", 48), strings.Repeat("b", 32)
 	conn := &agentConn{agentID: "one", executionCapable: true, managementCapable: true,
@@ -79,7 +90,7 @@ func TestManagementLostReplyUsesReceiptWithoutResendingPayload(t *testing.T) {
 				return
 			}
 			if index == 0 {
-				if request.Action != "manage" || request.Management.Kind != "private_shell" || request.Management.Command == "" {
+				if request.Action != "manage" || request.Management.Kind != kind || (kind == "private_shell" && request.Management.Command == "") || (kind != "private_shell" && request.Management.File == nil) {
 					peer.Close()
 					peerErrors <- errors.New("initial native payload missing")
 					return
@@ -92,8 +103,11 @@ func TestManagementLostReplyUsesReceiptWithoutResendingPayload(t *testing.T) {
 				peerErrors <- errors.New("native payload was replayed")
 				return
 			}
-			err = json.NewEncoder(peer).Encode(execution.Response{Instance: instance, Session: session,
-				Management: &execution.ManagementResponse{ID: "native-1", Status: "completed", OutcomeKnown: true}})
+			result := &execution.ManagementResponse{ID: "native-1", Status: "completed", OutcomeKnown: known}
+			if !known {
+				result.Status, result.ErrorCode = "unknown", "management_receipt_missing"
+			}
+			err = json.NewEncoder(peer).Encode(execution.Response{Instance: instance, Session: session, Management: result})
 			var ack [1]byte
 			if err == nil {
 				_, err = io.ReadFull(peer, ack[:])
@@ -111,12 +125,22 @@ func TestManagementLostReplyUsesReceiptWithoutResendingPayload(t *testing.T) {
 	}()
 	request := execution.Request{Action: "manage", Instance: instance, Session: session,
 		Management: &execution.ManagementRequest{ID: "native-1", Kind: "private_shell", CWD: "/tmp", Command: "generate-and-capture"}}
-	if _, err := hub.ExchangeExecution(ctx, "one", request); err == nil {
-		t.Fatal("lost reply was reported as a confirmed outcome")
+	if kind != "private_shell" {
+		request.Management = &execution.ManagementRequest{ID: "native-1", Kind: kind, File: &execution.FileRequest{Path: "/tmp/ordinary"}}
 	}
-	request.Action, request.Management = "manage_result", &execution.ManagementRequest{ID: "native-1"}
 	response, err := hub.ExchangeExecution(ctx, "one", request)
-	if err != nil || response.Management == nil || !response.Management.OutcomeKnown || response.Management.Status != "completed" {
+	if kind != "file_read" {
+		if err == nil {
+			t.Fatal("lost reply was reported as a confirmed outcome")
+		}
+		request.Action, request.Management = "manage_result", &execution.ManagementRequest{ID: "native-1"}
+		response, err = hub.ExchangeExecution(ctx, "one", request)
+	}
+	if !known {
+		if err == nil || response.Management != nil {
+			t.Fatal("missing receipt did not preserve the transport failure")
+		}
+	} else if err != nil || response.Management == nil || !response.Management.OutcomeKnown || response.Management.Status != "completed" {
 		t.Fatalf("retained native receipt failed: %+v err=%v", response, err)
 	}
 	if err := <-peerErrors; err != nil {
