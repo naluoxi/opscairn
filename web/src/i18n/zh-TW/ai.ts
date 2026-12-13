@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "請輸入不含帳號密碼的完整 HTTP 或 HTTPS 位址",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "請輸入有效的輸出上限",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "請輸入有效的上下文上限",
+  "ai.aiModelsView.providerTrust": "請為主模型和審查模型選擇可信任的服務商。貼在對話中的憑證會原樣傳送給主模型，審查時也可能連同相關對話和操作參數一起傳送。私密交付的原值不會傳送給模型。",
   "ai.aiModelsView.geModel": "{count} 個模型",
   "ai.aiModelsView.gengGaiEnableStatus": "變更啟用狀態 · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "變更視覺設定 · {name}",

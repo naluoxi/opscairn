@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "Bitte eine vollständige HTTP- oder HTTPS-Adresse ohne Benutzername und Passwort eingeben.",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "Bitte ein gültiges Ausgabelimit eingeben.",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "Bitte ein gültiges Kontextlimit eingeben.",
+  "ai.aiModelsView.providerTrust": "Wählen Sie für beide Modelle vertrauenswürdige Anbieter. Das Hauptmodell erhält im Chat eingefügte Zugangsdaten im Klartext. Das Prüfmodell kann sie mit relevanten Nachrichten und Parametern erhalten. Bei privater Übergabe erhält keines der Modelle den Wert.",
   "ai.aiModelsView.geModel": "{count} Modelle",
   "ai.aiModelsView.gengGaiEnableStatus": "Aktivierungsstatus ändern · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "Visionseinstellungen ändern · {name}",

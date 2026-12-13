@@ -739,6 +739,7 @@ export default {
   "ai.aiModelsView.gengGaiEnableStatus": "更改启用状态 · {name}",
   "ai.aiModelsView.shiJueSettingsWeiConfirmQingListHeShi": "视觉设置未确认，请刷新模型列表核实。",
   "ai.aiModelsView.gengGaiShiJueSettings": "更改视觉设置 · {name}",
+  "ai.aiModelsView.providerTrust": "请为主模型和审查模型选择可信的服务商。聊天中粘贴的凭据会原样发送给主模型，审查时也可能随相关对话和操作参数一起发送。私密交付的原值不会发送给模型。",
   "ai.aiModelsView.geModel": "{count} 个模型",
   "ai.aiModelsView.refresh": "刷新",
   "ai.aiModelsView.tianJiaModel": "添加模型",

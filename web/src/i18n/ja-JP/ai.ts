@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "アカウントとパスワードを含まない完全な HTTP または HTTPS アドレスを入力してください",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "有効な出力上限を入力してください",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "有効なコンテキスト上限を入力してください",
+  "ai.aiModelsView.providerTrust": "両モデルに信頼できる提供元を選んでください。チャットに貼り付けた認証情報はそのままメインモデルに送信され、関連するメッセージや操作の引数とともに審査モデルにも送信される場合があります。非公開で受け渡す値はどちらにも送信されません。",
   "ai.aiModelsView.geModel": "{count} 個のモデル",
   "ai.aiModelsView.gengGaiEnableStatus": "有効状態を変更 · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "ビジョン設定を変更 · {name}",

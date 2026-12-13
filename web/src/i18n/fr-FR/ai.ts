@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "Saisissez une adresse HTTP ou HTTPS complète sans identifiant ni mot de passe",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "Saisissez une limite de sortie valide",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "Saisissez une limite de contexte valide",
+  "ai.aiModelsView.providerTrust": "Choisissez des fournisseurs de confiance pour les deux modèles. Le modèle principal reçoit les identifiants collés dans la discussion en clair. Le modèle de révision peut aussi les recevoir avec les messages et paramètres pertinents. La remise privée ne transmet la valeur à aucun modèle.",
   "ai.aiModelsView.geModel": "{count} modèles",
   "ai.aiModelsView.gengGaiEnableStatus": "Modifier l’état d’activation · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "Modifier les paramètres de vision · {name}",

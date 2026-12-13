@@ -409,6 +409,7 @@ export default {
   "ai.aiModelsView.enterBuHanZhangHaoMiHuoHttpsAddress": "계정과 비밀번호가 포함되지 않은 전체 HTTP 또는 HTTPS 주소를 입력하세요.",
   "ai.aiModelsView.enterYouXiaoDeOutputShangXian": "유효한 출력 상한을 입력하세요.",
   "ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian": "유효한 컨텍스트 상한을 입력하세요.",
+  "ai.aiModelsView.providerTrust": "두 모델 모두 신뢰할 수 있는 제공업체를 선택하세요. 채팅에 붙여넣은 인증 정보는 기본 모델에 그대로 전송되며 관련 메시지 및 작업 인수와 함께 검토 모델에도 전송될 수 있습니다. 비공개로 전달하는 값은 두 모델 모두에 전송되지 않습니다.",
   "ai.aiModelsView.geModel": "{count}개 모델",
   "ai.aiModelsView.gengGaiEnableStatus": "활성화 상태 변경 · {name}",
   "ai.aiModelsView.gengGaiShiJueSettings": "비전 설정 변경 · {name}",
