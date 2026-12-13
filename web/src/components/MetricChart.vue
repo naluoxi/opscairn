@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
         <slot name="title" />
       </div>
       <div v-if="series.length" class="chart-legend">
-        <div ref="legend" class="chart-legend-items" :class="{ 'chart-legend-pairs': detail && byteScale && compact }">
+        <div ref="legend" class="chart-legend-items" :class="{ 'chart-legend-pairs': byteScale && compact }">
           <span v-for="line in series" :key="line.key" class="chart-legend-item">
             <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
