@@ -77,6 +77,7 @@
   --oc-radius-control: 7px;
   --oc-radius-dialog: 12px;
   --oc-space-field: 20px;
+  --oc-chart-easing: cubic-bezier(0.4, 0, 0.2, 1);
   /* Monotone fit to a critically damped spring with an initial push. */
   --oc-sidebar-duration: 200ms;
   --oc-sidebar-motion: var(--oc-sidebar-duration) cubic-bezier(0.28, 0.77, 0.26, 1);
@@ -109,6 +110,17 @@
   :root {
     --oc-sidebar-duration: 0ms;
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  rect.oc-chart-grow {
+    transform-origin: left;
+    animation: oc-chart-grow 1000ms var(--oc-chart-easing) backwards;
+  }
+}
+
+@keyframes oc-chart-grow {
+  from { transform: scaleX(0); }
 }
 
 /* Keep the inside of a docked panel at its target width during width transitions. */

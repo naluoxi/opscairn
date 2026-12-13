@@ -50,6 +50,10 @@ const fixture = `<!doctype html>
       const receive = { key: 'receive', name: 'Receive rate', color: '#4a7ec7' }
       const send = { key: 'send', name: 'Send rate', color: '#3a9a82' }
       const chartProps = { start, end: start + 600_000, points, unit: 'B/s' }
+      const history = ref(chartProps)
+      window.updateHistory = (offset, duration) => {
+        history.value = { ...chartProps, start: start + offset, end: start + offset + duration }
+      }
       const root = document.querySelector('#chart')
       window.setChartOptions = (useDashes, useNetworkScale) => {
         dashed.value = useDashes
@@ -107,7 +111,7 @@ const fixture = `<!doctype html>
           if (location.search === '?gallery') return gallery
           if (location.search === '?nulls') return gapChart
           return () => h(MetricChart, {
-            ...chartProps,
+            ...history.value,
             series: [receive, { ...send, ...(dashed.value ? { dashed: true } : {}) }],
             networkRateScale: network.value ? { unit: 'B/s', divisor: 1 } : undefined,
           })
@@ -183,6 +187,7 @@ try {
   try {
     const page = await browser.newPage({ viewport: { width: 920, height: 380 }, timezoneId: 'UTC', locale: 'en-US' })
     const url = `http://127.0.0.1:${server.httpServer.address().port}${fixtureUrl}`
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.goto(url)
     const plot = page.getByRole('img')
     const strokes = plot.locator(':scope > path[stroke]')
@@ -222,6 +227,15 @@ try {
     await page.evaluate(() => window.setChartOptions(false, true))
     assert.equal(await areas.count(), 2)
     assert.ok((await shape(strokes)).every(path => path.includes(' C')), 'Network scale shares the default geometry')
+
+    const reveal = plot.locator('clipPath rect')
+    await reveal.waitFor({ state: 'detached' })
+    await page.evaluate(() => window.updateHistory(1000, 600_000))
+    assert.equal(await reveal.count(), 0, 'Rolling updates retain the completed chart')
+    await page.evaluate(() => window.updateHistory(0, 900_000))
+    assert.equal(await reveal.evaluate(rect => getComputedStyle(rect).animationName), 'oc-chart-grow')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    assert.equal(await reveal.evaluate(rect => getComputedStyle(rect).animationName), 'none')
 
     await page.goto(url + '?nulls')
     await strokes.last().waitFor()
