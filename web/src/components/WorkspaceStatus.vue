@@ -248,7 +248,7 @@ onUnmounted(() => {
               :aria-valuemin="0"
               :aria-valuemax="100"
             >
-              <div class="core-fill" :style="{ width: `${Math.max(0, Math.min(100, usage))}%` }" />
+              <div class="core-fill oc-chart-grow" :style="{ width: `${Math.max(0, Math.min(100, usage))}%` }" />
             </div>
             <span class="core-value">{{ percent(usage) }}</span>
           </div>
@@ -279,7 +279,7 @@ onUnmounted(() => {
           </div>
           <div
             v-if="memory"
-            class="memory-ring"
+            class="memory-ring oc-chart-sweep"
             :style="{ background: memory.background }"
             role="img"
             :aria-label="tr('monitoring.workspaceStatus.neiCunYiShiYongShengYuHuanCun', { bytes: bytes(memory.used), bytes2: bytes(memory.free), bytes3: bytes(memory.cached) })"
@@ -338,6 +338,7 @@ onUnmounted(() => {
             ><span>{{ percent(disk.used_percent) }}</span>
           </div>
           <el-progress
+            class="oc-chart-meter"
             :percentage="Math.max(0, Math.min(100, disk.used_percent ?? 0))"
             :show-text="false"
             :stroke-width="4"

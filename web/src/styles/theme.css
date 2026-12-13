@@ -77,6 +77,7 @@
   --oc-radius-control: 7px;
   --oc-radius-dialog: 12px;
   --oc-space-field: 20px;
+  --oc-chart-easing: cubic-bezier(0.4, 0, 0.2, 1);
   /* Monotone fit to a critically damped spring with an initial push. */
   --oc-sidebar-duration: 200ms;
   --oc-sidebar-motion: var(--oc-sidebar-duration) cubic-bezier(0.28, 0.77, 0.26, 1);
@@ -109,6 +110,46 @@
   :root {
     --oc-sidebar-duration: 0ms;
   }
+}
+
+@property --oc-sweep-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 360deg;
+}
+
+.oc-chart-sweep {
+  mask-image: var(--oc-ring-mask, none);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .oc-chart-grow,
+  .oc-chart-meter .el-progress-bar__inner {
+    transform-origin: left;
+    animation: oc-chart-grow var(--oc-grow-duration, 600ms) var(--oc-chart-easing) backwards;
+  }
+
+  rect.oc-chart-grow {
+    --oc-grow-duration: 1000ms;
+  }
+
+  .oc-chart-sweep {
+    mask-image:
+      conic-gradient(black var(--oc-sweep-angle, 360deg), transparent 0),
+      var(--oc-ring-mask, linear-gradient(black, black));
+    mask-clip: no-clip;
+    mask-composite: intersect;
+    animation: oc-chart-sweep 900ms var(--oc-chart-easing);
+  }
+}
+
+@keyframes oc-chart-grow {
+  from { transform: scaleX(0); }
+}
+
+@keyframes oc-chart-sweep {
+  from { --oc-sweep-angle: 0deg; }
+  to { --oc-sweep-angle: 360deg; }
 }
 
 /* Keep the inside of a docked panel at its target width during width transitions. */

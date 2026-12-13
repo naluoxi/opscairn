@@ -24,6 +24,7 @@ const props = defineProps<{
 }>()
 const hovering = defineModel<T>('sample')
 const chartId = useId()
+const revealId = chartId + '-reveal'
 const plot = ref<HTMLElement>()
 const tooltipY = ref<number>()
 const chartWidth = ref(980)
@@ -276,6 +277,13 @@ const paths = computed(() =>
     return { ...series, path, area, isolated, gradientId: `${chartId}-area-${index}` }
   }),
 )
+// Keep live updates and responsive layout changes from replaying a completed reveal.
+const windowDuration = computed(() => props.end - props.start)
+const revealed = ref(false)
+watch(windowDuration, () => { revealed.value = false })
+const revealClip = computed(() =>
+  !revealed.value && paths.value.some(line => line.path) ? `url(#${revealId})` : undefined,
+)
 const areaPaths = computed(() => paths.value.filter(line => line.area))
 
 // Estimate the space occupied by inset labels without measuring SVG text on every update.
@@ -384,7 +392,7 @@ onBeforeUnmount(() => {
         <slot name="title" />
       </div>
       <div v-if="series.length" class="chart-legend">
-        <div ref="legend" class="chart-legend-items" :class="{ 'chart-legend-pairs': detail && byteScale && compact }">
+        <div ref="legend" class="chart-legend-items" :class="{ 'chart-legend-pairs': byteScale && compact }">
           <span v-for="line in series" :key="line.key" class="chart-legend-item">
             <svg v-if="line.dashed" viewBox="0 0 16 8" aria-hidden="true">
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
@@ -409,7 +417,17 @@ onBeforeUnmount(() => {
         @pointerup="pointerUp"
         @pointercancel="touchOrigin = undefined"
       >
-        <defs v-if="areaPaths.length">
+        <defs>
+          <clipPath v-if="revealClip" :id="revealId">
+            <rect
+              :key="windowDuration"
+              class="oc-chart-grow"
+              x="-2"
+              :width="chartWidth + 4"
+              :height="chartHeight"
+              @animationend="revealed = true"
+            />
+          </clipPath>
           <linearGradient
             v-for="line in areaPaths"
             :id="line.gradientId"
@@ -439,13 +457,14 @@ onBeforeUnmount(() => {
           <line :x1="tick.x" :x2="tick.x" :y1="plotTop" :y2="plotBottom" stroke="var(--oc-border)" stroke-dasharray="2 6" />
           <text :x="tick.x" :y="timeLabelY" text-anchor="middle">{{ tick.label }}</text>
         </g>
-        <g v-if="areaPaths.length" aria-hidden="true" pointer-events="none">
+        <g v-if="areaPaths.length" :clip-path="revealClip" aria-hidden="true" pointer-events="none">
           <path v-for="line in areaPaths" :key="line.key" :d="line.area" :fill="`url(#${line.gradientId})`" />
         </g>
         <path
           v-for="line in paths"
           :key="line.key"
           :d="line.path"
+          :clip-path="revealClip"
           fill="none"
           :stroke="line.color"
           stroke-width="2"
@@ -453,7 +472,7 @@ onBeforeUnmount(() => {
           stroke-linejoin="round"
           :stroke-linecap="points[0]?.break_before !== undefined ? 'round' : undefined"
         />
-        <g aria-hidden="true">
+        <g :clip-path="revealClip" aria-hidden="true">
           <path
             v-for="line in paths.filter(line => line.isolated)"
             :key="line.key"

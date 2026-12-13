@@ -37,21 +37,21 @@ const status = computed(() => props.failed
 
 <template>
   <section class="oc-panel dashboard-network" aria-labelledby="dashboard-network-title">
-    <header class="traffic-header">
-      <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
-      <span>{{ tr('monitoring.dashboardView.last24Hours') }}</span>
-    </header>
     <NetworkHistoryChart
       v-if="chart.byteScale"
       :chart="chart"
       :rate-series="series"
       :start="start"
       :end="end"
-      :wide-plot-height="194"
+      :wide-plot-height="210"
       connect-nulls
       match-tooltip-markers
       show-time-ticks
-    />
+    >
+      <template #title>
+        <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
+      </template>
+    </NetworkHistoryChart>
     <MetricChart
       v-else-if="chart.points.length"
       :points="chart.points"
@@ -59,11 +59,20 @@ const status = computed(() => props.failed
       :start="start"
       :end="end"
       :network-rate-scale="chart.scale"
-      :wide-plot-height="194"
+      :wide-plot-height="210"
       match-tooltip-markers
       show-time-ticks
-    />
-    <p v-else class="traffic-empty" role="status">{{ status }}</p>
+    >
+      <template #title>
+        <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
+      </template>
+    </MetricChart>
+    <template v-else>
+      <header class="traffic-header">
+        <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
+      </header>
+      <p class="traffic-empty" role="status">{{ status }}</p>
+    </template>
   </section>
   <section class="oc-panel dashboard-ranking" aria-labelledby="dashboard-ranking-title">
     <header class="traffic-header">
@@ -77,11 +86,13 @@ const status = computed(() => props.failed
           <span class="ranking-host">{{ row.host.name }}</span>
           <strong>{{ bytes(row.total) }}</strong>
           <div class="ranking-track" aria-hidden="true">
-            <span class="ranking-download" :style="{ width: (100 * Number(row.received) / largest) + '%' }" />
-            <span class="ranking-upload" :style="{ width: (100 * Number(row.sent) / largest) + '%' }" />
+            <div class="ranking-fill oc-chart-grow" :style="{ animationDelay: index * 40 + 'ms' }">
+              <span class="ranking-download" :style="{ width: (100 * Number(row.received) / largest) + '%' }" />
+              <span class="ranking-upload" :style="{ width: (100 * Number(row.sent) / largest) + '%' }" />
+            </div>
           </div>
           <div class="ranking-directions">
-            <span><AppIcon name="download" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.download') }}</span>{{ bytes(row.received) }}</span>
+            <span><AppIcon name="arrowDown" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.download') }}</span>{{ bytes(row.received) }}</span>
             <span><AppIcon name="arrowUp" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.upload') }}</span>{{ bytes(row.sent) }}</span>
           </div>
         </RouterLink>
@@ -111,6 +122,7 @@ const status = computed(() => props.failed
   padding: 16px var(--section-inset) 12px;
 }
 
+.dashboard-network h2,
 .traffic-header h2 {
   margin: 0;
   font-size: 15px;
@@ -123,8 +135,7 @@ const status = computed(() => props.failed
 }
 
 .dashboard-network :deep(.metric-chart) {
-  margin-block: auto;
-  padding: 4px var(--section-inset) 10px;
+  padding: 16px var(--section-inset) 10px;
 }
 
 .dashboard-network :deep(.chart-header) {
@@ -200,6 +211,12 @@ const status = computed(() => props.failed
   background: var(--oc-hover);
   border-radius: 2px;
   overflow: hidden;
+}
+
+.ranking-fill {
+  display: flex;
+  width: 100%;
+  --oc-grow-duration: 700ms;
 }
 
 .ranking-download {

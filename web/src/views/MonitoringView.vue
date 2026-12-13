@@ -67,16 +67,18 @@ async function loadHistory() {
   activeSample.value = undefined
   historyLoading.value = true
   historyFailed.value = false
-  end.value = Date.now()
-  start.value = end.value - range.value * 3600000
+  const until = Date.now()
+  const from = until - range.value * 3600000
   try {
     points.value = (
       await monitoringApi.history(
         String(route.params.hostId),
-        new Date(start.value),
-        new Date(end.value),
+        new Date(from),
+        new Date(until),
       )
     ).points
+    start.value = from
+    end.value = until
   } catch {
     points.value = []
     historyFailed.value = true

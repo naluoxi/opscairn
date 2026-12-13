@@ -64,6 +64,7 @@ const paths: Record<string, string> = {
   warning: 'M12 3L2 21h20z M12 9v5 M12 17h.01',
   info: 'M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0 M12 11v6 M12 7h.01',
   arrowUp: 'M12 20V4 M5 11l7-7 7 7',
+  arrowDown: 'M12 4v16 M5 13l7 7 7-7',
   arrowRight: 'M4 12h16 M13 5l7 7-7 7',
   arrowLeft: 'M20 12H4 M11 5l-7 7 7 7',
   upload: 'M12 16V3 M7 8l5-5 5 5 M4 15v6h16v-6',

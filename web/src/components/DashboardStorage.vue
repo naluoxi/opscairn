@@ -35,7 +35,7 @@ const usedRatio = computed(() => {
             : tr('monitoring.dashboardView.zanUnavailable')
         }}</dd>
         <div v-if="personal.state === 'ready'" class="storage-meter" :class="{ exceeded: usedRatio > 1 }" aria-hidden="true">
-          <i :style="{ width: Math.min(usedRatio * 100, 100) + '%' }" />
+          <i class="oc-chart-grow" :style="{ width: Math.min(usedRatio * 100, 100) + '%' }" />
         </div>
       </div>
     </dl>
