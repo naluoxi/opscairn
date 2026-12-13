@@ -37,6 +37,11 @@ func TestMySQLRealGuardedQueryObjects(t *testing.T) {
 					t.Error("guarded query table cleanup failed")
 				}
 			}()
+			metadata := "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='" + name + "'"
+			catalog, err := guardedMySQLQuery(ctx, db, "opscairn_acceptance", metadata, nil)
+			if err != nil || catalog.TransactionState != "rollback_acknowledged" || len(catalog.Rows) != 1 || len(catalog.Rows[0]) != 1 || catalog.Rows[0][0] == nil || *catalog.Rows[0][0] != name {
+				t.Fatal("independent metadata query lost read-only cleanup or exact results", err)
+			}
 			for _, statement := range []string{
 				"SELECT value FROM " + name + " WHERE id=1",
 				"SELECT q.value FROM " + name + " AS q WHERE q.id=1",

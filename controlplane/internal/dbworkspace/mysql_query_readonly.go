@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -19,7 +18,7 @@ type mysqlQueryTable struct {
 type mysqlQueryObjects struct {
 	tables      []mysqlQueryTable
 	lockEffect  bool
-	secret      bool
+	system      bool
 	unsupported bool
 }
 
@@ -41,11 +40,9 @@ func (v *mysqlQueryObjects) Enter(node ast.Node) (ast.Node, bool) {
 				v.lockEffect = true
 			}
 		}
-	case *ast.VariableExpr:
-		v.secret = v.secret || mysqlSecretVariable(n.Name)
 	case *ast.TableName:
 		if mysqlSystemDatabase(n.Schema.L) {
-			v.secret = true
+			v.system = true
 		}
 	}
 	return node, v.lockEffect
@@ -61,11 +58,7 @@ func mysqlSystemDatabase(name string) bool {
 	return false
 }
 
-func mysqlSecretVariable(name string) bool {
-	return sqlSecretIdentifier(name) || strings.EqualFold(name, "wsrep_sst_auth")
-}
-
-func mysqlQueryObjectPlan(statement string, allowLockStatus bool) (ast.StmtNode, mysqlQueryObjects, string) {
+func mysqlQueryObjectPlan(statement string, independent bool) (ast.StmtNode, mysqlQueryObjects, string) {
 	var objects mysqlQueryObjects
 	parts, err := mysqlStatements(statement)
 	if err != nil || len(parts) != 1 {
@@ -80,10 +73,16 @@ func mysqlQueryObjectPlan(statement string, allowLockStatus bool) (ast.StmtNode,
 	if objects.lockEffect {
 		return nil, objects, "sql_read_only_side_effect"
 	}
-	if objects.secret {
-		return nil, objects, "sql_secret_channel_required"
+	if objects.system {
+		// Only independent metadata reads can omit application table locks.
+		// A mixed query must never take this path.
+		for _, table := range objects.tables {
+			if !independent || !strings.EqualFold(table.schema, "information_schema") {
+				return nil, objects, "sql_resource_scope_unavailable"
+			}
+		}
 	}
-	if !mysqlReadOnly(parts[0], allowLockStatus) || objects.unsupported || len(objects.tables) > 8 {
+	if !mysqlReadOnly(parts[0], independent) || objects.unsupported || len(objects.tables) > 8 {
 		return nil, objects, "sql_query_capability_unavailable"
 	}
 	return parts[0], objects, ""
@@ -95,11 +94,14 @@ func mysqlQuoteIdentifier(name string) string {
 
 func validateIndependentMySQLQuery(database, statement string) error {
 	_, objects, code := mysqlQueryObjectPlan(statement, true)
-	switch {
-	case code == "sql_secret_channel_required" || mysqlSystemDatabase(database):
-		return ErrSQLSecret
-	case code != "":
+	if code != "" {
 		return independentQueryError(code)
+	}
+	if mysqlSystemDatabase(database) {
+		return ErrSQLResourceScope
+	}
+	if objects.system {
+		return nil
 	}
 	for _, table := range objects.tables {
 		if table.schema != "" && table.schema != database {
@@ -119,13 +121,13 @@ func guardedMySQLQuery(ctx context.Context, db *sql.DB, database, statement stri
 
 func guardedMySQLQueryWithBudget(ctx context.Context, db *sql.DB, database, statement string, check func(context.Context) error, budget *resultBudget) (result Result, err error) {
 	node, objects, code := mysqlQueryObjectPlan(statement, true)
-	if code != "" || mysqlSystemDatabase(database) {
-		if code == "sql_secret_channel_required" || mysqlSystemDatabase(database) {
-			return result, ErrSQLSecret
-		}
+	if code != "" {
 		return result, independentQueryError(code)
 	}
-	if len(objects.tables) == 0 {
+	if mysqlSystemDatabase(database) {
+		return result, ErrSQLResourceScope
+	}
+	if len(objects.tables) == 0 || objects.system {
 		_, err = executeMySQLAutomaticWithBudget(ctx, db, "", preparedSQL{SQL: statement, ReadOnly: true}, &result, budget, check)
 		return result, err
 	}
@@ -164,9 +166,6 @@ func guardedMySQLQueryWithBudget(ctx context.Context, db *sql.DB, database, stat
 	}
 	for table := range seen {
 		if _, err = mysqlReadTableFacts(ctx, conn, table); err != nil {
-			if errors.Is(err, ErrSQLSecret) {
-				return result, err
-			}
 			return result, ErrQueryCapability
 		}
 	}

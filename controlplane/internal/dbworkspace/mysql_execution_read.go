@@ -46,7 +46,7 @@ func (g *mysqlReadGuard) close() error {
 }
 
 func (s *executionDatabaseSession) mysqlReadError(err error) error {
-	if errors.Is(err, ErrQueryCapability) || errors.Is(err, ErrSQLSecret) || errors.Is(err, ErrSQLResourceScope) {
+	if errors.Is(err, ErrQueryCapability) || errors.Is(err, ErrSQLResourceScope) {
 		return err
 	}
 	var native *jdbcworker.Failure
@@ -63,7 +63,7 @@ func (s *executionDatabaseSession) mySQLReadFacts(ctx context.Context, statement
 		return facts, nil, nil
 	}
 	if mysqlSystemDatabase(facts.Database) {
-		return facts, nil, ErrSQLSecret
+		return facts, nil, ErrSQLResourceScope
 	}
 	// Do not introduce an automatic RW transaction or change native autocommit
 	// for object protection. Standalone reads keep their existing query path.
@@ -104,7 +104,7 @@ func (s *executionDatabaseSession) mySQLReadFacts(ctx context.Context, statement
 		}
 		guard.tables = append(guard.tables, temporary)
 		// LIKE accepts base tables only. Check the actual pinned source, excluding
-		// generated expressions and secrets, before the requested read executes.
+		// generated expressions, before the requested read executes.
 		var part []any
 		var err error
 		if strings.Contains(strings.ToLower(s.mysql.version), "mariadb") {

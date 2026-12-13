@@ -100,17 +100,14 @@ func TestSQLIdentifierDoesNotRequireCredentialChannel(t *testing.T) {
 			"INSERT INTO accounts(token) SELECT old_token FROM archived",
 		} {
 			request := ExecutionRequest{SQL: statement, Reason: "Please run this SQL: " + statement}
-			if executionSQLContainsSecret(engine, request) || !safeReviewInputForEngine(ReviewInput{Request: request, UserRequest: "Please run " + statement}, engine) {
+			if !safeReviewInputForEngine(ReviewInput{Request: request, UserRequest: "Please run " + statement}, engine) {
 				t.Fatal(engine, statement, "contained only identifiers or NULL")
 			}
 		}
 		sql := "UPDATE accounts SET api_key=note WHERE id=1"
 		request := ExecutionRequest{SQL: sql, Reason: "Please run " + sql + "; Authorization: Bearer synthetic-value"}
-		if !executionSQLContainsSecret(engine, request) || safeReviewInputForEngine(ReviewInput{Request: request}, engine) {
+		if safeReviewInputForEngine(ReviewInput{Request: request}, engine) {
 			t.Fatal(engine, "a separate credential in the confirmation text was accepted")
-		}
-		if !executionSQLContainsSecret(engine, ExecutionRequest{SQL: "UPDATE accounts SET password='synthetic-value'"}) {
-			t.Fatal(engine, "credential-bearing input lost its controlled-channel check")
 		}
 	}
 }
@@ -128,7 +125,7 @@ func TestMySQLCredentialReviewUsesDialectQuoting(t *testing.T) {
 			{"SELECT `token` FROM items # MYSQL_PWD=SYNTHETIC_VALUE", true},
 		} {
 			request := ExecutionRequest{SQL: tc.sql, Reason: "Requested SQL: " + tc.sql}
-			if executionSQLContainsSecret(engine, request) != tc.secret || safeReviewInputForEngine(ReviewInput{Request: request, UserRequest: "Requested SQL: " + tc.sql}, engine) == tc.secret {
+			if safeReviewInputForEngine(ReviewInput{Request: request, UserRequest: "Requested SQL: " + tc.sql}, engine) == tc.secret {
 				t.Errorf("%s incorrect credential review for %q", engine, tc.sql)
 			}
 		}

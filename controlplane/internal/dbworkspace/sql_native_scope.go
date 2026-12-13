@@ -16,8 +16,6 @@ func sqlNativeScope(node any) string {
 			if valid {
 				if name.Schema == "" || name.Schema == "pg_catalog" {
 					switch name.Name {
-					case "pg_show_all_settings", "pg_show_all_file_settings":
-						return "sql_secret_channel_required"
 					case "pg_read_file", "pg_read_binary_file", "pg_stat_file", "pg_ls_dir", "pg_ls_logdir",
 						"pg_ls_waldir", "pg_ls_archive_statusdir", "pg_ls_tmpdir", "pg_ls_logicalmapdir", "pg_ls_logicalsnapdir",
 						"pg_file_write", "pg_file_sync", "pg_file_rename", "pg_file_unlink", "pg_logdir_ls",

@@ -390,13 +390,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	request.SessionID = item.binding.ID
-	if mode != FullAccess && (action == "execute_sql" || action == "query_sql") && (executionSQLContainsSecret(item.binding.DatabaseEngine, request) ||
-		dbworkspace.ExecutionSQLAdmissionForTransport(item.binding.DatabaseEngine, item.binding.DatabaseJDBCDriverID, request.SQL, false) == "sql_secret_channel_required") {
-		if err := s.audit.Audit(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), "secret_channel_required"); err != nil {
-			return outcome, err
-		}
-		return outcome, executionFailure("secret_channel_required", "此操作包含凭据，需要受控秘密通道")
-	}
 	if action == "get_execution_status" && item.binding.ExecutionID != 0 && item.job != nil && !item.job.isActive() {
 		// The retained command's result and terminal status were committed
 		// together. Reuse that authorized fact instead of deriving success from
@@ -419,9 +412,6 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if action == "execute_sql" && mode != FullAccess && !risk.Denied {
 		facts, err := item.database.InspectSQL(ctx, actor, token, request.SQL)
 		if err != nil {
-			if errors.Is(err, dbworkspace.ErrSQLSecret) {
-				return outcome, executionFailure("secret_channel_required", "此操作涉及凭据，需要受控秘密通道")
-			}
 			if errors.Is(err, dbworkspace.ErrSQLBatch) {
 				return outcome, executionFailure("sql_batch_separate_required", "请拆分执行语句并分别重新准备")
 			}
@@ -674,8 +664,6 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			err = executionFailure("sql_read_only_side_effect", "只读查询不允许影响其他会话或改变命名锁状态")
 		} else if errors.Is(err, dbworkspace.ErrQueryCapability) {
 			err = executionFailure("query_capability_unavailable", "该查询超出只读工具能力，请另用执行工具审查")
-		} else if errors.Is(err, dbworkspace.ErrSQLSecret) {
-			err = executionFailure("secret_channel_required", "此操作涉及凭据，需要受控秘密通道")
 		} else if errors.Is(err, dbworkspace.ErrSQLResourceScope) {
 			err = executionFailure("sql_resource_scope_unavailable", "该操作的实际目标授权尚未核实")
 		} else if errors.Is(err, dbworkspace.ErrSQLReturningUnsupported) {

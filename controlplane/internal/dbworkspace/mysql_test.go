@@ -91,8 +91,8 @@ func TestMySQLQueryAdmission(t *testing.T) {
 				t.Fatal("query admitted unsupported effects", sql)
 			}
 		}
-		if QuerySQLAdmissionForEngine(engine, "SELECT * FROM mysql.user") != "sql_secret_channel_required" {
-			t.Fatal("credential catalog admitted")
+		if QuerySQLAdmissionForEngine(engine, "SELECT * FROM mysql.user") != "sql_resource_scope_unavailable" {
+			t.Fatal("server catalog admitted")
 		}
 		for _, sql := range []string{"SELECT * FROM app.definer_view", "SELECT * FROM app.locking_view", "SELECT * FROM transactional_test"} {
 			if QuerySQLAdmissionForEngine(engine, sql) != "" {
@@ -104,8 +104,17 @@ func TestMySQLQueryAdmission(t *testing.T) {
 				t.Fatal("lock inspection changed the read/write execution policy", stmt)
 			}
 		}
-		if QuerySQLAdmissionForEngine(engine, "SELECT * FROM information_schema.ROUTINES") != "sql_secret_channel_required" {
-			t.Fatal("credential catalog admitted")
+		const metadata = "SELECT table_name FROM information_schema.tables"
+		if QuerySQLAdmissionForEngine(engine, metadata) != "" || validateIndependentMySQLQuery("app", metadata) != nil {
+			t.Fatal("independent metadata query rejected")
+		}
+		for _, statement := range []string{metadata + " JOIN items", metadata + " JOIN other.items",
+			metadata + " UNION SELECT name FROM mysql.user",
+			metadata + " WHERE EXISTS (SELECT 1 FROM items)",
+		} {
+			if QuerySQLAdmissionForEngine(engine, statement) != "sql_resource_scope_unavailable" {
+				t.Fatal("mixed metadata read bypassed table guards", statement)
+			}
 		}
 	}
 	if QuerySQLAdmissionForEngine("unsupported", "SELECT 1 FROM dual") == "" {

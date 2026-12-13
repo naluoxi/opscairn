@@ -53,7 +53,7 @@ func oracleQueryPlan(statement string) (oracleStatement, string) {
 	}
 	tables, blocks := 0, 0
 	name := ""
-	unsupported, secret := false, false
+	unsupported := false
 	walkOracle(part.node, func(node antlr.Tree) {
 		switch value := node.(type) {
 		case *plsql.Tableview_nameContext:
@@ -68,17 +68,12 @@ func oracleQueryPlan(statement string) (oracleStatement, string) {
 			blocks++
 		case *plsql.For_update_clauseContext, *plsql.Standard_functionContext, *plsql.Other_functionContext:
 			unsupported = true
-		case *plsql.IdentifierContext:
-			secret = secret || sqlSecretIdentifier(oracleIdentifier(value.GetText()))
 		case antlr.TerminalNode:
 			if value.GetSymbol().GetTokenType() == plsql.PlSqlLexerAT_SIGN {
 				unsupported = true
 			}
 		}
 	})
-	if secret {
-		return part, "sql_secret_channel_required"
-	}
 	if unsupported || tables != 1 || blocks != 1 {
 		return part, "sql_query_capability_unavailable"
 	}
@@ -109,10 +104,7 @@ func oracleQueryPlan(statement string) (oracleStatement, string) {
 func guardedOracleQuery(ctx context.Context, db *sql.DB, statement string, check func(context.Context) error) (result Result, err error) {
 	part, code := oracleQueryPlan(statement)
 	if code != "" {
-		if code == "sql_secret_channel_required" {
-			return result, ErrSQLSecret
-		}
-		return result, ErrQueryCapability
+		return result, independentQueryError(code)
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {

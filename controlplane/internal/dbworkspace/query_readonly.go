@@ -103,8 +103,8 @@ func independentQueryError(code string) error {
 		return ErrInvalid
 	case "sql_read_only_side_effect":
 		return ErrReadOnlySQL
-	case "sql_secret_channel_required":
-		return ErrSQLSecret
+	case "sql_resource_scope_unavailable":
+		return ErrSQLResourceScope
 	default:
 		return ErrQueryCapability
 	}

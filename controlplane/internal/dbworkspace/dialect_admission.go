@@ -29,9 +29,8 @@ func QuerySQLAdmissionForEngine(engine, statement string) string {
 	if !isMySQL(engine) {
 		return "sql_capability_unavailable"
 	}
-	// Empty admission means a runtime catalog-check candidate, not permission
-	// to execute a view or an unchecked table. The fresh read-lock path below
-	// owns native READ ONLY and checks the actual pinned object definitions.
+	// Independent queries use native READ ONLY. Application tables also
+	// require locks and checks on the actual object definitions.
 	_, _, code := mysqlQueryObjectPlan(statement, true)
 	return code
 }

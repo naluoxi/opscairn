@@ -44,8 +44,7 @@ func requiresSecretChannel(action string, request ExecutionRequest) bool {
 		}
 		request.Command = ""
 	case "execute_sql", "query_sql":
-		// Check SQL using the dialect of the authorized connection later.
-		request.SQL, request.Description, request.Reason = "", "", ""
+		return false
 	}
 	return executionContainsSecret(request)
 }
@@ -62,25 +61,6 @@ func executionContainsSecret(request ExecutionRequest) bool {
 		return true
 	}
 	return inspectionContainsSecret(encoded)
-}
-
-// A validated SQL statement can appear verbatim in the human-readable
-// confirmation text. Inspect its syntax once and inspect all surrounding text
-// for credentials. Only inspection copies use the placeholder.
-func executionSQLContainsSecret(engine string, request ExecutionRequest) bool {
-	switch engine {
-	case "", "postgres", "mysql", "mariadb":
-		secret, parsed := reviewSQLSecretForEngine(engine, request.SQL)
-		if secret {
-			return true
-		}
-		if parsed {
-			request.Reason = strings.ReplaceAll(request.Reason, request.SQL, "[SQL]")
-			request.Description = strings.ReplaceAll(request.Description, request.SQL, "[SQL]")
-			request.SQL = ""
-		}
-	}
-	return executionContainsSecret(request)
 }
 
 func secretExecutionField(name string) bool {

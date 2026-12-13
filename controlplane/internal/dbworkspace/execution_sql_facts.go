@@ -53,7 +53,7 @@ func (s *executionDatabaseSession) inspectSQL(ctx context.Context, statement str
 			if errors.As(err, &diagnostic) && ctx.Err() == nil {
 				s.failed = true
 				s.revision++
-			} else if ctx.Err() != nil || (!errors.Is(err, ErrConflict) && !errors.Is(err, ErrSQLSecret) && !errors.Is(err, ErrSQLBatch) && !errors.Is(err, ErrSQLResourceScope) && !errors.Is(err, ErrQueryCapability) && !errors.Is(err, sql.ErrNoRows)) {
+			} else if ctx.Err() != nil || (!errors.Is(err, ErrConflict) && !errors.Is(err, ErrSQLBatch) && !errors.Is(err, ErrSQLResourceScope) && !errors.Is(err, ErrQueryCapability) && !errors.Is(err, sql.ErrNoRows)) {
 				s.invalidate()
 			}
 		}

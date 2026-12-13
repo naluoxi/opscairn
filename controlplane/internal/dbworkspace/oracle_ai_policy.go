@@ -36,33 +36,24 @@ func oracleAIAdmission(statement string, full bool) string {
 		if full {
 			continue
 		}
+		catalog, wildcard := false, false
 		code := ""
 		walkOracle(part.node, func(node antlr.Tree) {
 			switch value := node.(type) {
-			case *plsql.IdentifierContext:
-				if sqlSecretIdentifier(oracleIdentifier(value.GetText())) {
-					code = "sql_secret_channel_required"
-				}
 			case *plsql.Selected_listContext:
-				if value.ASTERISK() != nil {
-					code = "sql_secret_channel_required"
-				}
+				wildcard = wildcard || value.ASTERISK() != nil
 			case *plsql.Select_list_elementsContext:
-				if value.Table_wild() != nil {
-					code = "sql_secret_channel_required"
-				}
+				wildcard = wildcard || value.Table_wild() != nil
 			case *plsql.Tableview_nameContext:
 				if value.Identifier() != nil && value.Id_expression() != nil {
 					schema := oracleIdentifier(value.Identifier().GetText())
 					name := oracleIdentifier(value.Id_expression().GetText())
+					catalog = catalog || schema == "SYS"
 					if schema == "SYSTEM" || schema == "SYS" && oracleQueryCatalogColumns[name] == "" {
-						code = "sql_secret_channel_required"
+						code = "sql_resource_scope_unavailable"
 					}
 				}
 			case antlr.TerminalNode:
-				if sqlSecretIdentifier(oracleIdentifier(value.GetText())) {
-					code = "sql_secret_channel_required"
-				}
 				if value.GetSymbol().GetTokenType() == plsql.PlSqlLexerAT_SIGN && code == "" {
 					code = "sql_resource_scope_unavailable"
 				}
@@ -70,6 +61,9 @@ func oracleAIAdmission(statement string, full bool) string {
 		})
 		if code != "" {
 			return code
+		}
+		if catalog && wildcard {
+			return "sql_query_capability_unavailable"
 		}
 	}
 	return ""

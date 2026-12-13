@@ -149,7 +149,11 @@ func TestMySQLJDBCProductQueryAndAIExecution(t *testing.T) {
 				if err := f.execution.SetMode(ctx, f.actor, f.token, f.conversation, mode, true); err != nil {
 					t.Fatal(err)
 				}
-				data := mysqlJDBCProductCall(t, f, "query_sql", operation.ExecutionRequest{DatabaseID: database, SQL: "SELECT `id`,`value` FROM `ai_counter` WHERE `id`=1"}, nil)
+				data := mysqlJDBCProductCall(t, f, "query_sql", operation.ExecutionRequest{DatabaseID: database, SQL: "SELECT `id`,`value` AS password FROM `ai_counter` WHERE `id`=1"}, nil)
+				catalog := mysqlJDBCProductCall(t, f, "query_sql", operation.ExecutionRequest{DatabaseID: database, SQL: "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='ai_counter'"}, nil)
+				if mysqlJDBCCell(t, mysqlJDBCProductResult(t, catalog), 0, 0) != "ai_counter" {
+					t.Fatal("independent JDBC metadata query failed")
+				}
 				if string(data["isolated"]) != "true" || string(data["read_only"]) != "true" || mysqlJDBCCell(t, mysqlJDBCProductResult(t, data), 0, 1) != "0" {
 					t.Fatal("independent query lost native READ ONLY or committed baseline")
 				}
@@ -163,9 +167,9 @@ func TestMySQLJDBCProductQueryAndAIExecution(t *testing.T) {
 				t.Fatal("independent JDBC query lost its shared row cap")
 			}
 			for _, statement := range []string{
-				"SELECT * FROM counter_view", "SELECT * FROM generated_probe", "SELECT * FROM legacy_probe", "SELECT * FROM secret_probe", "SELECT counted_effect()", "SELECT @@wsrep_sst_auth",
+				"SELECT * FROM counter_view", "SELECT * FROM generated_probe", "SELECT * FROM legacy_probe", "SELECT counted_effect()",
 			} {
-				outcome, err := f.execute(ctx, "query_sql", operation.ExecutionRequest{DatabaseID: database, SQL: statement, Description: "核实隔离查询拒绝边界", Reason: "防止未覆盖对象或秘密进入查询结果"}, nil)
+				outcome, err := f.execute(ctx, "query_sql", operation.ExecutionRequest{DatabaseID: database, SQL: statement, Description: "核实隔离查询拒绝边界", Reason: "核对未支持的对象和函数限制"}, nil)
 				if err != nil || !outcome.Failed {
 					t.Fatalf("uncovered independent query accepted: %s; %v", statement, err)
 				}
@@ -306,7 +310,7 @@ func TestMySQLJDBCProductOriginalTableReads(t *testing.T) {
 				if mysqlJDBCObserve(t, root, label, "SELECT value FROM acceptance.ai_counter WHERE id=1") != "0" {
 					t.Fatal("table inspection or read committed the original pending write")
 				}
-				for _, statement := range []string{"SELECT * FROM effect_view", "SELECT * FROM generated_probe", "SELECT * FROM legacy_probe", "SELECT * FROM secret_probe", "SELECT counted_effect()"} {
+				for _, statement := range []string{"SELECT * FROM effect_view", "SELECT * FROM generated_probe", "SELECT * FROM legacy_probe", "SELECT counted_effect()"} {
 					outcome, err := f.execute(ctx, "execute_sql", operation.ExecutionRequest{SessionID: opened.ID, SQL: statement, Description: "核实原会话对象保护", Reason: "未覆盖对象不得因读取原事务而放开"}, nil)
 					if err == nil && !outcome.Failed {
 						t.Fatal("uncovered original-session object executed", statement)

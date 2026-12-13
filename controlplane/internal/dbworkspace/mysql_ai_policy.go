@@ -57,10 +57,10 @@ func mysqlAIAdmission(statement string, full bool) string {
 		if full {
 			continue
 		}
-		secret := mysqlAISecrets{}
-		part.Accept(&secret)
-		if secret.found {
-			return "sql_secret_channel_required"
+		scope := mysqlServerScope{}
+		part.Accept(&scope)
+		if scope.found {
+			return "sql_resource_scope_unavailable"
 		}
 		switch part.(type) {
 		case *ast.CreateDatabaseStmt, *ast.DropDatabaseStmt, *ast.DropUserStmt:
@@ -79,23 +79,21 @@ func mysqlAIAdmission(statement string, full bool) string {
 	return ""
 }
 
-type mysqlAISecrets struct{ found bool }
+type mysqlServerScope struct{ found bool }
 
-func (v *mysqlAISecrets) Enter(node ast.Node) (ast.Node, bool) {
+func (v *mysqlServerScope) Enter(node ast.Node) (ast.Node, bool) {
 	switch n := node.(type) {
 	case *ast.TableName:
 		v.found = v.found || mysqlSystemDatabase(n.Schema.L)
 	case *ast.FuncCallExpr:
 		v.found = v.found || n.FnName.L == "load_file"
-	case *ast.VariableExpr:
-		v.found = v.found || mysqlSecretVariable(n.Name)
 	case *ast.CreateUserStmt, *ast.AlterUserStmt, *ast.SetPwdStmt:
 		v.found = true
 	}
 	return node, v.found
 }
 
-func (v *mysqlAISecrets) Leave(node ast.Node) (ast.Node, bool) { return node, true }
+func (v *mysqlServerScope) Leave(node ast.Node) (ast.Node, bool) { return node, true }
 
 // The original connection proves the selected database, not authority over
 // another explicitly named database or server-wide privilege scope.
@@ -147,7 +145,7 @@ func mysqlAITableFreeRead(node ast.StmtNode) bool {
 	}
 	objects := mysqlQueryObjects{}
 	node.Accept(&objects)
-	return len(objects.tables) == 0 && !objects.secret && !objects.unsupported
+	return len(objects.tables) == 0 && !objects.system && !objects.unsupported
 }
 
 func mysqlAIReadCandidate(node ast.StmtNode) bool {
