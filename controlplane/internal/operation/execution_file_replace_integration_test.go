@@ -303,3 +303,23 @@ func TestPartialFileEditRetainedUnconfirmedSnapshotStaysUnknown(t *testing.T) {
 		t.Fatalf("confirmed retained receipt was not available without redispatch: handled=%v outcome=%+v error=%v", handled, outcome, err)
 	}
 }
+
+func TestFileReceiptReplayUsesOriginalResultVersion(t *testing.T) {
+	f := newExecutionProgressFixture(t)
+	for i, version := range []resultVersion{0, currentResultVersion} {
+		id := idgen.ID(43 + i)
+		sealed := sealedExecution{Action: "read_file", Binding: f.job.item.binding, ResultVersion: version}
+		seedPartialFileReceipt(t, f, id, sealed, map[string]any{
+			"content": "TOKEN=fixture-page", "file_snapshot": map[string]string{"content": "internal-only"},
+		}, "completed")
+		out, handled, err := f.service.hostManagementOutput(t.Context(), f.actor, f.token, 8, id)
+		if err != nil || !handled || out.Failed {
+			t.Fatal("file output unavailable", err)
+		}
+		text := string(out.Data)
+		if strings.Contains(text, "internal-only") || strings.Contains(text, "fixture-page") != (version == currentResultVersion) ||
+			strings.Contains(text, "[REDACTED]") != (version == 0) {
+			t.Fatalf("unexpected file projection for result version %d", version)
+		}
+	}
+}

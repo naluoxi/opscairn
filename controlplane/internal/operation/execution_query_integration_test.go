@@ -74,3 +74,37 @@ func TestExecutionIndependentQueryUsesReadOnlyConnection(t *testing.T) {
 		t.Fatal("old conversation could dispatch undeclared query", err)
 	}
 }
+
+func TestAuthorizedQueryValuesAcrossModes(t *testing.T) {
+	f := newApprovalReviewFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=4 WHERE id=$1", f.conversation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`CREATE TABLE result_probe AS SELECT 'page-684' AS next_token,
+		'purple' AS api_key, NULL::text AS password, 'fixture' AS private_credential`); err != nil {
+		t.Fatal(err)
+	}
+	request := operation.ExecutionRequest{DatabaseID: f.database, SQL: "SELECT * FROM result_probe"}
+	for _, mode := range []operation.Mode{operation.RequestApproval, operation.ApproveForMe, operation.FullAccess} {
+		if err := f.execution.SetMode(ctx, f.actor, f.token, f.conversation, mode, true); err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := f.execute(ctx, "query_sql", request, nil)
+		if err != nil || outcome.Failed {
+			t.Fatalf("%s: query failed: %s %v", mode, outcome.Data, err)
+		}
+		var data struct {
+			Result struct {
+				Rows [][]any `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(outcome.Data, &data); err != nil || len(data.Result.Rows) != 1 {
+			t.Fatalf("%s: missing query row: %s", mode, outcome.Data)
+		}
+		row := data.Result.Rows[0]
+		if len(row) != 4 || row[0] != "page-684" || row[1] != "purple" || row[2] != nil || row[3] != "fixture" {
+			t.Fatalf("%s: altered query row: %v", mode, row)
+		}
+	}
+}
