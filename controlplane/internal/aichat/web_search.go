@@ -107,7 +107,9 @@ func publicWebURL(raw string) (string, bool) {
 		return "", false
 	}
 	host := strings.ToLower(u.Hostname())
-	_, icann := publicsuffix.PublicSuffix(host)
+	// Private suffixes identify hosted tenants. Check the registry at the TLD,
+	// then require a registrable name under the full suffix below.
+	_, icann := publicsuffix.PublicSuffix(host[strings.LastIndexByte(host, '.')+1:])
 	if !icann || net.ParseIP(host) != nil {
 		return "", false
 	}
