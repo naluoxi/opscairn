@@ -203,7 +203,7 @@ onUnmounted(() => {
         <h2>{{ tr('monitoring.dashboardView.liveRates') }}</h2>
         <div class="overview-rates">
           <div>
-            <span><AppIcon name="download" :size="15" />{{ tr('monitoring.public.download') }}</span>
+            <span><AppIcon name="arrowDown" :size="15" />{{ tr('monitoring.public.download') }}</span>
             <strong>{{ traffic.receive }}</strong>
           </div>
           <div>

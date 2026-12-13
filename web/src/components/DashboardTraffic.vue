@@ -92,7 +92,7 @@ const status = computed(() => props.failed
             </div>
           </div>
           <div class="ranking-directions">
-            <span><AppIcon name="download" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.download') }}</span>{{ bytes(row.received) }}</span>
+            <span><AppIcon name="arrowDown" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.download') }}</span>{{ bytes(row.received) }}</span>
             <span><AppIcon name="arrowUp" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.upload') }}</span>{{ bytes(row.sent) }}</span>
           </div>
         </RouterLink>
