@@ -137,6 +137,7 @@ watchEffect(() => {
             </dd>
             <div class="presence-track" aria-hidden="true">
               <i
+                class="oc-chart-grow"
                 :style="{
                   width:
                     (overview.nodes.length ? (overview.totals.online / overview.nodes.length) * 100 : 0) +

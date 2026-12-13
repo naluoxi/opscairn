@@ -77,8 +77,10 @@ const status = computed(() => props.failed
           <span class="ranking-host">{{ row.host.name }}</span>
           <strong>{{ bytes(row.total) }}</strong>
           <div class="ranking-track" aria-hidden="true">
-            <span class="ranking-download" :style="{ width: (100 * Number(row.received) / largest) + '%' }" />
-            <span class="ranking-upload" :style="{ width: (100 * Number(row.sent) / largest) + '%' }" />
+            <div class="ranking-fill oc-chart-grow" :style="{ animationDelay: index * 40 + 'ms' }">
+              <span class="ranking-download" :style="{ width: (100 * Number(row.received) / largest) + '%' }" />
+              <span class="ranking-upload" :style="{ width: (100 * Number(row.sent) / largest) + '%' }" />
+            </div>
           </div>
           <div class="ranking-directions">
             <span><AppIcon name="download" :size="13" /><span class="oc-visually-hidden">{{ tr('monitoring.public.download') }}</span>{{ bytes(row.received) }}</span>
@@ -200,6 +202,12 @@ const status = computed(() => props.failed
   background: var(--oc-hover);
   border-radius: 2px;
   overflow: hidden;
+}
+
+.ranking-fill {
+  display: flex;
+  width: 100%;
+  --oc-grow-duration: 700ms;
 }
 
 .ranking-download {

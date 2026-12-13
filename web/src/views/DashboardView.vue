@@ -325,6 +325,7 @@ onUnmounted(() => {
                 >
                   <span>{{ metric.name }}</span>
                   <el-progress
+                    class="oc-chart-meter"
                     :percentage="Math.max(0, Math.min(100, metric.value))"
                     :show-text="false"
                     :stroke-width="5"

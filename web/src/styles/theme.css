@@ -112,15 +112,44 @@
   }
 }
 
+@property --oc-sweep-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 360deg;
+}
+
+.oc-chart-sweep {
+  mask-image: var(--oc-ring-mask, none);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  rect.oc-chart-grow {
+  .oc-chart-grow,
+  .oc-chart-meter .el-progress-bar__inner {
     transform-origin: left;
-    animation: oc-chart-grow 1000ms var(--oc-chart-easing) backwards;
+    animation: oc-chart-grow var(--oc-grow-duration, 600ms) var(--oc-chart-easing) backwards;
+  }
+
+  rect.oc-chart-grow {
+    --oc-grow-duration: 1000ms;
+  }
+
+  .oc-chart-sweep {
+    mask-image:
+      conic-gradient(black var(--oc-sweep-angle, 360deg), transparent 0),
+      var(--oc-ring-mask, linear-gradient(black, black));
+    mask-clip: no-clip;
+    mask-composite: intersect;
+    animation: oc-chart-sweep 900ms var(--oc-chart-easing);
   }
 }
 
 @keyframes oc-chart-grow {
   from { transform: scaleX(0); }
+}
+
+@keyframes oc-chart-sweep {
+  from { --oc-sweep-angle: 0deg; }
+  to { --oc-sweep-angle: 360deg; }
 }
 
 /* Keep the inside of a docked panel at its target width during width transitions. */

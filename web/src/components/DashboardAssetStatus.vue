@@ -30,7 +30,7 @@ const ring = computed(() => {
     <h2 id="dashboard-asset-status-title">{{ tr('monitoring.dashboardView.assetStatus') }}</h2>
     <div v-if="counts && total" class="asset-status-summary">
       <div class="asset-status-ring">
-        <div class="asset-status-arc" :style="{ background: ring }" aria-hidden="true" />
+        <div class="asset-status-arc oc-chart-sweep" :style="{ background: ring }" aria-hidden="true" />
         <strong>
           <span aria-hidden="true">{{ total }}</span>
           <span class="oc-visually-hidden">{{ tr('monitoring.dashboardView.deployedCount', { count: total }) }}</span>
@@ -92,7 +92,7 @@ h2 {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  mask-image: radial-gradient(closest-side, transparent calc(100% - 9px), black calc(100% - 8px));
+  --oc-ring-mask: radial-gradient(closest-side, transparent calc(100% - 9px), black calc(100% - 8px));
 }
 
 .asset-status-ring strong {

@@ -27,7 +27,7 @@ const rates = computed(() => formatNetworkRates(props.node))
         <span>{{ metric.label() }}</span>
         <strong>{{ percent(node[metric.key]) }}</strong>
         <div class="resource-track" aria-hidden="true">
-          <i :style="{ width: (node[metric.key] ?? 0) + '%', background: metric.color }" />
+          <i class="oc-chart-grow" :style="{ width: (node[metric.key] ?? 0) + '%', background: metric.color }" />
         </div>
       </div>
     </div>
