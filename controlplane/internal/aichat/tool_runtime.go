@@ -161,7 +161,14 @@ func safeToolError(err error) aitools.Outcome {
 	case errors.Is(err, operation.ErrExecution), errors.Is(err, operation.ErrPending):
 		code, message = "execution_refused", operation.ExecutionErrorMessage(err)
 		reasonCode = operation.ExecutionErrorCode(err)
+	case errors.Is(err, errWebURL):
+		code, message, reasonCode = "public_input_required", "请提供格式正确且使用默认端口的 HTTP 或 HTTPS 网页地址", "web_invalid_url"
+	case errors.Is(err, errWebDNS):
+		code, message, reasonCode = "web_dns_failed", "网页域名解析失败", "web_dns_failed"
+	case errors.Is(err, errWebNonPublic):
+		code, message, reasonCode = "public_input_required", "网页域名解析到了非公网地址", "web_non_public_address"
 	case errors.Is(err, errWebRejected):
+		reasonCode = "web_disclosure_rejected"
 		code, message = "public_input_required", "只能向 Tavily 发送公开查询或公开网页地址，请勿发送资产资料、私有地址或凭据"
 	case errors.Is(err, errWebUnavailable):
 		code, message = "web_unavailable", "网页工具需要管理员配置 Tavily"
