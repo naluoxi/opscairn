@@ -272,6 +272,35 @@ func TestPhysicalParentIsBoundAndCannotAliasProtectedFiles(t *testing.T) {
 	requireCode(t, err, "protected_path")
 }
 
+func TestApplicationConfigRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ name, content string }{
+		{".env.example", "\ufeffrequire_password=false\r\nDB_PASSWORD=${DB_PASSWORD}\r\nPASSWORD=fixture\r\n"},
+		{".env", "TOKEN=example\n"},
+		{"service.yaml", "password: null\nurl: postgres://user:fixture@localhost/app\n"},
+		{"credentials.json", `{"nested":{"api_token":"fixture"}}`},
+		{"secrets.conf", "Authorization: Bearer fixture-value"},
+		{"client.key", "fixture data"},
+		{"init.sql", "CREATE USER 'sample' IDENTIFIED BY 'fixture'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), tc.name)
+			writeFile(t, filename, tc.content, 0600)
+			before := mustRead(t, filename)
+			if before.Content != tc.content {
+				t.Fatal("read changed application data")
+			}
+			requirePlainEditMetadata(t, filename)
+			for _, value := range []string{tc.content + "\n", tc.content} {
+				after, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: value})
+				if err != nil || after.Content != value || mustRead(t, filename).Content != value {
+					t.Fatal("edit did not preserve exact content", err)
+				}
+				before = after
+			}
+		})
+	}
+}
+
 func TestReadAndEditRejectUnsupportedContentWithoutChangingFile(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -281,13 +310,6 @@ func TestReadAndEditRejectUnsupportedContentWithoutChangingFile(t *testing.T) {
 		{"large", strings.Repeat("x", execution.MaxFileBytes+1), "file_size_limit"},
 		{"nul", "value\x00hidden", "file_encoding_unsupported"},
 		{"encoding", string([]byte{0xff}), "file_encoding_unsupported"},
-		{"password", "password = actual-secret", "secret_channel_required"},
-		{"token", `"api_token": "actual-secret"`, "secret_channel_required"},
-		{"json-token", `{"connection": {"api_token": "actual-secret"}}`, "secret_channel_required"},
-		{"private-key", "-----BEGIN OPENSSH PRIVATE KEY-----", "secret_channel_required"},
-		{"url", "endpoint = postgres://user:password@localhost/app", "secret_channel_required"},
-		{"sql", "CREATE USER 'account' IDENTIFIED BY 'actual-secret'", "secret_channel_required"},
-		{"bearer", "Authorization: Bearer actual-secret-value", "secret_channel_required"},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -309,6 +331,21 @@ func TestReadAndEditRejectUnsupportedContentWithoutChangingFile(t *testing.T) {
 	}
 }
 
+func TestAgentIdentityFilesStayProtected(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "custom.json")
+	original := os.Args
+	t.Cleanup(func() { os.Args = original })
+	os.Args = []string{original[0], "-state", state}
+	for _, name := range []string{"custom.json", "custom-client-cert.pem", "custom-client-key.pem", "custom-ca.pem"} {
+		filename := filepath.Join(root, name)
+		_, err := Read(filename)
+		requireCode(t, err, "protected_path")
+		_, err = Edit(execution.FileRequest{Path: filename, Expected: &execution.FileSnapshot{Path: filename}, Content: "fixture"})
+		requireCode(t, err, "protected_path")
+	}
+}
+
 func TestPathAndSnapshotValidation(t *testing.T) {
 	for _, filename := range []string{"", "relative.cnf", "/", "/tmp/../etc/file", "/tmp/\x00file", "/" + strings.Repeat("x", execution.MaxFilePathBytes)} {
 		_, err := Read(filename)
@@ -316,7 +353,7 @@ func TestPathAndSnapshotValidation(t *testing.T) {
 	}
 	for _, filename := range []string{
 		"/etc/shadow", "/proc/self/environ", "/var/lib/opscairn/identity", "/root/.ssh/authorized_keys",
-		"/tmp/.agents/instructions", "/tmp/.env", "/tmp/client.key", "/var/lib/opscairn-private/value",
+		"/tmp/.agents/instructions", "/var/lib/opscairn-private/value",
 		"/etc/systemd/system/opscairn-agent.service", "/etc/systemd/system/opscairn.service.d/override.conf",
 	} {
 		_, err := Read(filename)

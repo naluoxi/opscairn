@@ -5,11 +5,9 @@ package aifile
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -98,12 +96,11 @@ func protectedPath(filename string) bool {
 	}
 	name := filepath.Base(filename)
 	switch name {
-	case ".env", ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history",
-		"id_rsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json", "secrets":
+	case ".netrc", ".pgpass", ".my.cnf", ".bash_history", ".zsh_history",
+		"id_rsa", "id_ed25519", "id_ecdsa":
 		return true
 	}
-	return strings.HasPrefix(name, ".env.") || strings.HasPrefix(name, "secrets.") ||
-		strings.HasSuffix(name, ".key") || strings.HasSuffix(name, ".p12") || strings.HasSuffix(name, ".pfx")
+	return false
 }
 
 func agentRuntimePath(filename string) bool {
@@ -159,12 +156,6 @@ func agentRuntimePath(filename string) bool {
 	return false
 }
 
-var secretAssignment = regexp.MustCompile(`(?im)^[\t ]*(?:export[\t ]+)?["']?([a-z_][a-z0-9_.-]*)["']?[\t ]*[:=][\t ]*([^\r\n]*)`)
-var secretURL = regexp.MustCompile(`://[^/\s:@]+:[^@\s]+@`)
-var privateKey = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
-var secretSQL = regexp.MustCompile(`(?i)\bIDENTIFIED\s+BY\s+['"][^'"]+['"]`)
-var bearerToken = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}`)
-
 func validateContent(content string) error {
 	if len(content) > execution.MaxFileBytes {
 		return failure("file_size_limit")
@@ -172,53 +163,5 @@ func validateContent(content string) error {
 	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 		return failure("file_encoding_unsupported")
 	}
-	if secretURL.MatchString(content) || privateKey.MatchString(content) || secretSQL.MatchString(content) || bearerToken.MatchString(content) {
-		return failure("secret_channel_required")
-	}
-	var structured any
-	if json.Unmarshal([]byte(content), &structured) == nil && secretJSON(structured) {
-		return failure("secret_channel_required")
-	}
-	for _, match := range secretAssignment.FindAllStringSubmatch(content, -1) {
-		value := strings.TrimSpace(match[2])
-		if secretName(match[1]) && value != "" && value != `""` && value != `''` && !strings.HasPrefix(value, "#") && !strings.HasPrefix(value, ";") {
-			return failure("secret_channel_required")
-		}
-	}
 	return nil
-}
-
-func secretName(name string) bool {
-	name = strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToLower(name))
-	for _, suffix := range []string{"password", "passwd", "passphrase", "_secret", "_token", "_private_key", "_api_key", "_secret_key", "_access_key", "_access_key_id"} {
-		if strings.HasSuffix(name, suffix) {
-			return true
-		}
-	}
-	switch name {
-	case "pw", "mysql_pwd", "secret", "token", "private_key", "api_key", "secret_key", "access_key", "access_key_id":
-		return true
-	}
-	return false
-}
-
-func secretJSON(value any) bool {
-	switch item := value.(type) {
-	case map[string]any:
-		for key, child := range item {
-			if secretName(key) && child != nil && child != "" {
-				return true
-			}
-			if secretJSON(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range item {
-			if secretJSON(child) {
-				return true
-			}
-		}
-	}
-	return false
 }
