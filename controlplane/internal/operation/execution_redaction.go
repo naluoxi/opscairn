@@ -33,24 +33,16 @@ func redactExecutionText(text string) string {
 }
 
 func requiresSecretChannel(action string, request ExecutionRequest) bool {
+	// Shell and SQL text are public approval inputs. Private values are
+	// resolved separately after approval and never appear in this request.
 	switch action {
-	case "execute_shell":
-		// Ordinary commands and their intent go through the selected approval mode.
-		if !request.PrivateOutput {
-			return false
-		}
-		if !privateShellTemplateSafe(request.Command) {
-			return true
-		}
-		request.Command = ""
-	case "execute_sql", "query_sql":
+	case "execute_shell", "execute_sql", "query_sql":
 		return false
 	}
 	return executionContainsSecret(request)
 }
 
 func executionContainsSecret(request ExecutionRequest) bool {
-	request.Command = shellCredentialMaterial(request.Command, false)
 	encoded, err := json.Marshal(request)
 	if err != nil || reviewURLCredentials.Match(encoded) {
 		return true
@@ -110,24 +102,4 @@ func maskLegacyValue(value any) (any, bool) {
 		return masked, masked != item
 	}
 	return value, changed
-}
-
-var privateQuotedAttribute = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_.-]*)['"]\s*:\s*['"][^'"]+['"]`)
-
-func privateTemplateContainsSecret(text string) bool {
-	encoded, err := json.Marshal(map[string]string{"value": text})
-	if err != nil || reviewURLCredentials.Match(encoded) {
-		return true
-	}
-	if inspectionContainsSecret(encoded) {
-		return true
-	}
-	// Non-JSON snippets (for example Python dictionaries) still contain an
-	// actual key/value pair. Matching a name without its value never suffices.
-	for _, match := range privateQuotedAttribute.FindAllStringSubmatch(text, -1) {
-		if secretExecutionField(match[1][strings.LastIndexByte(match[1], '.')+1:]) {
-			return true
-		}
-	}
-	return false
 }

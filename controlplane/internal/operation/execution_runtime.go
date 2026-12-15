@@ -254,15 +254,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 	}
 	if mode != FullAccess && requiresSecretChannel(action, request) {
-		code, message := "secret_channel_required", "此操作包含凭据，需要受控秘密通道"
-		if request.PrivateOutput {
-			code = "private_credential_check_failed"
-			message = "已选择私密交付，公开参数未通过凭据检查，命令未执行。请在脚本中引用运行时变量，命令和说明中均勿填写密码。"
-		}
+		const code = "secret_channel_required"
 		if err := s.audit.Audit(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), code); err != nil {
 			return outcome, err
 		}
-		return outcome, executionFailure(code, message)
+		return outcome, executionFailure(code, "此操作包含凭据，需要受控秘密通道")
 	}
 	if action == "list_execution_targets" {
 		return s.listTargets(ctx, actor, token, conversation, request)

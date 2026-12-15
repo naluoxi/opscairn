@@ -112,9 +112,6 @@ func TestPrivateJobOutputLimitDoesNotDiscardRecoverySecret(t *testing.T) {
 func TestPrivateRuntimeReferenceFollowsTheSelectedApprovalMode(t *testing.T) {
 	binding := executionBinding{ExecutionSessionView: ExecutionSessionView{CWD: "/root"}}
 	request := ExecutionRequest{PrivateOutput: true, Command: `printf 'Password: %s\n' "$OPSCAIRN_GENERATED_SECRET" >&3`}
-	if !privateShellTemplateSafe(request.Command) {
-		t.Fatal("public credential template rejected")
-	}
 	for _, mode := range []Mode{RequestApproval, ApproveForMe, FullAccess} {
 		risk := executionRisk(mode, "execute_shell", request, binding)
 		if risk.Denied || risk.Mandatory || risk.Approval != (mode != FullAccess) || reviewEligible(mode, risk) != (mode == ApproveForMe) {
@@ -124,24 +121,6 @@ func TestPrivateRuntimeReferenceFollowsTheSelectedApprovalMode(t *testing.T) {
 	request.Command = `mkfs.ext4 /dev/test-volume; printf '%s' "$OPSCAIRN_GENERATED_SECRET" >&3`
 	if risk := executionRisk(ApproveForMe, "execute_shell", request, binding); !risk.Mandatory || reviewPurpose(risk) != "advice" {
 		t.Fatal("private delivery bypassed an actual high-risk effect", risk)
-	}
-}
-
-func TestPrivateTemplateChecksMaterialWithoutResolvingApplicationVariables(t *testing.T) {
-	command := `escaped="$OPSCAIRN_GENERATED_SECRET"
-mariadb <<SQL
-CREATE USER example IDENTIFIED BY '${escaped}';
-SQL`
-	input := ReviewInput{Action: "execute_shell", Request: ExecutionRequest{PrivateOutput: true, Command: command}}
-	if !privateShellTemplateSafe(command) || !safeReviewInput(input) {
-		t.Fatal("public derived variable was mistaken for a resolved credential")
-	}
-	for _, command := range []string{`PW='literal-password'; program`, `program --password='literal-password'`, `program <<SQL
-CREATE USER example IDENTIFIED BY 'literal-password';
-SQL`} {
-		if privateShellTemplateSafe(command) {
-			t.Fatal("private output admitted identified literal credential material")
-		}
 	}
 }
 
@@ -157,6 +136,30 @@ func TestPublicExecutionResultSeparatesLedgerAndBusinessFields(t *testing.T) {
 		for _, version := range []resultVersion{0, currentResultVersion} {
 			if string(version.project([]byte(malformed), false)) != `{"error":"invalid_execution_result"}` {
 				t.Fatal("accepted invalid execution envelope")
+			}
+		}
+	}
+}
+
+func TestPrivateShellReviewsPublicBusinessData(t *testing.T) {
+	for _, command := range []string{
+		`psql <<'SQL'
+INSERT INTO smoke VALUES (2, '{"password":"phase8-public","meta":{"ok":false,"value":null}}');
+SQL`,
+		`printf '{"password":"%s"}' "$OPSCAIRN_GENERATED_SECRET" >&3`,
+		`PGPASSWORD="$OPSCAIRN_PASSWORD" psql -U "$OPSCAIRN_USERNAME" -c 'SELECT 1'`,
+		`find /data -name '*mysql*' -printf '%p\n'`,
+	} {
+		for _, external := range []bool{false, true} {
+			request := ExecutionRequest{PrivateOutput: true, Command: command}
+			if external {
+				request.InputRef = 42
+				request.InputPurpose = "Test account"
+				request.Description = "Check TOKEN=fixture"
+			}
+			input := ReviewInput{Action: "execute_shell", Request: request}
+			if requiresSecretChannel(input.Action, request) || !safeReviewInput(input) {
+				t.Errorf("public command blocked before approval (ref %d): %s", request.InputRef, command)
 			}
 		}
 	}

@@ -26,7 +26,7 @@ Agent private delivery keeps a generated credential out of both models during de
 
 ## Private input
 
-To use an existing username and password, token or API key, choose **+ → Private input** in a new chat or workspace Copilot. Select the asset, enter the purpose and credentials, then choose **Attach**. Describe your task and send the message. If the assistant opens a form, choose **Fill in** or **Cancel**. Both models can see the target and purpose. Put values only in the credential fields. Each field accepts up to 16 KiB of nonempty text without NUL characters.
+To use an existing username and password, token or API key, choose **+ → Private input** in a new chat or workspace Copilot. Select the asset, enter the purpose and credentials, then choose **Attach**. Describe your task and send the message. If the assistant opens a form, choose **Fill in** or **Cancel**. Both models can see the target, purpose and command text, including any literal values in scripts or SQL. Put values only in the credential fields. Each field accepts up to 16 KiB of nonempty text without NUL characters.
 
 - You need Agent terminal access and an online Linux or macOS Agent with private input support. Upgrade older Agents. SSH and Windows are unsupported.
 - Input stays encrypted for 30 minutes. Reuse requires the same login, conversation, target Agent and purpose. Refreshing the page or restarting Panel does not extend the lifetime. **Detach** removes the reference from your draft. **Revoke** blocks future use but cannot recall values already delivered. A replacement gets a new reference and cannot inherit an earlier approval.

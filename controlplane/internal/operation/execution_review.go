@@ -397,7 +397,7 @@ func failedReviewResult(result ReviewResult, code string) ReviewResult {
 // The ordinary request and authenticated history are review evidence. Private
 // execution resolves its value after approval, outside the review payload.
 func safeReviewInput(input ReviewInput) bool {
-	if input.Request.PrivateOutput && (input.Action != "execute_shell" || !privateShellTemplateSafe(input.Request.Command)) {
+	if input.Request.PrivateOutput && input.Action != "execute_shell" {
 		return false
 	}
 	encoded, err := json.Marshal(input)
