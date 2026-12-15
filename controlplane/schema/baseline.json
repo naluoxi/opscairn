@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 3,
-  "schema_sha256": "abee9847ba16177f88176589dc632da83174f52d32688b08b1d3307cda505c50",
+  "version": 4,
+  "schema_sha256": "8d17e793c66e77988c9b272dad8809a6cb7235dbe551ea3e28784f6e4b074ef0",
   "migrations": [
     {
       "version": 0,
@@ -22,6 +22,11 @@
       "version": 3,
       "name": "003_network_byte_history",
       "sha256": "9b30eb6000eed215af1c5d8c0d2335a0a629374b1bf839e651ff69b161376086"
+    },
+    {
+      "version": 4,
+      "name": "004_private_inputs",
+      "sha256": "6eb2d15dfad4f6e5ee440e91f8217be84d40bbccee05854f62ec74121a6eef6d"
     }
   ]
 }

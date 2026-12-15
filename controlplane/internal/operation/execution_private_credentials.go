@@ -46,6 +46,14 @@ func (s *ExecutionService) preparePrivateShell(ctx context.Context, actor *auth.
 	if err := s.resource(ctx, actor, token, binding); err != nil {
 		return nil, err
 	}
+	if request.InputRef != 0 {
+		// Do not make a second durable copy of external input in the job ledger.
+		if _, err := s.resolveInput(ctx, actor, token, conversation, request, binding, false); err != nil {
+			return nil, err
+		}
+		pending, _ := json.Marshal(map[string]any{"execution_id": id, "running": true, "status": "running", "outcome_known": false})
+		return nil, s.storePrivatePending(ctx, actor, token, conversation, id, pending)
+	}
 	private := privateExecutionCredential{}
 	defer private.clear()
 	if request.CredentialRef != 0 {
@@ -101,16 +109,23 @@ AND c.user_id=$2 AND NOT c.archived AND o.status IN ('completed','failed','unkno
 		return nil, err
 	}
 	defer clear(pending)
+	if err := s.storePrivatePending(ctx, actor, token, conversation, id, pending); err != nil {
+		return nil, err
+	}
+	return s.vault.Seal("execution-private:"+fmt.Sprint(id), encoded), nil
+}
+
+func (s *ExecutionService) storePrivatePending(ctx context.Context, actor *auth.User, token string, conversation, id idgen.ID, pending []byte) error {
 	stored, err := s.db.ExecContext(ctx, `UPDATE execution_operations SET encrypted_result=$2
 WHERE id=$1 AND user_id=$3 AND session_hash=$4 AND conversation_id=$5 AND action='execute_shell' AND status='running'`, id,
 		s.vault.Seal("execution-result:"+fmt.Sprint(id), pending), actor.ID, secrets.Hash(token), conversation)
 	if err != nil {
-		return nil, executionFailure("credential_storage_failed", "无法保存私密执行凭据")
+		return executionFailure("credential_storage_failed", "无法保存私密执行凭据")
 	}
 	if count, err := stored.RowsAffected(); err != nil || count != 1 {
-		return nil, ErrExecution
+		return ErrExecution
 	}
-	return s.vault.Seal("execution-private:"+fmt.Sprint(id), encoded), nil
+	return nil
 }
 
 // These helpers own job.mu. Callers must not hold it, and must clear the returned
@@ -135,7 +150,7 @@ func (s *ExecutionService) privateShellSecret(job *shellExecutionJob) ([]byte, e
 }
 
 func (s *ExecutionService) privateJobStoredPayload(job *shellExecutionJob, public json.RawMessage, artifact []byte) ([]byte, error) {
-	if !job.request.PrivateOutput {
+	if !job.request.PrivateOutput || job.request.InputRef != 0 {
 		return append([]byte(nil), public...), nil
 	}
 	if len(artifact) > maxPrivateArtifactBytes {

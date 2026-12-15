@@ -220,6 +220,9 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}{Executions: items})
 		return outcome, err
 	}
+	if action == privateInputTool {
+		return s.requestInput(ctx, actor, token, conversation, tool, raw)
+	}
 	if action == accessRequest {
 		return s.requestPersonalAccess(ctx, actor, token, conversation, tool, emit)
 	}
@@ -240,6 +243,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		request, err = decodeExecution(raw)
 		if err != nil {
 			return outcome, err
+		}
+		if request.InputRef != 0 || request.InputPurpose != "" || executionHasFields(raw, "private_input_ref", "input_purpose") {
+			if action != "execute_shell" || request.InputRef <= 0 || request.InputPurpose == "" || !request.PrivateOutput || request.CredentialRef != 0 {
+				return outcome, errPrivateInputInvalid
+			}
 		}
 		if executionHasFields(raw, "personal_copy", "personal_source") || request.Path != "" || request.SnapshotID != 0 || request.Content != "" || executionHasFields(raw, "old_string", "new_string", "replace_all") || (request.PrivateOutput || request.CredentialRef != 0) && action != "execute_shell" || request.CredentialRef != 0 && !request.PrivateOutput {
 			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
@@ -350,6 +358,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, err
 	}
 	if request.PrivateOutput {
+		if request.InputRef != 0 {
+			if _, err := s.resolveInput(ctx, actor, token, conversation, request, item.binding, false); err != nil {
+				return outcome, err
+			}
+		}
 		if item.binding.Transport != "agent" {
 			return outcome, executionFailure("execution_unsupported", "私密结果交付需要原 Agent 会话")
 		}

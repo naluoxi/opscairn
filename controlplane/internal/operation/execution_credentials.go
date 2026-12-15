@@ -30,7 +30,7 @@ AND c.user_id=$2 AND NOT c.archived AND o.status IN ('completed','failed','unkno
 	}
 	defer clear(plain)
 	var sealed sealedExecution
-	if json.Unmarshal(plain, &sealed) != nil || sealed.Action != "execute_shell" || !sealed.Request.PrivateOutput || sealed.Binding.Resource.Kind != "host" || sealed.Binding.Transport != "agent" {
+	if json.Unmarshal(plain, &sealed) != nil || sealed.Action != "execute_shell" || !sealed.Request.PrivateOutput || sealed.Request.InputRef != 0 || sealed.Binding.Resource.Kind != "host" || sealed.Binding.Transport != "agent" {
 		return nil, ErrExecution
 	}
 	if err := s.resource(ctx, actor, token, sealed.Binding); err != nil {
