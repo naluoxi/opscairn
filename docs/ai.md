@@ -24,6 +24,14 @@ The main model receives passwords and tokens you paste into chat verbatim. Conve
 
 Agent private delivery keeps a generated credential out of both models during delivery. Pasting a credential into chat does not enable private delivery. A later authorized file read, command or database query can still return the stored value to the model.
 
+## Private input
+
+To use an existing username and password, token or API key, choose **+ → Private input** in a new chat or workspace Copilot. Select the asset, enter the purpose and credentials, then choose **Attach**. Describe your task and send the message. If the assistant opens a form, choose **Fill in** or **Cancel**. Both models can see the target and purpose. Put values only in the credential fields. Each field accepts up to 16 KiB of nonempty text without NUL characters.
+
+- You need Agent terminal access and an online Linux or macOS Agent with private input support. Upgrade older Agents. SSH and Windows are unsupported.
+- Input stays encrypted for 30 minutes. Reuse requires the same login, conversation, target Agent and purpose. Refreshing the page or restarting Panel does not extend the lifetime. **Detach** removes the reference from your draft. **Revoke** blocks future use but cannot recall values already delivered. A replacement gets a new reference and cannot inherit an earlier approval.
+- Submitting the form does not approve a command. Execution follows the current turn’s approval mode. Both models receive only the reference and necessary metadata during delivery. An isolated child process receives the values through environment variables. Standard output, standard error and file descriptor 3 output are discarded. Check the command and its destination. The delivery guarantee does not cover data the target program later saves or sends elsewhere.
+
 ## Execution modes
 
 Choose a mode in the message box. A change takes effect on the next turn.
