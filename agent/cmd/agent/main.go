@@ -552,7 +552,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		if runtime.GOOS == "windows" {
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.PowerShellCapability)
 		} else if os.Geteuid() == 0 {
-			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.ManagementCapability)
+			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.ManagementCapability, execution.PrivateInputCapability)
 		}
 		hello.GetHello().ExecutionInstance = executions.instance
 	}

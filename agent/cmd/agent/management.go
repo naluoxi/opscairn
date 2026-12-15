@@ -57,9 +57,16 @@ func managementShape(request *execution.ManagementRequest) bool {
 		return request.File != nil && request.Command == "" && request.CWD == "" && len(request.Secret) == 0 && request.File.Expected == nil && request.File.Content == ""
 	case "file_edit":
 		return request.File != nil && request.Command == "" && request.CWD == "" && len(request.Secret) == 0
-	case "private_shell":
+	case "private_shell", "private_input":
+		if request.Kind == "private_input" {
+			if _, ok := execution.DecodePrivateInput(request.Secret); !ok {
+				return false
+			}
+		} else if len(request.Secret) > 256 || strings.ContainsRune(string(request.Secret), 0) {
+			return false
+		}
 		return request.File == nil && request.Command != "" && len(request.Command) <= 64*1024 &&
-			!strings.ContainsRune(request.Command, 0) && filepath.IsAbs(request.CWD) && !strings.ContainsRune(request.CWD, 0) && len(request.Secret) <= 256 && !strings.ContainsRune(string(request.Secret), 0)
+			!strings.ContainsRune(request.Command, 0) && filepath.IsAbs(request.CWD) && !strings.ContainsRune(request.CWD, 0)
 	default:
 		return false
 	}
@@ -124,7 +131,7 @@ func (m *executionManager) handleManagement(request execution.Request) execution
 			m.mu.Unlock()
 			return fail("management_session_lost")
 		}
-		if request.Management.Kind == "private_shell" {
+		if request.Management.Kind == "private_shell" || request.Management.Kind == "private_input" {
 			cwd := item.cwd
 			if item.job != nil && item.job.result.CWD != "" {
 				cwd = item.job.result.CWD
@@ -143,7 +150,7 @@ func (m *executionManager) handleManagement(request execution.Request) execution
 			return fail("management_capacity_reached")
 		}
 		ctx, cancel := context.WithCancel(m.ctx)
-		if request.Management.Kind != "private_shell" {
+		if request.Management.Kind != "private_shell" && request.Management.Kind != "private_input" {
 			cancel()
 			ctx, cancel = context.WithTimeout(m.ctx, time.Duration(execution.ManagementTimeoutMS)*time.Millisecond)
 		}
@@ -233,8 +240,8 @@ func (m *executionManager) runManagement(receipt *managementReceipt, request exe
 			if result.ErrorCode == "file_outcome_unknown" {
 				result.OutcomeKnown = false
 			}
-		case "private_shell":
-			private := runPrivateShell(receipt.ctx, request.CWD, request.Command, request.Secret)
+		case "private_shell", "private_input":
+			private := runIsolatedShell(receipt.ctx, request.CWD, request.Command, request.Secret, request.Kind == "private_input")
 			result.PrivateArtifact, result.ExitCode = private.artifact, private.exitCode
 			result.OutcomeKnown, result.ErrorCode = private.outcomeKnown, private.errorCode
 			result.Cancelled = private.cancelled

@@ -12,6 +12,6 @@ type privateShellResult struct {
 	cancelled    bool
 }
 
-func runPrivateShell(context.Context, string, string, []byte) privateShellResult {
+func runIsolatedShell(context.Context, string, string, []byte, bool) privateShellResult {
 	return privateShellResult{exitCode: -1, outcomeKnown: true, errorCode: "private_execution_unsupported"}
 }
