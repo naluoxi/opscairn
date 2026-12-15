@@ -231,6 +231,9 @@ const state = computed(() => {
           <span v-if="operation.risk === 'high' || (!reviewUnavailable && review?.risk === 'high')" class="high-risk">{{ tr('ai.aiExecutionApproval.gaoFengXian') }}</span>
         </div>
         <p v-if="requestDescription" class="request-description">{{ requestDescription }}</p>
+        <p v-if="operation.request.private_input_ref" class="request-description">
+          {{ tr('ai.private.title') }} · {{ operation.request.input_purpose }}
+        </p>
         <p v-if="requestCwd" class="request-cwd">{{ tr('ai.aiExecutionApproval.gongZuoDirectory') }} <bdi>{{ requestCwd }}</bdi></p>
         <p v-if="filePath && !operation.file_diff && !operation.request.personal_copy" class="request-path"><bdi>{{ filePath }}</bdi></p>
         <pre v-if="code" ref="preview" class="command-preview" :class="{ expanded: codeExpanded }">{{ code }}</pre>

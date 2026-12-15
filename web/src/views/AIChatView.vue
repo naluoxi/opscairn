@@ -31,6 +31,8 @@ import { useAppearance } from '@/stores/appearance'
 import AIActivity from '@/components/AIActivity.vue'
 import AIBackgroundTasks from '@/components/AIBackgroundTasks.vue'
 import AIExecutionApproval from '@/components/AIExecutionApproval.vue'
+import AIPrivateInputs from '@/components/AIPrivateInputs.vue'
+import type { PrivateInput } from '@/apis/privateInputs'
 import AIExecutionMode from '@/components/AIExecutionMode.vue'
 import AIInputMode from '@/components/AIInputMode.vue'
 import AIRunningInputs from '@/components/AIRunningInputs.vue'
@@ -705,7 +707,12 @@ const canEditContext = computed(() => !loading.value && !conversationFailed.valu
   !(historyOverlay.value && historyOpen.value) &&
   !inputSubmitting.value && !inputUncertain.value && (!sending.value || !!runningTurn.value))
 const canAddImage = computed(() => !active.value && !!activeModel.value?.supports_images)
-const canOpenAttachments = computed(() => canAddImage.value || (!!props.workspaceContextOptions && canEditContext.value))
+const privateInputs = ref<InstanceType<typeof AIPrivateInputs>>()
+const supportsPrivateInputs = computed(() => consoleRuntime.showAIModeControls && !diagnostic.value &&
+  (!current.value || current.value.tool_version === 12))
+const canAddPrivate = computed(() => supportsPrivateInputs.value && canEditContext.value &&
+  !active.value && !!activeModel.value && !modeChanging.value && !modeUnknown.value)
+const canOpenAttachments = computed(() => canAddPrivate.value || canAddImage.value || (!!props.workspaceContextOptions && canEditContext.value))
 
 function attachmentCommand(command: 'image' | 'target' | 'selection') {
   if (command === 'image') imagePicker.value?.click()
@@ -1552,6 +1559,58 @@ async function compactConversation() {
   }
 }
 
+async function createChat(actor: string | undefined, selected: number, selectedMode: ExecutionMode) {
+  const diagnosticEvent = alertEventID.value
+  if (diagnosticEvent && router) {
+    // Consume before creation as well: an uncertain creation response must
+    // not cause another automatic creation when this page is refreshed.
+    await router.replace({ name: 'ai-chat', params: { conversationId: 'new' } })
+  }
+  const item = await aiApi.create(selectedModel.value, diagnosticEvent || undefined)
+  if (disposed || actor !== user.value?.id || selected !== selection) return
+  item.model_name =
+    models.value.find((model) => model.id === item.model_id)?.name ?? 'AI'
+  current.value = item
+  conversations.value.unshift(item)
+  if (!props.embedded && router) {
+    alertEventID.value = ''
+    await router.replace({ name: 'ai-chat', params: { conversationId: item.id } })
+    if (disposed || actor !== user.value?.id || selected !== selection) return
+  }
+  if (needsMode.value) {
+    let expectedVersion = '1'
+    if (selectedMode !== 'request') {
+      await aiApi.executionMode(item.id, selectedMode, selectedMode === 'full', expectedVersion)
+      const state = await aiApi.execution(item.id)
+      if (state.mode !== selectedMode || !state.mode_version)
+        throw new ChatDisplayError('ai.aiChatView.shenPiFangShiYiBianAgainFaSong')
+      expectedVersion = state.mode_version
+    }
+    modeVersion.value = expectedVersion
+  }
+  observeExecution()
+  return item
+}
+
+async function privateConversation() {
+  if (current.value) return current.value.id
+  if (!canAddPrivate.value) return
+  sending.value = true
+  try {
+    const item = await createChat(user.value?.id, selection, executionMode.value)
+    return item?.id
+  } finally {
+    sending.value = false
+  }
+}
+
+const attachedPrivate = ref<PrivateInput>()
+watch(currentConversationId, () => { attachedPrivate.value = undefined })
+
+function attachPrivate(item?: PrivateInput) {
+  if (!item || canAddPrivate.value) attachedPrivate.value = item
+}
+
 async function send() {
   if (inputSubmitting.value || compacting.value || submittingCompaction.value || commandDraftDisabled.value) return
   const command = dismissedCommandInput.value !== input.value ? selectedMatch.value ?? exactCommand.value : exactCommand.value
@@ -1586,6 +1645,7 @@ async function send() {
     return
   }
   const draft = input.value
+  const privateItem = attachedPrivate.value
   const selectedMode = executionMode.value
   let expectedVersion = needsMode.value ? modeVersion.value : undefined
   const actor = user.value?.id
@@ -1604,37 +1664,16 @@ async function send() {
   let running: AITurn | undefined
   try {
     if (!current.value) {
-      const diagnosticEvent = alertEventID.value
-      if (diagnosticEvent && router) {
-        // Consume before creation as well: an uncertain creation response must
-        // not cause another automatic creation when this page is refreshed.
-        await router.replace({ name: 'ai-chat', params: { conversationId: 'new' } })
-      }
-      const item = await aiApi.create(selectedModel.value, diagnosticEvent || undefined)
-      if (disposed || actor !== user.value?.id || selected !== selection) return
-      item.model_name =
-        models.value.find((model) => model.id === item.model_id)?.name ?? 'AI'
-      current.value = item
-      conversations.value.unshift(item)
-      if (!props.embedded && router) {
-        alertEventID.value = ''
-        await router.replace({ name: 'ai-chat', params: { conversationId: item.id } })
-        if (disposed || actor !== user.value?.id || selected !== selection) return
-      }
-      if (needsMode.value) {
-        expectedVersion = '1'
-        if (selectedMode !== 'request') {
-          await aiApi.executionMode(item.id, selectedMode, selectedMode === 'full', expectedVersion)
-          const state = await aiApi.execution(item.id)
-          if (state.mode !== selectedMode || !state.mode_version)
-            throw new ChatDisplayError('ai.aiChatView.shenPiFangShiYiBianAgainFaSong')
-          expectedVersion = state.mode_version
-        }
-        modeVersion.value = expectedVersion
-      }
-      observeExecution()
+      await createChat(actor, selected, selectedMode)
+      if (disposed || actor !== user.value?.id || selected !== selection || !current.value) return
+      expectedVersion = needsMode.value ? modeVersion.value : undefined
     }
     const id = current.value.id
+    if (privateItem) {
+      const { id: ref, host_id, kind, purpose } = privateItem
+      message.content += `\n[private_input_ref=${ref} host_id=${host_id} kind=${kind} input_purpose=${JSON.stringify(purpose)}]`
+      attachedPrivate.value = undefined
+    }
     input.value = ''
     pendingImages.value = []
     await sendAIMessage(
@@ -1726,6 +1765,7 @@ async function send() {
       clearUnreadableConversation(cause, current.value.id, 'action')
     if (!started && !conversationFailed.value) {
       input.value = draft
+      attachedPrivate.value = privateItem
       pendingImages.value = images
     }
     if (current.value && !conversationFailed.value) {
@@ -2489,6 +2529,15 @@ onBeforeUnmount(() => {
             :snapshots="executionProgress"
             :reconnecting="executionReconnecting"
           />
+          <AIPrivateInputs
+            v-if="supportsPrivateInputs && !current?.archived"
+            ref="privateInputs"
+            :conversation="currentConversationId"
+            :ensure-conversation="privateConversation"
+            :active="active"
+            :attached="attachedPrivate?.id"
+            @attach="attachPrivate"
+          />
           <AIWorkspaceAttachments
             v-if="workspaceAttachments.length"
             :attachments="workspaceAttachments"
@@ -2559,7 +2608,7 @@ onBeforeUnmount(() => {
                   :disabled="!canOpenAttachments"
                   :aria-label="tr('ai.aiChatView.tianJiaFuJian')"
                   :title="
-                    workspaceContextOptions
+                    workspaceContextOptions || supportsPrivateInputs
                       ? tr('ai.aiChatView.tianJiaFuJian')
                       : activeModel?.supports_images
                       ? tr('ai.aiChatView.tianJiaImage')
@@ -2570,6 +2619,9 @@ onBeforeUnmount(() => {
                 </el-button>
               </template>
               <AppDropdownItem v-if="consoleRuntime.showAIImageAttachments" :disabled="!canAddImage" @click="attachmentCommand('image')">{{ tr('ai.aiChatView.shangChuanImage') }}</AppDropdownItem>
+              <AppDropdownItem v-if="supportsPrivateInputs" :disabled="!canAddPrivate" @click="privateInputs?.open()">
+                {{ tr('ai.private.title') }}
+              </AppDropdownItem>
               <template v-if="workspaceContextOptions">
                 <AppDropdownItem divided role="menuitemcheckbox" @click="attachmentCommand('target')"
                   :aria-checked="workspaceContextOptions.target" :disabled="!canEditContext">

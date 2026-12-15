@@ -51,6 +51,7 @@ const actions: Record<string, [label: MessageKey, icon: string]> = {
   edit_file: ['ai.aiActivity.editFile', 'edit'],
   personal_copy_file: ['ai.aiActivity.copyFile', 'file'],
   personal_copy_list: ['ai.aiActivity.chaKanFileDirectory', 'folder'],
+  asset_request_private_input: ['ai.private.title', 'key'],
   personal_request_access: ['ai.aiActivity.chooseGeRenSpaceFile', 'folder'],
   personal_read_file: ['ai.aiActivity.readSuoXuanFile', 'file'],
   memory_list: ['ai.aiActivity.queryMemory', 'search'],

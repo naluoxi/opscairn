@@ -308,6 +308,8 @@ export interface ExecutionApproval {
     replace_all?: boolean
     private_output?: boolean
     credential_ref?: string
+    private_input_ref?: string
+    input_purpose?: string
   }
   file_diff?: AIFileDiff
   digest: string
