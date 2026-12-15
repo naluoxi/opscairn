@@ -37,7 +37,7 @@ func TestFullAccessShellReasonKeepsOlderCatalogs(t *testing.T) {
 func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 	old := executionDefinitionsForVersion(11)
 	current := executionDefinitionsForVersion(12)
-	if len(old) != 31 || len(current) != 31 {
+	if len(old) != 31 || len(current) != 32 {
 		t.Fatalf("unexpected catalogue sizes %d, %d", len(old), len(current))
 	}
 	byName := make(map[string]aitools.Definition)
@@ -51,9 +51,9 @@ func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 		"database_begin_transaction": "database_id",
 	}
 	for _, d := range current {
-		if d.Name == "execution_list" {
+		if d.Name == "execution_list" || d.Name == "asset_request_private_input" {
 			if _, existed := byName[d.Name]; existed || !executionToolAllowed(12, d.Name) || executionToolAllowed(11, d.Name) || executionToolAllowed(alertDiagnosticToolVersion, d.Name) {
-				t.Fatal("execution_list must appear only in the current ordinary catalog")
+				t.Fatalf("%s must appear only in the current ordinary catalog", d.Name)
 			}
 			continue
 		}
@@ -68,6 +68,13 @@ func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 		var before, now schema
 		if json.Unmarshal(prior.Parameters, &before) != nil || json.Unmarshal(d.Parameters, &now) != nil {
 			t.Fatalf("invalid tool schema %s", d.Name)
+		}
+		if d.Name == "asset_execute_shell" {
+			for _, key := range []string{"private_input_ref", "input_purpose"} {
+				if before.Properties[key] != nil || now.Properties[key]["type"] != "string" || slices.Contains(now.Required, key) {
+					t.Fatalf("%s must be optional and exclusive to V12", key)
+				}
+			}
 		}
 		if before.Properties["reason"] != nil {
 			for key, expected := range map[string]string{"reason": approvalReasonDescription, "description": approvalActionDescription} {
