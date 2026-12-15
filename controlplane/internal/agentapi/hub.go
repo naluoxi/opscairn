@@ -62,6 +62,7 @@ type agentConn struct {
 	backgroundCapable      bool
 	powerShellCapable      bool
 	managementCapable      bool
+	privateInputCapable    bool
 	executionInstance      string
 	outCh                  chan *agentv1.ControlMessage
 	stop                   chan struct{}

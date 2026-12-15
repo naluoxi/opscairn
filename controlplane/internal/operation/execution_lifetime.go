@@ -16,10 +16,23 @@ func (s *ExecutionService) maintain() {
 	defer s.workers.Done()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	cleanup := time.NewTicker(time.Minute)
+	defer cleanup.Stop()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-cleanup.C:
+			ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+			_, err := s.db.ExecContext(ctx, `DELETE FROM ai_private_inputs p WHERE expires_at<=now()
+ OR NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id=p.session_hash AND s.revoked_at IS NULL AND s.expires_at>now())
+ OR NOT EXISTS (SELECT 1 FROM ai_conversations c WHERE c.id=p.conversation_id AND NOT c.archived)
+ OR NOT EXISTS (SELECT 1 FROM agents a WHERE a.id=p.agent_id AND a.host_id=p.host_id AND a.revoked_at IS NULL)
+ OR (encrypted_input IS NULL AND NOT EXISTS (SELECT 1 FROM ai_tool_calls t WHERE t.id=p.tool_id AND t.status='running'))`)
+			cancel()
+			if err != nil && s.ctx.Err() == nil {
+				log.Print("private input cleanup failed")
+			}
 		case now := <-ticker.C:
 			s.mu.Lock()
 			items := make([]*managedExecution, 0, len(s.sessions))

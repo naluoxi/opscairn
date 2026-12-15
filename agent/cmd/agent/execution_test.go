@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,54 @@ import (
 	"github.com/naluoxi/opscairn/agent/internal/shellsession"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
+
+func TestExecutionRequestEscapedPrivateInputs(t *testing.T) {
+	field := strings.Repeat("&", execution.MaxPrivateFieldBytes)
+	for _, tc := range []struct {
+		name    string
+		input   execution.PrivateInput
+		command string
+	}{
+		{"token", execution.PrivateInput{Token: field}, "true"},
+		{"account", execution.PrivateInput{Username: field, Password: field}, strings.Repeat("<", shellsession.MaxCommandBytes)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret, err := json.Marshal(tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := execution.Request{
+				Action: "manage", Instance: strings.Repeat("1", 48), Session: strings.Repeat("2", 32), WaitMS: 1,
+				Management: &execution.ManagementRequest{
+					ID: "42", Kind: "private_input", CWD: "/tmp", Command: tc.command, Secret: secret,
+				},
+			}
+			var wire bytes.Buffer
+			if err := json.NewEncoder(&wire).Encode(request); err != nil {
+				t.Fatal(err)
+			}
+			size := wire.Len()
+			var got execution.Request
+			if err := decodeExecutionRequest(&wire, &got); err != nil {
+				t.Fatalf("decode %d-byte request: %v", size, err)
+			}
+			if !managementShape(got.Management) || got.Management.Command != tc.command || !bytes.Equal(got.Management.Secret, secret) {
+				t.Fatal("private input or command changed in transit")
+			}
+		})
+	}
+}
+
+func TestExecutionRequestRejectsOversizedAndUnknownFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"command":"` + strings.Repeat("x", maxExecutionRequestBytes) + `"}`,
+		`{"unexpected":true}`,
+	} {
+		if decodeExecutionRequest(strings.NewReader(raw), &execution.Request{}) == nil {
+			t.Fatal("invalid execution request accepted")
+		}
+	}
+}
 
 func executionFixture(t *testing.T) (*executionManager, execution.Request, string) {
 	t.Helper()

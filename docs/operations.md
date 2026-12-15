@@ -77,6 +77,8 @@ Test restores regularly on a separate machine to confirm that the backups are us
 
 There is no downgrade. To go back, restore the pre-upgrade backup with the previous image.
 
+Migration 004 adds `ai_private_inputs` to databases at version 003. Fresh installations include this table. A failed migration rolls back its transaction. Correct the underlying problem and restart Panel with the original credential master key. Backups may contain encrypted temporary inputs and cannot reflect revocations made after the backup. To require fresh input after restoring a backup, clear this table while Panel is stopped.
+
 ## Troubleshooting
 
 | Symptom | What to check |

@@ -46,6 +46,9 @@ func v4ToolText(text string) string {
 }
 
 func toolBackendAction(version int, name string) (string, bool) {
+	if version == operation.InlineSessionToolVersion && name == "asset_request_private_input" {
+		return name, true
+	}
 	if version == operation.InlineSessionToolVersion && name == "execution_open_session" {
 		return "", false
 	}

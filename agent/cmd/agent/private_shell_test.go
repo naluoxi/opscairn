@@ -210,3 +210,32 @@ func TestManagementPrivateShellPreservesOriginalShellAndDecryptsOnlyReturnedCopi
 		t.Fatal("private execution changed original shell state or sequence")
 	}
 }
+
+func TestPrivateInputIsolatedFromArtifactsAndOrdinaryOutput(t *testing.T) {
+	t.Setenv("OPSCAIRN_GENERATED_SECRET", "must-not-inherit")
+	t.Setenv("OPSCAIRN_USERNAME", "must-not-inherit")
+	t.Setenv("OPSCAIRN_TOKEN", "must-not-inherit")
+	for _, tc := range []struct {
+		input   execution.PrivateInput
+		command string
+		exit    int
+	}{
+		{execution.PrivateInput{Token: "fixture-令牌"}, `test "$OPSCAIRN_TOKEN" = fixture-令牌 && test -z "$OPSCAIRN_USERNAME$OPSCAIRN_GENERATED_SECRET" || exit 8
+ printf %s "$OPSCAIRN_TOKEN"; printf %s "$OPSCAIRN_TOKEN" >&2; printf %s "$OPSCAIRN_TOKEN" >&3`, 0},
+		{execution.PrivateInput{Username: "fixture-user", Password: "'$(exit 2) $test"}, `test "$OPSCAIRN_USERNAME" = fixture-user && test -z "$OPSCAIRN_TOKEN$OPSCAIRN_GENERATED_SECRET" && test -n "$OPSCAIRN_PASSWORD" || exit 9
+ printf %s "$OPSCAIRN_PASSWORD" >&3; exit 7`, 7},
+	} {
+		body, err := json.Marshal(tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := &execution.ManagementRequest{ID: "fixture", Kind: "private_input", Command: tc.command, CWD: t.TempDir(), Secret: body}
+		if !managementShape(req) {
+			t.Fatal("input rejected")
+		}
+		result := runIsolatedShell(t.Context(), req.CWD, req.Command, req.Secret, true)
+		if !result.outcomeKnown || result.exitCode != tc.exit || len(result.artifact) > 0 {
+			t.Fatal("wrong isolated outcome or retained private bytes")
+		}
+	}
+}

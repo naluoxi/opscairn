@@ -339,10 +339,10 @@ func checkShellProbeProviderRequest(t *testing.T, input []map[string]json.RawMes
 		}
 		if err := json.Unmarshal(tool.Parameters, &schema); err != nil ||
 			!slices.Equal(schema.Required, []string{"command", "description", "reason"}) ||
-			schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 10 {
+			schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 12 {
 			t.Errorf("unexpected model-facing Shell schema: %s", tool.Parameters)
 		}
-		for _, field := range []string{"command", "description", "reason", "session_id", "transport", "host_id", "connection_id", "cwd", "private_output", "credential_ref"} {
+		for _, field := range []string{"command", "description", "reason", "session_id", "transport", "host_id", "connection_id", "cwd", "private_output", "credential_ref", "private_input_ref", "input_purpose"} {
 			if schema.Properties[field] == nil {
 				t.Errorf("model-facing Shell schema lost %s", field)
 			}

@@ -220,6 +220,9 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}{Executions: items})
 		return outcome, err
 	}
+	if action == privateInputTool {
+		return s.requestInput(ctx, actor, token, conversation, tool, raw)
+	}
 	if action == accessRequest {
 		return s.requestPersonalAccess(ctx, actor, token, conversation, tool, emit)
 	}
@@ -241,20 +244,21 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		if err != nil {
 			return outcome, err
 		}
+		if request.InputRef != 0 || request.InputPurpose != "" || executionHasFields(raw, "private_input_ref", "input_purpose") {
+			if action != "execute_shell" || request.InputRef <= 0 || request.InputPurpose == "" || !request.PrivateOutput || request.CredentialRef != 0 {
+				return outcome, errPrivateInputInvalid
+			}
+		}
 		if executionHasFields(raw, "personal_copy", "personal_source") || request.Path != "" || request.SnapshotID != 0 || request.Content != "" || executionHasFields(raw, "old_string", "new_string", "replace_all") || (request.PrivateOutput || request.CredentialRef != 0) && action != "execute_shell" || request.CredentialRef != 0 && !request.PrivateOutput {
 			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 		}
 	}
 	if mode != FullAccess && requiresSecretChannel(action, request) {
-		code, message := "secret_channel_required", "此操作包含凭据，需要受控秘密通道"
-		if request.PrivateOutput {
-			code = "private_credential_check_failed"
-			message = "已选择私密交付，公开参数未通过凭据检查，命令未执行。请在脚本中引用运行时变量，命令和说明中均勿填写密码。"
-		}
+		const code = "secret_channel_required"
 		if err := s.audit.Audit(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), code); err != nil {
 			return outcome, err
 		}
-		return outcome, executionFailure(code, message)
+		return outcome, executionFailure(code, "此操作包含凭据，需要受控秘密通道")
 	}
 	if action == "list_execution_targets" {
 		return s.listTargets(ctx, actor, token, conversation, request)
@@ -350,6 +354,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, err
 	}
 	if request.PrivateOutput {
+		if request.InputRef != 0 {
+			if _, err := s.resolveInput(ctx, actor, token, conversation, request, item.binding, false); err != nil {
+				return outcome, err
+			}
+		}
 		if item.binding.Transport != "agent" {
 			return outcome, executionFailure("execution_unsupported", "私密结果交付需要原 Agent 会话")
 		}

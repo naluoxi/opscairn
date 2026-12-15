@@ -265,6 +265,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		if capability == execution.ManagementCapability && len(conn.executionInstance) == 48 {
 			conn.managementCapable = true
 		}
+		if capability == execution.PrivateInputCapability {
+			conn.privateInputCapable = true
+		}
 		if capability == FilesCapability {
 			conn.filesCapable = true
 		}

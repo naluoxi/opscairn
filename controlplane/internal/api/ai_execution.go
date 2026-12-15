@@ -58,6 +58,7 @@ func (s *Server) registerAIExecutionRoutes(ai *gin.RouterGroup) {
 		c.Status(http.StatusAccepted)
 	})
 	s.registerAIFileUndoRoutes(group)
+	s.registerPrivateInputs(group)
 	group.GET("/credentials/:credential_id/download", func(c *gin.Context) {
 		conversation, ok := resourceID(c, "conversation_id")
 		if !ok {

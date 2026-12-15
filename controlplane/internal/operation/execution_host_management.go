@@ -51,7 +51,7 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 	if err != nil {
 		return outcome, err
 	}
-	if !first && (request.SessionID <= 0 || request.Transport != "" || request.HostID != 0 || request.ConnectionID != 0 || request.DatabaseID != 0 || request.CWD != "") || request.ExecutionID != 0 || request.Command != "" || request.SQL != "" || request.PrivateOutput || request.CredentialRef != 0 || strings.TrimSpace(request.Description) == "" || strings.TrimSpace(request.Reason) == "" {
+	if !first && (request.SessionID <= 0 || request.Transport != "" || request.HostID != 0 || request.ConnectionID != 0 || request.DatabaseID != 0 || request.CWD != "") || request.ExecutionID != 0 || request.Command != "" || request.SQL != "" || request.InputRef != 0 || request.InputPurpose != "" || request.PrivateOutput || request.CredentialRef != 0 || strings.TrimSpace(request.Description) == "" || strings.TrimSpace(request.Reason) == "" {
 		return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	var item *managedExecution

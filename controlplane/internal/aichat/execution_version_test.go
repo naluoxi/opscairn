@@ -190,3 +190,32 @@ func TestExecutionToolVersionsKeepNativeSQLHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateInputToolUsesOnlyPublicMetadata(t *testing.T) {
+	const name = "asset_request_private_input"
+	if executionToolAllowed(11, name) || !executionToolAllowed(12, name) {
+		t.Fatal("unexpected private input tool version")
+	}
+	for _, def := range executionDefinitionsForVersion(12) {
+		if def.Name != name {
+			continue
+		}
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Additional *bool                      `json:"additionalProperties"`
+		}
+		if err := json.Unmarshal(def.Parameters, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if len(schema.Properties) != 3 || schema.Additional == nil || *schema.Additional {
+			t.Fatal("private input requests must only accept public metadata")
+		}
+		for _, key := range []string{"host_id", "kind", "purpose"} {
+			if schema.Properties[key] == nil {
+				t.Fatalf("missing %s", key)
+			}
+		}
+		return
+	}
+	t.Fatal("missing private input tool")
+}

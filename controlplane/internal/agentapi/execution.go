@@ -66,6 +66,19 @@ func (h *Hub) ManagementExecutionInstance(agentID string) (string, error) {
 	return c.executionInstance, nil
 }
 
+func (h *Hub) PrivateInputInstance(agentID string) (string, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	c := h.conns[agentID]
+	if c == nil {
+		return "", ErrExecutionAgentOffline
+	}
+	if !c.executionCapable || !c.managementCapable || !c.privateInputCapable || c.powerShellCapable {
+		return "", ErrExecutionUnsupported
+	}
+	return c.executionInstance, nil
+}
+
 // ExchangeExecution is internal transport, not an authorization entry point.
 // Unknown results must be queried with action=result, never resent as a run.
 func (h *Hub) ExchangeExecution(ctx context.Context, agentID string, request execution.Request) (execution.Response, error) {
@@ -100,7 +113,11 @@ func (h *Hub) exchangeExecution(ctx context.Context, agentID string, request exe
 		return response, ErrExecutionInstance
 	}
 	if request.Action == "manage" || request.Action == "manage_result" || request.Action == "manage_cancel" || request.Management != nil {
-		managementInstance, err := h.ManagementExecutionInstance(agentID)
+		check := h.ManagementExecutionInstance
+		if request.Management != nil && request.Management.Kind == "private_input" {
+			check = h.PrivateInputInstance
+		}
+		managementInstance, err := check(agentID)
 		if err != nil {
 			return response, err
 		}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/naluoxi/opscairn/proto/execution"
 )
 
 const maxPrivateArtifactBytes = 16 * 1024
@@ -34,6 +36,10 @@ type privateCapture struct {
 // Normal output is discarded before it can enter a Shell snapshot or a job.
 // FD3 is the only captured output and is returned to the management encryptor.
 func runPrivateShell(ctx context.Context, cwd, command string, secret []byte) privateShellResult {
+	return runIsolatedShell(ctx, cwd, command, secret, false)
+}
+
+func runIsolatedShell(ctx context.Context, cwd, command string, secret []byte, input bool) privateShellResult {
 	result := privateShellResult{exitCode: -1, outcomeKnown: true}
 	if ctx.Err() != nil {
 		result.errorCode = "private_execution_not_started"
@@ -57,12 +63,25 @@ func runPrivateShell(ctx context.Context, cwd, command string, secret []byte) pr
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "OPSCAIRN_GENERATED_SECRET":
+		case "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "OPSCAIRN_GENERATED_SECRET", "OPSCAIRN_USERNAME", "OPSCAIRN_PASSWORD", "OPSCAIRN_TOKEN":
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
-	cmd.Env = append(cmd.Env, "OPSCAIRN_GENERATED_SECRET="+string(secret))
+	if input {
+		fields, ok := execution.DecodePrivateInput(secret)
+		if !ok {
+			result.errorCode = "private_input_invalid"
+			return result
+		}
+		if fields.Token != "" {
+			cmd.Env = append(cmd.Env, "OPSCAIRN_TOKEN="+fields.Token)
+		} else {
+			cmd.Env = append(cmd.Env, "OPSCAIRN_USERNAME="+fields.Username, "OPSCAIRN_PASSWORD="+fields.Password)
+		}
+	} else {
+		cmd.Env = append(cmd.Env, "OPSCAIRN_GENERATED_SECRET="+string(secret))
+	}
 	// A nil stdin gives this independent process EOF, never the persistent
 	// Shell's command-control stream.
 	if err := cmd.Start(); err != nil {
@@ -77,7 +96,7 @@ func runPrivateShell(ctx context.Context, cwd, command string, secret []byte) pr
 		defer clear(chunk[:])
 		for {
 			n, err := reader.Read(chunk[:])
-			if n > 0 && !capture.overflow {
+			if n > 0 && !input && !capture.overflow {
 				if len(capture.data)+n > maxPrivateArtifactBytes {
 					capture.overflow = true
 					clear(capture.data)

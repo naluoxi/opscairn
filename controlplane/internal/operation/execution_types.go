@@ -44,6 +44,8 @@ type ExecutionRequest struct {
 	OldString      *string                      `json:"old_string,omitempty"`
 	NewString      *string                      `json:"new_string,omitempty"`
 	ReplaceAll     *bool                        `json:"replace_all,omitempty"`
+	InputRef       idgen.ID                     `json:"private_input_ref,omitempty"`
+	InputPurpose   string                       `json:"input_purpose,omitempty"`
 	PrivateOutput  bool                         `json:"private_output,omitempty"`
 	CredentialRef  idgen.ID                     `json:"credential_ref,omitempty"`
 }
@@ -185,7 +187,7 @@ func IsExecutionTool(name string) bool {
 		return true
 	}
 	switch name {
-	case accessRequest, "personal_read_file", "personal_copy_list", "personal_copy_file", "list_execution_targets", "list_background_executions", "open_execution_session", "get_execution_status", "get_execution_output", "cancel_execution", "get_database_session_context", "query_sql", "execute_shell", "execute_sql", "begin_transaction", "commit_transaction", "rollback_transaction", "close_execution_session":
+	case privateInputTool, accessRequest, "personal_read_file", "personal_copy_list", "personal_copy_file", "list_execution_targets", "list_background_executions", "open_execution_session", "get_execution_status", "get_execution_output", "cancel_execution", "get_database_session_context", "query_sql", "execute_shell", "execute_sql", "begin_transaction", "commit_transaction", "rollback_transaction", "close_execution_session":
 		return true
 	}
 	return false

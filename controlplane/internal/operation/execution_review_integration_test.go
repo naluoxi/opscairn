@@ -656,24 +656,29 @@ func TestExecutionReviewReceivesOriginalIntentAndSQL(t *testing.T) {
 	f.notDispatched(t, id)
 }
 
-func TestExecutionReviewPrivateCredentialCheckPrecedesApproval(t *testing.T) {
+func TestExecutionReviewPrivateShellRequiresAgentBeforeApproval(t *testing.T) {
 	f := newApprovalReviewFixture(t)
+	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=$1 WHERE id=$2", operation.InlineSessionToolVersion, f.conversation); err != nil {
+		t.Fatal(err)
+	}
 	request := operation.ExecutionRequest{
 		SessionID:     f.session,
 		PrivateOutput: true,
 		Command:       "mariadb -pfixture-literal",
+		Description:   "Check the private execution transport",
+		Reason:        "Verify that a database session cannot run a private shell",
 	}
 	_, err := f.execute(context.Background(), "execute_shell", request, nil)
-	if operation.ExecutionErrorCode(err) != "private_credential_check_failed" ||
+	if operation.ExecutionErrorCode(err) != "execution_unsupported" ||
 		strings.Contains(operation.ExecutionErrorMessage(err), "fixture-literal") {
-		t.Fatal("expected the private credential check to return a safe, specific receipt")
+		t.Fatal("expected private execution to reject the database session", err)
 	}
 	var count int
 	if err := f.db.QueryRow("SELECT count(*) FROM execution_operations WHERE conversation_id=$1 AND action='execute_shell'", f.conversation).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if f.reviewer.calls.Load() != 0 || count != 0 {
-		t.Fatal("a private request with literal credentials reached preparation or review")
+		t.Fatal("a private shell reached review on a database session")
 	}
 }
 

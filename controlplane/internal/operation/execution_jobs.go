@@ -73,7 +73,7 @@ func (j *shellExecutionJob) snapshotLocked() BackgroundExecutionView {
 			"execution_id": j.id, "running": j.active && j.status == "running", "status": j.status,
 			"session": j.binding.ExecutionSessionView, "result": j.result,
 		}
-		if j.request.PrivateOutput {
+		if j.request.PrivateOutput && j.request.InputRef == 0 {
 			value["credential_artifact"] = credentialArtifact(j.id, j.request.Description)
 		}
 		payload, _ = json.Marshal(value)
@@ -302,7 +302,9 @@ func (s *ExecutionService) finishShellExecution(job *shellExecutionJob, result e
 		payload["cancelled"] = true
 	}
 	if job.request.PrivateOutput {
-		payload["credential_artifact"] = credentialArtifact(job.id, job.request.Description)
+		if job.request.InputRef == 0 {
+			payload["credential_artifact"] = credentialArtifact(job.id, job.request.Description)
+		}
 		if runErr != nil {
 			payload["code"] = ExecutionErrorCode(runErr)
 		}

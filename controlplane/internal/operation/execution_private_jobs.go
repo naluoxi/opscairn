@@ -22,13 +22,21 @@ func privateShellResult(binding executionBinding, response *execution.Management
 // frame contains the public command and transient secret; all retries query ID.
 func (s *ExecutionService) runPrivateShellExecution(job *shellExecutionJob) (execution.Result, []byte, bool, error) {
 	result := execution.Result{Sequence: job.binding.Sequence, CWD: job.binding.CWD, ExitCode: -1, StatePreserved: true}
-	secret, err := s.privateShellSecret(job)
+	kind := "private_shell"
+	var secret []byte
+	var err error
+	if job.request.InputRef != 0 {
+		kind = "private_input"
+		secret, err = s.resolveInput(job.ctx, &job.actor, job.token, job.conversation, job.request, job.binding, true)
+	} else {
+		secret, err = s.privateShellSecret(job)
+	}
 	if err != nil {
 		result.OutcomeKnown = true
 		return result, nil, false, err
 	}
 	request := execution.Request{Action: "manage", Instance: job.binding.Instance, Session: job.binding.RemoteID, WaitMS: 1,
-		Management: &execution.ManagementRequest{ID: fmt.Sprint(job.id), Kind: "private_shell", CWD: job.binding.CWD, Command: job.request.Command, Secret: secret}}
+		Management: &execution.ManagementRequest{ID: fmt.Sprint(job.id), Kind: kind, CWD: job.binding.CWD, Command: job.request.Command, Secret: secret}}
 	defer clear(secret)
 	for {
 		response, exchangeErr := s.hub.ExchangeExecution(job.ctx, job.binding.AgentID, request)
@@ -105,17 +113,19 @@ func (s *ExecutionService) retainedPrivateShellOutput(ctx context.Context, actor
 	var stored struct {
 		Private privateExecutionCredential `json:"private_credential"`
 	}
-	if json.Unmarshal(plain, &stored) != nil || len(stored.Private.Secret) == 0 {
+	if json.Unmarshal(plain, &stored) != nil || sealed.Request.InputRef == 0 && len(stored.Private.Secret) == 0 {
 		return ExecutionOutcome{}, ErrOutcomeUnknown
 	}
 	defer stored.Private.clear()
-	private, err := json.Marshal(stored.Private)
-	if err != nil {
-		return ExecutionOutcome{}, err
+	job := &shellExecutionJob{id: id, request: sealed.Request, binding: sealed.Binding}
+	if sealed.Request.InputRef == 0 {
+		private, err := json.Marshal(stored.Private)
+		if err != nil {
+			return ExecutionOutcome{}, err
+		}
+		defer clear(private)
+		job.privateCipher = s.vault.Seal("execution-private:"+fmt.Sprint(id), private)
 	}
-	defer clear(private)
-	job := &shellExecutionJob{id: id, request: sealed.Request, binding: sealed.Binding,
-		privateCipher: s.vault.Seal("execution-private:"+fmt.Sprint(id), private)}
 	wire := execution.Request{Action: "manage_result", Instance: sealed.Binding.Instance, Session: sealed.Binding.RemoteID,
 		Management: &execution.ManagementRequest{ID: fmt.Sprint(id)}, WaitMS: 1000}
 	if cancel {
@@ -139,7 +149,10 @@ func (s *ExecutionService) retainedPrivateShellOutput(ctx context.Context, actor
 		}
 	}
 	payload := map[string]any{"execution_id": id, "status": status, "running": response.Running,
-		"result": result, "credential_artifact": credentialArtifact(id, sealed.Request.Description)}
+		"result": result}
+	if sealed.Request.InputRef == 0 {
+		payload["credential_artifact"] = credentialArtifact(id, sealed.Request.Description)
+	}
 	if managed.ErrorCode != "" {
 		payload["code"] = managed.ErrorCode
 	}
