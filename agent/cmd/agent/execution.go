@@ -320,6 +320,16 @@ func (m *executionManager) cancelJob(request execution.Request, item *executionS
 	return response
 }
 
+// Two 16 KiB fields can occupy just over 256 KiB after JSON escaping and
+// base64. A 64 KiB command can add 384 KiB before the path and envelope.
+const maxExecutionRequestBytes = 1 << 20
+
+func decodeExecutionRequest(r io.Reader, request *execution.Request) error {
+	decoder := json.NewDecoder(io.LimitReader(r, maxExecutionRequestBytes))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(request)
+}
+
 func (m *executionManager) serve(ctx context.Context, client agentv1.AgentChannelClient, open *agentv1.FileOpen) {
 	if open.GetSessionId() == "" || open.GetToken() == "" {
 		return
@@ -336,9 +346,7 @@ func (m *executionManager) serve(ctx context.Context, client agentv1.AgentChanne
 	conn := tcpstream.New(ctx, cancel, stream)
 	defer conn.Close()
 	var request execution.Request
-	decoder := json.NewDecoder(io.LimitReader(conn, 128*1024))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil {
+	if decodeExecutionRequest(conn, &request) != nil {
 		return
 	}
 	if request.Management != nil {
