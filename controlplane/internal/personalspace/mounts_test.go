@@ -315,3 +315,43 @@ func TestChangedOwnerCredentialsRequireRebuild(t *testing.T) {
 		t.Fatal("credential observation modified references or identity before cleanup")
 	}
 }
+
+func TestMountUpdateRefusalRetainsOnlyNecessaryCleanup(t *testing.T) {
+	db := capacityTestDB(t)
+	if _, err := db.Exec(`
+INSERT INTO users (id,username,password_hash,role) VALUES (1,'alice','unused','user');
+INSERT INTO hosts (id,name) VALUES (2,'asset');
+INSERT INTO agents (id,host_id,credential_hash) VALUES ('current-agent',2,'unused')`); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := idgen.New(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, e := mountTestService(t)
+	s.db = db
+	s.auth = auth.NewService(db, time.Hour, 4, ids)
+	e.manual = true
+	for _, tc := range []struct {
+		admitted bool
+		state    string
+	}{
+		{false, "unmounted"}, // Initial START rejected before dispatch.
+		{true, "failed"},     // An existing mount may still need cleanup after a rejected renewal.
+	} {
+		e.admitted = tc.admitted
+		e.status.State = "mounting"
+		s.publish(e, shared.Status{ID: e.id, State: "failed", Code: "agent_updating"})
+		if e.status.State != "failed" || e.status.Code != "agent_updating" {
+			t.Fatal("lost client error", e.status)
+		}
+		var state, code string
+		if err = db.QueryRow("SELECT state,code FROM personal_space_mounts WHERE id=$1", e.id).Scan(&state, &code); err != nil || state != tc.state || code != "agent_updating" {
+			t.Fatal("cleanup record", state, code, err)
+		}
+	}
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM audit_logs WHERE action='personal_space.mount.result' AND detail::jsonb->>'reason_code'='agent_updating'").Scan(&count); err != nil || count != 2 {
+		t.Fatal("audit reasons", count, err)
+	}
+}

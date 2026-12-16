@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"golang.org/x/crypto/ssh"
@@ -40,7 +41,10 @@ func (s *Service) statusAudit(ctx context.Context, actor *auth.User, detail auth
 	case "completed":
 		detail.Outcome = "succeeded"
 	default:
-		detail.Outcome, detail.ReasonCode = "failed", "operation_failed"
+		detail.Outcome = "failed"
+		if detail.ReasonCode == "" {
+			detail.ReasonCode = "operation_failed"
+		}
 	}
 	return s.audit.AuditEvent(ctx, actor.Username, "ssh.status."+outcome, strconv.FormatInt(int64(detail.ConnectionID), 10), detail)
 }
@@ -71,6 +75,9 @@ FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id JOIN hosts h O
 	}
 	defer func() {
 		if openErr != nil {
+			if errors.Is(openErr, agentapi.ErrAgentUpdating) {
+				snapshot.ReasonCode = "agent_updating"
+			}
 			auditCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := s.statusAudit(auditCtx, actor, snapshot, "failed_or_interrupted"); err != nil {

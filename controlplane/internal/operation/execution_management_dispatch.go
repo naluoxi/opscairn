@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/proto/execution"
@@ -41,6 +42,9 @@ func (s *ExecutionService) dispatchHostManagement(ctx context.Context, actor *au
 		}
 	}
 	response, err := s.hub.ExchangeExecution(ctx, item.binding.AgentID, execution.Request{Action: "manage", Instance: item.binding.Instance, Session: item.binding.RemoteID, Management: request})
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return map[string]any{"code": "agent_updating"}, false, err
+	}
 	if err != nil || response.Management == nil {
 		if ctx.Err() != nil {
 			cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

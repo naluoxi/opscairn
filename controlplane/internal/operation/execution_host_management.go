@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -83,6 +84,9 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 		return outcome, err
 	}
 	instance, err := s.hub.ManagementExecutionInstance(item.binding.AgentID)
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return outcome, err
+	}
 	if err != nil || instance != item.binding.Instance {
 		return outcome, executionFailure("execution_unsupported", "请更新 Agent 并新建执行会话")
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 )
@@ -56,6 +57,9 @@ func (s *Server) handleSSHStatus(c *gin.Context) {
 
 func sshStatusError(c *gin.Context, status int, code, message string, err error) {
 	switch {
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		writeAgentUpdating(c)
+		return
 	case errors.Is(err, authz.ErrDenied), errors.Is(err, sshaccess.ErrDenied):
 		code, message = "access_denied", "无权采集此资产状态"
 	case errors.Is(err, context.DeadlineExceeded):

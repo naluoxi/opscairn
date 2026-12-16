@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -63,6 +64,9 @@ func (s *Server) sshHost(c *gin.Context) (idgen.ID, bool) {
 func sshError(c *gin.Context, err error) {
 	status := http.StatusBadRequest
 	switch {
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		writeAgentUpdating(c)
+		return
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": auth.ErrAuditUnavailable.Error(), "code": "audit_unavailable"})
 		return
@@ -161,6 +165,9 @@ func (s *Server) handleSSHTerminal(c *gin.Context) {
 				Type string `json:"type"`
 				*sshaccess.HostKeyChange
 			}{"host_key_changed", changed})
+			_ = ws.Write(ctx, websocket.MessageText, data)
+		} else if errors.Is(err, agentapi.ErrAgentUpdating) {
+			data, _ := json.Marshal(gin.H{"type": "error", "code": "agent_updating", "message": agentapi.ErrAgentUpdating.Error()})
 			_ = ws.Write(ctx, websocket.MessageText, data)
 		} else {
 			_ = ws.Write(ctx, websocket.MessageText, mustSSHJSON("error", err.Error()))

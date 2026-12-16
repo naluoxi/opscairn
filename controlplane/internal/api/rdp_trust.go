@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/guacamole"
@@ -58,6 +59,10 @@ func (s *Server) handleRDPCertificateReview(c *gin.Context) {
 	}
 	observed, err := s.probeRDPCertificate(ctx, actor, host, target)
 	if err != nil {
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			writeAgentUpdating(c)
+			return
+		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": "无法核对 RDP 服务器证书"})
 		return
 	}
@@ -120,7 +125,9 @@ func (s *Server) rejectRDPCertificate(c *gin.Context, host idgen.ID, cause error
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 	defer cancel()
 	detail := auth.AuditDetail{ActorID: actor.ID, ActorType: "user", HostID: host, ResourceType: "asset", Outcome: "failed", ReasonCode: "conflict"}
-	if errors.Is(cause, servertrust.ErrOutcomeUnknown) {
+	if errors.Is(cause, agentapi.ErrAgentUpdating) {
+		detail.ReasonCode = "agent_updating"
+	} else if errors.Is(cause, servertrust.ErrOutcomeUnknown) {
 		detail.Outcome, detail.ReasonCode = "unknown", "storage_error"
 	}
 	if err := s.auth.AuditEvent(ctx, actor.Username, "rdp.certificate.update", fmt.Sprint(host), detail); err != nil {
@@ -129,6 +136,10 @@ func (s *Server) rejectRDPCertificate(c *gin.Context, host idgen.ID, cause error
 	}
 	if errors.Is(cause, servertrust.ErrOutcomeUnknown) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": servertrust.ErrOutcomeUnknown.Error(), "code": "outcome_unknown"})
+		return
+	}
+	if errors.Is(cause, agentapi.ErrAgentUpdating) {
+		writeAgentUpdating(c)
 		return
 	}
 	c.JSON(http.StatusConflict, gin.H{"error": "服务器身份已变化或核对已失效，请重新核对"})

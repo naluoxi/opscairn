@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/proto/execution"
 	"golang.org/x/crypto/ssh"
 )
@@ -151,5 +152,14 @@ func TestIndependentSSHCancelAndOutputLimit(t *testing.T) {
 	r, err = runIndependentSSH(ctx, c, secret, "/", "exec sleep 20", nil)
 	if err == nil || r.OutcomeKnown || r.Notice == "" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestGatewayUpdateRejectsSSHBeforeDispatch(t *testing.T) {
+	target := Connection{Address: "127.0.0.1", Port: 22, AuthType: "ssh_password", Username: "fixture"}
+	dial := func(context.Context, string, int) (net.Conn, error) { return nil, agentapi.ErrAgentUpdating }
+	result, err := runIndependentSSH(t.Context(), target, secretData{Password: "fixture"}, "/tmp", "true", dial)
+	if !errors.Is(err, agentapi.ErrAgentUpdating) || !result.OutcomeKnown || result.ExitCode != -1 {
+		t.Fatalf("pre-dispatch rejection: %+v %v", result, err)
 	}
 }

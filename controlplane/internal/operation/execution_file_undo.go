@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -383,7 +384,11 @@ func (s *ExecutionService) consumeFileUndo(ctx context.Context, actor *auth.User
 	if err := s.db.QueryRowContext(ctx, `SELECT id FROM agents WHERE host_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`, item.binding.Resource.ID).Scan(&agent); err != nil || agent != item.binding.AgentID {
 		return executionFailure("file_undo_agent_changed", "文件所属 Agent 已变化")
 	}
-	if instance, err := s.hub.ManagementExecutionInstance(agent); err != nil || instance != item.binding.Instance {
+	instance, err := s.hub.ManagementExecutionInstance(agent)
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return err
+	}
+	if err != nil || instance != item.binding.Instance {
 		return executionFailure("file_undo_agent_changed", "文件所属 Agent 已变化")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

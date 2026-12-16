@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -55,7 +56,7 @@ func (s *Server) handleTerminalWS(c *gin.Context) {
 		return
 	}
 
-	if _, ok := s.hub.Conn(agentID); !ok {
+	if _, ok := s.hub.Conn(agentID); !ok && !s.hub.Updating(agentID) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Agent 不在线"})
 		return
 	}
@@ -93,16 +94,21 @@ func (s *Server) handleTerminalWS(c *gin.Context) {
 		detail.ActorID, detail.ActorType = actor.ID, "user"
 	}
 	bridge := agentapi.NewTerminalBridge(sessionID, agentID)
-	registered := false
+	registered, dispatched := false, false
 	defer func() {
 		if !registered {
 			return
 		}
 		s.hub.UnregisterBridge(sessionID)
-		_ = s.hub.CloseTerminal(agentID, sessionID)
+		outcome := "unknown"
+		if dispatched {
+			_ = s.hub.CloseTerminal(agentID, sessionID)
+		} else if detail.ReasonCode == "agent_updating" {
+			outcome = "failed"
+		}
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer closeCancel()
-		if err := s.auth.AuditEvent(closeCtx, actorName, "terminal.close", agentID, terminalAuditOutcome(detail, "unknown")); err != nil {
+		if err := s.auth.AuditEvent(closeCtx, actorName, "terminal.close", agentID, terminalAuditOutcome(detail, outcome)); err != nil {
 			log.Printf("[terminal] failed to save session-end audit event agent=%s session=%s", agentID, sessionID)
 		}
 	}()
@@ -126,11 +132,16 @@ func (s *Server) handleTerminalWS(c *gin.Context) {
 		if err := s.hub.OpenTerminal(agentID, sessionID, shell, cols, rows, mountAllowed); err != nil {
 			return err
 		}
+		dispatched = true
 		auditCtx, stop = context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		return s.auth.AuditEvent(auditCtx, actorName, "terminal.open.dispatched", agentID, terminalAuditOutcome(detail, "dispatched"))
 	})
 	if err != nil {
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			detail.ReasonCode = "agent_updating"
+			_ = ws.Write(wsCtx, websocket.MessageText, []byte(`{"type":"error","code":"agent_updating"}`))
+		}
 		_ = ws.Close(websocket.StatusInternalError, "terminal admission failed")
 		return
 	}

@@ -209,6 +209,11 @@ func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 			Sequence: job.binding.Sequence, Command: job.request.Command, ExecutionID: fmt.Sprint(job.id), WaitMS: 1}
 		for {
 			response, exchangeErr := s.hub.ExchangeExecution(job.ctx, job.binding.AgentID, request)
+			if request.Action == "run" && errors.Is(exchangeErr, agentapi.ErrAgentUpdating) {
+				result = execution.Result{Sequence: job.binding.Sequence, OutcomeKnown: true, ExitCode: -1}
+				err = exchangeErr
+				break
+			}
 			valid := exchangeErr == nil && response.Result.Sequence == job.binding.Sequence
 			confirmed := valid && (response.Cancelled || !response.Running && response.Result.OutcomeKnown)
 			if job.ctx.Err() != nil && !confirmed {
@@ -298,6 +303,9 @@ func (s *ExecutionService) finishShellExecution(job *shellExecutionJob, result e
 	stop()
 	payload := map[string]any{"result": result}
 	payload["session"], payload["execution_id"], payload["running"], payload["status"] = item.binding.ExecutionSessionView, job.id, false, status
+	if status == "failed" && errors.Is(runErr, agentapi.ErrAgentUpdating) {
+		payload["code"] = "agent_updating"
+	}
 	if cancelled && status != "unknown" {
 		payload["cancelled"] = true
 	}

@@ -117,12 +117,18 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 	}
 	if operation == "move" || operation == "move_attributes" {
 		if target.Connection > 0 || !s.Hub.NativeMoveSupport(target.Agent) {
+			if target.Agent != "" && s.Hub.Updating(target.Agent) {
+				return nil, agentapi.ErrAgentUpdating
+			}
 			return nil, ErrUnsupported
 		}
 	}
 	requested := false
 	defer func() {
 		if requested && err != nil {
+			if errors.Is(err, agentapi.ErrAgentUpdating) {
+				target.auditDetail.ReasonCode = "agent_updating"
+			}
 			failureCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if auditErr := s.record(failureCtx, actor, target, operation+".failed_or_interrupted", filename); auditErr != nil {
@@ -140,6 +146,9 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 			return nil, auth.ErrAuditUnavailable
 		}
 		requested = true
+		if s.Hub.Updating(target.Agent) {
+			return nil, agentapi.ErrAgentUpdating
+		}
 	}
 	var client *sftp.Client
 	var closer io.Closer
@@ -169,12 +178,18 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 			} else {
 				conn, openErr = s.Hub.OpenNativeFiles(ctx, target.Agent)
 			}
+			if errors.Is(openErr, agentapi.ErrAgentUpdating) {
+				return nil, openErr
+			}
 			if openErr != nil {
 				return nil, ErrUnavailable
 			}
 			return &Session{native: conn, close: conn, ctx: ctx, service: s, actor: actor, target: target}, nil
 		}
 		conn, openErr := s.Hub.OpenFiles(ctx, target.Agent)
+		if errors.Is(openErr, agentapi.ErrAgentUpdating) {
+			return nil, openErr
+		}
 		if openErr != nil {
 			return nil, ErrUnavailable
 		}
@@ -219,7 +234,7 @@ func (s *Service) record(ctx context.Context, actor *auth.User, target Target, o
 	if detail.DestinationPath == "" {
 		detail.DestinationPath = target.requestedDestination
 	}
-	if outcome == "failed" {
+	if outcome == "failed" && detail.ReasonCode == "" {
 		detail.ReasonCode = "operation_failed"
 	}
 	return s.Audit.AuditEvent(ctx, actor.Username, "files."+operation, strconv.FormatInt(int64(target.Host), 10), detail)

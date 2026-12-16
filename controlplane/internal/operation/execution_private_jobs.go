@@ -41,6 +41,10 @@ func (s *ExecutionService) runPrivateShellExecution(job *shellExecutionJob) (exe
 	for {
 		response, exchangeErr := s.hub.ExchangeExecution(job.ctx, job.binding.AgentID, request)
 		clear(secret)
+		if request.Action == "manage" && errors.Is(exchangeErr, agentapi.ErrAgentUpdating) {
+			result.OutcomeKnown = true
+			return result, nil, false, exchangeErr
+		}
 		request.Action, request.WaitMS, request.Management = "manage_result", 1000, &execution.ManagementRequest{ID: fmt.Sprint(job.id)}
 		managed := response.Management
 		valid := exchangeErr == nil && managed != nil && managed.ID == fmt.Sprint(job.id)

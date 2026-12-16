@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -51,6 +52,8 @@ func (s *Service) recordCredentialFailure(actor *auth.User, action string, targe
 	switch {
 	case errors.Is(*operationErr, ErrDenied), errors.Is(*operationErr, authz.ErrDenied):
 		detail.Outcome, detail.ReasonCode = "denied", "access_denied"
+	case errors.Is(*operationErr, agentapi.ErrAgentUpdating):
+		detail.ReasonCode = "agent_updating"
 	case errors.Is(*operationErr, ErrInvalid):
 		detail.ReasonCode = "invalid_input"
 	case errors.Is(*operationErr, ErrNotFound):

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/fileaccess"
@@ -59,6 +60,10 @@ func fileUploadOrigin() gin.HandlerFunc {
 
 func fileError(c *gin.Context, err error) {
 	status, message, code := fileErrorDetail(err)
+	if code == "agent_updating" && strings.HasSuffix(c.FullPath(), "/download") && c.GetHeader("Sec-Fetch-Mode") == "navigate" {
+		c.String(status, "%s", message)
+		return
+	}
 	if code != "" {
 		c.JSON(status, gin.H{"error": message, "code": code})
 		return
@@ -72,6 +77,9 @@ func fileErrorDetail(err error) (int, string, string) {
 	}
 	if errors.Is(err, fileaccess.ErrUnconfirmed) || errors.Is(err, fileaccess.ErrResultAudit) {
 		return http.StatusBadRequest, err.Error(), "outcome_unknown"
+	}
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return 503, agentapi.ErrAgentUpdating.Error(), "agent_updating"
 	}
 	status := http.StatusBadRequest
 	if errors.Is(err, authz.ErrDenied) || os.IsPermission(err) {

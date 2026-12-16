@@ -231,7 +231,7 @@ func (s *Service) Record(ctx context.Context, actor *auth.User, action, target, 
 	})
 }
 
-func (s *Service) recordMount(ctx context.Context, actor *auth.User, action string, host idgen.ID, agent, path, outcome string) error {
+func (s *Service) recordMount(ctx context.Context, actor *auth.User, action string, host idgen.ID, agent, path, outcome, code string) error {
 	name, err := s.inventory.HostName(ctx, host)
 	if err != nil {
 		return err
@@ -243,6 +243,8 @@ func (s *Service) recordMount(ctx context.Context, actor *auth.User, action stri
 	if outcome == "busy" {
 		detail.Outcome = "failed"
 		detail.ReasonCode = "conflict"
+	} else if code == "agent_updating" {
+		detail.ReasonCode = code
 	}
 	return s.auth.AuditEvent(ctx, actor.Username, "personal_space."+action, agent, detail)
 }

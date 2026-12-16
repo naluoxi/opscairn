@@ -31,6 +31,9 @@ func ExecutionErrorMessage(err error) string {
 	if errors.As(err, &detail) {
 		return detail.message
 	}
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return agentapi.ErrAgentUpdating.Error()
+	}
 	if errors.Is(err, ErrPending) {
 		return ErrPending.Error()
 	}
@@ -49,6 +52,8 @@ func ExecutionErrorCode(err error) string {
 		return "approval_required"
 	case errors.Is(err, ErrOutcomeUnknown):
 		return "outcome_unknown"
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		return "agent_updating"
 	case errors.Is(err, ErrExecution):
 		return "execution_invalid"
 	case errors.Is(err, agentapi.ErrExecutionAgentOffline):
