@@ -296,10 +296,19 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 		conn.smartGeneration = generation
 	}
-	err := s.hub.withActiveAgent(admitCtx, agent.ID, func() error {
-		s.hub.RegisterConn(conn)
-		return nil
-	})
+	s.prepareUpdates(lifetime, conn, agent, hello)
+	// A replacement connection (including a trial) must be able to register
+	// while business admission on the old connection is closed.
+	register := func() error { s.hub.RegisterConn(conn); return nil }
+	var err error
+	s.hub.mu.RLock()
+	guard := s.hub.admitAgent
+	s.hub.mu.RUnlock()
+	if guard != nil {
+		err = guard(admitCtx, agent.ID, register)
+	} else {
+		err = register()
+	}
 	admitCancel()
 	if err != nil {
 		s.hub.unregisterGeneration(agent.ID, conn)
@@ -353,10 +362,14 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 	}()
 
+	welcome := serverHello()
+	if conn.updateInfo != nil {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, updateCapability)
+	}
 	select {
 	case outCh <- &agentv1.ControlMessage{
 		Sequence: first.GetSequence(),
-		Payload:  &agentv1.ControlMessage_ServerHello{ServerHello: serverHello()},
+		Payload:  &agentv1.ControlMessage_ServerHello{ServerHello: welcome},
 	}:
 	case <-lifetime.Done():
 		return status.Error(codes.Unauthenticated, "Agent 连接已失效")
@@ -364,9 +377,16 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	persistCtx, cancelPersistence := context.WithCancel(lifetime)
 	defer cancelPersistence()
 	persistence := newConnectionPersistence(persistCtx)
-	persistence.enqueue(func(ctx context.Context) {
-		s.enroll.ReportHello(ctx, agent.ID, hello.GetAgentVersion(), hello.GetOs(), hello.GetArch(), hello.GetInstallMethod(), helloAt)
-	})
+	if conn.updateInfo != nil && hello.Update.Phase != "" {
+		if err := s.hub.updates.report(lifetime, conn, hello.Update); err != nil {
+			return err
+		}
+	}
+	if hello.GetUpdate().GetPhase() != "trial" {
+		persistence.enqueue(func(ctx context.Context) {
+			s.enroll.ReportHello(ctx, agent.ID, hello.GetAgentVersion(), hello.GetOs(), hello.GetArch(), hello.GetInstallMethod(), helloAt)
+		})
+	}
 
 	sendAck := func(seq int64, accepted bool, reason string) {
 		message := &agentv1.ControlMessage{
@@ -400,6 +420,13 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 
 		switch payload := msg.GetPayload().(type) {
+		case *agentv1.AgentMessage_Update:
+			if conn.updateInfo == nil || payload.Update == nil {
+				return status.Error(codes.PermissionDenied, "update unavailable")
+			}
+			if err := s.hub.updates.report(lifetime, conn, payload.Update); err != nil {
+				return err
+			}
 		case *agentv1.AgentMessage_Heartbeat:
 			// Heartbeat ACK confirms the authenticated channel, not DB persistence.
 			if time.Since(lastTouch) >= HeartbeatTouchInterval {

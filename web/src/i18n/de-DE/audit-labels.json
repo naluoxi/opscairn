@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "Automatische Agent-Updates ändern",
     "agent.enrollment.failed": "Agent-Registrierung nicht abgeschlossen",
     "agent.enrollment_token.consumed": "Agent-Registrierungstoken verwendet",
     "agent.enrollment_token.failed": "Ausstellung des Agent-Registrierungstokens nicht abgeschlossen",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "Agent-Installationsbefehl widerrufen",
     "agent.retired": "Agent-Identität außer Betrieb genommen",
     "agent.retirement.failed": "Außerbetriebnahme der Agent-Identität nicht abgeschlossen",
+    "agent.update": "Agent aktualisieren",
     "ai.chat.finish": "AI-Antwortrunde beendet",
     "ai.chat.start": "AI-Antwortrunde gestartet",
     "ai.chat.stop": "AI-Ausführung angehalten",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "Zugriff verweigert",
+    "agent_updating": "Agent-Update läuft",
     "audit_unavailable": "Audit nicht dauerhaft gespeichert",
     "authentication_failed": "Authentifizierung fehlgeschlagen",
     "certificate_issue_failed": "Zertifikatsausstellung fehlgeschlagen",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "Referenz auf Anmeldedaten geändert",
     "sessionsRevoked": "Vorhandene Anmeldesitzungen widerrufen",
+    "enableAgentUpdates": "Automatische Agent-Updates aktivieren",
+    "disableAgentUpdates": "Automatische Agent-Updates deaktivieren",
+    "automaticAgentUpdate": "Agent automatisch aktualisieren",
+    "resolveAgentUpdate": "Agent-Update als fehlgeschlagen markieren",
+    "manualAgentUpdate": "Agent jetzt aktualisieren",
     "deniedCredentialManagement": "Verwaltung der Anmeldedaten verweigert",
     "deniedDatabaseManagement": "Verwaltung der Datenbankverbindung verweigert",
     "deniedUserRemoval": "Kontoentfernung verweigert",

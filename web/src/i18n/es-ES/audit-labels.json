@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "Cambiar las actualizaciones automáticas de Agent",
     "agent.enrollment.failed": "Registro de Agent no completado",
     "agent.enrollment_token.consumed": "Consumir token de registro de Agent",
     "agent.enrollment_token.failed": "Emisión del token de registro de Agent no completada",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "Retirar comando de instalación de Agent",
     "agent.retired": "Retirar identidad de Agent",
     "agent.retirement.failed": "Retirada de identidad de Agent no completada",
+    "agent.update": "Actualizar Agent",
     "ai.chat.finish": "Finalizar turno de conversación con IA",
     "ai.chat.start": "Iniciar turno de conversación con IA",
     "ai.chat.stop": "Detener ejecución de conversación con IA",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "Permisos insuficientes",
+    "agent_updating": "Actualización del Agent en curso",
     "audit_unavailable": "Auditoría no disponible",
     "authentication_failed": "Falló la autenticación",
     "certificate_issue_failed": "Falló la emisión del certificado",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "Cambio de referencia de credenciales",
     "sessionsRevoked": "Se revocaron las sesiones anteriores",
+    "enableAgentUpdates": "Activar actualizaciones automáticas de Agent",
+    "disableAgentUpdates": "Desactivar actualizaciones automáticas de Agent",
+    "automaticAgentUpdate": "Actualizar Agent automáticamente",
+    "resolveAgentUpdate": "Marcar la actualización de Agent como fallida",
+    "manualAgentUpdate": "Actualizar Agent ahora",
     "deniedCredentialManagement": "Gestión de credenciales rechazada",
     "deniedDatabaseManagement": "Gestión de conexiones de base de datos rechazada",
     "deniedUserRemoval": "Eliminación de cuenta denegada",

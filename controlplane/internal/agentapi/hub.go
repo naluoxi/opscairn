@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -16,10 +17,12 @@ import (
 // 会话模型：一个 Agent 连接（agentConn，含独立发送队列）可承载多个
 // 终端会话（terminalBridge，以 session_id 索引，与 proto 注释一致）。
 type Hub struct {
+	updates        *Updates
 	mu             sync.RWMutex
 	conns          map[string]*agentConn
 	bridges        map[string]*terminalBridge
 	tunnels        map[string]*pendingTunnel
+	upgrading      map[string]string // agent to active task, including the exec reconnect gap
 	admissions     map[string]int
 	personalMounts map[string]*personalMount
 	mountWaiters   map[string]*personalMountWaiter
@@ -32,6 +35,7 @@ func NewHub() *Hub {
 		conns:          map[string]*agentConn{},
 		bridges:        map[string]*terminalBridge{},
 		tunnels:        map[string]*pendingTunnel{},
+		upgrading:      map[string]string{},
 		admissions:     map[string]int{},
 		personalMounts: map[string]*personalMount{},
 		mountWaiters:   map[string]*personalMountWaiter{},
@@ -41,6 +45,13 @@ func NewHub() *Hub {
 // agentConn 是一个 Agent 长连接在 Hub 上的注册项。
 // outCh  Connect 处理器的私有发送队列；stop 会话终结信号。
 type agentConn struct {
+	fetching   atomic.Bool
+	updateInfo *agentv1.AgentHello
+	updateHost int64
+	draining   string // task ID, protected by Hub.mu
+	opening    int
+	dispatch   sync.RWMutex // serializes the final admission with a manual update
+
 	agentID                string
 	tunnelCapable          bool
 	personalMountCapable   bool
@@ -132,6 +143,9 @@ func (h *Hub) RegisterConn(c *agentConn) {
 			m.status.Code = "agent_disconnected"
 		}
 	}
+	if c.draining != "" {
+		h.upgrading[c.agentID] = c.draining
+	}
 	h.conns[c.agentID] = c
 }
 
@@ -147,14 +161,56 @@ func (h *Hub) DisconnectAgent(agentID string) {
 	h.unregisterGeneration(agentID, nil)
 }
 
-func (h *Hub) withActiveAgent(ctx context.Context, agentID string, admit func() error) error {
+func (h *Hub) Updating(agent string) bool {
 	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.upgrading[agent] != ""
+}
+
+func (h *Hub) withActiveAgent(ctx context.Context, agentID string, admit func(*agentConn) error) error {
+	h.mu.Lock()
 	guard := h.admitAgent
-	h.mu.RUnlock()
-	if guard == nil {
-		return admit()
+	conn := h.conns[agentID]
+	if h.upgrading[agentID] != "" {
+		h.mu.Unlock()
+		return ErrAgentUpdating
 	}
-	return guard(ctx, agentID, admit)
+	if conn != nil {
+		conn.opening++
+		defer func() {
+			h.mu.Lock()
+			conn.opening--
+			h.mu.Unlock()
+		}()
+	}
+	h.mu.Unlock()
+	// The identity guard can block on the database. Recheck both the update
+	// and the original connection afterwards. Never hold Hub.mu waiting for
+	// an Agent queue, or one slow Agent can stall unrelated hosts.
+	dispatch := func() error {
+		if conn != nil {
+			conn.dispatch.RLock()
+			defer conn.dispatch.RUnlock()
+		}
+		h.mu.RLock()
+		updating := h.upgrading[agentID] != ""
+		current := h.conns[agentID]
+		h.mu.RUnlock()
+		if updating {
+			return ErrAgentUpdating
+		}
+		if conn == nil || current != conn {
+			return ErrExecutionAgentOffline
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return admit(conn)
+	}
+	if guard == nil {
+		return dispatch()
+	}
+	return guard(ctx, agentID, dispatch)
 }
 
 func (h *Hub) unregisterGeneration(agentID string, generation *agentConn) {
@@ -221,11 +277,7 @@ func (c *agentConn) sendCtrlContext(ctx context.Context, msg *agentv1.ControlMes
 func (h *Hub) OpenTerminal(agentID, sessionID, shell string, cols, rows int, privateMountNamespace bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return h.withActiveAgent(ctx, agentID, func() error {
-		c, ok := h.Conn(agentID)
-		if !ok {
-			return errors.New("agent 不在线")
-		}
+	return h.withActiveAgent(ctx, agentID, func(c *agentConn) error {
 		return c.sendCtrlContext(ctx, &agentv1.ControlMessage{
 			Payload: &agentv1.ControlMessage_TerminalOpen{TerminalOpen: &agentv1.TerminalOpen{
 				SessionId:             sessionID,

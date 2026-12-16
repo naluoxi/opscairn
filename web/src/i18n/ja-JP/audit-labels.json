@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "Agent の自動更新設定を変更",
     "agent.enrollment.failed": "Agent 登録未完了",
     "agent.enrollment_token.consumed": "Agent 登録トークン使用",
     "agent.enrollment_token.failed": "Agent 登録トークン発行未完了",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "Agent インストールコマンド失効",
     "agent.retired": "Agent ID 退役",
     "agent.retirement.failed": "Agent ID 退役未完了",
+    "agent.update": "Agent を更新",
     "ai.chat.finish": "AI 会話ターン終了",
     "ai.chat.start": "AI 会話ターン開始",
     "ai.chat.stop": "AI 実行停止",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "権限不足",
+    "agent_updating": "Agent を更新中",
     "audit_unavailable": "監査ログ未保存",
     "authentication_failed": "認証失敗",
     "certificate_issue_failed": "証明書発行失敗",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "認証情報の参照先を変更",
     "sessionsRevoked": "既存のログインセッションを取り消しました",
+    "enableAgentUpdates": "Agent の自動更新を有効化",
+    "disableAgentUpdates": "Agent の自動更新を無効化",
+    "automaticAgentUpdate": "Agent を自動更新",
+    "resolveAgentUpdate": "Agent の更新を失敗として記録",
+    "manualAgentUpdate": "Agent を今すぐ更新",
     "deniedCredentialManagement": "認証情報の管理を拒否",
     "deniedDatabaseManagement": "データベース接続の管理を拒否",
     "deniedUserRemoval": "アカウントの削除を拒否",

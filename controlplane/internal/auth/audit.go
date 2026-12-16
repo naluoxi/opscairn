@@ -107,7 +107,7 @@ func encodeAuditDetail(detail AuditDetail) ([]byte, error) {
 		return nil, ErrAuditInvalid
 	}
 	switch detail.ReasonCode {
-	case "", "access_denied", "invalid_input", "not_found", "conflict", "credential_in_use", "credential_unavailable", "authentication_failed", "token_invalid", "storage_error", "certificate_issue_failed", "operation_failed", "origin_denied", "rate_limited", "audit_unavailable", "certificate_untrusted", "protocol_error", "connection_failed", "cleanup_pending", "personal_space_unavailable":
+	case "", "access_denied", "invalid_input", "not_found", "conflict", "credential_in_use", "credential_unavailable", "authentication_failed", "token_invalid", "storage_error", "certificate_issue_failed", "operation_failed", "origin_denied", "rate_limited", "audit_unavailable", "certificate_untrusted", "protocol_error", "connection_failed", "agent_updating", "cleanup_pending", "personal_space_unavailable":
 	default:
 		return nil, ErrAuditInvalid
 	}

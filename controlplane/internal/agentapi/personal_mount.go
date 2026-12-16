@@ -109,6 +109,10 @@ func (h *Hub) StartPersonalMount(ctx context.Context, agentID string, m personal
 		return personalspace.Status{}, err
 	}
 	h.mu.Lock()
+	if h.upgrading[agentID] != "" {
+		h.mu.Unlock()
+		return personalspace.Status{}, ErrAgentUpdating
+	}
 	a := h.conns[agentID]
 	if a == nil || !a.personalMountCapable {
 		h.mu.Unlock()
@@ -128,7 +132,6 @@ func (h *Hub) StartPersonalMount(ctx context.Context, agentID string, m personal
 	mount := &personalMount{agent: a, id: m.ID, token: token, terminalScoped: a.personalMountNamespace && m.TerminalSessionID != "", expires: time.Unix(m.ExpiresAtUnix, 0), access: access, ctx: lifetime, cancel: cancel, status: personalspace.Status{ID: m.ID, State: "mounting", ExpiresAtUnix: m.ExpiresAtUnix}}
 	h.personalMounts[key] = mount
 	h.mu.Unlock()
-	go h.watchPersonalMount(mount)
 	var terminalID string
 	if mount.terminalScoped {
 		terminalID = m.TerminalSessionID
@@ -159,6 +162,10 @@ func (h *Hub) RenewPersonalMount(ctx context.Context, agentID, id string, expire
 		return personalspace.Status{}, err
 	}
 	h.mu.Lock()
+	if h.upgrading[agentID] != "" {
+		h.mu.Unlock()
+		return personalspace.Status{}, ErrAgentUpdating
+	}
 	if m.ctx.Err() != nil || m.stopping || h.conns[agentID] != m.agent {
 		h.mu.Unlock()
 		return personalspace.Status{}, errors.New("mount_expired")
@@ -296,8 +303,32 @@ func (h *Hub) personalMountCommand(ctx context.Context, m *personalMount, cmd *a
 		err = send(commandCtx)
 	} else {
 		admitCtx, stopAdmission := context.WithTimeout(commandCtx, 3*time.Second)
-		err = h.withActiveAgent(admitCtx, m.agent.agentID, func() error { return send(admitCtx) })
+		queued := false
+		err = h.withActiveAgent(admitCtx, m.agent.agentID, func(c *agentConn) error {
+			if c != m.agent {
+				return errors.New("agent_disconnected")
+			}
+			if err := send(admitCtx); err != nil {
+				return err
+			}
+			queued = true
+			return nil
+		})
 		stopAdmission()
+		if cmd.Action == agentv1.PersonalMountAction_PERSONAL_MOUNT_ACTION_START {
+			// Only a dispatched START needs a watcher and a compensating STOP,
+			// including when the guard failed to commit after enqueue.
+			if queued {
+				go h.watchPersonalMount(m)
+			} else {
+				h.mu.Lock()
+				key := personalMountKey(m.agent.agentID, m.id)
+				if h.personalMounts[key] == m {
+					delete(h.personalMounts, key)
+				}
+				h.mu.Unlock()
+			}
+		}
 	}
 	if err != nil {
 		return personalspace.Status{}, err
@@ -452,11 +483,11 @@ func (s *Server) SpaceTunnel(stream agentv1.AgentChannel_SpaceTunnelServer) erro
 		h.mu.Unlock()
 	}()
 	admitCtx, stopAdmission := context.WithTimeout(stream.Context(), 3*time.Second)
-	err := h.withActiveAgent(admitCtx, a.ID, func() error {
+	err := h.withActiveAgent(admitCtx, a.ID, func(current *agentConn) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		m = h.personalMounts[personalMountKey(a.ID, frame.MountId)]
-		if m == nil || m.stopping || (m.status.State != "mounting" && m.status.State != "mounted") || m.ctx.Err() != nil || !time.Now().Before(m.expires) || h.conns[a.ID] != m.agent || subtle.ConstantTimeCompare([]byte(frame.Token), []byte(m.token)) != 1 {
+		if m == nil || m.agent != current || m.stopping || (m.status.State != "mounting" && m.status.State != "mounted") || m.ctx.Err() != nil || !time.Now().Before(m.expires) || h.conns[a.ID] != m.agent || subtle.ConstantTimeCompare([]byte(frame.Token), []byte(m.token)) != 1 {
 			return status.Error(codes.PermissionDenied, "个人空间通道身份不匹配")
 		}
 		count := 0
@@ -469,7 +500,7 @@ func (s *Server) SpaceTunnel(stream agentv1.AgentChannel_SpaceTunnelServer) erro
 			return status.Error(codes.ResourceExhausted, "TCP 通道已满或已消费")
 		}
 		lifetime, cancel = context.WithCancel(m.ctx)
-		pending = &pendingTunnel{agent: m.agent, ctx: lifetime, cancel: cancel, claimed: true, personal: true}
+		pending = &pendingTunnel{agent: m.agent, ctx: lifetime, cancel: cancel, personal: true}
 		h.tunnels[frame.SessionId] = pending
 		return nil
 	})
@@ -485,7 +516,7 @@ func (s *Server) SpaceTunnel(stream agentv1.AgentChannel_SpaceTunnelServer) erro
 	authCtx, authCancel := context.WithTimeout(lifetime, 3*time.Second)
 	err = m.access.Authorize(authCtx)
 	authCancel()
-	if err != nil {
+	if err != nil || lifetime.Err() != nil {
 		return status.Error(codes.PermissionDenied, "个人空间授权已失效")
 	}
 	// Owner connections may remain bound to their context after Dial returns.
@@ -502,6 +533,15 @@ func (s *Server) SpaceTunnel(stream agentv1.AgentChannel_SpaceTunnelServer) erro
 		return status.Error(codes.Unavailable, "个人空间 SMB 暂不可用")
 	}
 	defer target.Close()
+	// A manual update may have cancelled the pending flow while the owner
+	// authorized or dialled it. Never acknowledge a revoked flow.
+	h.mu.Lock()
+	if lifetime.Err() != nil || m.stopping || h.conns[a.ID] != m.agent {
+		h.mu.Unlock()
+		return status.Error(codes.PermissionDenied, "个人空间通道身份已失效")
+	}
+	pending.claimed = true
+	h.mu.Unlock()
 	closeTarget := context.AfterFunc(lifetime, func() { target.Close() })
 	defer closeTarget()
 	// Periodic authorization also fences active connections after revocation.

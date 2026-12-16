@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "更改 Agent 自动升级设置",
     "agent.enrollment.failed": "Agent 注册未完成",
     "agent.enrollment_token.consumed": "消费 Agent 注册令牌",
     "agent.enrollment_token.failed": "签发 Agent 注册令牌未完成",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "废弃 Agent 安装命令",
     "agent.retired": "退役 Agent 身份",
     "agent.retirement.failed": "退役 Agent 身份未完成",
+    "agent.update": "升级 Agent",
     "ai.chat.finish": "结束 AI 对话轮次",
     "ai.chat.start": "开始 AI 对话轮次",
     "ai.chat.stop": "停止 AI 对话执行",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "权限不足",
+    "agent_updating": "Agent 正在升级",
     "audit_unavailable": "审计未持久化",
     "authentication_failed": "身份验证失败",
     "certificate_issue_failed": "证书签发失败",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "凭据引用变更",
     "sessionsRevoked": "已撤销原有登录会话",
+    "enableAgentUpdates": "开启 Agent 自动升级",
+    "disableAgentUpdates": "关闭 Agent 自动升级",
+    "automaticAgentUpdate": "自动升级 Agent",
+    "resolveAgentUpdate": "将 Agent 升级标记为未成功",
+    "manualAgentUpdate": "立即升级 Agent",
     "deniedCredentialManagement": "拒绝管理凭据",
     "deniedDatabaseManagement": "拒绝管理数据库连接",
     "deniedUserRemoval": "拒绝移除账户",

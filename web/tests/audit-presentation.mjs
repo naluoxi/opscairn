@@ -39,6 +39,11 @@ try {
     }
     assert.equal(auditAction('fixture.future.operation'), pack.messages.unidentifiedAction, locale)
     assert.equal(auditAction('terminal.open'), pack.actions['terminal.open'], locale)
+    assert.equal(auditAction('agent.update', { change_kind: 'automatic' }), pack.messages.automaticAgentUpdate, locale)
+    assert.equal(auditAction('agent.update', { change_kind: 'manual' }), pack.messages.manualAgentUpdate, locale)
+    assert.equal(auditAction('agent.update', { change_kind: 'resolved' }), pack.messages.resolveAgentUpdate, locale)
+    assert.equal(auditAction('agent.auto_update', { change_kind: 'enabled' }), pack.messages.enableAgentUpdates, locale)
+    assert.equal(auditAction('agent.auto_update', { change_kind: 'disabled' }), pack.messages.disableAgentUpdates, locale)
     assert.equal(auditAction('authz.denied', { change_kind: 'password_reset' }), pack.messages.deniedPasswordReset, locale)
   }
   applyAccountLocale('zh-CN')
@@ -131,6 +136,7 @@ try {
   }
   assert.equal(auditAction('authz.denied'), '拒绝敏感操作')
   assert.equal(auditAction('authz.denied', { ...item.detail, change_kind: 'credential_management' }), '拒绝管理凭据')
+  assert.equal(auditSummary({ ...item.detail, reason_code: 'agent_updating' }), 'Agent 正在升级')
   assert.equal(auditSummary({ ...item.detail, reason_code: undefined, previous_resource_name: '旧名称' }), '旧名称 → 运维 SSH')
   assert.equal(auditSummary({ ...item.detail, reason_code: undefined, change_kind: 'credential_replaced' }), '旧运维密钥 → 新运维密钥')
   assert.equal(auditSummary({ version: 1, outcome: 'unknown', change_kind: 'password_reset' }), '')
