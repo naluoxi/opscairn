@@ -29,7 +29,7 @@ install_agent() {
   fi
 
   panel_url= endpoint= ca_base64= ca_sha256= token= replace_agent= allow_http=false
-  local update_agent= update_from= update_arch= update_mode=false force=false
+  local update_agent= update_from= update_arch= update_mode=false force=false systemd_only=false
   while [ "$#" -gt 0 ]; do
     if [ "$1" = --force ]; then
       force=true
@@ -51,11 +51,20 @@ install_agent() {
       --update-agent) update_mode=true; update_agent=$2 ;;
       --update-from) update_mode=true; update_from=$2 ;;
       --update-arch) update_mode=true; update_arch=$2 ;;
+      --update-mode)
+        update_mode=true
+        systemd_only=true
+        [ "$2" = linux-systemd ] && [ "$init_kind" = systemd ] ||
+          fail '该更新命令仅适用于标准 systemd 服务' 'This update requires a standard systemd service.'
+        ;;
       --allow-http) [ "$2" = true ] || fail '无效的 HTTP 下载选项' 'Invalid HTTP download option.'; allow_http=true ;;
       *) fail '未知安装参数' 'Unknown installer argument.' ;;
     esac
     shift 2
   done
+  if [ "$systemd_only" = true ] && [ "$force" = true ]; then
+    fail '兼容升级不支持 --force' 'The systemd compatibility upgrade does not support --force.'
+  fi
   if [ "$update_mode" = true ]; then
     [ -n "$update_agent" ] && [ -n "$update_arch" ] && [ -n "$update_from" ] &&
       [ -z "$endpoint$ca_base64$ca_sha256$token$replace_agent" ] ||

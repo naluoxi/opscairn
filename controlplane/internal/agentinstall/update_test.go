@@ -87,6 +87,10 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 	if _, action := s.UpdateTarget("v0.1.0", "darwin", "amd64"); action != "" {
 		t.Fatal("matched a different OS")
 	}
+	command, err = s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "", false)
+	if err != nil || !strings.Contains(command, "--update-mode linux-systemd") || strings.Contains(command, "--force") {
+		t.Fatal("expected systemd-only manual upgrade", err)
+	}
 	if _, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "", true); err == nil {
 		t.Fatal("offered scripted update for an unknown installation method")
 	}
@@ -116,6 +120,78 @@ func TestManagedLinuxUpdateMethods(t *testing.T) {
 	for _, method := range []string{"", "linux-runit", "manual"} {
 		if SupportsUpdateCommand(Target{OS: "linux"}, method) {
 			t.Fatalf("offered a managed update for %q", method)
+		}
+	}
+}
+
+func TestUnreportedLinuxMethodManualUpgrade(t *testing.T) {
+	target := Target{OS: "linux"}
+	for _, action := range []UpdateAction{Upgrade, Downgrade, Reinstall, ""} {
+		for _, force := range []bool{false, true} {
+			want := action == Upgrade && !force
+			if SupportsManualUpdate(target, "", action, force) != want {
+				t.Errorf("action %q force %v: want %v", action, force, want)
+			}
+		}
+	}
+	if SupportsManualUpdate(target, "manual", Upgrade, false) {
+		t.Fatal("accepted an explicitly unsupported method")
+	}
+}
+
+func TestLegacySystemdProperties(t *testing.T) {
+	script, err := assets.ReadFile("assets/linux-services.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-eu", "-c", string(script)+`
+init_kind=systemd
+systemctl() {
+  [[ "$#" == 4 && "$1" == show && "$2" == -p && "$4" == opscairn-agent.service ]] || return 1
+  case "$3" in
+    MainPID) echo MainPID=12590 ;;
+    FragmentPath) echo FragmentPath=/etc/systemd/system/opscairn-agent.service ;;
+    ExecStart) echo 'ExecStart={ path=/usr/local/lib/opscairn-agent/v1/opscairn-agent ; argv[]=test ; }' ;;
+  esac
+}
+[[ "$(service_pid)" == 12590 ]]
+[[ "$(systemd_property FragmentPath)" == /etc/systemd/system/opscairn-agent.service ]]
+[[ "$(systemd_property ExecStart)" == '{ path=/usr/local/lib/opscairn-agent/v1/opscairn-agent ; argv[]=test ; }' ]]
+systemctl() { echo Other=123; }
+if service_pid; then exit 1; fi
+systemctl() { echo MainPID=123; return 1; }
+if service_pid; then exit 1; fi
+systemctl() { printf 'MainPID=123\nMainPID=234\n'; }
+if service_pid; then exit 1; fi
+`)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("legacy systemctl: %v: %s", err, output)
+	}
+}
+
+func TestSystemdOnlyUpgradeArguments(t *testing.T) {
+	script, err := (&Service{}).Script()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stop at URL validation so the installer never touches the host.
+	body := strings.Replace(string(script), "\n  configure_linux_service\n", "\n  init_kind=$TEST_INIT\n", 1)
+	for _, tc := range []struct {
+		init, extra, want string
+	}{
+		{"openrc", "", "requires a standard systemd service"},
+		{"systemd", "--force", "does not support --force"},
+		{"systemd", "", "download URL must use HTTP or HTTPS"},
+	} {
+		args := []string{"-c", "id() { echo 0; }\nuname() { echo Linux; }\n" + body, "install.sh",
+			"--update-agent", "test", "--update-from", "v1.0.0", "--update-arch", "amd64", "--update-mode", "linux-systemd"}
+		if tc.extra != "" {
+			args = append(args, tc.extra)
+		}
+		cmd := exec.Command("bash", args...)
+		cmd.Env = append(os.Environ(), "TEST_INIT="+tc.init)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s %s: %v: %s", tc.init, tc.extra, err, out)
 		}
 	}
 }

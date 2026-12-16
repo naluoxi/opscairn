@@ -203,9 +203,16 @@ service_reload() {
   fi
 }
 
+systemd_property() {
+  local result
+  result=$(systemctl show -p "$1" opscairn-agent.service) || return 1
+  [[ "$result" == "$1="* && "$result" != *$'\n'* ]] || return 1
+  printf '%s\n' "${result#*=}"
+}
+
 service_pid() {
   case "$init_kind" in
-    systemd) systemctl show -p MainPID --value opscairn-agent.service ;;
+    systemd) systemd_property MainPID ;;
     procd)
       procd_service_info |
         jsonfilter -e '@["opscairn-agent"].instances.agent.pid' ;;
@@ -220,8 +227,8 @@ service_pid() {
 managed_binary() {
   local configured path
   if [ "$init_kind" = systemd ]; then
-    [ "$(systemctl show -p FragmentPath --value opscairn-agent.service)" = "$unit" ] || return 1
-    configured=$(systemctl show -p ExecStart --value opscairn-agent.service) || return 1
+    [ "$(systemd_property FragmentPath)" = "$unit" ] || return 1
+    configured=$(systemd_property ExecStart) || return 1
     [[ "$configured" == '{ path='*' ;'* ]] || return 1
     path=${configured#'{ path='}
     path=${path%%' ;'*}
