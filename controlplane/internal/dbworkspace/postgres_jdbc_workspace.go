@@ -148,8 +148,7 @@ func (s *Service) executePostgresJDBCAutomatic(ctx context.Context, c Connection
 	defer stop()
 	session, err := s.openJDBCManual(ctx, lifetime, c)
 	if err != nil {
-		result.Message = "连接准备失败，SQL 未派发。"
-		return "expired"
+		return result.admissionFailure(err)
 	}
 	defer s.closeJDBCAutomatic(c, execution, session)
 	outside := len(parts) == 1 && postgresAutomaticOutsideTransaction(parts[0])

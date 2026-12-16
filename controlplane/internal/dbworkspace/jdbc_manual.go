@@ -2,11 +2,14 @@ package dbworkspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/jdbcworker"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -39,12 +42,18 @@ func (g *gatewayJDBCManualConnector) OpenManual(ctx, lifetime context.Context, a
 	if actor == nil || c.ID <= 0 || c.Version <= 0 || c.sessionHash == "" || !g.service.jdbcManualEnabled(c) {
 		return nil, ErrJDBCAdmission
 	}
+	// The JDBC bridge closes its socket on dial failure. Keep the original
+	// denial for this open only, never for errors on an established session.
+	var updating atomic.Bool
 	dial := func(flow context.Context) (net.Conn, error) {
 		if !g.service.valid(flow, actor, c.ID, c.Version, c.sessionHash, c.executeAccess) {
 			return nil, ErrConflict
 		}
 		conn, err := g.service.gateway.Dial(flow, actor, "database", c.ID, c.Address, c.Port)
 		if err != nil {
+			if errors.Is(err, agentapi.ErrAgentUpdating) {
+				updating.Store(true)
+			}
 			return nil, err
 		}
 		if !g.service.valid(flow, actor, c.ID, c.Version, c.sessionHash, c.executeAccess) || flow.Err() != nil {
@@ -53,10 +62,14 @@ func (g *gatewayJDBCManualConnector) OpenManual(ctx, lifetime context.Context, a
 		}
 		return conn, nil
 	}
-	return g.runtime.OpenAuthorized(ctx, lifetime, c.JDBCDriverID, jdbcworker.OpenOptions{
+	session, err := g.runtime.OpenAuthorized(ctx, lifetime, c.JDBCDriverID, jdbcworker.OpenOptions{
 		Engine: c.Engine, Host: c.Address, Port: c.Port, Database: c.Database,
 		Username: c.Username, Password: password, TLSMode: c.TLSMode,
 	}, dial)
+	if err != nil && updating.Load() {
+		return nil, agentapi.ErrAgentUpdating
+	}
+	return session, err
 }
 
 func (s *Service) WithJDBCManualConnector(connector JDBCManualConnector) *Service {

@@ -180,7 +180,7 @@ WHERE h.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM gateway_paths p WHERE p.
 		if err := rows.Scan(&c.Agent, &c.Name, &agent); err != nil {
 			return nil, err
 		}
-		c.Available = s.hub.SupportsTunnel(agent)
+		c.Available = s.hub != nil && s.hub.SupportsTunnel(agent) && !s.hub.Updating(agent)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -199,11 +199,35 @@ func (s *Service) ProbeDial(ctx context.Context, user *auth.User, p Path, addres
 		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
 	}
 	detail := auth.AuditDetail{}
-	ctx, err = s.admissionAudit(ctx, user, "gateway.probe", fmt.Sprint(p), p, &detail)
-	if err != nil {
-		return nil, err
+	return s.dialAudited(ctx, user, "gateway.probe", fmt.Sprint(p), p, &detail, address, port)
+}
+
+// CheckDatabaseAdmission checks a new operation on an already authorized,
+// pinned connection. The flow watcher must continue to permit cleanup and
+// in-flight replies while new operations are blocked.
+func (s *Service) CheckDatabaseAdmission(ctx context.Context, actor *auth.User, id idgen.ID) error {
+	if actor == nil || actor.ID <= 0 {
+		return authz.ErrDenied
 	}
-	return s.dial(ctx, p, address, port)
+	p, err := s.Get(ctx, "database", id)
+	if err != nil || p.Agent == 0 {
+		return err
+	}
+	if s.hub == nil {
+		return ErrInvalid
+	}
+	agent, err := s.agent(ctx, p.Agent)
+	if err != nil {
+		return err
+	}
+	if !s.hub.Updating(agent) {
+		return nil
+	}
+	detail := auth.AuditDetail{
+		ActorType: "user", ActorID: actor.ID, ResourceType: "gateway",
+		HostID: p.Agent, AgentID: agent, AuthenticationType: "agent_identity",
+	}
+	return s.denyUpdating(ctx, actor, "gateway.open", gatewayTarget("database", id), detail)
 }
 
 func (s *Service) target(ctx context.Context, user *auth.User, kind string, id idgen.ID, address string, port int) (string, Path, error) {
@@ -313,11 +337,7 @@ func (s *Service) Dial(ctx context.Context, user *auth.User, kind string, id idg
 		}
 		detail.ResourceContext = "SSH · " + name
 	}
-	ctx, err = s.admissionAudit(ctx, user, "gateway.open", gatewayTarget(kind, id), p, &detail)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := s.dial(ctx, p, address, port)
+	conn, err := s.dialAudited(ctx, user, "gateway.open", gatewayTarget(kind, id), p, &detail, address, port)
 	if err != nil {
 		return nil, err
 	}

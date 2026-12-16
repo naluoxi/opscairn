@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"sync/atomic"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
@@ -22,6 +25,26 @@ func ReportCredential(ctx context.Context, connection, credential idgen.ID, kind
 		return before(connection, credential, kind)
 	}
 	return auth.ErrAuditInvalid
+}
+
+func (s *Service) dialAudited(ctx context.Context, actor *auth.User, action, target string, p Path, detail *auth.AuditDetail, address string, port int) (net.Conn, error) {
+	ctx, err := s.admissionAudit(ctx, actor, action, target, p, detail)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.dial(ctx, p, address, port)
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return nil, s.denyUpdating(ctx, actor, action, target, *detail)
+	}
+	return conn, err
+}
+
+func (s *Service) denyUpdating(ctx context.Context, actor *auth.User, action, target string, detail auth.AuditDetail) error {
+	detail.Outcome, detail.ReasonCode = "denied", "agent_updating"
+	if err := s.audit.AuditEvent(ctx, actor.Username, action, target, detail); err != nil {
+		return err
+	}
+	return agentapi.ErrAgentUpdating
 }
 
 func (s *Service) admissionAudit(ctx context.Context, actor *auth.User, action, target string, p Path, detail *auth.AuditDetail) (context.Context, error) {

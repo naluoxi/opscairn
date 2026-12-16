@@ -15,6 +15,9 @@ import (
 )
 
 func (s *Service) dial(ctx context.Context, p Path, address string, port int) (net.Conn, error) {
+	if p.Agent != 0 && s.hub == nil {
+		return nil, ErrInvalid
+	}
 	select {
 	case s.slots <- struct{}{}:
 	default:

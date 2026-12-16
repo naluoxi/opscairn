@@ -42,7 +42,7 @@ func openExecutionDatabaseSessionForEngine(lifetime context.Context, db *sql.DB,
 	conn, err := db.Conn(openCtx)
 	if err != nil {
 		cancel()
-		return nil, ErrRemote
+		return nil, remoteError(err)
 	}
 	s := &executionDatabaseSession{ctx: ctx, cancel: cancel, conn: conn, revision: 1}
 	if isMySQL(engine) {

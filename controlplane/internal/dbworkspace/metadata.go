@@ -91,12 +91,12 @@ func (s *Service) MetadataForSession(ctx context.Context, actor *auth.User, toke
 	}
 	db, err := s.open(ctx, c)
 	if err != nil {
-		return Result{}, ErrRemote
+		return Result{}, remoteError(err)
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return Result{}, ErrRemote
+		return Result{}, remoteError(err)
 	}
 	defer tx.Rollback()
 	serverVersion := ""

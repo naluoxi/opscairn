@@ -58,6 +58,9 @@ func (s *Service) GetExecutionSessionContext(ctx context.Context, actor *auth.Us
 	if core == nil {
 		return unknown, ErrBusy
 	}
+	if err := s.checkGateway(ctx, item.connection); err != nil {
+		return unknown, err
+	}
 	result, err := core.sessionContext(ctx)
 	if ctx.Err() != nil {
 		return unknown, ctx.Err()
