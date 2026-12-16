@@ -81,6 +81,9 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 		!strings.Contains(command, "sha256sum --check") || strings.Contains(command, "--token") || strings.Contains(command, "--force") {
 		t.Fatal("expected pinned command scoped to the existing identity and platform", err)
 	}
+	if cmd, err := s.UpdateCommandWithOptions("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", false, true); err != nil || !strings.Contains(cmd, " --disable-remote-update") {
+		t.Fatal("update ignored the remote update option", err)
+	}
 	if _, action := s.UpdateTarget("v0.1.0", "linux", "arm64"); action != "" {
 		t.Fatal("matched a different architecture")
 	}

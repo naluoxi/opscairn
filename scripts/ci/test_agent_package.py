@@ -86,6 +86,9 @@ class AgentPackageTest(unittest.TestCase):
                 ("windows", "amd64"), ("windows", "arm64"),
             })
             for item in manifest["targets"]:
+                if item["os"] == "linux":
+                    self.assertEqual(item["binary_sha256"], hashlib.sha256(b"test agent").hexdigest())
+                    self.assertEqual(item["binary_size"], len(b"test agent"))
                 archive = output / item["filename"]
                 self.assertEqual((sha256(archive), archive.stat().st_size), (item["sha256"], item["size"]))
 

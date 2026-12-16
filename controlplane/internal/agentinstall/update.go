@@ -97,6 +97,10 @@ func SupportsManualUpdate(target Target, method string, action UpdateAction, for
 }
 
 func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method string, force bool) (string, error) {
+	return s.UpdateCommandWithOptions(publicURL, agentID, current, os, arch, method, force, false)
+}
+
+func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch, method string, force, disableRemoteUpdate bool) (string, error) {
 	id, err := uuid.Parse(agentID)
 	target, action := s.UpdateTarget(current, os, arch)
 	if err != nil || id == uuid.Nil || id.String() != agentID || !SupportsManualUpdate(target, method, action, force) {
@@ -125,6 +129,9 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 	arguments := "--server " + shellQuote(publicURL) + updateArgs
 	if method == "" {
 		arguments += " --update-mode linux-systemd"
+	}
+	if disableRemoteUpdate {
+		arguments += " --disable-remote-update"
 	}
 	httpDownload := strings.HasPrefix(publicURL, "http://")
 	return s.pinnedScriptCommand(scriptURL, arguments, httpDownload, "Agent 更新脚本下载或 SHA-256 校验失败，未执行 / Agent update script download or SHA-256 verification failed. The script was not run."), nil

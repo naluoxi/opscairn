@@ -20,7 +20,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
 )
 
-//go:embed assets/*.json assets/install.sh assets/linux-services.sh
+//go:embed assets/*.json assets/install.sh assets/linux-services.sh assets/service-migration.sh
 var assets embed.FS
 
 //go:embed assets/release-update.sh
@@ -34,11 +34,13 @@ var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type Target struct {
-	OS       string `json:"os"`
-	Arch     string `json:"arch"`
-	Filename string `json:"filename"`
-	SHA256   string `json:"sha256"`
-	Size     int64  `json:"size"`
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
+	Filename     string `json:"filename"`
+	SHA256       string `json:"sha256"`
+	Size         int64  `json:"size"`
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	BinarySize   int64  `json:"binary_size,omitempty"`
 }
 
 type Manifest struct {
@@ -72,6 +74,9 @@ func New(settings config.Enrollment) (*Service, error) {
 	for _, target := range manifest.Targets {
 		platform := target.OS + "-" + target.Arch
 		if seen[platform] || !safeName.MatchString(target.Filename) || !digestPattern.MatchString(target.SHA256) || target.Size <= 0 || target.Size > 128*1024*1024 {
+			return nil, ErrUnavailable
+		}
+		if target.OS == "linux" && (!digestPattern.MatchString(target.BinarySHA256) || target.BinarySize <= 0 || target.BinarySize > 128*1024*1024) {
 			return nil, ErrUnavailable
 		}
 		seen[platform] = true
@@ -172,7 +177,12 @@ func (s *Service) Script() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	migration, err := assets.ReadFile("assets/service-migration.sh")
+	if err != nil {
+		return nil, err
+	}
 	content := strings.ReplaceAll(string(template), "# @LINUX_SERVICES@", string(services))
+	content = strings.ReplaceAll(content, "# @SERVICE_MIGRATION@", string(migration))
 	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)
 	content = strings.ReplaceAll(content, "# @AGENT_TARGETS@", choices.String())
 	content = strings.ReplaceAll(content, "# @AGENT_VERSION@", shellQuote(s.manifest.Version))
@@ -180,10 +190,14 @@ func (s *Service) Script() ([]byte, error) {
 }
 
 func (s *Service) Command(publicURL, token, caSHA256 string) string {
-	return s.installationCommand(publicURL, token, caSHA256, "")
+	return s.CommandWithOptions(publicURL, token, caSHA256, false)
 }
 
-func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string) string {
+func (s *Service) CommandWithOptions(publicURL, token, caSHA256 string, disableRemoteUpdate bool) string {
+	return s.installationCommand(publicURL, token, caSHA256, "", disableRemoteUpdate)
+}
+
+func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string, disableRemoteUpdate bool) string {
 	scriptURL, _ := url.JoinPath(publicURL, "api/agent/install.sh")
 	// Preparation and installation belong to the downloaded script. All values
 	// remain individually quoted; the registration token is never a URL value.
@@ -193,6 +207,9 @@ func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string)
 		arguments += " --ca-sha256 " + shellQuote(caSHA256)
 	}
 	arguments += suffix
+	if disableRemoteUpdate {
+		arguments += " --disable-remote-update"
+	}
 	if strings.HasPrefix(publicURL, "http://") {
 		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败，未执行 / Agent installer download or SHA-256 verification failed. The installer was not run.")
 	}
@@ -220,9 +237,13 @@ func (s *Service) pinnedScriptCommand(scriptURL, arguments string, allowHTTP boo
 // ReplacementCommand is used only after the enrollment service has confirmed
 // permanent retirement of this exact Agent ID on the original Host.
 func (s *Service) ReplacementCommand(publicURL, token, caSHA256, expectedOldAgentID string) (string, error) {
+	return s.ReplacementCommandWithOptions(publicURL, token, caSHA256, expectedOldAgentID, false)
+}
+
+func (s *Service) ReplacementCommandWithOptions(publicURL, token, caSHA256, expectedOldAgentID string, disableRemoteUpdate bool) (string, error) {
 	id, err := uuid.Parse(expectedOldAgentID)
 	if err != nil || id.String() != expectedOldAgentID || id == uuid.Nil {
 		return "", errors.New("待替换 Agent 身份无效")
 	}
-	return s.installationCommand(publicURL, token, caSHA256, " --replace-agent "+shellQuote(expectedOldAgentID)), nil
+	return s.installationCommand(publicURL, token, caSHA256, " --replace-agent "+shellQuote(expectedOldAgentID), disableRemoteUpdate), nil
 }

@@ -77,6 +77,13 @@ configure_linux_service() {
         'Could not identify a supported Linux service manager. The installation was left unchanged.' ;;
   esac
   local other
+  if [ "$init_kind" = openrc ]; then
+    for other in /etc/conf.d/opscairn-agent /etc/conf.d/opscairn-agent.*; do
+      [ ! -e "$other" ] && [ ! -L "$other" ] ||
+        fail '检测到 OpenRC 自定义服务配置，请使用原部署方式维护' \
+            'Found OpenRC service overrides. Use the original deployment method.'
+    done
+  fi
   for other in "$systemd_unit" "$init_unit" "$busybox_unit"; do
     [ "$other" = "$unit" ] || { [ ! -e "$other" ] && [ ! -L "$other" ]; } ||
       fail '发现其他 init 方式的 Agent 服务文件，请先核实原部署，未修改 Agent 安装' \
@@ -232,10 +239,8 @@ managed_binary() {
     [[ "$configured" == '{ path='*' ;'* ]] || return 1
     path=${configured#'{ path='}
     path=${path%%' ;'*}
-  elif [ "$init_kind" = procd ] || [ "$init_kind" = openrc ]; then
-    path=$(sed -n "s/^agent_binary='\([^']*\)'$/\1/p" "$unit") || return 1
   else
-    path=$(service_command binary) || return 1
+    path=$(sed -n "s/^agent_binary='\([^']*\)'$/\1/p" "$unit") || return 1
   fi
   [[ "$path" =~ ^/usr/local/lib/opscairn-agent/[A-Za-z0-9][A-Za-z0-9_.-]*/opscairn-agent$ ]] &&
     [ ! -L /usr/local/lib/opscairn-agent ] && [ ! -L "${path%/*}" ] && [ ! -L "$path" ] &&
@@ -276,7 +281,37 @@ uninstall_linux_service() {
   printf '%s\n' 'Agent service uninstalled. Identity files and previous version directories were retained.' >&2 || :
 }
 
-write_linux_init_script() {
+# Render revision 1 exactly for comparison and downgrade. Never evaluate the
+# contents of an existing init script to discover its command or arguments.
+write_linux_unit() {
+  local binary=$1 endpoint=$2 revision=$3 upgrade_arg=
+  if [ "$revision" = 2 ] && [ "$4" = true ]; then
+    upgrade_arg=' --disable-remote-update'
+  fi
+  if [ "$init_kind" = systemd ]; then
+    if [ "$revision" = 2 ]; then
+      printf '%s\n' '# OpsCairn service template: 2'
+    fi
+    cat <<UNIT
+[Unit]
+Description=OpsCairn Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/lib/opscairn-agent
+ExecStart=$binary --endpoint $endpoint --state /var/lib/opscairn-agent/agent-state.json$upgrade_arg
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    return
+  fi
   if [ "$init_kind" = procd ]; then
     cat <<'PROCD_HEADER'
 #!/bin/sh /etc/rc.common
@@ -286,11 +321,19 @@ STOP=10
 USE_PROCD=1
 PROCD_HEADER
     printf "agent_binary='%s'\nendpoint='%s'\nstate_dir='%s'\ninstall_method='linux-procd'\n" "$binary" "$endpoint" "$state_dir"
+    if [ "$revision" = 2 ]; then
+      printf '%s\n' '# OpsCairn service template: 2'
+    fi
     cat <<'PROCD_BODY'
 
 start_service() {
   procd_open_instance agent
-  procd_set_param command "$agent_binary" --endpoint "$endpoint" --state "$state_dir/agent-state.json"
+PROCD_BODY
+    printf '  procd_set_param command "$agent_binary" --endpoint "$endpoint" --state "$state_dir/agent-state.json"%s\n' "$upgrade_arg"
+    if [ "$revision" = 2 ]; then
+      printf '%s\n' '  procd_set_param respawn 10 1 5'
+    fi
+    cat <<'PROCD_BODY'
   procd_set_param env "OPSCAIRN_LINUX_INSTALL_METHOD=$install_method"
   procd_set_param term_timeout 30
   procd_set_param stdout 1
@@ -310,7 +353,9 @@ OPENRC_HEADER
     cat <<'OPENRC_BODY'
 command="$agent_binary"
 directory=/var/lib/opscairn-agent
-command_args="--endpoint $endpoint --state $directory/agent-state.json"
+OPENRC_BODY
+    printf 'command_args="--endpoint $endpoint --state $directory/agent-state.json%s"\n' "$upgrade_arg"
+    cat <<'OPENRC_BODY'
 command_background=true
 pidfile=/run/opscairn-agent.pid
 retry=TERM/30
@@ -323,6 +368,19 @@ depend() {
   use net dns logger
 }
 OPENRC_BODY
+    if [ "$revision" = 2 ]; then
+      cat <<'OPENRC_HOOKS'
+# OpsCairn service template: 2
+start_pre() {
+  checkpath -d -m 0700 /run/opscairn-agent || return 1
+  rm -f /run/opscairn-agent/stop-requested
+}
+
+stop_pre() {
+  touch /run/opscairn-agent/stop-requested
+}
+OPENRC_HOOKS
+    fi
     return
   fi
   cat <<'INIT_HEADER'
@@ -338,6 +396,9 @@ OPENRC_BODY
 ### END INIT INFO
 INIT_HEADER
   printf "agent_binary='%s'\nendpoint='%s'\ninstall_method='linux-%s'\n" "$binary" "$endpoint" "$init_kind"
+  if [ "$revision" = 2 ]; then
+    printf '%s\n' '# OpsCairn service template: 2'
+  fi
   cat <<'INIT_BODY'
 state_dir=/var/lib/opscairn-agent
 run_dir=/run/opscairn-agent
@@ -347,15 +408,35 @@ matching_pid() {
   [ -f "$pidfile" ] && [ ! -L "$pidfile" ] || return 1
   read -r pid < "$pidfile" || return 1
   case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
-  [ "$agent_binary" -ef "/proc/$pid/exe" ]
+INIT_BODY
+  if [ "$revision" = 2 ]; then
+    cat <<'TRIAL_PID'
+  [ "$agent_binary" -ef "/proc/$pid/exe" ] && return 0
+  [ -f "$run_dir/trial" ] && [ ! -L "$run_dir/trial" ] &&
+    read -r trial_pid trial_start < "$run_dir/trial" &&
+    [ "$pid" = "$trial_pid" ] && [ -n "$trial_start" ] &&
+    [ "${agent_binary%/*}/.opscairn-agent.candidate" -ef "/proc/$pid/exe" ] &&
+    [ "$trial_start" = "$(awk '{print $22}' "/proc/$pid/stat")" ]
+TRIAL_PID
+  else
+    printf '%s\n' '  [ "$agent_binary" -ef "/proc/$pid/exe" ]'
+  fi
+  cat <<'INIT_BODY'
 }
 
 start_agent() {
   matching_pid && return 0
+INIT_BODY
+  if [ "$revision" = 2 ]; then
+    printf '%s\n' '  rm -f "$run_dir/stop-requested" || return 1'
+  fi
+  cat <<'INIT_BODY'
   umask 077
   cd "$state_dir" || return 1
   OPSCAIRN_LINUX_INSTALL_METHOD=$install_method "$agent_binary" --endpoint "$endpoint" \
-    --state "$state_dir/agent-state.json" </dev/null >> "$state_dir/agent.log" 2>&1 8>&- &
+INIT_BODY
+  printf '    --state "$state_dir/agent-state.json"%s </dev/null >> "$state_dir/agent.log" 2>&1 8>&- &\n' "$upgrade_arg"
+  cat <<'INIT_BODY'
   child=$!
   printf '%s\n' "$child" > "$pidfile" || return 1
   for attempt in 1 2 3 4 5; do
@@ -367,6 +448,11 @@ start_agent() {
 }
 
 stop_agent() {
+INIT_BODY
+  if [ "$revision" = 2 ]; then
+    printf '%s\n' '  touch "$run_dir/stop-requested" || return 1'
+  fi
+  cat <<'INIT_BODY'
   if matching_pid; then
     kill -TERM "$pid" || { matching_pid && return 1; }
     remaining=30
@@ -395,4 +481,81 @@ case "$1" in
   restart|force-reload) stop_agent && start_agent ;;
 esac
 INIT_BODY
+}
+
+# Only migrate byte-for-byte matches. A managed comment alone says nothing
+# about local edits, extra arguments or systemd overrides.
+inspect_linux_unit() {
+  local path existing_endpoint revision=1 disabled=false dropins
+  [ -f "$unit" ] && [ -O "$unit" ] && [ ! -L "$unit" ] || return 1
+  if [ "$init_kind" = systemd ]; then
+    path=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit") || return 1
+    existing_endpoint=$(sed -n 's/^ExecStart=[^ ]* --endpoint \([^ ]*\) .*/\1/p' "$unit") || return 1
+    dropins=$(systemctl show -p DropInPaths opscairn-agent.service) || return 1
+    case "$dropins" in
+      ''|DropInPaths=) ;;
+      *) preserve_unit=true ;;
+    esac
+  else
+    path=$(sed -n "s/^agent_binary='\([^']*\)'$/\1/p" "$unit") || return 1
+    existing_endpoint=$(sed -n "s/^endpoint='\([^']*\)'$/\1/p" "$unit") || return 1
+  fi
+  [[ "$path" =~ ^/usr/local/lib/opscairn-agent/[A-Za-z0-9][A-Za-z0-9_.-]*/opscairn-agent$ ]] || return 1
+  [[ "$existing_endpoint" =~ ^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):[0-9]+$ ]] || return 1
+  if grep -Fxq '# OpsCairn service template: 2' "$unit"; then
+    revision=2
+  fi
+  if grep -Fq -- '--disable-remote-update' "$unit"; then
+    disabled=true
+    remote_disabled=true
+  fi
+  write_linux_unit "$path" "$existing_endpoint" "$revision" "$disabled" | cmp -s - "$unit" || return 1
+  installed_path=$path
+  installed_endpoint=$existing_endpoint
+}
+
+prepare_linux_unit() {
+  local revision
+  if revision=$("$work/opscairn-agent" --service-template-version 2>/dev/null); then
+    [ "$revision" = 2 ] || fail '服务模板版本不兼容' 'Unsupported Agent service template revision.'
+  else
+    # Legacy Go flag parsers exit 2 for the unknown option.
+    [ "$?" = 2 ] || fail '服务模板探测失败' 'Could not probe the Agent service template.'
+    revision=1
+  fi
+  if [ "$preserve_unit" = true ]; then
+    [ "$revision" = 2 ] || ! grep -Fq -- '--disable-remote-update' "$unit" ||
+      fail '旧 Agent 无法使用当前服务参数，请在主机上核实服务配置' \
+        'The older Agent does not support the current service arguments. Review the service configuration on the host.'
+    printf '%s\n' '保留 systemd 覆盖配置，仅手动更新程序。' \
+        'Keeping the systemd overrides. Only the Agent binary will be updated.' >&2
+    return
+  fi
+  write_linux_unit "$binary" "$endpoint" "$revision" "$remote_disabled" > "$work/opscairn-agent.service"
+  if [ -f "$unit" ] && cmp -s "$unit" "$work/opscairn-agent.service"; then
+    return
+  fi
+  unit_tmp=$(mktemp "${unit%/*}/.opscairn-agent.XXXXXXXX")
+  if [ "$init_kind" = systemd ]; then
+    install -m 644 "$work/opscairn-agent.service" "$unit_tmp"
+  else
+    install -m 755 "$work/opscairn-agent.service" "$unit_tmp"
+  fi
+}
+
+apply_linux_unit() {
+  if [ "$remote_disabled" = true ]; then
+    : > "$disable_file"
+  elif [ "$remote_option" = enable ]; then
+    rm -f -- "$disable_file"
+  fi
+  if [ "$preserve_unit" = false ]; then
+    service_digest "$work/opscairn-agent.service" > "$template_hash"
+  fi
+  if [ -n "$unit_tmp" ]; then
+    unit_installed=true
+    mv -f "$unit_tmp" "$unit"
+    unit_tmp=
+    service_reload
+  fi
 }

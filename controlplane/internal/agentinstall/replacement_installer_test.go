@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,12 @@ func TestReplacementCommandRequiresExactExplicitIdentity(t *testing.T) {
 	replacement, err := service.ReplacementCommand(webURL, "private-token", "private-ca", installerOldID)
 	if err != nil || replacement != ordinary+" --replace-agent '"+installerOldID+"'" {
 		t.Fatal("replacement command did not bind the exact old identity", err)
+	}
+	if cmd := service.CommandWithOptions(webURL, "private-token", "private-ca", true); cmd != ordinary+" --disable-remote-update" {
+		t.Fatal("ordinary installation ignored the remote update option")
+	}
+	if cmd, err := service.ReplacementCommandWithOptions(webURL, "private-token", "private-ca", installerOldID, true); err != nil || cmd != replacement+" --disable-remote-update" {
+		t.Fatal("replacement ignored the remote update option", err)
 	}
 	check := exec.Command("bash", "-n")
 	check.Stdin = strings.NewReader(replacement)
@@ -57,7 +64,7 @@ func newInstallerFixture(t *testing.T, invalidDigest bool) *installerFixture {
 	f := &installerFixture{
 		root: root, state: filepath.Join(root, "state"), binary: filepath.Join(root, "binary/v1/opscairn-agent"),
 		unit: filepath.Join(root, "systemd/opscairn-agent.service"), trace: filepath.Join(root, "trace"), active: filepath.Join(root, "active"),
-		identity: make(map[string][]byte), previousBinary: []byte("previous-version-binary"), previousUnit: []byte("previous-unit-without-token"),
+		identity: make(map[string][]byte), previousBinary: []byte("previous-version-binary"),
 	}
 	for _, directory := range []string{f.state, filepath.Dir(f.binary), filepath.Dir(f.unit), filepath.Join(root, "run-systemd"), filepath.Join(root, "proc/1"), filepath.Join(root, "commands")} {
 		if err := os.MkdirAll(directory, 0700); err != nil {
@@ -71,6 +78,23 @@ func newInstallerFixture(t *testing.T, invalidDigest bool) *installerFixture {
 	if err := os.Symlink("/lib/systemd/systemd", filepath.Join(root, "proc/1/exe")); err != nil {
 		t.Fatal(err)
 	}
+	f.previousUnit = []byte(fmt.Sprintf(`[Unit]
+Description=OpsCairn Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=%[1]s
+ExecStart=%[2]s --endpoint isolated.invalid:9091 --state %[1]s/agent-state.json
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+`, f.state, f.binary))
 	fixtureWrite(t, f.binary, f.previousBinary, 0755)
 	fixtureWrite(t, f.unit, f.previousUnit, 0644)
 	fixtureWrite(t, f.active, []byte("active"), 0600)
@@ -79,6 +103,14 @@ func newInstallerFixture(t *testing.T, invalidDigest bool) *installerFixture {
 	fixtureWrite(t, filepath.Join(root, "commands/uname"), []byte("#!/bin/bash\ncase \"$1\" in -s) printf 'Linux\\n';; -m) printf 'x86_64\\n';; *) exit 1;; esac\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/systemctl"), []byte(`#!/bin/bash
 case "$1" in
+  show)
+    case "$3" in
+      DropInPaths) echo "DropInPaths=${TEST_DROPINS:-}" ;;
+      MainPID) echo 'MainPID=123' ;;
+      FragmentPath) echo "FragmentPath=$TEST_ROOT/systemd/opscairn-agent.service" ;;
+      ExecStart) echo "ExecStart={ path=$TEST_ROOT/binary/v1/opscairn-agent ; }" ;;
+      *) exit 1 ;;
+    esac ;;
   is-system-running) printf 'running\n' ;;
   is-active) test -f "$TEST_ROOT/active" ;;
   is-enabled) test -f "$TEST_ROOT/enabled" ;;
@@ -115,8 +147,9 @@ cp "$TEST_ROOT/artifact.tar.gz" "$output"
 `), 0755)
 	fakeAgent := []byte(`#!/bin/bash
 case "$1" in
-  --version) printf 'version\n' >> "$TEST_TRACE"; printf 'v1\n'; exit 0 ;;
-  --check-identity|--check-replacement)
+  --version) printf 'version\n' >> "$TEST_TRACE"; echo "${TEST_VERSION:-v1}"; exit 0 ;;
+  --service-template-version) test "${TEST_LEGACY:-0}" != 1 || exit 2; echo 2; exit 0 ;;
+  --check-identity|--check-replacement|--check-update-agent)
     printf 'check\n' >> "$TEST_TRACE"
     test "${TEST_CHECK_FAIL:-0}" != 1
     exit $? ;;
@@ -211,6 +244,11 @@ func (f *installerFixture) run(t *testing.T, replacement bool, extra ...string) 
 	if replacement {
 		arguments = append(arguments, "--replace-agent", installerOldID)
 	}
+	return f.runArgs(t, arguments, extra...)
+}
+
+func (f *installerFixture) runArgs(t *testing.T, arguments []string, extra ...string) ([]byte, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "/bin/bash", arguments...)
