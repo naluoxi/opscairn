@@ -34,6 +34,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "Discard unsaved changes?",
   "common.forms.fangQiEdit": "Discard changes",
   "common.forms.jiXuEdit": "Continue editing",
+  "common.forms.agentUpdating": "Agent is updating. Try again later.",
   "common.forms.saveFailedQingZhongShi": "Save failed. Please try again.",
   "common.forms.requestTimeout": "Request timed out. {fallback}",
   "common.forms.wangLuoConnectionFailed": "Network connection failed. {fallback}",

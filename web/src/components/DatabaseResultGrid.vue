@@ -261,7 +261,9 @@ async function save() {
     saveReceipt.value = page.transaction ? tr('database.databaseResultGrid.yiXieRuXingDaiSubmit', { count: changes.length }) : tr('database.databaseResultGrid.yiSubmitXing', { count: changes.length })
   } catch (error) {
     const code = isAxiosError(error) ? error.response?.data?.code : undefined
-    if (code === 'grid_rejected') {
+    if (code === 'agent_updating') {
+      void alertDialog(tr('common.forms.agentUpdating'), tr('database.databaseResultGrid.editWeiSave'))
+    } else if (code === 'grid_rejected') {
       try {
         capability.value = await databaseApi.inspectGrid(page)
         if (!capability.value.writable?.length) stopReason.value = tr('database.databaseResultGrid.resultYeYiShiXiaoQingAgainQuery')

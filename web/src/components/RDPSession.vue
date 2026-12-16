@@ -143,10 +143,14 @@ function connect(shareSpace = true) {
   }
   const onError = (error: { message: string }) => {
     if (client !== current) return
-    message.value = error.message || tr('workspace.rdpSession.rdpConnectionFailedQingJianChaJieFuWu')
+    message.value = error.message === 'agent_updating'
+      ? tr('common.forms.agentUpdating')
+      : error.message || tr('workspace.rdpSession.rdpConnectionFailedQingJianChaJieFuWu')
   }
   current.onerror = onError
-  tunnel.onerror = () => onError({ message: tr('workspace.rdpSession.rdpConnectionYiDuanKaiQingMuBiaoStatus') })
+  tunnel.onerror = () => {
+    if (!message.value) onError({ message: tr('workspace.rdpSession.rdpConnectionYiDuanKaiQingMuBiaoStatus') })
+  }
   tunnel.onstatechange = (state) => {
     if (state === Guacamole.Tunnel.State.CLOSED && client === current) current.disconnect()
   }

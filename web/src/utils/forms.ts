@@ -51,15 +51,21 @@ function formFailure(error: unknown) {
   return error as { code?: string; response?: { data?: { error?: unknown; code?: string } } } | undefined
 }
 
+export function isAgentUpdating(error: unknown): boolean {
+  return formFailure(error)?.response?.data?.code === 'agent_updating'
+}
+
 export function hasFormErrorDetail(error: unknown): boolean {
   const failure = formFailure(error)
   const detail = failure?.response?.data?.error
-  return (typeof detail === 'string' && !!detail.trim()) ||
+  return isAgentUpdating(error) ||
+    (typeof detail === 'string' && !!detail.trim()) ||
     ['ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK'].includes(failure?.code ?? '')
 }
 
 export function formError(error: unknown, fallback = tr('common.forms.saveFailedQingZhongShi')): string {
   const failure = formFailure(error)
+  if (isAgentUpdating(error)) return tr('common.forms.agentUpdating')
   if (failure?.response?.data?.code === 'grant_conflict') return tr('account.usersView.grantConflict')
   const detail = failure?.response?.data?.error
   if (typeof detail === 'string' && detail.trim()) return detail

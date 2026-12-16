@@ -52,7 +52,10 @@ function connect() {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   const channel = new WebSocket(url)
   channel.addEventListener('close', (event) => {
-    if (client === current && event.code === 4409) {
+    if (client !== current) return
+    if (event.code === 4410) {
+      message.value = tr('common.forms.agentUpdating')
+    } else if (event.code === 4409) {
       message.value = tr('workspace.vncSession.gaiAssetYiYouVncSessionKaiHouReconnect')
     }
   })

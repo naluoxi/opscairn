@@ -206,6 +206,17 @@ try {
     assert.equal(f.saved.size, 0)
   }
 
+  // A pre-dispatch upgrade refusal is conclusive even though it is HTTP 503.
+  for (const code of ['agent_updating', 'outcome_unknown']) {
+    const f = fixture({ api: { startFileUndo: async () => { throw responseError(503, code) } } })
+    await f.controller.start(change.operation_id)
+    assert.equal(f.state().uncertain, code === 'outcome_unknown')
+    if (code === 'agent_updating') {
+      assert.match(f.state().error, /Agent 正在升级/)
+      assert.equal(f.saved.size, 0)
+    }
+  }
+
   // Switching account/conversation or unmounting discards late replies and diffs.
   for (const next of ['actor', 'conversation', 'dispose']) {
     const pending = deferred()

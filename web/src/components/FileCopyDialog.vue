@@ -3,6 +3,7 @@ import { tr } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { filesApi, maxFileSize, type FileCopyDirection, type FileTarget } from '@/apis/files'
 import { hostApi } from '@/apis/hosts'
+import { isAgentUpdating } from '@/utils/forms'
 import { runFileCopyBatch } from '@/utils/fileCopyBatch'
 import { personalSpaceApi } from '@/apis/personalSpace'
 import { sshApi, type SSHConnection } from '@/apis/ssh'
@@ -111,8 +112,12 @@ async function load(path = listAsset ? '' : '/', historyIndex?: number, resetHis
     history.commit(result.path, historyIndex)
     entries.value = result.entries
     truncated.value = 'truncated' in result && result.truncated === true
-  } catch {
-    if (!request.signal.aborted) listError.value = tr('files.fileCopyDialog.cannotReadDirectoryQingJianChaHuoConnectionPermission')
+  } catch (cause) {
+    if (!request.signal.aborted) {
+      listError.value = isAgentUpdating(cause)
+        ? tr('common.forms.agentUpdating')
+        : tr('files.fileCopyDialog.cannotReadDirectoryQingJianChaHuoConnectionPermission')
+    }
   } finally {
     if (!request.signal.aborted) loading.value = false
   }

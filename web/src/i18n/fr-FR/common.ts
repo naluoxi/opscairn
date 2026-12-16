@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "Abandonner les modifications non enregistrées ?",
   "common.forms.jiXuEdit": "Continuer la modification",
   "common.forms.requestTimeout": "Délai de requête dépassé. {fallback}",
+  "common.forms.agentUpdating": "Mise à jour de l’Agent en cours. Réessayez plus tard.",
   "common.forms.saveFailedQingZhongShi": "Échec de l’enregistrement. Veuillez réessayer.",
   "common.forms.wangLuoConnectionFailed": "Échec de la connexion réseau. {fallback}",
   "common.gatewaySelector.fangWenLuJing": "Chemin d’accès",

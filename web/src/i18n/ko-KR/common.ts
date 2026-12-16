@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "저장하지 않은 변경 사항을 버리시겠습니까?",
   "common.forms.jiXuEdit": "계속 편집",
   "common.forms.requestTimeout": "요청 시간이 초과되었습니다. {fallback}",
+  "common.forms.agentUpdating": "Agent 업데이트 중입니다. 나중에 다시 시도하세요.",
   "common.forms.saveFailedQingZhongShi": "저장하지 못했습니다. 다시 시도하세요.",
   "common.forms.wangLuoConnectionFailed": "네트워크 연결에 실패했습니다. {fallback}",
   "common.gatewaySelector.fangWenLuJing": "접속 경로",

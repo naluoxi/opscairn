@@ -35,6 +35,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "放弃未保存的修改？",
   "common.forms.fangQiEdit": "放弃修改",
   "common.forms.jiXuEdit": "继续编辑",
+  "common.forms.agentUpdating": "Agent 正在升级，请稍后重试。",
   "common.forms.saveFailedQingZhongShi": "保存失败，请重试。",
   "common.forms.requestTimeout": "请求超时。{fallback}",
   "common.forms.wangLuoConnectionFailed": "网络连接失败。{fallback}",

@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "Descartar alterações não salvas?",
   "common.forms.jiXuEdit": "Continuar editando",
   "common.forms.requestTimeout": "Tempo limite da solicitação excedido. {fallback}",
+  "common.forms.agentUpdating": "Agent em atualização. Tente novamente mais tarde.",
   "common.forms.saveFailedQingZhongShi": "Falha ao salvar. Tente novamente.",
   "common.forms.wangLuoConnectionFailed": "Falha na conexão de rede. {fallback}",
   "common.gatewaySelector.fangWenLuJing": "Caminho de acesso",

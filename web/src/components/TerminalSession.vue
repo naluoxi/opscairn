@@ -119,6 +119,7 @@ const personalSpaceLabel = computed(() => {
       umount_missing: tr('workspace.terminalSession.muBiaoQueShaoXieZaiGongJu'),
       mount_path_in_use: tr('workspace.terminalSession.geRenSpaceGuaZaiLuYiZhanYong'),
       storage_unavailable: tr('workspace.terminalSession.geRenSpaceCunChuUnavailable'),
+      agent_updating: tr('common.forms.agentUpdating'),
       agent_unavailable: tr('workspace.terminalSession.agentUnavailableGeRenSpaceGuaZaiFailed'),
       mount_result_unknown: tr('workspace.terminalSession.geRenSpaceGuaZaiResultWeiConfirm'),
       mount_not_confirmed: tr('workspace.terminalSession.geRenSpaceGuaZaiResultWeiConfirm'),
@@ -514,6 +515,11 @@ function connect() {
         personalSpace.value = { state: control.state, path: control.path, code: control.code }
         if (['off', 'disabled', 'unmounted', 'unsupported'].includes(control.state) || control.code === 'mount_unavailable') mountRequested.value = false
       }
+      return
+    }
+    if (control.type === 'error' && control.code === 'agent_updating') {
+      setState('disconnected')
+      term?.writeln(tr('common.forms.agentUpdating'))
       return
     }
     if (!isSSH) {
