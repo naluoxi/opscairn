@@ -21,6 +21,25 @@ import (
 const replacementOldID = "9721ce48-746b-4556-8e17-02e07710c533"
 const replacementNewID = "be86505d-7fba-42b9-9d26-de621420ba9a"
 
+func TestInAgentSystemdUnit(t *testing.T) {
+	for _, tc := range []struct {
+		cgroups string
+		want    bool
+	}{
+		{"4:cpu:/system.slice/opscairn-agent.service\n1:name=systemd:/system.slice/opscairn-agent.service\n", true},
+		{"0::/system.slice/opscairn-agent.service\n", true},
+		{"1:cpu:/system.slice/opscairn-agent.service\n", false},
+		{"0::/system.slice/other.service\n", false},
+		{"0::/system.slice/opscairn-agent.service/child\n", false},
+		{"0::/user.slice/opscairn-agent.service\n", false},
+		{"", false},
+	} {
+		if got := inAgentSystemdUnit(tc.cgroups); got != tc.want {
+			t.Errorf("inAgentSystemdUnit(%q) = %v, want %v", tc.cgroups, got, tc.want)
+		}
+	}
+}
+
 func replacementTestDir(t *testing.T) string {
 	t.Helper()
 	// TempDir's numbered child uses 0777 and the caller's umask. Build the
