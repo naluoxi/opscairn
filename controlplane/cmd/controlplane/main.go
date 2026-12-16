@@ -216,6 +216,7 @@ func run(configPath, dotEnvPath string) error {
 		return err
 	}
 	apiServer.WithAgentEnrollment(enrollSvc, installer, cfg.Enrollment)
+	hub.StartUpdates(retentionCtx, db, authSvc, installer)
 
 	sshService := sshaccess.NewService(db, ids, vault, authorizer, authSvc)
 	apiServer.WithSSH(sshService).WithVNCVault(vault)

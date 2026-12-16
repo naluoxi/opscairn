@@ -221,6 +221,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			c.AbortWithStatusJSON(503, gin.H{"error": "Agent 接入服务不可用"})
 		}
 	})
+	s.registerAgentUpdates(admin)
 	admin.GET("/hosts/:host_id/agent-enrollment", func(c *gin.Context) {
 		id, ok := resourceID(c, "host_id")
 		if !ok {
@@ -259,6 +260,18 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			"version": version, "platforms": platforms, "windows_available": len(windows) != 0, "windows_architectures": windows,
 			"macos_architectures": macOS,
 			"agent_version":       status.AgentVersion, "agent_os": status.AgentOS, "agent_arch": status.AgentArch}
+		if updates := s.hub.Updates(); updates != nil {
+			enabled, state, task, err := updates.Status(c.Request.Context(), id, status.AgentID)
+			if err != nil {
+				enrollmentError(c, err)
+				return
+			}
+			response["auto_update_enabled"] = enabled
+			response["remote_update_state"] = state
+			if task != nil {
+				response["update_task"] = task
+			}
+		}
 		if target, action := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch); status.Bound && action != "" {
 			supported := agentinstall.SupportsManualUpdate(target, status.AgentInstallMethod, action, action != agentinstall.Upgrade)
 			update := gin.H{"version": version, "command_available": supported}
@@ -266,6 +279,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 				update["macos_system_service"] = true
 			}
 			if action == agentinstall.Upgrade {
+				update["sha256"] = target.SHA256
 				response["update"] = update
 			} else if supported {
 				update["action"] = action
@@ -280,11 +294,12 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			return
 		}
 		var request struct {
-			AgentID     string `json:"agent_id"`
-			FromVersion string `json:"from_version"`
-			ToVersion   string `json:"to_version"`
-			Force       bool   `json:"force"`
-			PageOrigin  string `json:"page_origin"`
+			AgentID             string `json:"agent_id"`
+			DisableRemoteUpdate bool   `json:"disable_remote_update"`
+			FromVersion         string `json:"from_version"`
+			ToVersion           string `json:"to_version"`
+			Force               bool   `json:"force"`
+			PageOrigin          string `json:"page_origin"`
 		}
 		if !decodeEnrollmentInput(c, &request) {
 			return
@@ -309,7 +324,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			enrollmentError(c, enrollment.ErrAgentLifecycleConflict)
 			return
 		}
-		command, err := s.installer.UpdateCommand(publicURL, status.AgentID, status.AgentVersion, target.OS, target.Arch, status.AgentInstallMethod, request.Force)
+		command, err := s.installer.UpdateCommandWithOptions(publicURL, status.AgentID, status.AgentVersion, target.OS, target.Arch, status.AgentInstallMethod, request.Force, request.DisableRemoteUpdate)
 		if err != nil {
 			c.JSON(503, gin.H{"error": "Agent 更新包校验失败或暂不可用"})
 			return
@@ -345,10 +360,11 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			return
 		}
 		var request struct {
-			Replace        bool   `json:"replace"`
-			ReplaceAgentID string `json:"replace_agent_id"`
-			PageOrigin     string `json:"page_origin"`
-			Platform       string `json:"platform"`
+			DisableRemoteUpdate bool   `json:"disable_remote_update"`
+			Replace             bool   `json:"replace"`
+			ReplaceAgentID      string `json:"replace_agent_id"`
+			PageOrigin          string `json:"page_origin"`
+			Platform            string `json:"platform"`
 		}
 		if !decodeEnrollmentInput(c, &request) {
 			return
@@ -360,7 +376,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		}
 		windows := request.Platform == "windows"
 		macOS := request.Platform == "darwin"
-		if request.Platform != "" && request.Platform != "linux" && !windows && !macOS {
+		if request.DisableRemoteUpdate && (windows || macOS) || request.Platform != "" && request.Platform != "linux" && !windows && !macOS {
 			c.JSON(400, gin.H{"error": "此平台没有安装命令", "code": "enrollment_platform_unsupported"})
 			return
 		}
@@ -417,13 +433,13 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		} else if macOS {
 			command = s.installer.MacOSRecoveryCommand(publicURL, token, pin, macOSTargets, request.ReplaceAgentID)
 		} else if request.ReplaceAgentID != "" {
-			command, err = s.installer.ReplacementCommand(publicURL, token, pin, request.ReplaceAgentID)
+			command, err = s.installer.ReplacementCommandWithOptions(publicURL, token, pin, request.ReplaceAgentID, request.DisableRemoteUpdate)
 			if err != nil {
 				enrollmentError(c, err)
 				return
 			}
 		} else {
-			command = s.installer.Command(publicURL, token, pin)
+			command = s.installer.CommandWithOptions(publicURL, token, pin, request.DisableRemoteUpdate)
 		}
 		c.JSON(201, gin.H{"command": command, "expires_at": expiry, "http_download": strings.HasPrefix(publicURL, "http://")})
 	})
