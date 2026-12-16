@@ -84,10 +84,22 @@ func SupportsUpdateCommand(target Target, method string) bool {
 	}
 }
 
+func SupportsManualUpdate(target Target, method string, action UpdateAction, force bool) bool {
+	if !action.Allows(force) {
+		return false
+	}
+	// Older Agents on systemd < 232 reported no method. Only offer a
+	// forward update whose installer verifies the running systemd unit.
+	if target.OS == "linux" && method == "" {
+		return action == Upgrade && !force
+	}
+	return SupportsUpdateCommand(target, method)
+}
+
 func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method string, force bool) (string, error) {
 	id, err := uuid.Parse(agentID)
 	target, action := s.UpdateTarget(current, os, arch)
-	if err != nil || id == uuid.Nil || id.String() != agentID || !action.Allows(force) || !SupportsUpdateCommand(target, method) {
+	if err != nil || id == uuid.Nil || id.String() != agentID || !SupportsManualUpdate(target, method, action, force) {
 		return "", ErrUnavailable
 	}
 	file, _, err := s.OpenArtifact(target.Filename)
@@ -111,6 +123,9 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 		return s.macOSPinnedCommand(publicURL, updateArgs+" --update-mode "+shellQuote(method), s.MacOSTargets()), nil
 	}
 	arguments := "--server " + shellQuote(publicURL) + updateArgs
+	if method == "" {
+		arguments += " --update-mode linux-systemd"
+	}
 	httpDownload := strings.HasPrefix(publicURL, "http://")
 	return s.pinnedScriptCommand(scriptURL, arguments, httpDownload, "Agent 更新脚本下载或 SHA-256 校验失败，未执行 / Agent update script download or SHA-256 verification failed. The script was not run."), nil
 }

@@ -260,7 +260,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			"macos_architectures": macOS,
 			"agent_version":       status.AgentVersion, "agent_os": status.AgentOS, "agent_arch": status.AgentArch}
 		if target, action := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch); status.Bound && action != "" {
-			supported := agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod)
+			supported := agentinstall.SupportsManualUpdate(target, status.AgentInstallMethod, action, action != agentinstall.Upgrade)
 			update := gin.H{"version": version, "command_available": supported}
 			if status.AgentInstallMethod == "darwin-launchdaemon" {
 				update["macos_system_service"] = true
@@ -305,7 +305,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			return
 		}
 		target, action := s.installer.UpdateTarget(status.AgentVersion, status.AgentOS, status.AgentArch)
-		if !action.Allows(request.Force) || !agentinstall.SupportsUpdateCommand(target, status.AgentInstallMethod) {
+		if !agentinstall.SupportsManualUpdate(target, status.AgentInstallMethod, action, request.Force) {
 			enrollmentError(c, enrollment.ErrAgentLifecycleConflict)
 			return
 		}

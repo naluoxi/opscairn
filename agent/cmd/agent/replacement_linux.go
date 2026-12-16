@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -62,6 +63,18 @@ func checkLocalIdentity(statePath string) error {
 	return nil
 }
 
+func inAgentSystemdUnit(cgroups string) bool {
+	const unit = "/system.slice/opscairn-agent.service"
+	for line := range strings.SplitSeq(cgroups, "\n") {
+		hierarchy, rest, _ := strings.Cut(line, ":")
+		controllers, path, _ := strings.Cut(rest, ":")
+		if path == unit && (controllers == "name=systemd" || (hierarchy == "0" && controllers == "")) {
+			return true
+		}
+	}
+	return false
+}
+
 func localInstallMethod(statePath string) string {
 	const standardState = "/var/lib/opscairn-agent/agent-state.json"
 	const openWrtState = "/etc/opscairn-agent/agent-state.json"
@@ -72,9 +85,6 @@ func localInstallMethod(statePath string) string {
 	if err != nil || filepath.Base(executable) != "opscairn-agent" ||
 		filepath.Dir(filepath.Dir(executable)) != "/usr/local/lib/opscairn-agent" {
 		return ""
-	}
-	if statePath == standardState && os.Getenv("INVOCATION_ID") != "" {
-		return "linux-systemd"
 	}
 	init, err := os.Readlink("/proc/1/exe")
 	if err != nil {
@@ -89,6 +99,12 @@ func localInstallMethod(statePath string) string {
 		return ""
 	}
 	switch {
+	case initName == "systemd":
+		cgroups, err := os.ReadFile("/proc/self/cgroup")
+		if err == nil && inAgentSystemdUnit(string(cgroups)) {
+			return "linux-systemd"
+		}
+		return ""
 	case method == "linux-openrc" && (initName == "openrc-init" || initName == "init" || initName == "busybox" || initName == "busybox.static"):
 		return method
 	case method == "linux-sysvinit" && initName == "init":

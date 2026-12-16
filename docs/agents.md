@@ -39,6 +39,8 @@ The identity folder holds the Agent's certificate and private key. Keep it when 
 
 When the Panel ships a newer Agent, select **View update command** on the host's **Agent** tab and run the command on the host. Both final releases and release candidates support direct updates. You can follow `v0.1.0 → v0.1.1-rc.1 → v0.1.1-rc.2 → v0.1.1` or skip intermediate versions.
 
+If a Linux Agent does not report its installation method, the Panel only offers a manual upgrade to a newer version. The command checks the running systemd service, binary, version, and Agent identity before replacing anything. For other installation methods, use the original deployment procedure.
+
 For a standard installation, the tab also offers a reinstall command when the versions match, or a downgrade command showing both versions when the bundled Agent is older. These commands include `--force` (`-Force` on Windows) and preserve the Agent's identity. Development builds do not offer these commands. On Linux, the updater restores the previous binary if the replacement service fails to start.
 
 ## Retire or replace an Agent
