@@ -867,3 +867,9 @@ func (m *linuxManager) recover() error {
 	}
 	return nil
 }
+
+func (m *linuxManager) busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.entries) > 0
+}

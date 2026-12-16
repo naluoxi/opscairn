@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mountmanager "github.com/naluoxi/opscairn/agent/internal/personalspace"
@@ -25,6 +26,7 @@ type personalMountSession struct {
 	client    agentv1.AgentChannelClient
 	slots     chan struct{}
 	out       chan<- *agentv1.AgentMessage
+	pending   atomic.Int32
 	commands  chan *agentv1.PersonalMountCommand
 	done      chan struct{}
 }
@@ -36,12 +38,15 @@ func newPersonalMountSession(ctx context.Context, manager *mountmanager.Manager,
 	return s
 }
 func (s *personalMountSession) enqueue(cmd *agentv1.PersonalMountCommand) {
+	s.pending.Add(1)
 	select {
 	case s.commands <- cmd:
+		return
 	case <-s.ctx.Done():
 	default:
 		s.report(cmd.GetRequestId(), personalspace.Status{ID: cmd.GetMountId(), State: "failed", Code: "command_queue_full"})
 	}
+	s.pending.Add(-1)
 }
 func (s *personalMountSession) close() {
 	s.cancel()
@@ -90,21 +95,25 @@ func (s *personalMountSession) run() {
 			st := personalspace.Status{ID: cmd.GetMountId(), State: "failed", Code: "invalid_mount_command"}
 			if !personalspace.ValidID(cmd.GetRequestId()) || !personalspace.ValidID(cmd.GetMountId()) || len(cmd.GetToken()) != 48 {
 				s.report(cmd.GetRequestId(), st)
+				s.pending.Add(-1)
 				continue
 			}
 			if _, err := hex.DecodeString(cmd.Token); err != nil {
 				s.report(cmd.RequestId, st)
+				s.pending.Add(-1)
 				continue
 			}
 			if s.manager == nil {
 				st.Code = "unsupported_platform"
 				s.report(cmd.RequestId, st)
+				s.pending.Add(-1)
 				continue
 			}
 			token, exists := known[cmd.MountId]
 			if cmd.Action != agentv1.PersonalMountAction_PERSONAL_MOUNT_ACTION_STOP && exists && subtle.ConstantTimeCompare([]byte(token), []byte(cmd.Token)) != 1 {
 				st.Code = "mount_token_mismatch"
 				s.report(cmd.RequestId, st)
+				s.pending.Add(-1)
 				continue
 			}
 			commandCtx, cancel := context.WithTimeout(s.ctx, 22*time.Second)
@@ -165,6 +174,7 @@ func (s *personalMountSession) run() {
 				delete(known, cmd.MountId)
 				delete(last, cmd.MountId)
 			}
+			s.pending.Add(-1)
 		}
 	}
 }
