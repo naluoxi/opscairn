@@ -20,7 +20,11 @@ func localInstallMethod(statePath string) string {
 	if err != nil {
 		return ""
 	}
-	if binary == filepath.Join(darwinSystemRoot, "opscairn-agent") &&
+	if binary != darwinEntry(statePath) && binary != filepath.Join(filepath.Dir(statePath), "active-agent") &&
+		binary != filepath.Join(filepath.Dir(statePath), ".opscairn-agent.candidate") {
+		return ""
+	}
+	if darwinEntry(statePath) == filepath.Join(darwinSystemRoot, "opscairn-agent") &&
 		statePath == filepath.Join(darwinSystemRoot, "state", "agent-state.json") {
 		account, err := user.Current()
 		if err == nil && account.Username == darwinServiceUser {
@@ -37,7 +41,7 @@ func localInstallMethod(statePath string) string {
 		return ""
 	}
 	root := filepath.Join(home, "Library", "Application Support", "OpsCairn Agent")
-	if binary != filepath.Join(root, "opscairn-agent") ||
+	if darwinEntry(statePath) != filepath.Join(root, "opscairn-agent") ||
 		statePath != filepath.Join(root, "state", "agent-state.json") {
 		return ""
 	}

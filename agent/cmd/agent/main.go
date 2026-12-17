@@ -89,9 +89,9 @@ func runAgent(lifetime context.Context) {
 	flag.StringVar(&dockerManager.Host, "docker-socket", "unix:///var/run/docker.sock", "人工Docker管理Unix Socket；挂载Socket具有高度宿主权限")
 	smartConfigPath := flag.String("smart-sampling-config", "", "可选 SMART 采样 JSON 配置文件")
 	disableRemoteUpdate := flag.Bool("disable-remote-update", false, "禁止由 Panel 发起的一键升级和自动升级")
-	templateVersion := flag.Bool("service-template-version", false, "输出支持的 Linux 服务模板修订后退出")
+	templateVersion := flag.Bool("service-template-version", false, "输出支持的服务模板修订后退出")
 	flag.Parse()
-	if *templateVersion && runtime.GOOS == "linux" {
+	if *templateVersion {
 		fmt.Println("2")
 		return
 	}
