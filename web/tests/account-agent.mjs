@@ -101,13 +101,15 @@ try {
     ...active, agent_os: 'linux', agent_version: 'v0.1.1-rc.1', auto_update_enabled: true,
     remote_update_state: 'unsupported', update: { ...offer, sha256: 'a'.repeat(64) },
   }
-  agentEnrollmentApi.status = async () => ({ ...linux })
-  await enrollment.load()
-  assert.equal(enrollment.allowRemoteUpdate, true)
-  assert.equal(enrollment.firstUpgrade, true)
-  enrollment.allowRemoteUpdate = false
-  await enrollment.showUpdateCommand()
-  assert.equal(updateRequest[5], true, 'The first manual Linux upgrade can disable remote updates')
+  for (const platform of ['linux', 'darwin', 'windows']) {
+    agentEnrollmentApi.status = async () => ({ ...linux, agent_os: platform, agent_id: platform })
+    await enrollment.load()
+    assert.equal(enrollment.allowRemoteUpdate, true)
+    assert.equal(enrollment.firstUpgrade, true)
+    enrollment.allowRemoteUpdate = false
+    await enrollment.showUpdateCommand()
+    assert.equal(updateRequest[5], true, `The first manual ${platform} upgrade can disable remote updates`)
+  }
 
   const { default: Remote } = await server.ssrLoadModule('/src/components/AgentRemoteUpdate.vue')
   const remote = (status) => setup(Remote, { hostId: 'host-one', status, disabled: false })

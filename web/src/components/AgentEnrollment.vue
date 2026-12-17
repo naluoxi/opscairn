@@ -40,7 +40,8 @@ const allowRemoteUpdate = ref(true)
 const busy = computed(() => issuing.value || retiring.value || requestingUpdate.value || remoteBusy.value)
 const updating = computed(() => agentUpdateActive(status.value?.update_task))
 const updateLocked = computed(() => agentUpdateLocked(status.value?.update_task))
-const firstUpgrade = computed(() => status.value?.agent_os === 'linux' && status.value.update?.command_available &&
+const supportsRemoteUpdate = computed(() => ['linux', 'darwin', 'windows'].includes(status.value?.agent_os ?? ''))
+const firstUpgrade = computed(() => supportsRemoteUpdate.value && status.value?.update?.command_available &&
   ['unsupported', 'incompatible', 'offline'].includes(status.value.remote_update_state ?? ''))
 const replacement = computed(() => !status.value?.bound && Boolean(status.value?.retired_agent_id))
 const updateOffer = computed(() => status.value?.update ?? status.value?.force_update)
@@ -160,7 +161,7 @@ function remoteChanged(change: Partial<AgentEnrollmentStatus>) {
 async function issue() {
   if (!ready.value || busy.value || loading.value || !status.value) return
   const selected = platform.value
-  const disableRemoteUpdate = selected === 'linux' && !allowRemoteUpdate.value
+  const disableRemoteUpdate = !allowRemoteUpdate.value
   const replace = Boolean(status.value?.pending)
   const replaceAgentId = status.value.retired_agent_id || undefined
   if (replace) {
@@ -288,10 +289,7 @@ async function copyCommand() {
 }
 
 onMounted(() => load())
-watch(platform, () => {
-  allowRemoteUpdate.value = true
-  clearInstallation()
-})
+watch(platform, () => clearInstallation())
 watch(allowRemoteUpdate, () => {
   updateCommand.value = undefined
   clearInstallation()
@@ -351,7 +349,7 @@ onBeforeUnmount(() => {
           </el-button>
         </p>
         <AgentRemoteUpdate
-          v-if="status.agent_os === 'linux' && status.remote_update_state"
+          v-if="supportsRemoteUpdate && status.remote_update_state"
           :key="status.agent_id"
           :host-id="hostId"
           :host-name="hostName"
@@ -407,7 +405,7 @@ onBeforeUnmount(() => {
             {{ tr(replacement ? 'assets.agentEnrollment.runMacRecovery' : 'assets.agentEnrollment.runMacInstallation') }}
           </p>
           <p v-else>Linux · {{ status.platforms.join(' / ') }} · {{ status.version }}</p>
-          <el-checkbox v-if="platform === 'linux'" v-model="allowRemoteUpdate" :disabled="busy || needsRefresh" class="allow-remote-update">
+          <el-checkbox v-model="allowRemoteUpdate" :disabled="busy || needsRefresh" class="allow-remote-update">
             {{ tr('assets.agentEnrollment.allowRemoteUpdate') }}
           </el-checkbox>
           <el-button type="primary" :loading="issuing" :disabled="!ready || loading || busy" @click="issue">

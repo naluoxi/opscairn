@@ -78,7 +78,7 @@ export const agentEnrollmentApi = {
     data: {
       replace, platform, page_origin: window.location.origin,
       ...(replaceAgentId ? { replace_agent_id: replaceAgentId } : {}),
-      ...(platform === 'linux' && disableRemoteUpdate ? { disable_remote_update: true } : {}),
+      ...(disableRemoteUpdate ? { disable_remote_update: true } : {}),
     },
   }),
   updateCommand: (host: string, agentId: string, fromVersion: string, toVersion: string, force = false, disableRemoteUpdate = false) => request<AgentCommand>({
