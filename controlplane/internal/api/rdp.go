@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -393,15 +394,19 @@ func (s *Server) handleRDPWS(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		reason, message := guacamole.ErrorCode(err), guacamole.UserMessage(err)
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			reason, message = "agent_updating", "agent_updating"
+		}
 		if requested {
-			if audit("rdp.open", "failed", guacamole.ErrorCode(err)) != nil {
+			if audit("rdp.open", "failed", reason) != nil {
 				log.Printf("[rdp] open audit failed session=%s", id)
 			}
 		}
 		if errors.Is(err, guacamole.ErrCertificate) {
 			_ = writeBrowser(guacamole.Instruction{"opscairn-certificate-changed"})
 		}
-		_ = writeBrowser(guacamole.Instruction{"error", guacamole.UserMessage(err), "519"})
+		_ = writeBrowser(guacamole.Instruction{"error", message, "519"})
 		return
 	}
 	defer release()

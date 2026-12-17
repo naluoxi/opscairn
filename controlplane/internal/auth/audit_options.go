@@ -34,6 +34,7 @@ func knownAuditResourceType(value string) bool {
 // includes known historical codes so retained records can still be found.
 // Writers and exact action queries also accept codes outside this directory.
 var auditActionCodes = []string{
+	"agent.auto_update",
 	"agent.enrollment.failed",
 	"agent.enrollment_token.consumed",
 	"agent.enrollment_token.failed",
@@ -43,6 +44,7 @@ var auditActionCodes = []string{
 	"agent.enrollment_token.revoked",
 	"agent.retired",
 	"agent.retirement.failed",
+	"agent.update",
 	"ai.chat.finish",
 	"ai.chat.start",
 	"ai.chat.stop",

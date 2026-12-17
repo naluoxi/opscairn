@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	shared "github.com/naluoxi/opscairn/proto/personalspace"
 )
@@ -86,7 +87,9 @@ func newPersonalMountSession(ctx context.Context, attach func(context.Context) (
 					continue
 				}
 				st := shared.Status{State: "failed", Code: "mount_unavailable"}
-				if errors.Is(err, personalspace.ErrAssetMountDisabled) {
+				if errors.Is(err, agentapi.ErrAgentUpdating) {
+					st.Code = "agent_updating"
+				} else if errors.Is(err, personalspace.ErrAssetMountDisabled) {
 					disabled = true
 					st.State = "disabled"
 				} else if err.Error() == "agent_mount_unsupported" {

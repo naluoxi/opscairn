@@ -81,6 +81,9 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 		!strings.Contains(command, "sha256sum --check") || strings.Contains(command, "--token") || strings.Contains(command, "--force") {
 		t.Fatal("expected pinned command scoped to the existing identity and platform", err)
 	}
+	if cmd, err := s.UpdateCommandWithOptions("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", false, true); err != nil || !strings.Contains(cmd, " --disable-remote-update") {
+		t.Fatal("update ignored the remote update option", err)
+	}
 	if _, action := s.UpdateTarget("v0.1.0", "linux", "arm64"); action != "" {
 		t.Fatal("matched a different architecture")
 	}
@@ -108,6 +111,38 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 	}
 	if _, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", true); err == nil {
 		t.Fatal("generated root command for a tampered package")
+	}
+}
+
+func TestRemoteUpdatePolicyInManualCommands(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/agent", []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const id = "a39c4786-b81e-466c-8133-3c3a69f8d46d"
+	for _, tc := range []struct {
+		platform, method, flag, mode string
+	}{
+		{"darwin", "darwin-launchd", "--disable-remote-update", "--update-mode 'darwin-launchd'"},
+		{"darwin", "darwin-launchdaemon", "--disable-remote-update", "--update-mode 'darwin-launchdaemon'"},
+		{"windows", "", "-DisableRemoteUpdate", "-ExpectedAgentId '" + id + "'"},
+		{"windows", "windows-service", "-DisableRemoteUpdate", "-ExpectedAgentId '" + id + "'"},
+	} {
+		t.Run(tc.platform+"/"+tc.method, func(t *testing.T) {
+			target := Target{OS: tc.platform, Arch: "arm64", Filename: "agent", Size: 3,
+				SHA256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+			s := &Service{
+				settings: config.Enrollment{ArtifactsDir: dir},
+				manifest: Manifest{Version: "v1.0.1", Targets: []Target{target}},
+			}
+			for _, disabled := range []bool{false, true} {
+				cmd, err := s.UpdateCommandWithOptions("https://panel.example", id, "v1.0.0", tc.platform, target.Arch, tc.method, false, disabled)
+				if err != nil || !strings.Contains(cmd, tc.mode) || strings.Contains(cmd, tc.flag) != disabled ||
+					strings.Contains(cmd, "--enable-remote-update") || strings.Contains(cmd, "-EnableRemoteUpdate") {
+					t.Fatalf("manual update lost the installation mode or local preference (disabled=%t): %v", disabled, err)
+				}
+			}
+		})
 	}
 }
 

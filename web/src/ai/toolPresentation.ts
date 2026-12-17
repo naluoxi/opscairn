@@ -127,13 +127,17 @@ export function toolPresentation(
   field(tr('ai.toolPresentation.biao'), args.table)
   if (typeof args.minutes === 'number') field(tr('ai.toolPresentation.queryFanWei'), tr('ai.toolPresentation.jinFenZhong', { minutes: args.minutes }))
 
-  message(data.error)
-  if (args.private_output === true && error.reason_code === 'secret_channel_required')
-    message(tr('ai.toolPresentation.selectedZeSiMiJiaoFuLingWeiExecute'))
-  else
-    message(memoryError ?? error.message)
-  message(data.message)
-  message(result.error)
+  if ([data.code, data.reason_code, error.code, error.reason_code, result.code].includes('agent_updating')) {
+    message(tr('common.forms.agentUpdating'))
+  } else {
+    message(data.error)
+    if (args.private_output === true && error.reason_code === 'secret_channel_required')
+      message(tr('ai.toolPresentation.selectedZeSiMiJiaoFuLingWeiExecute'))
+    else
+      message(memoryError ?? error.message)
+    message(data.message)
+    message(result.error)
+  }
   const outcome = toolOutcomeCode(tool, progress)
   if (outcome) view.state = toolOutcomeLabel(outcome)
   if (outcome === 'unknown' && !memoryError)

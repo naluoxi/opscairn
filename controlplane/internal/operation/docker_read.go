@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -20,6 +21,7 @@ import (
 
 type DockerReadHub interface {
 	SupportsDockerRead(string) bool
+	Updating(string) bool
 	OpenDocker(context.Context, string) (net.Conn, error)
 }
 
@@ -95,7 +97,10 @@ func (s *Service) DockerOverview(ctx context.Context, actor *auth.User, host inv
 		out["code"] = "unavailable"
 		return out, nil
 	}
-	if !host.Online {
+	updating := s.docker.hub.Updating(*host.AgentID)
+	if updating {
+		out["code"] = "agent_updating"
+	} else if !host.Online {
 		out["code"] = "agent_offline"
 	} else if !s.docker.hub.SupportsDockerRead(*host.AgentID) {
 		out["code"] = "unsupported"
@@ -114,7 +119,7 @@ func (s *Service) DockerOverview(ctx context.Context, actor *auth.User, host inv
 		}
 	}
 	out["sampled_at"], out["expires_at"] = facts.SampledAt, facts.ExpiresAt
-	out["stale"] = !host.Online || facts.ExpiresAt == nil || !time.Now().Before(*facts.ExpiresAt)
+	out["stale"] = updating || !host.Online || facts.ExpiresAt == nil || !time.Now().Before(*facts.ExpiresAt)
 	out["known_count"], out["running_count"] = len(facts.Containers), running
 	out["count_truncated"] = facts.Truncated
 	items := append([]DockerContainerFact{}, facts.Containers[:min(2, len(facts.Containers))]...)
@@ -122,7 +127,7 @@ func (s *Service) DockerOverview(ctx context.Context, actor *auth.User, host inv
 		items[i].Name = boundedDockerText(items[i].Name, 48)
 	}
 	out["containers"], out["truncated"] = items, facts.Truncated || len(facts.Containers) > len(items)
-	if host.Online && s.docker.hub.SupportsDockerRead(*host.AgentID) {
+	if !updating && host.Online && s.docker.hub.SupportsDockerRead(*host.AgentID) {
 		out["code"] = "ok"
 	}
 	return out, nil
@@ -141,6 +146,10 @@ func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string
 	}
 	if container != "" && !dockermanagement.ValidID(container) {
 		return result, authz.ErrDenied
+	}
+	if host.AgentID != nil && s.docker != nil && s.docker.hub.Updating(*host.AgentID) {
+		result.Code = "agent_updating"
+		return result, nil
 	}
 	if !host.Online || host.AgentID == nil {
 		result.Code = "agent_offline"
@@ -197,6 +206,9 @@ func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string
 			return result, err
 		}
 		result.Code = "unavailable"
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			result.Code = "agent_updating"
+		}
 		_ = record("failed", result.Code)
 		return result, nil
 	}

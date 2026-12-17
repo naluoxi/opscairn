@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { locale, tr } from '@/i18n'
+import { locale, punctuation, tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { hostApi } from '@/apis/hosts'
@@ -13,7 +13,7 @@ import {
 } from '@/apis/docker'
 import type { Host } from '@/apis/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
-import { formError } from '@/utils/forms'
+import { formError, isAgentUpdating } from '@/utils/forms'
 import { useAlertDialog } from '@/utils/dialogs'
 import ResourceSelect from '@/components/ResourceSelect.vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -35,6 +35,7 @@ interface AssetContainers {
   sampledAt?: string
   truncated?: boolean
   error?: string
+  updating?: boolean
   loading?: boolean
 }
 const assetKey = (target: Host) => `${target.host_id}:${target.agent_id}`
@@ -85,7 +86,12 @@ const assetIssue = (target: Host) =>
   !target.online ? tr('assets.hostsView.offline')
     : !target.docker_supported ? tr('docker.dockerView.agentUnsupported').replace(/^[（(]|[）)]$/g, '')
       : assetResult(target)?.error ?? ''
-const selectedIssue = computed(() => host.value ? assetIssue(host.value) : '')
+const selectedIssue = computed(() => {
+  if (host.value) return assetIssue(host.value)
+  const updating = availableHosts.value.filter(target => assetResult(target)?.updating)
+  if (!updating.length) return ''
+  return `${updating.map(target => target.name).join(punctuation.value.list)} · ${tr('common.forms.agentUpdating')}`
+})
 const hasAvailableResult = computed(() => selectedHosts.value.some(ready))
 const rows = computed(() => selectedHosts.value.flatMap(target => {
   const result = assetResult(target)
@@ -248,6 +254,7 @@ async function loadAsset(target: Host, signal: AbortSignal, refresh: boolean) {
       engine,
       containers: [],
       error: formError(cause, tr('docker.dockerView.dockerReadFailed')),
+      updating: isAgentUpdating(cause),
     }
   }
 }
@@ -285,7 +292,7 @@ async function inspect(item: DockerRow) {
     if (inspecting === current && !current.signal.aborted) detail.value = result
   } catch (cause) {
     if (!current.signal.aborted) {
-      detail.value = { code: 'unavailable', sampled_at: '' }
+      detail.value = { code: isAgentUpdating(cause) ? 'agent_updating' : 'unavailable', sampled_at: '' }
     }
   }
 }
@@ -488,7 +495,7 @@ onBeforeUnmount(() => {
     <el-alert
       v-if="selectedIssue"
       class="docker-warning"
-      :title="`${selectedIssue}${rows.length ? tr('docker.dockerView.xiaFangWeiShangCiReadYiJinYong') : ''}`"
+      :title="`${selectedIssue}${host && rows.length ? tr('docker.dockerView.xiaFangWeiShangCiReadYiJinYong') : ''}`"
       type="warning"
       :closable="false"
       show-icon

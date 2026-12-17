@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/proto/diskhealth"
@@ -96,6 +98,11 @@ func (s *Server) handleSmart(c *gin.Context) {
 	if err != nil {
 		if connection != nil {
 			connection.Close()
+		}
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			_ = record("failed", "agent_updating")
+			writeAgentUpdating(c)
+			return
 		}
 		_ = record("failed", "operation_failed")
 		c.JSON(503, gin.H{"error": "无法读取 SMART 原始输出，请检查 Agent 状态"})

@@ -24,6 +24,7 @@ export type DockerAction = 'start' | 'stop' | 'restart'
 export class DockerLogsPermissionError extends Error {}
 
 export const dockerMessages: Record<string, string> = {
+  get agent_updating() { return tr('common.forms.agentUpdating') },
   get unsupported_or_offline() { return tr('docker.docker.agentLiXianHuoUnsupportedDockerJianChaVersion') },
   get unsupported() { return tr('docker.docker.jinZhiChiLinuxAgent') },
   get socket_missing() { return tr('docker.docker.weiZhaoDaoDockerSocket') },
@@ -84,6 +85,13 @@ export const dockerApi = {
     })
     if (response.status === 401) window.dispatchEvent(new Event('opscairn:unauthorized'))
     if (response.status === 403) throw new DockerLogsPermissionError(tr('docker.docker.meiYouContainerRiZhiPermission'))
+    if (response.status === 503) {
+      const failure = await response.json().catch(() => undefined)
+      if (failure?.code === 'agent_updating') {
+        receive({ code: failure.code, done: true, sampled_at: '' })
+        return
+      }
+    }
     if (!response.ok || !response.body) throw new Error(tr('docker.docker.riZhiReadFailedHttp', { status: response.status }))
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let pending = ''

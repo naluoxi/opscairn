@@ -396,6 +396,10 @@ func (s *Service) ReportHello(ctx context.Context, agentID, version, os, arch, m
 		if os != "darwin" || (arch != "amd64" && arch != "arm64") {
 			method = ""
 		}
+	case "windows-service":
+		if os != "windows" || (arch != "amd64" && arch != "arm64") {
+			method = ""
+		}
 	default:
 		method = ""
 	}

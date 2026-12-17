@@ -57,6 +57,40 @@ try {
   const both = mergeDrafts(original, renamed, alternative)
   assert.equal(both.tabs.length, 2)
   assert.equal(new Set(both.tabs.map(t => t.id)).size, 2)
+
+  const { useDatabaseSQLScript } = await server.ssrLoadModule('/src/databaseSQLScript.ts')
+  const { databaseApi } = await server.ssrLoadModule('/src/apis/databases.ts')
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  const { prepare, confirm, status } = databaseApi
+  try {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { setItem() {} } })
+    for (const code of ['agent_updating', 'outcome_unknown']) {
+      let snapshot
+      let confirmations = 0
+      let lookups = 0
+      const script = useDatabaseSQLScript('test', '1', { executionTransaction: async () => '2', refresh: async () => {} },
+        execution => { snapshot = execution }, async () => true)
+      databaseApi.prepare = async () => ({ id: '3', status: 'prepared' })
+      databaseApi.confirm = async () => {
+        confirmations++
+        throw { response: { status: 503, data: { code } } }
+      }
+      databaseApi.status = async id => {
+        lookups++
+        assert.equal(id, '3')
+        return { id, status: 'unknown' }
+      }
+      await script.run({ steps: [{ kind: 'sql', sql: 'SELECT 1' }] })
+      assert.equal(confirmations, 1)
+      assert.equal(lookups, code === 'agent_updating' ? 0 : 1)
+      assert.equal(snapshot.status, code === 'agent_updating' ? 'expired' : 'unknown')
+      if (code === 'agent_updating') assert.match(snapshot.result.message, /Agent 正在升级/)
+    }
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, 'sessionStorage', previousStorage)
+    else delete globalThis.sessionStorage
+    Object.assign(databaseApi, { prepare, confirm, status })
+  }
 } finally {
   await server.close()
 }

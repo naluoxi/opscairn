@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -23,6 +24,9 @@ import (
 
 const darwinMaxMounts = 32
 
+// Both mounting and unmounting may prompt for access to network volumes.
+const darwinMountTimeout = 17 * time.Second
+
 type darwinMountIdentity struct {
 	FSID   unix.Fsid
 	Source [sha256.Size]byte
@@ -31,6 +35,7 @@ type darwinMountIdentity struct {
 type darwinRecord struct {
 	DirectoryDevice int32
 	DirectoryInode  uint64
+	TemporaryRoot   bool
 	Boot            unix.Timeval
 	Identity        *darwinMountIdentity
 }
@@ -58,6 +63,20 @@ type darwinMount struct {
 	stopping bool
 }
 
+// NetFS can deny mounts under Library/Application Support. Keep only the
+// mount points outside the state directory, isolated by account and identity.
+func darwinMountRoot(state string, uid int) string {
+	key := sha256.Sum256([]byte(state))
+	return filepath.Join("/private/var/tmp", fmt.Sprintf("opscairn-%d-%x", uid, key[:12]), wire.DarwinMountDir)
+}
+
+func ensureDarwinMountRoot(root string, uid int) error {
+	if err := secureDirectory(filepath.Dir(root), 0700, uid); err != nil {
+		return err
+	}
+	return secureDirectory(root, 0700, uid)
+}
+
 func newBackend(ctx context.Context, opts Options) (backend, error) {
 	if !filepath.IsAbs(opts.StateDir) || filepath.Clean(opts.StateDir) != opts.StateDir {
 		return nil, errors.New("invalid_personal_space_state_dir")
@@ -67,15 +86,15 @@ func newBackend(ctx context.Context, opts Options) (backend, error) {
 		return nil, err
 	}
 	state := filepath.Join(parent, filepath.Base(opts.StateDir))
-	root := filepath.Join(state, wire.DarwinMountDir)
 	uid := os.Geteuid()
+	root := darwinMountRoot(state, uid)
 	if !wire.ValidDarwinPath(filepath.Join(root, strings.Repeat("a", 64)), strings.Repeat("a", 64)) {
 		return nil, errors.New("invalid_personal_space_state_dir")
 	}
 	if err := secureDirectory(state, 0700, uid); err != nil {
 		return nil, err
 	}
-	if err := secureDirectory(root, 0700, uid); err != nil {
+	if err := ensureDarwinMountRoot(root, uid); err != nil {
 		return nil, err
 	}
 	boot, err := unix.SysctlTimeval("kern.boottime")
@@ -124,6 +143,11 @@ func (m *darwinManager) Start(ctx context.Context, mount wire.Mount, dial Dial) 
 		m.mu.Unlock()
 		return failure(mount.ID, "mount_limit")
 	}
+	// The system can purge unused temporary directories between leases.
+	if err := ensureDarwinMountRoot(m.root, m.uid); err != nil {
+		m.mu.Unlock()
+		return failure(mount.ID, "unsafe_mount_path")
+	}
 	path := filepath.Join(m.root, mount.ID)
 	entry := &darwinMount{status: wire.Status{ID: mount.ID, Path: path, State: "mounting", ExpiresAtUnix: mount.ExpiresAtUnix}}
 	entry.op.Lock()
@@ -139,7 +163,7 @@ func (m *darwinManager) Start(ctx context.Context, mount wire.Mount, dial Dial) 
 	if err := unix.Lstat(path, &directory); err != nil {
 		return entry.set("failed", "mount_inspection_failed")
 	}
-	entry.record = &darwinRecord{DirectoryDevice: directory.Dev, DirectoryInode: directory.Ino, Boot: m.boot}
+	entry.record = &darwinRecord{DirectoryDevice: directory.Dev, DirectoryInode: directory.Ino, TemporaryRoot: true, Boot: m.boot}
 	if err := m.save(mount.ID, entry.record); err != nil {
 		return m.startFailed(entry, "state_write_failed")
 	}
@@ -165,7 +189,7 @@ func (m *darwinManager) Start(ctx context.Context, mount wire.Mount, dial Dial) 
 	go serveDarwinSMB(flowCtx, listener, dial)
 
 	req := darwinMountRequest{ID: mount.ID, Share: mount.Share, Username: mount.Username, Password: mount.Password, Port: port, Expiry: mount.ExpiresAtUnix}
-	command, stop := context.WithTimeout(ctx, 17*time.Second)
+	command, stop := context.WithTimeout(ctx, darwinMountTimeout)
 	stopOnRevoke := context.AfterFunc(flowCtx, stop)
 	runErr := m.run(command, "mount", path, &req)
 	commandErr := command.Err()
@@ -335,14 +359,16 @@ func (m *darwinManager) Stop(ctx context.Context, id string) wire.Status {
 	e := m.entries[id]
 	if e == nil {
 		defer m.mu.Unlock()
-		path := filepath.Join(m.root, id)
-		if st, err := darwinMountAt(path); err != nil || st != nil {
-			return failure(id, "mount_identity_mismatch")
+		for _, root := range []string{m.root, filepath.Join(m.state, wire.DarwinMountDir)} {
+			path := filepath.Join(root, id)
+			if st, err := darwinMountAt(path); err != nil || st != nil {
+				return failure(id, "mount_identity_mismatch")
+			}
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				return failure(id, "mount_path_in_use")
+			}
 		}
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			return failure(id, "mount_path_in_use")
-		}
-		return wire.Status{ID: id, State: "unmounted", Path: path}
+		return wire.Status{ID: id, State: "unmounted", Path: filepath.Join(m.root, id)}
 	}
 	m.mu.Unlock()
 	// Existing authorized SMB flows stay open while normal unmount flushes.
@@ -377,7 +403,7 @@ func (m *darwinManager) stopLocked(ctx context.Context, e *darwinMount) wire.Sta
 		if !m.ownsMount(e, current) {
 			return e.set("failed", "mount_identity_mismatch")
 		}
-		command, cancel := context.WithTimeout(ctx, 4*time.Second)
+		command, cancel := context.WithTimeout(ctx, darwinMountTimeout)
 		err := m.run(command, "unmount", st.Path, nil)
 		cancel()
 		if current, inspectErr := darwinMountAt(st.Path); inspectErr != nil {
@@ -406,11 +432,15 @@ func (m *darwinManager) ownsMount(entry *darwinMount, stat *unix.Statfs_t) bool 
 
 func (m *darwinManager) ownsPartition(path, source string) bool {
 	id := filepath.Base(path)
-	if filepath.Dir(path) != m.root || !strings.Contains(source, "@127.0.0.1:") {
+	if !strings.Contains(source, "@127.0.0.1:") {
 		return false
 	}
 	e := m.entry(id)
-	return e != nil && e.snapshot().State != "unmounted"
+	if e == nil {
+		return false
+	}
+	st := e.snapshot()
+	return st.Path == path && st.State != "unmounted"
 }
 
 func (m *darwinManager) ids() []string {
@@ -421,6 +451,17 @@ func (m *darwinManager) ids() []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+func (m *darwinManager) busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.entries {
+		if entry.snapshot().State != "unmounted" {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *darwinManager) StopAll(ctx context.Context) []wire.Status {
@@ -568,8 +609,16 @@ func (m *darwinManager) recover() error {
 		if json.Unmarshal(body, &record) != nil || record.DirectoryInode == 0 {
 			return errors.New("invalid_personal_space_manifest")
 		}
+		root := m.root
+		if !record.TemporaryRoot {
+			// Older manifests refer to the original mount beside the state files.
+			root = filepath.Join(m.state, wire.DarwinMountDir)
+			if err := secureDirectory(root, 0700, m.uid); err != nil {
+				return err
+			}
+		}
 		m.entries[id] = &darwinMount{
-			status: wire.Status{ID: id, Path: filepath.Join(m.root, id), State: "unmounting", Code: "cleanup_pending"},
+			status: wire.Status{ID: id, Path: filepath.Join(root, id), State: "unmounting", Code: "cleanup_pending"},
 			record: &record, stopping: true,
 		}
 	}

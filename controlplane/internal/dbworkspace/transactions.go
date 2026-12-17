@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -152,7 +153,11 @@ func (s *Service) BeginTransaction(ctx context.Context, actor *auth.User, token 
 	item.op.Lock()
 	defer item.op.Unlock()
 	fail := func(err error) (Transaction, error) {
-		s.closeTransaction(item, "expired", "unknown", "事务未建立。")
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			s.closeTransactionWithReason(item, "expired", "", agentapi.ErrAgentUpdating.Error(), "agent_updating")
+		} else {
+			s.closeTransaction(item, "expired", "unknown", "事务未建立。")
+		}
 		return Transaction{}, err
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, "database.transaction.begin_requested", fmt.Sprint(item.view.ID), executionAudit(actor, c, "requested", 0, item.view.ID)); err != nil {
@@ -171,7 +176,7 @@ func (s *Service) BeginTransaction(ctx context.Context, actor *auth.User, token 
 	}
 	stop()
 	if err != nil {
-		return fail(ErrRemote)
+		return fail(remoteError(err))
 	}
 	if !s.valid(ctx, actor, id, c.Version, item.sessionHash, true) {
 		return fail(authz.ErrDenied)
@@ -346,6 +351,10 @@ func (s *Service) watchTransaction(item *transactionSession) {
 
 // caller holds item.op; all connection use, COMMIT and ROLLBACK is serialized.
 func (s *Service) closeTransaction(item *transactionSession, state, outcome, message string) {
+	s.closeTransactionWithReason(item, state, outcome, message, "")
+}
+
+func (s *Service) closeTransactionWithReason(item *transactionSession, state, outcome, message, reason string) {
 	if !item.live.CompareAndSwap(true, false) {
 		return
 	}
@@ -395,7 +404,9 @@ func (s *Service) closeTransaction(item *transactionSession, state, outcome, mes
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	detail := executionAudit(item.actor, item.connection, "unknown", 0, snapshot.ID)
-	if outcome == "committed" || outcome == "rolled_back" || outcome == "commit_acknowledged" || outcome == "rollback_acknowledged" {
+	if reason == "agent_updating" {
+		detail.Outcome, detail.ReasonCode = "denied", reason
+	} else if outcome == "committed" || outcome == "rolled_back" || outcome == "commit_acknowledged" || outcome == "rollback_acknowledged" {
 		detail.Outcome = "succeeded"
 	}
 	detail.TransactionOutcome = outcome
@@ -441,6 +452,11 @@ func (s *Service) EndTransaction(ctx context.Context, actor *auth.User, token st
 	}
 	if !s.valid(ctx, actor, item.connection.ID, item.connection.Version, item.sessionHash, true) {
 		return Transaction{}, authz.ErrDenied
+	}
+	if commit {
+		if err := s.checkGateway(ctx, item.connection); err != nil {
+			return Transaction{}, err
+		}
 	}
 	item.mu.Lock()
 	item.view.State = "rolling_back"
@@ -584,6 +600,9 @@ func (s *Service) executeInTransaction(ctx context.Context, actor *auth.User, se
 	}
 	if item.checkExecution(c) != nil || (c.Engine == "postgres" && transactionControlSQL(payload.SQL) && !plainControl(payload.SQL, "begin")) {
 		return "expired"
+	}
+	if err := s.checkGateway(ctx, item.connection); err != nil {
+		return result.admissionFailure(err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(item.ctx, cancel)

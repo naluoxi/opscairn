@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -57,6 +58,7 @@ type agentState struct {
 }
 
 func main() {
+	runUpdateGuard()
 	if len(os.Args) > 1 && os.Args[1] == "-internal-darwin-mount" {
 		os.Exit(mountmanager.DarwinMountCommand(os.Args[2:]))
 	}
@@ -86,7 +88,13 @@ func runAgent(lifetime context.Context) {
 	replaceAgent := flag.String("replace-agent", "", "使用显式重新接入令牌保存新 TLS 身份（enroll-only）")
 	flag.StringVar(&dockerManager.Host, "docker-socket", "unix:///var/run/docker.sock", "人工Docker管理Unix Socket；挂载Socket具有高度宿主权限")
 	smartConfigPath := flag.String("smart-sampling-config", "", "可选 SMART 采样 JSON 配置文件")
+	disableRemoteUpdate := flag.Bool("disable-remote-update", false, "禁止由 Panel 发起的一键升级和自动升级")
+	templateVersion := flag.Bool("service-template-version", false, "输出支持的服务模板修订后退出")
 	flag.Parse()
+	if *templateVersion {
+		fmt.Println("2")
+		return
+	}
 	if *showVersion {
 		fmt.Println(version)
 		return
@@ -142,7 +150,8 @@ func runAgent(lifetime context.Context) {
 			log.Fatal(err)
 		}
 	}
-	releaseIdentity, err := acquireIdentityLock(*statePath)
+	updateConfig := &updateOptions{statePath: *statePath, disabled: *disableRemoteUpdate}
+	releaseIdentity, err := updateConfig.acquireLock()
 	if err != nil {
 		log.Fatal("Could not lock the identity directory. Check for another Agent process and verify directory permissions.")
 	}
@@ -174,11 +183,13 @@ func runAgent(lifetime context.Context) {
 	if *enrollOnly {
 		return
 	}
-	if !*plaintext {
-		go certificateMaintenance(ctx, *endpoint, *statePath)
-	}
 	installMethod = localInstallMethod(*statePath)
-	runSessionLoop(ctx, conn, *statePath)
+	var updates remoteUpdater
+	if !*plaintext {
+		updates = updateConfig.updater()
+		go certificateMaintenance(ctx, *endpoint, *statePath, updateConfig)
+	}
+	runSessionLoop(ctx, conn, *statePath, updates)
 }
 
 // openAgentConnection never enrolls an existing identity, including incomplete
@@ -263,29 +274,36 @@ func openAgentConnectionForAttempt(ctx context.Context, endpoint, statePath, tok
 }
 
 // runSessionLoop 是长连接循环：断线后有界退避重连；重连不重复注册。
-func runSessionLoop(ctx context.Context, conn *grpc.ClientConn, statePath string) {
+func runSessionLoop(ctx context.Context, conn *grpc.ClientConn, statePath string, updates remoteUpdater) {
 	client := agentv1.NewAgentChannelClient(conn)
 	executions := newExecutionManager(ctx)
 	defer executions.close()
 	mountStateDir, _ := filepath.Abs(filepath.Join(filepath.Dir(statePath), "personal-space"))
-	mounts, mountErr := mountmanager.New(ctx, mountmanager.Options{StateDir: mountStateDir})
-	if mountErr != nil {
-		log.Print("Could not restore personal file storage. Mounts are disabled for this run.")
-	}
-	if mounts != nil {
-		defer func() {
+	// Recovering persistent mounts can change host state. A trial must
+	// obtain permission to commit before invoking the mount manager.
+	var mounts *mountmanager.Manager
+	getMounts := sync.OnceValue(func() *mountmanager.Manager {
+		var mountErr error
+		mounts, mountErr = mountmanager.New(ctx, mountmanager.Options{StateDir: mountStateDir})
+		if mountErr != nil {
+			log.Print("Could not restore personal file storage. Mounts are disabled for this run.")
+		}
+		return mounts
+	})
+	defer func() {
+		if mounts != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			mounts.StopAll(cleanup)
-		}()
-	}
+		}
+	}()
 	state, err := loadState(statePath)
 	if err != nil {
 		log.Fatalf("Failed to read %s: %v", statePath, err)
 	}
 	backoff := time.Second
 	for {
-		sessionErr := runSession(ctx, client, state, executions, mounts)
+		sessionErr := runSession(ctx, client, state, executions, updates, getMounts)
 		if ctx.Err() != nil {
 			log.Printf("Agent shutting down")
 			return
@@ -483,7 +501,7 @@ func helloMessage(state *agentState, seq int64) *agentv1.AgentMessage {
 // 发送侧单 goroutine 独占 stream.Send：心跳、指标、终端输出经 outCh
 // 汇入，避免并发 Send 踩状态。outCh 不关闭：改用 stop 信道广播
 // 「会话结束」，发送方与 pump 协程各自退出，杜绝向已关通道写入。
-func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *agentState, executions *executionManager, mounts ...*mountmanager.Manager) error {
+func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *agentState, executions *executionManager, updates remoteUpdater, getMounts func() *mountmanager.Manager) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	tunnelSlots := make(chan struct{}, 16)
@@ -535,18 +553,26 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		}
 	}()
 
-	var mountManager *mountmanager.Manager
-	if len(mounts) > 0 {
-		mountManager = mounts[0]
-	}
-	termMgr := newTerminalManager()
-	mountSession := newPersonalMountSession(streamCtx, mountManager, client, tunnelSlots, outCh)
-	mountSession.terminals = termMgr
-	defer mountSession.close()
-	defer termMgr.closeAll()
-
 	seq := int64(1)
 	hello := helloMessage(state, seq)
+	if updates != nil {
+		defer updates.disconnected()
+		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, updateCapability)
+		hello.GetHello().Update = updates.hello()
+	}
+	trial := hello.GetHello().GetUpdate().GetPhase() == "trial"
+	var mountManager *mountmanager.Manager
+	var mountSession *personalMountSession
+	termMgr := newTerminalManager()
+	defer func() {
+		if mountSession != nil {
+			mountSession.close()
+		}
+	}()
+	defer termMgr.closeAll()
+	if !trial {
+		mountManager = getMounts()
+	}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.Capability, execution.BackgroundCapability)
 		if runtime.GOOS == "windows" {
@@ -556,13 +582,28 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		}
 		hello.GetHello().ExecutionInstance = executions.instance
 	}
-	if mountManager != nil {
+	if trial || mountManager != nil {
 		switch runtime.GOOS {
 		case "linux":
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, personalspace.Capability, personalspace.NamespaceCapability)
 		case "darwin":
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, personalspace.DarwinCapability)
 		}
+	}
+	var allowUpdates bool
+	var receiptTimeout <-chan time.Time
+	update := &updateSession{
+		downloads: make(chan downloadEvent, 2),
+		client:    client, instance: executions.instance, output: outCh,
+		busy: func() bool {
+			return len(tunnelSlots) > 0 || termMgr.busy() || executions.busy() || mountSession.pending.Load() != 0 || mountManager.Busy()
+		},
+		interrupt: func() {
+			cancel()
+			termMgr.closeAll()
+			executions.close()
+			mountSession.close()
+		},
 	}
 	outCh <- hello
 
@@ -578,9 +619,27 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		cancel()
 		smartPolicy.close()
 	}()
-	go collectSmart(streamCtx, stop, smartCh, smartPolicy)
 	metricsCh := make(chan *agentv1.HostMetrics, 1)
-	go collectMetrics(ctx, stop, metricsCh, mountManager.OwnsPartition)
+	startServices := func() {
+		mountManager = getMounts()
+		mountSession = newPersonalMountSession(streamCtx, mountManager, client, tunnelSlots, outCh)
+		mountSession.terminals = termMgr
+		go collectSmart(streamCtx, stop, smartCh, smartPolicy)
+		go collectMetrics(ctx, stop, metricsCh, mountManager.OwnsPartition)
+	}
+	if !trial {
+		startServices()
+	}
+	startSmart := func() {
+		if !smartPolicyStarted && smartcollector.Supported() {
+			smartPolicyStarted = true
+			if smartLeaseV2 {
+				go smartPolicy.runLeases()
+			} else {
+				go smartPolicy.runLegacy()
+			}
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -588,18 +647,43 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			return nil
 		case err := <-errCh:
 			return err
+		case <-receiptTimeout:
+			// The installed file is already committed. Reconnect to resend the
+			// durable receipt without retrying the switch or rolling it back.
+			return errors.New("update receipt timed out")
 		case msg := <-msgCh:
-			switch payload := msg.GetPayload().(type) {
-			case *agentv1.ControlMessage_ServerHello:
-				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
-				if !smartPolicyStarted && smartcollector.Supported() {
-					smartPolicyStarted = true
-					smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
-					if smartLeaseV2 {
-						go smartPolicy.runLeases()
-					} else {
-						go smartPolicy.runLegacy()
+			if trial || updates != nil && updates.blocked() {
+				switch msg.GetPayload().(type) {
+				case *agentv1.ControlMessage_ServerHello, *agentv1.ControlMessage_Update, *agentv1.ControlMessage_Ack:
+				case *agentv1.ControlMessage_PersonalMount:
+					// Let an existing mount release its resources while downloading.
+					if trial || msg.GetPersonalMount().GetAction() != agentv1.PersonalMountAction_PERSONAL_MOUNT_ACTION_STOP {
+						continue
 					}
+				case *agentv1.ControlMessage_TerminalProbe, *agentv1.ControlMessage_TerminalInput, *agentv1.ControlMessage_TerminalResize, *agentv1.ControlMessage_TerminalClose:
+					if trial {
+						continue
+					}
+				default:
+					continue
+				}
+			}
+			switch payload := msg.GetPayload().(type) {
+			case *agentv1.ControlMessage_Update:
+				if allowUpdates {
+					updates.command(streamCtx, payload.Update, update)
+					if trial && !updates.blocked() && !updates.awaitingReceipt() {
+						trial = false
+						startServices()
+						startSmart()
+					}
+				}
+			case *agentv1.ControlMessage_ServerHello:
+				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
+				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
+				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
+				if !trial {
+					startSmart()
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
@@ -706,7 +790,19 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					termMgr.remove(payload.TerminalClose.GetSessionId())
 				}
 			}
+			if allowUpdates && updates.awaitingReceipt() {
+				if receiptTimeout == nil {
+					receiptTimeout = time.After(15 * time.Second)
+				}
+			} else {
+				receiptTimeout = nil
+			}
+		case event := <-update.downloads:
+			updates.advance(streamCtx, update, &event)
 		case <-hbTicker.C:
+			if updates != nil {
+				updates.advance(streamCtx, update, nil)
+			}
 			seq++
 			outCh <- &agentv1.AgentMessage{
 				Sequence: seq,

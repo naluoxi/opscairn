@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "放棄未儲存的修改？",
   "common.forms.jiXuEdit": "繼續編輯",
   "common.forms.requestTimeout": "請求逾時。{fallback}",
+  "common.forms.agentUpdating": "Agent 正在升級，請稍後再試。",
   "common.forms.saveFailedQingZhongShi": "儲存失敗，請重試。",
   "common.forms.wangLuoConnectionFailed": "網路連線失敗。{fallback}",
   "common.gatewaySelector.fangWenLuJing": "存取路徑",

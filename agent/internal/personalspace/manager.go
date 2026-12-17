@@ -70,3 +70,12 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 func failure(id, code string) wire.Status {
 	return wire.Status{ID: id, State: "failed", Code: code}
 }
+
+// Busy includes mounts recovered from a previous process.
+func (m *Manager) Busy() bool {
+	if m == nil {
+		return false
+	}
+	backend, ok := m.backend.(interface{ busy() bool })
+	return ok && backend.busy()
+}

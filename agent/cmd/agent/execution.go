@@ -99,6 +99,7 @@ func (m *executionManager) close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, item := range m.sessions {
+		item.closed = true
 		if item.management != nil {
 			item.management.cancel()
 		}

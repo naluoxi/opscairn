@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "¿Descartar los cambios sin guardar?",
   "common.forms.jiXuEdit": "Seguir editando",
   "common.forms.requestTimeout": "Se agotó el tiempo de espera de la solicitud. {fallback}",
+  "common.forms.agentUpdating": "Agent se está actualizando. Vuelve a intentarlo más tarde.",
   "common.forms.saveFailedQingZhongShi": "No se pudo guardar. Inténtalo de nuevo.",
   "common.forms.wangLuoConnectionFailed": "Error de conexión de red. {fallback}",
   "common.gatewaySelector.fangWenLuJing": "Ruta de acceso",

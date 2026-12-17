@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
@@ -21,6 +22,8 @@ func (s *Server) WithDatabase(service *dbworkspace.Service) *Server {
 
 func databaseError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		writeAgentUpdating(c)
 	case errors.Is(err, dbworkspace.ErrGridReadonly):
 		c.JSON(422, gin.H{"error": err.Error(), "code": "grid_readonly"})
 	case errors.Is(err, dbworkspace.ErrGridTxnRolledBack):

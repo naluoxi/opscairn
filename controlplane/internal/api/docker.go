@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/proto/dockermanagement"
@@ -89,7 +90,7 @@ func (s *Server) handleDocker(c *gin.Context) {
 		userError(c, authz.ErrDenied)
 		return
 	}
-	if !s.hub.SupportsDocker(agent) {
+	if !s.hub.SupportsDocker(agent) && !s.hub.Updating(agent) {
 		c.JSON(200, dockermanagement.Response{Code: "unsupported_or_offline", Done: true, SampledAt: time.Now().UTC().Format(time.RFC3339Nano)})
 		return
 	}
@@ -110,7 +111,11 @@ func (s *Server) handleDocker(c *gin.Context) {
 		detail, _ := json.Marshal(map[string]string{"container_id": request.ID, "code": code})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.auth.AuditEvent(ctx, actor.Username, "docker."+request.Operation+"."+phase, strconv.FormatInt(int64(host), 10), auth.AuditDetail{ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)})
+		audit := auth.AuditDetail{ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)}
+		if code == "agent_updating" {
+			audit.Outcome, audit.ReasonCode = "failed", code
+		}
+		return s.auth.AuditEvent(ctx, actor.Username, "docker."+request.Operation+"."+phase, strconv.FormatInt(int64(host), 10), audit)
 	}
 	timeout := 30 * time.Second
 	if request.Operation == "logs" {
@@ -139,6 +144,11 @@ func (s *Server) handleDocker(c *gin.Context) {
 			connection.Close()
 		}
 		if errors.Is(err, authz.ErrDenied) || errors.Is(err, auth.ErrAuditUnavailable) {
+			fileError(c, err)
+			return
+		}
+		if !dispatched && errors.Is(err, agentapi.ErrAgentUpdating) {
+			_ = record("failed", "agent_updating")
 			fileError(c, err)
 			return
 		}

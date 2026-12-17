@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "Nicht gespeicherte Änderungen verwerfen?",
   "common.forms.jiXuEdit": "Weiter bearbeiten",
   "common.forms.requestTimeout": "Zeitüberschreitung bei der Anfrage. {fallback}",
+  "common.forms.agentUpdating": "Agent wird aktualisiert. Versuchen Sie es später erneut.",
   "common.forms.saveFailedQingZhongShi": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
   "common.forms.wangLuoConnectionFailed": "Netzwerkverbindung fehlgeschlagen. {fallback}",
   "common.gatewaySelector.fangWenLuJing": "Zugriffspfad",

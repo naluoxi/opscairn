@@ -22,6 +22,9 @@ func (s *ExecutionSession) InspectSQL(ctx context.Context, actor *auth.User, tok
 			return ExecutionSQLFacts{}, err
 		}
 	}
+	if err := s.service.checkGateway(ctx, s.connection); err != nil {
+		return ExecutionSQLFacts{}, err
+	}
 	return s.core.inspectSQL(ctx, statement)
 }
 

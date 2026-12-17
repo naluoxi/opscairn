@@ -18,6 +18,7 @@ export default {
   "common.forms.fangQiWeiSaveDeEdit": "未保存の変更を破棄しますか？",
   "common.forms.jiXuEdit": "編集を続行",
   "common.forms.requestTimeout": "リクエストがタイムアウトしました。{fallback}",
+  "common.forms.agentUpdating": "Agent の更新中です。後でもう一度お試しください。",
   "common.forms.saveFailedQingZhongShi": "保存に失敗しました。再試行してください。",
   "common.forms.wangLuoConnectionFailed": "ネットワーク接続に失敗しました。{fallback}",
   "common.gatewaySelector.fangWenLuJing": "アクセスパス",

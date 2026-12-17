@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "Change automatic Agent updates",
     "agent.enrollment.failed": "Agent enrollment not completed",
     "agent.enrollment_token.consumed": "Consume Agent enrollment token",
     "agent.enrollment_token.failed": "Agent enrollment token issuance not completed",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "Revoke Agent installation command",
     "agent.retired": "Retire Agent identity",
     "agent.retirement.failed": "Agent identity retirement not completed",
+    "agent.update": "Update Agent",
     "ai.chat.finish": "End AI conversation turn",
     "ai.chat.start": "Start AI conversation turn",
     "ai.chat.stop": "Stop AI execution",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "Insufficient permissions",
+    "agent_updating": "Agent update in progress",
     "audit_unavailable": "Audit record not persisted",
     "authentication_failed": "Authentication failed",
     "certificate_issue_failed": "Certificate issuance failed",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "Credential reference changed",
     "sessionsRevoked": "Existing login sessions revoked",
+    "enableAgentUpdates": "Enable automatic Agent updates",
+    "disableAgentUpdates": "Disable automatic Agent updates",
+    "automaticAgentUpdate": "Update Agent automatically",
+    "resolveAgentUpdate": "Mark Agent update as unsuccessful",
+    "manualAgentUpdate": "Update Agent now",
     "deniedCredentialManagement": "Credential management denied",
     "deniedDatabaseManagement": "Database connection management denied",
     "deniedUserRemoval": "Account removal denied",

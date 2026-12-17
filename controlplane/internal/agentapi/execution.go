@@ -27,6 +27,9 @@ func (h *Hub) ExecutionInstance(agentID string) (string, error) {
 func (h *Hub) ExecutionProfile(agentID string) (instance, shell string, err error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if h.upgrading[agentID] != "" {
+		return "", "", ErrAgentUpdating
+	}
 	c := h.conns[agentID]
 	if c == nil {
 		return "", "", ErrExecutionAgentOffline
@@ -43,6 +46,9 @@ func (h *Hub) ExecutionProfile(agentID string) (instance, shell string, err erro
 func (h *Hub) BackgroundExecutionInstance(agentID string) (string, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if h.upgrading[agentID] != "" {
+		return "", ErrAgentUpdating
+	}
 	c := h.conns[agentID]
 	if c == nil {
 		return "", ErrExecutionAgentOffline
@@ -56,6 +62,9 @@ func (h *Hub) BackgroundExecutionInstance(agentID string) (string, error) {
 func (h *Hub) ManagementExecutionInstance(agentID string) (string, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if h.upgrading[agentID] != "" {
+		return "", ErrAgentUpdating
+	}
 	c := h.conns[agentID]
 	if c == nil {
 		return "", ErrExecutionAgentOffline
@@ -69,6 +78,9 @@ func (h *Hub) ManagementExecutionInstance(agentID string) (string, error) {
 func (h *Hub) PrivateInputInstance(agentID string) (string, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if h.upgrading[agentID] != "" {
+		return "", ErrAgentUpdating
+	}
 	c := h.conns[agentID]
 	if c == nil {
 		return "", ErrExecutionAgentOffline

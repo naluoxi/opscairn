@@ -4,7 +4,7 @@ import { locale, punctuation, tr } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TabsInstance } from 'element-plus'
 import { useAlertDialog, confirmDialog } from '@/utils/dialogs'
-import { formError } from '@/utils/forms'
+import { formError, isAgentUpdating } from '@/utils/forms'
 import { serializeInsertSQL } from '@/utils/insertSQL'
 import { hasCSVFormula, serializeCSV } from '@/utils/csv'
 import SQLEditor from './SQLEditor.vue'
@@ -123,7 +123,7 @@ const tabStrip = ref<HTMLElement>()
 let previousResult = false
 const structureView = ref<'structure' | 'ddl'>('structure')
 const ddl = ref('')
-const ddlError = ref<'' | 'unavailable' | 'limit'>('')
+const ddlError = ref<'' | 'unavailable' | 'limit' | 'agent_updating'>('')
 const ddlLoading = ref(false)
 let ddlRequest: AbortController | undefined
 const { state: ddlCopyState, copy: copyDDL, reset: resetDDLCopy } = useCopyFeedback({ selectionFirst: true })
@@ -539,7 +539,7 @@ async function loadDDL() {
   } catch (error) {
     if (version !== selectionVersion || disposed || controller.signal.aborted) return
     const code = (error as { response?: { data?: { code?: string } } }).response?.data?.code
-    ddlError.value = code === 'database_ddl_too_large' ? 'limit' : 'unavailable'
+    ddlError.value = code === 'agent_updating' ? code : code === 'database_ddl_too_large' ? 'limit' : 'unavailable'
   } finally {
     if (ddlRequest === controller) {
       ddlRequest = undefined
@@ -694,13 +694,19 @@ async function confirm() {
   sessionStorage.setItem(storageKey, execution.value.id)
   result.value = undefined
   try {
-    await databaseApi.confirm(prepared.value)
-    confirmVisible.value = false
-    prepared.value = undefined
-    await poll()
-  } catch {
-    confirmVisible.value = false
-    prepared.value = undefined
+    try {
+      await databaseApi.confirm(prepared.value)
+    } catch (cause) {
+      if (isAgentUpdating(cause)) {
+        execution.value = prepared.value
+        void alertDialog(tr('common.forms.agentUpdating'), tr('database.databaseSession.notYetPaiFa'))
+        return
+      }
+      // A lost response still requires a status lookup for this execution.
+    } finally {
+      confirmVisible.value = false
+      prepared.value = undefined
+    }
     await poll()
   } finally {
     busy.value = false
@@ -1174,7 +1180,10 @@ const resultReadDisabled = computed(() => busy.value || working.value || confirm
             @click="prepareResultRead('all')"
           >{{ tr('database.databaseSession.zuiDuo500Xing', { description: displayedResult.returning ? tr('database.databaseSession.againExecuteEdit') : tr('database.databaseSession.againQuery') }) }}</el-button>
         </div>
-        <div v-if="displayedResult?.error_message" class="database-error" role="alert">
+        <div v-if="displayedResult?.error_code === 'agent_updating'" class="database-error" role="alert">
+          {{ tr('common.forms.agentUpdating') }}
+        </div>
+        <div v-else-if="displayedResult?.error_message" class="database-error" role="alert">
           <pre>{{ databaseErrorText }}</pre>
           <pre v-if="displayedResult.statement_sql" class="error-query">{{ displayedResult.statement_sql.trim() }}</pre>
         </div>
@@ -1261,8 +1270,9 @@ const resultReadDisabled = computed(() => busy.value || working.value || confirm
       <template v-if="structureView === 'ddl'">
         <p v-if="ddlLoading" class="structure-state" role="status">{{ tr('common.collectionState.loading') }}</p>
         <div v-else-if="ddlError" class="structure-state" role="alert">
-          {{ ddlError === 'limit' ? tr('database.databaseSession.ddlTooLarge') : tr('database.databaseSession.ddlUnavailable') }}
-          <el-button v-if="ddlError === 'unavailable'" link @click="loadDDL">{{ tr('common.collectionState.retry') }}</el-button>
+          {{ ddlError === 'agent_updating' ? tr('common.forms.agentUpdating')
+            : ddlError === 'limit' ? tr('database.databaseSession.ddlTooLarge') : tr('database.databaseSession.ddlUnavailable') }}
+          <el-button v-if="ddlError !== 'limit'" link @click="loadDDL">{{ tr('common.collectionState.retry') }}</el-button>
         </div>
         <template v-else-if="ddl">
           <p v-if="ddlCopyState === 'failed'" class="ddl-note" role="alert">{{ tr('database.databaseSession.ddlCopyFailed') }}</p>

@@ -29,6 +29,15 @@ export function auditActor(item: AuditLog) {
 }
 
 export function auditAction(code: string, detail?: AuditDetail) {
+  if (code === 'agent.auto_update') {
+    if (detail?.change_kind === 'enabled') return auditMessage('enableAgentUpdates')
+    if (detail?.change_kind === 'disabled') return auditMessage('disableAgentUpdates')
+  }
+  if (code === 'agent.update') {
+    if (detail?.change_kind === 'automatic') return auditMessage('automaticAgentUpdate')
+    if (detail?.change_kind === 'manual') return auditMessage('manualAgentUpdate')
+    if (detail?.change_kind === 'resolved') return auditMessage('resolveAgentUpdate')
+  }
   if (code === 'authz.denied') {
     switch (detail?.change_kind) {
       case 'credential_management': return auditMessage('deniedCredentialManagement')

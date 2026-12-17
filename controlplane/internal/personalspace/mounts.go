@@ -204,6 +204,9 @@ func (s *Service) attach(ctx context.Context, actor *auth.User, host idgen.ID, a
 	if st, ok := s.MountStatus(resolved.ID, agent); ok && !explicit && st.Code == "cleanup_pending" {
 		return nil, &CleanupPending{Status: st}
 	}
+	if s.hub.Updating(agent) {
+		return nil, agentapi.ErrAgentUpdating
+	}
 	if !s.hub.SupportsPersonalMount(agent) {
 		return nil, errors.New("agent_mount_unsupported")
 	}
@@ -396,7 +399,12 @@ func (s *Service) publish(e *mountEntry, st shared.Status) {
 	previous, stopping := s.notifyMount(e, st)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.saveStatus(ctx, e, st); err != nil {
+	persisted := st
+	if e.manual && !e.admitted && st.Code == "agent_updating" {
+		// Recovery only needs cleanup records for possibly dispatched mounts.
+		persisted.State = "unmounted"
+	}
+	if err := s.saveStatus(ctx, e, persisted); err != nil {
 		log.Printf("[personal-space] cleanup status persistence failed mount=%s", e.id)
 	}
 	if previous != st.State {
@@ -417,7 +425,7 @@ func (s *Service) publish(e *mountEntry, st shared.Status) {
 		if action != "" {
 			auditCtx, auditCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer auditCancel()
-			if err := s.recordMount(auditCtx, e.user, action, e.host, e.agent, st.Path, outcome); err != nil {
+			if err := s.recordMount(auditCtx, e.user, action, e.host, e.agent, st.Path, outcome, st.Code); err != nil {
 				log.Printf("[personal-space] mount result audit failed mount=%s", e.id)
 			}
 		}
@@ -579,7 +587,7 @@ func (s *Service) syncMount(e *mountEntry) {
 		}
 	}
 	if !e.admitted {
-		if err := s.recordMount(ctx, e.user, "mount.requested", e.host, e.agent, "", "requested"); err != nil {
+		if err := s.recordMount(ctx, e.user, "mount.requested", e.host, e.agent, "", "requested", ""); err != nil {
 			s.publish(e, shared.Status{ID: e.id, State: "failed", Code: "audit_unavailable"})
 			return
 		}
@@ -616,7 +624,8 @@ func (s *Service) syncMount(e *mountEntry) {
 	mountID := e.id
 	access := agentapi.PersonalMountAccess{Context: e.ctx, Authorize: func(c context.Context) error { return s.authorizedReferences(c, e) }, Dial: func(c context.Context) (net.Conn, error) { return s.owner.DialLease(c, userKey(e.user.ID), mountID) }}
 	st, exists := s.hub.PersonalMountStatus(e.agent, e.id)
-	if renewOnly || (exists && st.State == "mounted") {
+	renew := renewOnly || (exists && st.State == "mounted")
+	if renew {
 		st, err = s.hub.RenewPersonalMount(ctx, e.agent, e.id, expires.Unix())
 	} else {
 		var terminalID string
@@ -627,6 +636,14 @@ func (s *Service) syncMount(e *mountEntry) {
 	}
 	if err != nil {
 		st = shared.Status{ID: e.id, State: "failed", Code: "agent_unavailable", ExpiresAtUnix: expires.Unix()}
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			st.Code = "agent_updating"
+			if e.manual && !renew {
+				// No START was sent. Release the lease without sending STOP.
+				e.admitted = false
+				_ = s.owner.Release(ctx, userKey(e.user.ID), e.id)
+			}
+		}
 	}
 	s.publish(e, st)
 }

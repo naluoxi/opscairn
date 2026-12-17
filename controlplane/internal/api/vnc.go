@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -220,6 +221,8 @@ func (s *Server) handleVNCWS(c *gin.Context) {
 		code, outcome, reason := websocket.StatusInternalError, "failed", "operation_failed"
 		if errors.Is(err, authz.ErrDenied) {
 			code, outcome, reason = websocket.StatusPolicyViolation, "denied", "access_denied"
+		} else if errors.Is(err, agentapi.ErrAgentUpdating) {
+			code, reason = 4410, "agent_updating"
 		} else if errors.Is(err, errVNCBusy) {
 			code, reason = 4409, "conflict"
 		} else if errors.Is(err, errVNCAuthentication) {
@@ -232,7 +235,9 @@ func (s *Server) handleVNCWS(c *gin.Context) {
 				log.Printf("[vnc] open outcome audit failed session=%s", detail.SessionID)
 			}
 		}
-		if errors.Is(err, errVNCBusy) {
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			_ = ws.Close(code, reason)
+		} else if errors.Is(err, errVNCBusy) {
 			_ = ws.Close(code, "该资产已有 VNC 会话")
 		} else {
 			_ = ws.Close(code, "VNC connection unavailable")

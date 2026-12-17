@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/proto/execution"
 	"golang.org/x/crypto/ssh"
 )
@@ -32,6 +33,8 @@ func runIndependentSSHObserved(ctx context.Context, c Connection, secret secretD
 	}
 	conn, stop, err := boundedDial(ctx, c.Address, c.Port, dial)
 	if err != nil {
+		// The gateway rejected the dial before any SSH command could be sent.
+		result.OutcomeKnown = errors.Is(err, agentapi.ErrAgentUpdating)
 		return result, err
 	}
 	defer stop()

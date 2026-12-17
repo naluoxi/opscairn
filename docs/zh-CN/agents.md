@@ -16,7 +16,7 @@ Panel 镜像包含上述七个版本的安装包，与 Panel 构建自同一次�
 
 ## 安装
 
-在**资产管理**中打开主机，进入 **Agent** 页，选择操作系统并生成安装命令。命令包含一次性注册令牌，有效期为 24 小时。
+在**资产管理**中打开主机，进入 **Agent** 页，选择操作系统并生成安装命令。命令包含一次性注册令牌，有效期为 24 小时。三个平台默认勾选**允许远程升级**。若只接受本机手动维护，请在生成命令前取消勾选。
 
 - **Linux**：以 root 身份或通过 `sudo` 执行。主机需要安装 bash、curl、tar、sha256sum 和 flock。
 - **macOS**：在“终端”中执行。以普通用户执行时安装 LaunchAgent，需要已登录的桌面会话；通过 `sudo` 执行时安装 LaunchDaemon，以隐藏账号 `_opscairn_agent` 运行。
@@ -31,17 +31,48 @@ Panel 镜像包含上述七个版本的安装包，与 Panel 构建自同一次�
 | Linux | 程序位于 `/usr/local/lib/opscairn-agent/`，身份位于 `/var/lib/opscairn-agent/`（OpenWrt 上为 `/etc/opscairn-agent/`） | systemd 下使用 `journalctl -u opscairn-agent`，OpenWrt 使用 `logread`，其他情况为身份目录中的 `agent.log` |
 | macOS LaunchAgent | `~/Library/Application Support/OpsCairn Agent/`，身份位于其中的 `state/` | 同一目录下的 `agent.log` |
 | macOS LaunchDaemon | `/Library/Application Support/OpsCairn Agent/`，身份位于其中的 `state/` | 同一目录下的 `agent.log` |
-| Windows | `%ProgramFiles%\OpsCairnAgent\`，身份位于其中的 `state\` | 暂不写入日志文件 |
+| Windows | `%ProgramFiles%\OpsCairnAgent\`，程序位于其中的 `bin\`，身份位于 `state\` | 暂不写入日志文件 |
 
 身份目录保存 Agent 的证书和私钥，更新或重装 Agent 时必须保留。身份目录丢失后，该主机只能作为新的 Agent 重新注册。
 
 ## 更新
 
-当 Panel 内置的 Agent 版本更高时，在主机的 **Agent** 页点击**查看更新命令**，然后在主机上执行。正式版和候选版都支持直接升级，可以逐次升级（`v0.1.0 → v0.1.1-rc.1 → v0.1.1-rc.2 → v0.1.1`），也可以跳过中间版本。
+Panel 使用镜像内置的 Agent 版本，包括候选版。可以跳过中间版本。管理员在**资产管理**中编辑主机，进入 **Agent** 页查看当前版本、目标版本和升级进度。刷新页面后仍能查看进行中的任务。
+
+### 远程升级
+
+按标准方式安装的 Linux、macOS 和 Windows Agent 可以远程升级到操作系统与架构匹配的更高版本。Agent 通过现有的双向 TLS 连接下载并校验升级包，主机无需开放新端口。
+
+允许远程升级意味着信任 Panel 提供的可执行程序。请保护好 Panel 和镜像来源。新版继续以原服务账号运行。
+
+- Linux 服务以 root 身份运行。
+- macOS LaunchAgent 以当前登录用户运行，LaunchDaemon 以 `_opscairn_agent` 运行。远程升级后，原启动程序会运行 `state/active-agent` 中已确认的版本。
+- Windows 服务以 LocalService 身份运行。安装器为服务专属 SID 授予更新 `bin\` 中的程序和启动 OpsCairnAgent 服务的权限。
+
+### 升级设置
+
+- **自动升级**按资产设置，默认开启。Panel 发现新版本后先排队 15 分钟。若有任务或连接，例如终端、文件传输、隧道或数据库会话，自动升级会等待空闲。关闭开关会取消等待中的自动任务，管理员仍可立即升级。
+- **立即升级**可提前执行等待中的自动任务。确认后不等空闲，**可能中断正在运行的任务和连接**。升级执行期间，经过该 Agent 的新任务和连接会被拒绝，请等升级完成后再试。
+- **本机禁用优先**。取消勾选**允许远程升级**，安装命令会带上 `--disable-remote-update`（Windows 为 `-DisableRemoteUpdate`），同时禁用自动升级和立即升级。Panel 仍显示该资产的自动升级设置，但无法远程解除禁用。使用当前安装脚本手动重装或降级时也会保留禁用状态。
+
+要恢复远程升级，请在主机上编辑手动更新或重装命令。Linux 和 macOS 在安装器参数末尾、`; else` 之前加入 `--enable-remote-update`。Windows 在 PowerShell 命令末尾加入 `-EnableRemoteUpdate`。如有禁用参数，请先移除。
+
+### 手动更新与旧版迁移
+
+旧版 Agent 需先手动更新一次。核对目标版本和**升级后允许远程升级**选项，点击**查看更新命令**，在主机上执行命令。macOS LaunchAgent 使用原登录账号，LaunchDaemon 使用管理员 Shell。Windows 使用管理员 PowerShell。安装器会迁移可识别的标准服务配置，保留身份和接入地址。自定义服务请按原部署方式维护。systemd 覆盖配置会保留，远程升级不可用。
 
 如果 Linux Agent 未上报安装方式，Panel 仅提供手动升级到更高版本的命令。脚本会在替换前核对正在运行的标准 systemd 服务、程序路径、版本和 Agent 身份。其他安装方式请沿用原部署流程。
 
-对于标准安装，如果两个版本相同，可以查看重装命令；如果 Panel 内置版本更低，可以查看从当前版本降级到目标版本的命令。这两种命令包含 `--force`（Windows 为 `-Force`），保留现有 Agent 身份。开发版本不提供这些命令。在 Linux 上，如果替换后的服务启动失败，更新脚本会恢复原程序。
+对于标准安装，如果两个版本相同，可以查看重装命令；如果 Panel 内置版本更低，可以查看从当前版本降级到目标版本的命令。这两种命令包含 `--force`（Windows 为 `-Force`），保留现有 Agent 身份。开发版本不提供这些命令。
+
+Linux 降级到不支持远程升级参数的版本时，请使用支持服务模板迁移的安装器。历史版本的安装脚本无法迁移新模板。
+
+### 升级失败或结果待核实
+
+- 更新包校验失败或多台主机连续升级失败时，Panel 会暂停该包的自动升级。请先检查更新包和失败记录。在自动升级排队或暂停期间，仍可点击**查看更新命令**。
+- 远程升级需在试运行期间取得 Panel 的确认。试运行失败时会尝试恢复旧版本。失败或回滚后，核实原因再手动重试。正式替换后不保证自动回滚，回退 Panel 也不会自动降级 Agent。
+- 若显示**升级结果待核实**，请检查主机上的服务状态、实际运行版本和日志，等待重新连接。确认未成功且不会继续执行后，再选择**标记未成功**。这只结束 Panel 中的任务记录，无法撤回已下发的操作。若程序无法启动，请保留身份目录和已有的程序备份（Linux 的 `.opscairn-agent.previous`、macOS 的 `state/.opscairn-agent.previous` 或 Windows 的 `bin\previous.exe`），核实备份版本和服务参数后再在主机上恢复。
+- Linux **手动更新**失败时，安装器会尝试一并恢复程序和服务配置。若中途中断且安装器提示需要恢复，请用同一份已校验的安装脚本执行 `sudo bash install.sh --recover-service-update`，只传这一个参数。此命令仅恢复中断的手动更新。
 
 ## 退役与替换
 

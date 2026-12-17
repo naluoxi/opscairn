@@ -1,7 +1,7 @@
 import { tr } from '@/i18n'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { formError } from '@/utils/forms'
+import { formError, isAgentUpdating } from '@/utils/forms'
 import { useAlertDialog, confirmDialog } from '@/utils/dialogs'
 import { databaseApi, type DatabaseTransaction } from '@/apis/databases'
 
@@ -202,7 +202,10 @@ export function useDatabaseTransaction(connectionId: string, ownerId?: string, m
       } catch (cause) {
         await refresh()
         if (!['committed', 'rolled_back'].includes(transaction.value.state)) {
-          void alertDialog(formError(cause, tr('database.databaseTransaction.shiWuJieShuRequestWeiShiCurrentStatus')), tr('database.databaseTransaction.qingHeShiShiWuStatus'))
+          const title = isAgentUpdating(cause) && transaction.value.state === 'active'
+            ? tr('database.databaseSession.notYetPaiFa')
+            : tr('database.databaseTransaction.qingHeShiShiWuStatus')
+          void alertDialog(formError(cause, tr('database.databaseTransaction.shiWuJieShuRequestWeiShiCurrentStatus')), title)
         }
         return false
       }

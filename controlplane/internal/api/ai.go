@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -35,6 +36,8 @@ func aiErrorDetails(err error) (int, string, string) {
 		code = specific
 	}
 	switch {
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		return http.StatusServiceUnavailable, agentapi.ErrAgentUpdating.Error(), "agent_updating"
 	case errors.Is(err, aichat.ErrMessageStale):
 		status, message, code = 409, "本轮已结束，消息尚未发送，请确认后继续", "input_target_finished"
 	case errors.Is(err, aichat.ErrMessageConflict):

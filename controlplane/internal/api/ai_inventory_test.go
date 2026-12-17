@@ -24,8 +24,10 @@ type inventoryDockerHub struct {
 	request  dockermanagement.Request
 	calls    atomic.Int32
 	block    bool
+	updating bool
 }
 
+func (h *inventoryDockerHub) Updating(string) bool           { return h.updating }
 func (h *inventoryDockerHub) SupportsDockerRead(string) bool { return true }
 func (h *inventoryDockerHub) OpenDocker(ctx context.Context, _ string) (net.Conn, error) {
 	h.calls.Add(1)
@@ -84,6 +86,12 @@ func TestAIInventoryPermissionsFreshnessAndBounds(t *testing.T) {
 	if _, err := call(member, "asset_docker_read", `{"host_id":"987654321"}`); !errors.Is(err, aitools.ErrContextRevoked) || hub.calls.Load() != 0 {
 		t.Fatal("cross-asset access", err)
 	}
+	hub.updating = true
+	blocked, err := call(member, "asset_docker_read", args)
+	if err != nil || !strings.Contains(string(blocked.Data), `"agent_updating"`) || hub.calls.Load() != 0 {
+		t.Fatalf("Docker during upgrade: %s %v", blocked.Data, err)
+	}
+	hub.updating = false
 	before, err := call(member, "list_assets_inventory", `{}`)
 	if err != nil || strings.Contains(string(before.Data), strings.Repeat("名", 3)) || !strings.Contains(string(before.Data), `"known_count":null`) || hub.calls.Load() != 0 {
 		t.Fatal("asset summary queried Engine or invented counts", err)

@@ -95,13 +95,114 @@ try {
     updateRequest = args
     return { command: 'version-bound command' }
   }
+  const { applyAccountLocale } = await server.ssrLoadModule('/src/i18n/index.ts')
+  applyAccountLocale('zh-CN')
+  const linux = {
+    ...active, agent_os: 'linux', agent_version: 'v0.1.1-rc.1', auto_update_enabled: true,
+    remote_update_state: 'unsupported', update: { ...offer, sha256: 'a'.repeat(64) },
+  }
+  for (const platform of ['linux', 'darwin', 'windows']) {
+    agentEnrollmentApi.status = async () => ({ ...linux, agent_os: platform, agent_id: platform })
+    await enrollment.load()
+    assert.equal(enrollment.allowRemoteUpdate, true)
+    assert.equal(enrollment.firstUpgrade, true)
+    enrollment.allowRemoteUpdate = false
+    await enrollment.showUpdateCommand()
+    assert.equal(updateRequest[5], true, `The first manual ${platform} upgrade can disable remote updates`)
+  }
+
+  const { default: Remote } = await server.ssrLoadModule('/src/components/AgentRemoteUpdate.vue')
+  const remote = (status) => setup(Remote, { hostId: 'host-one', status, disabled: false })
+  const available = { ...linux, remote_update_state: 'available' }
+  const task = { id: 'task', source: 'automatic', status: 'waiting_idle', from_version: linux.agent_version, to_version: target }
+  assert.equal((await remote(linux)).canUpgrade, false)
+  const disabled = await remote({ ...available, remote_update_state: 'disabled' })
+  assert.equal(disabled.canUpgrade, false)
+  let automatic
+  agentEnrollmentApi.autoUpdate = async (host, enabled) => {
+    automatic = [host, enabled]
+    return { auto_update_enabled: enabled }
+  }
+  await disabled.setAutoUpdate(true)
+  assert.deepEqual(automatic, ['host-one', true], 'The asset preference remains independent of the local opt-out')
+  assert.equal(disabled.canUpgrade, false)
+  assert.match(disabled.remoteHint, /主机已禁用/)
+  const pausedTask = { ...task, status: 'queued', reason: 'rollout_paused' }
+  const paused = await remote({ ...available, update_task: pausedTask })
+  assert.match(paused.taskText, /暂停/)
+  assert.equal(paused.canUpgrade, true)
+  agentEnrollmentApi.status = async () => ({ ...available, update_task: pausedTask })
+  await enrollment.load()
+  await enrollment.showUpdateCommand()
+  await enrollment.load()
+  assert.ok(enrollment.updateCommand, 'The manual command remains available while automatic updates are paused')
+  agentEnrollmentApi.status = async () => ({ ...available, update_task: { ...task, status: 'applying' } })
+  await enrollment.load()
+  await enrollment.showUpdateCommand()
+  assert.equal(enrollment.updateCommand, undefined, 'A version switch clears the command and prevents regeneration')
+  for (const reason of ['checksum_mismatch', 'build_mismatch', 'invalid_package', 'insufficient_space', 'trial_interrupted']) {
+    const failed = await remote({ ...available, update_task: { ...task, status: 'failed', reason } })
+    assert.match(failed.taskText, /失败。 .+。/)
+  }
+  const running = await remote({ ...available, update_task: { ...task, status: 'downloading', received: 1, size: 4 } })
+  assert.equal(running.canUpgrade, false)
+  assert.equal(running.running, true)
+  assert.match(running.taskText, /25%/)
+  const waiting = await remote({ ...available, update_task: task })
+  await waiting.setAutoUpdate(false)
+  assert.deepEqual(automatic, ['host-one', false])
+  assert.equal(waiting.canUpgrade, true)
+  const submitted = []
+  agentEnrollmentApi.updateNow = async (...args) => { submitted.push(args); return { ...task, source: 'manual', status: 'queued' } }
+  const stale = (await remote(available)).upgrade()
+  assert.match(dialogs.activeDialog.value.message, /中断.*任务.*连接/)
+  available.update = { ...linux.update, sha256: 'b'.repeat(64) }
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await stale
+  assert.equal(submitted.length, 0, 'A changed package cannot use a previous confirmation')
+  const immediate = waiting.upgrade()
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await immediate
+  assert.deepEqual(submitted, [['host-one', active.agent_id, linux.agent_version, target, linux.update.sha256]])
+  const uncertain = await remote({ ...available, update_task: { ...task, status: 'reconciling' } })
+  assert.equal(uncertain.canUpgrade, false)
+  let resolved
+  agentEnrollmentApi.resolveUpdate = async (...args) => { resolved = args; return { ...task, status: 'failed' } }
+  const resolve = uncertain.resolve()
+  assert.match(dialogs.activeDialog.value.message, /主机.*无法撤回/)
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await resolve
+  assert.deepEqual(resolved, ['host-one', active.agent_id, task.id])
+
+  const { formError } = await server.ssrLoadModule('/src/utils/forms.ts')
+  const { fileUndoMessage } = await server.ssrLoadModule('/src/ai/fileUndo.ts')
+  const { toolPresentation } = await server.ssrLoadModule('/src/ai/toolPresentation.ts')
+  const updating = formError({ response: { data: { code: 'agent_updating' } } })
+  assert.match(updating, /Agent 正在升级/)
+  assert.equal(fileUndoMessage('agent_updating'), updating)
+  for (const result of [{ code: 'agent_updating' }, { error: { reason_code: 'agent_updating' } }]) {
+    assert.deepEqual(toolPresentation({ name: 'asset_docker_read', arguments: {}, result }, {}).messages, [updating])
+  }
+
+  const { privateInputs } = await server.ssrLoadModule('/src/apis/privateInputs.ts')
+  const { default: Inputs } = await server.ssrLoadModule('/src/components/AIPrivateInputs.vue')
+  privateInputs.list = async () => []
+  privateInputs.submit = async () => { throw { isAxiosError: true, response: { status: 503, data: { code: 'agent_updating' } } } }
+  const input = await setup(Inputs, { conversation: '1', active: false, ensureConversation: async () => '1' })
+  Object.assign(input, { visible: true, host: '1', purpose: 'test', token: 'fixture' })
+  await input.submit()
+  assert.equal(input.error, updating)
+
   for (const [version, action] of [['v0.1.1-rc.1', 'upgrade'], [target, 'reinstall'], ['v0.1.1', 'downgrade']]) {
     const available = action === 'upgrade' ? { update: offer } : { force_update: { ...offer, action } }
     agentEnrollmentApi.status = async () => ({ ...active, agent_version: version, ...available })
     await enrollment.load()
     assert.equal(enrollment.updateCommand, undefined, 'A version change clears the old command')
     await enrollment.showUpdateCommand()
-    assert.deepEqual(updateRequest, ['host-one', active.agent_id, version, target, action !== 'upgrade'])
+    assert.deepEqual(updateRequest, ['host-one', active.agent_id, version, target, action !== 'upgrade', false])
     assert.equal(enrollment.updateCommand.command, 'version-bound command')
     assert.equal(enrollment.forceFeedback, action === 'upgrade' ? undefined : 'success')
     await enrollment.load()
@@ -145,7 +246,10 @@ try {
   await enrollment.load()
   clearTimeout(enrollment.timer)
   let issueCalls = 0
-  agentEnrollmentApi.issue = async (host, replace, oldAgent) => {
+  enrollment.allowRemoteUpdate = false
+  agentEnrollmentApi.issue = async (host, replace, oldAgent, platform, disableRemoteUpdate) => {
+    assert.equal(platform, 'linux')
+    assert.equal(disableRemoteUpdate, true)
     issueCalls++
     assert.equal(host, 'host-one')
     assert.equal(replace, false)

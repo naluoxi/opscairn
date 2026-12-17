@@ -41,6 +41,7 @@ const (
 	AgentChannel_Smart_FullMethodName            = "/opscairn.agent.v1.AgentChannel/Smart"
 	AgentChannel_Execution_FullMethodName        = "/opscairn.agent.v1.AgentChannel/Execution"
 	AgentChannel_SpaceTunnel_FullMethodName      = "/opscairn.agent.v1.AgentChannel/SpaceTunnel"
+	AgentChannel_FetchAgentUpdate_FullMethodName = "/opscairn.agent.v1.AgentChannel/FetchAgentUpdate"
 )
 
 // AgentChannelClient is the client API for AgentChannel service.
@@ -72,6 +73,8 @@ type AgentChannelClient interface {
 	// Agent-initiated SMB stream for one registered temporary personal mount.
 	// The destination is resolved by the control plane, never supplied by Agent.
 	SpaceTunnel(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[TunnelFrame, TunnelFrame], error)
+	// Only the current authenticated Agent may fetch its assigned archive.
+	FetchAgentUpdate(ctx context.Context, in *UpdateFetch, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error)
 }
 
 type agentChannelClient struct {
@@ -193,6 +196,25 @@ func (c *agentChannelClient) SpaceTunnel(ctx context.Context, opts ...grpc.CallO
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentChannel_SpaceTunnelClient = grpc.BidiStreamingClient[TunnelFrame, TunnelFrame]
 
+func (c *agentChannelClient) FetchAgentUpdate(ctx context.Context, in *UpdateFetch, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentChannel_ServiceDesc.Streams[7], AgentChannel_FetchAgentUpdate_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[UpdateFetch, UpdateChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentChannel_FetchAgentUpdateClient = grpc.ServerStreamingClient[UpdateChunk]
+
 // AgentChannelServer is the server API for AgentChannel service.
 // All implementations must embed UnimplementedAgentChannelServer
 // for forward compatibility.
@@ -222,6 +244,8 @@ type AgentChannelServer interface {
 	// Agent-initiated SMB stream for one registered temporary personal mount.
 	// The destination is resolved by the control plane, never supplied by Agent.
 	SpaceTunnel(grpc.BidiStreamingServer[TunnelFrame, TunnelFrame]) error
+	// Only the current authenticated Agent may fetch its assigned archive.
+	FetchAgentUpdate(*UpdateFetch, grpc.ServerStreamingServer[UpdateChunk]) error
 	mustEmbedUnimplementedAgentChannelServer()
 }
 
@@ -258,6 +282,9 @@ func (UnimplementedAgentChannelServer) Execution(grpc.BidiStreamingServer[Tunnel
 }
 func (UnimplementedAgentChannelServer) SpaceTunnel(grpc.BidiStreamingServer[TunnelFrame, TunnelFrame]) error {
 	return status.Error(codes.Unimplemented, "method SpaceTunnel not implemented")
+}
+func (UnimplementedAgentChannelServer) FetchAgentUpdate(*UpdateFetch, grpc.ServerStreamingServer[UpdateChunk]) error {
+	return status.Error(codes.Unimplemented, "method FetchAgentUpdate not implemented")
 }
 func (UnimplementedAgentChannelServer) mustEmbedUnimplementedAgentChannelServer() {}
 func (UnimplementedAgentChannelServer) testEmbeddedByValue()                      {}
@@ -365,6 +392,17 @@ func _AgentChannel_SpaceTunnel_Handler(srv interface{}, stream grpc.ServerStream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentChannel_SpaceTunnelServer = grpc.BidiStreamingServer[TunnelFrame, TunnelFrame]
 
+func _AgentChannel_FetchAgentUpdate_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(UpdateFetch)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentChannelServer).FetchAgentUpdate(m, &grpc.GenericServerStream[UpdateFetch, UpdateChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentChannel_FetchAgentUpdateServer = grpc.ServerStreamingServer[UpdateChunk]
+
 // AgentChannel_ServiceDesc is the grpc.ServiceDesc for AgentChannel service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -423,6 +461,11 @@ var AgentChannel_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _AgentChannel_SpaceTunnel_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "FetchAgentUpdate",
+			Handler:       _AgentChannel_FetchAgentUpdate_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "agent/v1/agent.proto",

@@ -70,6 +70,20 @@ try {
     await pasteFiles(destination, true)
     assert.equal(fileClipboard.value.unknown, true, 'HTTP ambiguity cannot be treated as a safe failure')
   }
+  const { tr } = await server.ssrLoadModule('/src/i18n/index.ts')
+  const { fileTransfers } = await server.ssrLoadModule('/src/stores/fileTransfers.ts')
+  for (const code of ['agent_updating', 'outcome_unknown', undefined]) {
+    globalThis.fetch = async () => Response.json({ code }, { status: 503 })
+    filesApi.move = async () => { throw { response: { status: 503, data: { code } } } }
+    for (const mode of ['copy', 'cut']) {
+      captureFiles(mode, { ...source, path: '/source' }, [{ name: 'a', path: '/source/a' }])
+      await pasteFiles(destination, true)
+      assert.equal(fileClipboard.value.unknown, code !== 'agent_updating')
+      const transfer = fileTransfers.value.at(-1)
+      assert.equal(transfer.failed, true)
+      if (code === 'agent_updating') assert.ok(transfer.details[0].endsWith(tr('common.forms.agentUpdating')))
+    }
+  }
   console.log('Clipboard capture/clone, destination limits, partial cut retention, unknown stop and busy guards passed')
 } finally {
   globalThis.window = oldWindow

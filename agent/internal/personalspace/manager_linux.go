@@ -867,3 +867,15 @@ func (m *linuxManager) recover() error {
 	}
 	return nil
 }
+
+func (m *linuxManager) busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Completed entries remain available for status queries until eviction.
+	for _, entry := range m.entries {
+		if entry.snapshot().State != "unmounted" {
+			return true
+		}
+	}
+	return false
+}

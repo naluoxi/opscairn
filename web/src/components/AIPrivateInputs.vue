@@ -111,9 +111,10 @@ async function submit() {
     reset()
     if (!id) emit('attach', view)
   } catch (cause) {
-    error.value = isAxiosError(cause) && cause.response?.data?.code === 'private_input_unsupported'
-      ? tr('ai.private.upgrade')
-      : tr('ai.private.failed')
+    const code = isAxiosError(cause) ? cause.response?.data?.code : undefined
+    error.value = code === 'agent_updating' ? tr('common.forms.agentUpdating')
+      : code === 'private_input_unsupported' ? tr('ai.private.upgrade')
+        : tr('ai.private.failed')
   } finally {
     busy.value = false
     if (!disposed) void refresh()

@@ -85,7 +85,7 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 	}
 	db, err := s.open(lifetime, c)
 	if err != nil {
-		return fail(ErrRemote)
+		return fail(remoteError(err))
 	}
 	item.core, err = openExecutionDatabaseSessionForEngine(lifetime, db, c.Engine)
 	if err != nil {
@@ -167,6 +167,12 @@ func (s *ExecutionSession) applyWithSQLFacts(ctx context.Context, actor *auth.Us
 	}
 	if err := s.service.audit.Audit(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), ""); err != nil {
 		return result, 0, "", err
+	}
+	if action != "rollback" {
+		if err := s.service.checkGateway(ctx, s.connection); err != nil {
+			revision, state := s.Snapshot()
+			return result, revision, state, err
+		}
 	}
 	var err error
 	var state string

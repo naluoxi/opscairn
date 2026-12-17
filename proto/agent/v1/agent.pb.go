@@ -432,6 +432,7 @@ type AgentMessage struct {
 	//	*AgentMessage_SmartSnapshotJson
 	//	*AgentMessage_SmartPolicyState
 	//	*AgentMessage_SmartLeaseRequest
+	//	*AgentMessage_Update
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -571,6 +572,15 @@ func (x *AgentMessage) GetSmartLeaseRequest() *SmartLeaseRequest {
 	return nil
 }
 
+func (x *AgentMessage) GetUpdate() *UpdateReport {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_Update); ok {
+			return x.Update
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -615,6 +625,10 @@ type AgentMessage_SmartLeaseRequest struct {
 	SmartLeaseRequest *SmartLeaseRequest `protobuf:"bytes,11,opt,name=smart_lease_request,json=smartLeaseRequest,proto3,oneof"`
 }
 
+type AgentMessage_Update struct {
+	Update *UpdateReport `protobuf:"bytes,12,opt,name=update,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Payload() {}
@@ -634,6 +648,8 @@ func (*AgentMessage_SmartSnapshotJson) isAgentMessage_Payload() {}
 func (*AgentMessage_SmartPolicyState) isAgentMessage_Payload() {}
 
 func (*AgentMessage_SmartLeaseRequest) isAgentMessage_Payload() {}
+
+func (*AgentMessage_Update) isAgentMessage_Payload() {}
 
 type ControlMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -656,6 +672,7 @@ type ControlMessage struct {
 	//	*ControlMessage_SmartOpen
 	//	*ControlMessage_SmartPolicy
 	//	*ControlMessage_SmartLease
+	//	*ControlMessage_Update
 	Payload       isControlMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -840,6 +857,15 @@ func (x *ControlMessage) GetSmartLease() *SmartLease {
 	return nil
 }
 
+func (x *ControlMessage) GetUpdate() *UpdateCommand {
+	if x != nil {
+		if x, ok := x.Payload.(*ControlMessage_Update); ok {
+			return x.Update
+		}
+	}
+	return nil
+}
+
 type isControlMessage_Payload interface {
 	isControlMessage_Payload()
 }
@@ -904,6 +930,10 @@ type ControlMessage_SmartLease struct {
 	SmartLease *SmartLease `protobuf:"bytes,16,opt,name=smart_lease,json=smartLease,proto3,oneof"`
 }
 
+type ControlMessage_Update struct {
+	Update *UpdateCommand `protobuf:"bytes,17,opt,name=update,proto3,oneof"`
+}
+
 func (*ControlMessage_ServerHello) isControlMessage_Payload() {}
 
 func (*ControlMessage_Ack) isControlMessage_Payload() {}
@@ -934,6 +964,8 @@ func (*ControlMessage_SmartPolicy) isControlMessage_Payload() {}
 
 func (*ControlMessage_SmartLease) isControlMessage_Payload() {}
 
+func (*ControlMessage_Update) isControlMessage_Payload() {}
+
 // AgentHello 必须是 Connect 的第一条消息：协商版本与能力。
 // 自报能力还受控制端允许范围约束，不能因自报即获得执行权限。
 type AgentHello struct {
@@ -946,9 +978,10 @@ type AgentHello struct {
 	// Changes on Agent process restart, not on transport reconnect.
 	ExecutionInstance string `protobuf:"bytes,5,opt,name=execution_instance,json=executionInstance,proto3" json:"execution_instance,omitempty"`
 	// Informational platform and install method, never authorization claims.
-	Os            string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
-	Arch          string `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
-	InstallMethod string `protobuf:"bytes,8,opt,name=install_method,json=installMethod,proto3" json:"install_method,omitempty"`
+	Os            string        `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string        `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
+	InstallMethod string        `protobuf:"bytes,8,opt,name=install_method,json=installMethod,proto3" json:"install_method,omitempty"`
+	Update        *UpdateReport `protobuf:"bytes,9,opt,name=update,proto3" json:"update,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1037,6 +1070,13 @@ func (x *AgentHello) GetInstallMethod() string {
 		return x.InstallMethod
 	}
 	return ""
+}
+
+func (x *AgentHello) GetUpdate() *UpdateReport {
+	if x != nil {
+		return x.Update
+	}
+	return nil
 }
 
 // Heartbeat 只表达认证通道存活与健康信息，不代表目标服务健康，
@@ -3026,6 +3066,383 @@ func (x *SmartLease) GetTtlMs() uint32 {
 	return 0
 }
 
+// One immutable target per task. Renew the attempt nonce on redispatch.
+type UpdateCommand struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Action        string                 `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"` // offer, apply, commit, receipt, cancel
+	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Attempt       string                 `protobuf:"bytes,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Instance      string                 `protobuf:"bytes,4,opt,name=instance,proto3" json:"instance,omitempty"`
+	FromVersion   string                 `protobuf:"bytes,5,opt,name=from_version,json=fromVersion,proto3" json:"from_version,omitempty"`
+	Version       string                 `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
+	Commit        string                 `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
+	Os            string                 `protobuf:"bytes,8,opt,name=os,proto3" json:"os,omitempty"`
+	Arch          string                 `protobuf:"bytes,9,opt,name=arch,proto3" json:"arch,omitempty"`
+	Sha256        string                 `protobuf:"bytes,10,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	BinarySha256  string                 `protobuf:"bytes,11,opt,name=binary_sha256,json=binarySha256,proto3" json:"binary_sha256,omitempty"`
+	Size          int64                  `protobuf:"varint,12,opt,name=size,proto3" json:"size,omitempty"`
+	BinarySize    int64                  `protobuf:"varint,13,opt,name=binary_size,json=binarySize,proto3" json:"binary_size,omitempty"`
+	ExpiresUnix   int64                  `protobuf:"varint,14,opt,name=expires_unix,json=expiresUnix,proto3" json:"expires_unix,omitempty"`
+	Manual        bool                   `protobuf:"varint,15,opt,name=manual,proto3" json:"manual,omitempty"` // Administrator confirmed interruption of active work.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCommand) Reset() {
+	*x = UpdateCommand{}
+	mi := &file_agent_v1_agent_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCommand) ProtoMessage() {}
+
+func (x *UpdateCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCommand.ProtoReflect.Descriptor instead.
+func (*UpdateCommand) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *UpdateCommand) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetFromVersion() string {
+	if x != nil {
+		return x.FromVersion
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetBinarySha256() string {
+	if x != nil {
+		return x.BinarySha256
+	}
+	return ""
+}
+
+func (x *UpdateCommand) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *UpdateCommand) GetBinarySize() int64 {
+	if x != nil {
+		return x.BinarySize
+	}
+	return 0
+}
+
+func (x *UpdateCommand) GetExpiresUnix() int64 {
+	if x != nil {
+		return x.ExpiresUnix
+	}
+	return 0
+}
+
+func (x *UpdateCommand) GetManual() bool {
+	if x != nil {
+		return x.Manual
+	}
+	return false
+}
+
+type UpdateReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"` // available, disabled or incompatible
+	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Attempt       string                 `protobuf:"bytes,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Phase         string                 `protobuf:"bytes,4,opt,name=phase,proto3" json:"phase,omitempty"`
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	Commit        string                 `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
+	BinarySha256  string                 `protobuf:"bytes,7,opt,name=binary_sha256,json=binarySha256,proto3" json:"binary_sha256,omitempty"`
+	Received      int64                  `protobuf:"varint,8,opt,name=received,proto3" json:"received,omitempty"`
+	Sequence      uint64                 `protobuf:"varint,9,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateReport) Reset() {
+	*x = UpdateReport{}
+	mi := &file_agent_v1_agent_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateReport) ProtoMessage() {}
+
+func (x *UpdateReport) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateReport.ProtoReflect.Descriptor instead.
+func (*UpdateReport) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UpdateReport) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetBinarySha256() string {
+	if x != nil {
+		return x.BinarySha256
+	}
+	return ""
+}
+
+func (x *UpdateReport) GetReceived() int64 {
+	if x != nil {
+		return x.Received
+	}
+	return 0
+}
+
+func (x *UpdateReport) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+type UpdateFetch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Attempt       string                 `protobuf:"bytes,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Instance      string                 `protobuf:"bytes,3,opt,name=instance,proto3" json:"instance,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateFetch) Reset() {
+	*x = UpdateFetch{}
+	mi := &file_agent_v1_agent_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateFetch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateFetch) ProtoMessage() {}
+
+func (x *UpdateFetch) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateFetch.ProtoReflect.Descriptor instead.
+func (*UpdateFetch) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *UpdateFetch) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *UpdateFetch) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *UpdateFetch) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+type UpdateChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Offset        int64                  `protobuf:"varint,1,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateChunk) Reset() {
+	*x = UpdateChunk{}
+	mi := &file_agent_v1_agent_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateChunk) ProtoMessage() {}
+
+func (x *UpdateChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateChunk.ProtoReflect.Descriptor instead.
+func (*UpdateChunk) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *UpdateChunk) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *UpdateChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 var File_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_agent_v1_agent_proto_rawDesc = "" +
@@ -3050,7 +3467,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x18RenewCertificateResponse\x12&\n" +
 	"\x0fclient_cert_pem\x18\x01 \x01(\tR\rclientCertPem\x12\"\n" +
 	"\rca_bundle_pem\x18\x02 \x01(\tR\vcaBundlePem\x12%\n" +
-	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\x8a\x06\n" +
+	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\xc5\x06\n" +
 	"\fAgentMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x125\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1d.opscairn.agent.v1.AgentHelloH\x00R\x05hello\x12<\n" +
@@ -3063,8 +3480,9 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x13smart_snapshot_json\x18\t \x01(\fH\x00R\x11smartSnapshotJson\x12S\n" +
 	"\x12smart_policy_state\x18\n" +
 	" \x01(\v2#.opscairn.agent.v1.SmartPolicyStateH\x00R\x10smartPolicyState\x12V\n" +
-	"\x13smart_lease_request\x18\v \x01(\v2$.opscairn.agent.v1.SmartLeaseRequestH\x00R\x11smartLeaseRequestB\t\n" +
-	"\apayload\"\xba\b\n" +
+	"\x13smart_lease_request\x18\v \x01(\v2$.opscairn.agent.v1.SmartLeaseRequestH\x00R\x11smartLeaseRequest\x129\n" +
+	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06updateB\t\n" +
+	"\apayload\"\xf6\b\n" +
 	"\x0eControlMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12C\n" +
 	"\fserver_hello\x18\x02 \x01(\v2\x1e.opscairn.agent.v1.ServerHelloH\x00R\vserverHello\x12*\n" +
@@ -3086,8 +3504,9 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"smart_open\x18\x0e \x01(\v2\x1b.opscairn.agent.v1.FileOpenH\x00R\tsmartOpen\x12C\n" +
 	"\fsmart_policy\x18\x0f \x01(\v2\x1e.opscairn.agent.v1.SmartPolicyH\x00R\vsmartPolicy\x12@\n" +
 	"\vsmart_lease\x18\x10 \x01(\v2\x1d.opscairn.agent.v1.SmartLeaseH\x00R\n" +
-	"smartLeaseB\t\n" +
-	"\apayload\"\x87\x02\n" +
+	"smartLease\x12:\n" +
+	"\x06update\x18\x11 \x01(\v2 .opscairn.agent.v1.UpdateCommandH\x00R\x06updateB\t\n" +
+	"\apayload\"\xc0\x02\n" +
 	"\n" +
 	"AgentHello\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12#\n" +
@@ -3097,7 +3516,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x12execution_instance\x18\x05 \x01(\tR\x11executionInstance\x12\x0e\n" +
 	"\x02os\x18\x06 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\a \x01(\tR\x04arch\x12%\n" +
-	"\x0einstall_method\x18\b \x01(\tR\rinstallMethod\"C\n" +
+	"\x0einstall_method\x18\b \x01(\tR\rinstallMethod\x127\n" +
+	"\x06update\x18\t \x01(\v2\x1f.opscairn.agent.v1.UpdateReportR\x06update\"C\n" +
 	"\tHeartbeat\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1b\n" +
 	"\tunix_time\x18\x02 \x01(\x03R\bunixTime\"\x85\x02\n" +
@@ -3288,7 +3708,42 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x12\x1a\n" +
 	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x15\n" +
-	"\x06ttl_ms\x18\x04 \x01(\rR\x05ttlMs*\x93\x01\n" +
+	"\x06ttl_ms\x18\x04 \x01(\rR\x05ttlMs\"\x9c\x03\n" +
+	"\rUpdateCommand\x12\x16\n" +
+	"\x06action\x18\x01 \x01(\tR\x06action\x12\x17\n" +
+	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x03 \x01(\tR\aattempt\x12\x1a\n" +
+	"\binstance\x18\x04 \x01(\tR\binstance\x12!\n" +
+	"\ffrom_version\x18\x05 \x01(\tR\vfromVersion\x12\x18\n" +
+	"\aversion\x18\x06 \x01(\tR\aversion\x12\x16\n" +
+	"\x06commit\x18\a \x01(\tR\x06commit\x12\x0e\n" +
+	"\x02os\x18\b \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\t \x01(\tR\x04arch\x12\x16\n" +
+	"\x06sha256\x18\n" +
+	" \x01(\tR\x06sha256\x12#\n" +
+	"\rbinary_sha256\x18\v \x01(\tR\fbinarySha256\x12\x12\n" +
+	"\x04size\x18\f \x01(\x03R\x04size\x12\x1f\n" +
+	"\vbinary_size\x18\r \x01(\x03R\n" +
+	"binarySize\x12!\n" +
+	"\fexpires_unix\x18\x0e \x01(\x03R\vexpiresUnix\x12\x16\n" +
+	"\x06manual\x18\x0f \x01(\bR\x06manual\"\xfa\x01\n" +
+	"\fUpdateReport\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x17\n" +
+	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x03 \x01(\tR\aattempt\x12\x14\n" +
+	"\x05phase\x18\x04 \x01(\tR\x05phase\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06commit\x18\x06 \x01(\tR\x06commit\x12#\n" +
+	"\rbinary_sha256\x18\a \x01(\tR\fbinarySha256\x12\x1a\n" +
+	"\breceived\x18\b \x01(\x03R\breceived\x12\x1a\n" +
+	"\bsequence\x18\t \x01(\x04R\bsequence\"\\\n" +
+	"\vUpdateFetch\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x02 \x01(\tR\aattempt\x12\x1a\n" +
+	"\binstance\x18\x03 \x01(\tR\binstance\"9\n" +
+	"\vUpdateChunk\x12\x16\n" +
+	"\x06offset\x18\x01 \x01(\x03R\x06offset\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data*\x93\x01\n" +
 	"\vNetworkRole\x12\x1c\n" +
 	"\x18NETWORK_ROLE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13NETWORK_ROLE_UPLINK\x10\x01\x12\x18\n" +
@@ -3300,7 +3755,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x1bPERSONAL_MOUNT_ACTION_START\x10\x01\x12\x1f\n" +
 	"\x1bPERSONAL_MOUNT_ACTION_RENEW\x10\x02\x12\x1e\n" +
 	"\x1aPERSONAL_MOUNT_ACTION_STOP\x10\x03\x12 \n" +
-	"\x1cPERSONAL_MOUNT_ACTION_STATUS\x10\x042\xf7\x05\n" +
+	"\x1cPERSONAL_MOUNT_ACTION_STATUS\x10\x042\xcd\x06\n" +
 	"\fAgentChannel\x12M\n" +
 	"\x06Enroll\x12 .opscairn.agent.v1.EnrollRequest\x1a!.opscairn.agent.v1.EnrollResponse\x12k\n" +
 	"\x10RenewCertificate\x12*.opscairn.agent.v1.RenewCertificateRequest\x1a+.opscairn.agent.v1.RenewCertificateResponse\x12Q\n" +
@@ -3310,7 +3765,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x06Docker\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12K\n" +
 	"\x05Smart\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12O\n" +
 	"\tExecution\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12Q\n" +
-	"\vSpaceTunnel\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01B4Z2github.com/naluoxi/opscairn/proto/agent/v1;agentv1b\x06proto3"
+	"\vSpaceTunnel\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12T\n" +
+	"\x10FetchAgentUpdate\x12\x1e.opscairn.agent.v1.UpdateFetch\x1a\x1e.opscairn.agent.v1.UpdateChunk0\x01B4Z2github.com/naluoxi/opscairn/proto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -3325,7 +3781,7 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(NetworkRole)(0),                 // 0: opscairn.agent.v1.NetworkRole
 	(PersonalMountAction)(0),         // 1: opscairn.agent.v1.PersonalMountAction
@@ -3363,6 +3819,10 @@ var file_agent_v1_agent_proto_goTypes = []any{
 	(*SmartPolicyState)(nil),         // 33: opscairn.agent.v1.SmartPolicyState
 	(*SmartLeaseRequest)(nil),        // 34: opscairn.agent.v1.SmartLeaseRequest
 	(*SmartLease)(nil),               // 35: opscairn.agent.v1.SmartLease
+	(*UpdateCommand)(nil),            // 36: opscairn.agent.v1.UpdateCommand
+	(*UpdateReport)(nil),             // 37: opscairn.agent.v1.UpdateReport
+	(*UpdateFetch)(nil),              // 38: opscairn.agent.v1.UpdateFetch
+	(*UpdateChunk)(nil),              // 39: opscairn.agent.v1.UpdateChunk
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	18, // 0: opscairn.agent.v1.EnrollResponse.server_hello:type_name -> opscairn.agent.v1.ServerHello
@@ -3375,54 +3835,59 @@ var file_agent_v1_agent_proto_depIdxs = []int32{
 	29, // 7: opscairn.agent.v1.AgentMessage.personal_mount_status:type_name -> opscairn.agent.v1.PersonalMountStatus
 	33, // 8: opscairn.agent.v1.AgentMessage.smart_policy_state:type_name -> opscairn.agent.v1.SmartPolicyState
 	34, // 9: opscairn.agent.v1.AgentMessage.smart_lease_request:type_name -> opscairn.agent.v1.SmartLeaseRequest
-	18, // 10: opscairn.agent.v1.ControlMessage.server_hello:type_name -> opscairn.agent.v1.ServerHello
-	19, // 11: opscairn.agent.v1.ControlMessage.ack:type_name -> opscairn.agent.v1.Ack
-	20, // 12: opscairn.agent.v1.ControlMessage.terminal_open:type_name -> opscairn.agent.v1.TerminalOpen
-	21, // 13: opscairn.agent.v1.ControlMessage.terminal_input:type_name -> opscairn.agent.v1.TerminalInput
-	22, // 14: opscairn.agent.v1.ControlMessage.terminal_resize:type_name -> opscairn.agent.v1.TerminalResize
-	23, // 15: opscairn.agent.v1.ControlMessage.terminal_close:type_name -> opscairn.agent.v1.TerminalClose
-	26, // 16: opscairn.agent.v1.ControlMessage.tunnel_open:type_name -> opscairn.agent.v1.TunnelOpen
-	30, // 17: opscairn.agent.v1.ControlMessage.file_open:type_name -> opscairn.agent.v1.FileOpen
-	31, // 18: opscairn.agent.v1.ControlMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
-	30, // 19: opscairn.agent.v1.ControlMessage.execution_open:type_name -> opscairn.agent.v1.FileOpen
-	28, // 20: opscairn.agent.v1.ControlMessage.personal_mount:type_name -> opscairn.agent.v1.PersonalMountCommand
-	30, // 21: opscairn.agent.v1.ControlMessage.docker_open:type_name -> opscairn.agent.v1.FileOpen
-	30, // 22: opscairn.agent.v1.ControlMessage.smart_open:type_name -> opscairn.agent.v1.FileOpen
-	32, // 23: opscairn.agent.v1.ControlMessage.smart_policy:type_name -> opscairn.agent.v1.SmartPolicy
-	35, // 24: opscairn.agent.v1.ControlMessage.smart_lease:type_name -> opscairn.agent.v1.SmartLease
-	11, // 25: opscairn.agent.v1.HostMetrics.details:type_name -> opscairn.agent.v1.HostDetails
-	12, // 26: opscairn.agent.v1.HostDetails.system:type_name -> opscairn.agent.v1.SystemInfo
-	13, // 27: opscairn.agent.v1.HostDetails.memory:type_name -> opscairn.agent.v1.MemoryStats
-	13, // 28: opscairn.agent.v1.HostDetails.swap:type_name -> opscairn.agent.v1.MemoryStats
-	14, // 29: opscairn.agent.v1.HostDetails.disks:type_name -> opscairn.agent.v1.DiskStats
-	15, // 30: opscairn.agent.v1.HostDetails.networks:type_name -> opscairn.agent.v1.NetworkStats
-	17, // 31: opscairn.agent.v1.HostDetails.load:type_name -> opscairn.agent.v1.LoadStats
-	16, // 32: opscairn.agent.v1.HostDetails.network_uplinks:type_name -> opscairn.agent.v1.NetworkUplinkStats
-	0,  // 33: opscairn.agent.v1.NetworkStats.role:type_name -> opscairn.agent.v1.NetworkRole
-	1,  // 34: opscairn.agent.v1.PersonalMountCommand.action:type_name -> opscairn.agent.v1.PersonalMountAction
-	2,  // 35: opscairn.agent.v1.AgentChannel.Enroll:input_type -> opscairn.agent.v1.EnrollRequest
-	4,  // 36: opscairn.agent.v1.AgentChannel.RenewCertificate:input_type -> opscairn.agent.v1.RenewCertificateRequest
-	6,  // 37: opscairn.agent.v1.AgentChannel.Connect:input_type -> opscairn.agent.v1.AgentMessage
-	27, // 38: opscairn.agent.v1.AgentChannel.Tunnel:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 39: opscairn.agent.v1.AgentChannel.Files:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 40: opscairn.agent.v1.AgentChannel.Docker:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 41: opscairn.agent.v1.AgentChannel.Smart:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 42: opscairn.agent.v1.AgentChannel.Execution:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 43: opscairn.agent.v1.AgentChannel.SpaceTunnel:input_type -> opscairn.agent.v1.TunnelFrame
-	3,  // 44: opscairn.agent.v1.AgentChannel.Enroll:output_type -> opscairn.agent.v1.EnrollResponse
-	5,  // 45: opscairn.agent.v1.AgentChannel.RenewCertificate:output_type -> opscairn.agent.v1.RenewCertificateResponse
-	7,  // 46: opscairn.agent.v1.AgentChannel.Connect:output_type -> opscairn.agent.v1.ControlMessage
-	27, // 47: opscairn.agent.v1.AgentChannel.Tunnel:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 48: opscairn.agent.v1.AgentChannel.Files:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 49: opscairn.agent.v1.AgentChannel.Docker:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 50: opscairn.agent.v1.AgentChannel.Smart:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 51: opscairn.agent.v1.AgentChannel.Execution:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 52: opscairn.agent.v1.AgentChannel.SpaceTunnel:output_type -> opscairn.agent.v1.TunnelFrame
-	44, // [44:53] is the sub-list for method output_type
-	35, // [35:44] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	37, // 10: opscairn.agent.v1.AgentMessage.update:type_name -> opscairn.agent.v1.UpdateReport
+	18, // 11: opscairn.agent.v1.ControlMessage.server_hello:type_name -> opscairn.agent.v1.ServerHello
+	19, // 12: opscairn.agent.v1.ControlMessage.ack:type_name -> opscairn.agent.v1.Ack
+	20, // 13: opscairn.agent.v1.ControlMessage.terminal_open:type_name -> opscairn.agent.v1.TerminalOpen
+	21, // 14: opscairn.agent.v1.ControlMessage.terminal_input:type_name -> opscairn.agent.v1.TerminalInput
+	22, // 15: opscairn.agent.v1.ControlMessage.terminal_resize:type_name -> opscairn.agent.v1.TerminalResize
+	23, // 16: opscairn.agent.v1.ControlMessage.terminal_close:type_name -> opscairn.agent.v1.TerminalClose
+	26, // 17: opscairn.agent.v1.ControlMessage.tunnel_open:type_name -> opscairn.agent.v1.TunnelOpen
+	30, // 18: opscairn.agent.v1.ControlMessage.file_open:type_name -> opscairn.agent.v1.FileOpen
+	31, // 19: opscairn.agent.v1.ControlMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
+	30, // 20: opscairn.agent.v1.ControlMessage.execution_open:type_name -> opscairn.agent.v1.FileOpen
+	28, // 21: opscairn.agent.v1.ControlMessage.personal_mount:type_name -> opscairn.agent.v1.PersonalMountCommand
+	30, // 22: opscairn.agent.v1.ControlMessage.docker_open:type_name -> opscairn.agent.v1.FileOpen
+	30, // 23: opscairn.agent.v1.ControlMessage.smart_open:type_name -> opscairn.agent.v1.FileOpen
+	32, // 24: opscairn.agent.v1.ControlMessage.smart_policy:type_name -> opscairn.agent.v1.SmartPolicy
+	35, // 25: opscairn.agent.v1.ControlMessage.smart_lease:type_name -> opscairn.agent.v1.SmartLease
+	36, // 26: opscairn.agent.v1.ControlMessage.update:type_name -> opscairn.agent.v1.UpdateCommand
+	37, // 27: opscairn.agent.v1.AgentHello.update:type_name -> opscairn.agent.v1.UpdateReport
+	11, // 28: opscairn.agent.v1.HostMetrics.details:type_name -> opscairn.agent.v1.HostDetails
+	12, // 29: opscairn.agent.v1.HostDetails.system:type_name -> opscairn.agent.v1.SystemInfo
+	13, // 30: opscairn.agent.v1.HostDetails.memory:type_name -> opscairn.agent.v1.MemoryStats
+	13, // 31: opscairn.agent.v1.HostDetails.swap:type_name -> opscairn.agent.v1.MemoryStats
+	14, // 32: opscairn.agent.v1.HostDetails.disks:type_name -> opscairn.agent.v1.DiskStats
+	15, // 33: opscairn.agent.v1.HostDetails.networks:type_name -> opscairn.agent.v1.NetworkStats
+	17, // 34: opscairn.agent.v1.HostDetails.load:type_name -> opscairn.agent.v1.LoadStats
+	16, // 35: opscairn.agent.v1.HostDetails.network_uplinks:type_name -> opscairn.agent.v1.NetworkUplinkStats
+	0,  // 36: opscairn.agent.v1.NetworkStats.role:type_name -> opscairn.agent.v1.NetworkRole
+	1,  // 37: opscairn.agent.v1.PersonalMountCommand.action:type_name -> opscairn.agent.v1.PersonalMountAction
+	2,  // 38: opscairn.agent.v1.AgentChannel.Enroll:input_type -> opscairn.agent.v1.EnrollRequest
+	4,  // 39: opscairn.agent.v1.AgentChannel.RenewCertificate:input_type -> opscairn.agent.v1.RenewCertificateRequest
+	6,  // 40: opscairn.agent.v1.AgentChannel.Connect:input_type -> opscairn.agent.v1.AgentMessage
+	27, // 41: opscairn.agent.v1.AgentChannel.Tunnel:input_type -> opscairn.agent.v1.TunnelFrame
+	27, // 42: opscairn.agent.v1.AgentChannel.Files:input_type -> opscairn.agent.v1.TunnelFrame
+	27, // 43: opscairn.agent.v1.AgentChannel.Docker:input_type -> opscairn.agent.v1.TunnelFrame
+	27, // 44: opscairn.agent.v1.AgentChannel.Smart:input_type -> opscairn.agent.v1.TunnelFrame
+	27, // 45: opscairn.agent.v1.AgentChannel.Execution:input_type -> opscairn.agent.v1.TunnelFrame
+	27, // 46: opscairn.agent.v1.AgentChannel.SpaceTunnel:input_type -> opscairn.agent.v1.TunnelFrame
+	38, // 47: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:input_type -> opscairn.agent.v1.UpdateFetch
+	3,  // 48: opscairn.agent.v1.AgentChannel.Enroll:output_type -> opscairn.agent.v1.EnrollResponse
+	5,  // 49: opscairn.agent.v1.AgentChannel.RenewCertificate:output_type -> opscairn.agent.v1.RenewCertificateResponse
+	7,  // 50: opscairn.agent.v1.AgentChannel.Connect:output_type -> opscairn.agent.v1.ControlMessage
+	27, // 51: opscairn.agent.v1.AgentChannel.Tunnel:output_type -> opscairn.agent.v1.TunnelFrame
+	27, // 52: opscairn.agent.v1.AgentChannel.Files:output_type -> opscairn.agent.v1.TunnelFrame
+	27, // 53: opscairn.agent.v1.AgentChannel.Docker:output_type -> opscairn.agent.v1.TunnelFrame
+	27, // 54: opscairn.agent.v1.AgentChannel.Smart:output_type -> opscairn.agent.v1.TunnelFrame
+	27, // 55: opscairn.agent.v1.AgentChannel.Execution:output_type -> opscairn.agent.v1.TunnelFrame
+	27, // 56: opscairn.agent.v1.AgentChannel.SpaceTunnel:output_type -> opscairn.agent.v1.TunnelFrame
+	39, // 57: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:output_type -> opscairn.agent.v1.UpdateChunk
+	48, // [48:58] is the sub-list for method output_type
+	38, // [38:48] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -3441,6 +3906,7 @@ func file_agent_v1_agent_proto_init() {
 		(*AgentMessage_SmartSnapshotJson)(nil),
 		(*AgentMessage_SmartPolicyState)(nil),
 		(*AgentMessage_SmartLeaseRequest)(nil),
+		(*AgentMessage_Update)(nil),
 	}
 	file_agent_v1_agent_proto_msgTypes[5].OneofWrappers = []any{
 		(*ControlMessage_ServerHello)(nil),
@@ -3458,6 +3924,7 @@ func file_agent_v1_agent_proto_init() {
 		(*ControlMessage_SmartOpen)(nil),
 		(*ControlMessage_SmartPolicy)(nil),
 		(*ControlMessage_SmartLease)(nil),
+		(*ControlMessage_Update)(nil),
 	}
 	file_agent_v1_agent_proto_msgTypes[9].OneofWrappers = []any{}
 	file_agent_v1_agent_proto_msgTypes[11].OneofWrappers = []any{}
@@ -3469,7 +3936,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   34,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

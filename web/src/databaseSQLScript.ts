@@ -1,4 +1,5 @@
 import { tr } from '@/i18n'
+import { isAgentUpdating } from '@/utils/forms'
 
 import { ref } from 'vue'
 import { databaseApi, type DatabaseExecution, type SQLPlan, type SQLResult } from '@/apis/databases'
@@ -180,7 +181,13 @@ export function useDatabaseSQLScript(
     // Confirmation is never retried, including after a lost HTTP response.
     try {
       await databaseApi.confirm(prepared)
-    } catch {
+    } catch (cause) {
+      if (isAgentUpdating(cause)) {
+        cache.set(prepared.id, prepared)
+        currentId = undefined
+        state.value!.stopped = tr('common.forms.agentUpdating')
+        return false
+      }
       // Resolve this exact execution ID below instead of dispatching again.
     }
     let execution = await databaseApi.status(prepared.id)
@@ -190,6 +197,7 @@ export function useDatabaseSQLScript(
       await new Promise((resolve) => setTimeout(resolve, 500))
       execution = await databaseApi.status(prepared.id)
     }
+    if (execution.result?.error_code === 'agent_updating') state.value!.stopped = tr('common.forms.agentUpdating')
     spentMS += execution.result?.elapsed_ms ?? 0
     cache.set(prepared.id, bounded(execution))
     currentId = undefined
@@ -273,9 +281,11 @@ export function useDatabaseSQLScript(
         }
       }
       if (cancelled) state.value.stopped = tr('database.databaseSQLScript.yiRequestTingZhiJiaoBenJuWeiExecute')
-    } catch {
+    } catch (cause) {
       if (currentId) cache.delete(currentId)
-      state.value.stopped = tr('database.databaseSQLScript.jiaoBenYiTingZhiQingDongZhongShi')
+      state.value.stopped = isAgentUpdating(cause)
+        ? tr('common.forms.agentUpdating')
+        : tr('database.databaseSQLScript.jiaoBenYiTingZhiQingDongZhongShi')
     } finally {
       state.value.finished = new Date().toISOString()
       busy.value = false

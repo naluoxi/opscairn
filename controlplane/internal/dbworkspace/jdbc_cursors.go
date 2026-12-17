@@ -83,6 +83,9 @@ func (s *Service) FetchCursor(ctx context.Context, actor *auth.User, token strin
 	if !s.valid(ctx, actor, item.connection.ID, item.connection.Version, item.sessionHash, true) {
 		return Result{}, authz.ErrDenied
 	}
+	if err := s.checkGateway(ctx, item.connection); err != nil {
+		return Result{}, err
+	}
 	started := time.Now()
 	// Consume the expected page before dispatch. A cancelled/lost fetch never
 	// makes this old position eligible for another driver call.

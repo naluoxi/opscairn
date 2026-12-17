@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "變更 Agent 自動升級設定",
     "agent.enrollment.failed": "Agent 註冊未完成",
     "agent.enrollment_token.consumed": "使用 Agent 註冊權杖",
     "agent.enrollment_token.failed": "簽發 Agent 註冊權杖未完成",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "撤銷 Agent 安裝命令",
     "agent.retired": "退役 Agent 身分",
     "agent.retirement.failed": "退役 Agent 身分未完成",
+    "agent.update": "升級 Agent",
     "ai.chat.finish": "結束 AI 對話回合",
     "ai.chat.start": "開始 AI 對話回合",
     "ai.chat.stop": "停止 AI 對話執行",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "權限不足",
+    "agent_updating": "Agent 正在升級",
     "audit_unavailable": "稽核紀錄無法寫入",
     "authentication_failed": "身分驗證失敗",
     "certificate_issue_failed": "憑證簽發失敗",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "憑證參照已變更",
     "sessionsRevoked": "已撤銷原有登入工作階段",
+    "enableAgentUpdates": "啟用 Agent 自動升級",
+    "disableAgentUpdates": "停用 Agent 自動升級",
+    "automaticAgentUpdate": "自動升級 Agent",
+    "resolveAgentUpdate": "將 Agent 升級標記為未成功",
+    "manualAgentUpdate": "立即升級 Agent",
     "deniedCredentialManagement": "拒絕管理憑證",
     "deniedDatabaseManagement": "拒絕管理資料庫連線",
     "deniedUserRemoval": "拒絕移除帳號",

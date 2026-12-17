@@ -1,5 +1,6 @@
 {
   "actions": {
+    "agent.auto_update": "Modifier les mises à jour automatiques de l’Agent",
     "agent.enrollment.failed": "Inscription de l’Agent non terminée",
     "agent.enrollment_token.consumed": "Jeton d’inscription de l’Agent utilisé",
     "agent.enrollment_token.failed": "Émission du jeton d’inscription de l’Agent non terminée",
@@ -9,6 +10,7 @@
     "agent.enrollment_token.revoked": "Commande d’installation de l’Agent révoquée",
     "agent.retired": "Identité de l’Agent retirée",
     "agent.retirement.failed": "Retrait de l’identité de l’Agent non terminé",
+    "agent.update": "Mettre à jour l’Agent",
     "ai.chat.finish": "Tour de conversation AI terminé",
     "ai.chat.start": "Tour de conversation AI démarré",
     "ai.chat.stop": "Exécution AI arrêtée",
@@ -357,6 +359,7 @@
   },
   "reasons": {
     "access_denied": "Autorisations insuffisantes",
+    "agent_updating": "Mise à jour de l’Agent en cours",
     "audit_unavailable": "Audit non enregistré durablement",
     "authentication_failed": "Échec de l’authentification",
     "certificate_issue_failed": "Échec de l’émission du certificat",
@@ -383,6 +386,11 @@
     "nameChanged": "{previous} → {current}",
     "credentialReferenceChanged": "Modification de la référence aux identifiants",
     "sessionsRevoked": "Les sessions de connexion précédentes ont été révoquées",
+    "enableAgentUpdates": "Activer les mises à jour automatiques de l’Agent",
+    "disableAgentUpdates": "Désactiver les mises à jour automatiques de l’Agent",
+    "automaticAgentUpdate": "Mettre à jour l’Agent automatiquement",
+    "resolveAgentUpdate": "Marquer la mise à jour de l’Agent comme échouée",
+    "manualAgentUpdate": "Mettre à jour l’Agent maintenant",
     "deniedCredentialManagement": "Gestion des identifiants refusée",
     "deniedDatabaseManagement": "Gestion des connexions à la base de données refusée",
     "deniedUserRemoval": "Retrait du compte refusé",

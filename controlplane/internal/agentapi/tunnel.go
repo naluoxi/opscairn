@@ -111,13 +111,11 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 	if execution {
 		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_ExecutionOpen{ExecutionOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
 	}
-	var agent *agentConn
 	var pending *pendingTunnel
 	admitCtx, stopAdmission := context.WithTimeout(lifetime, 3*time.Second)
-	err := h.withActiveAgent(admitCtx, agentID, func() error {
+	err := h.withActiveAgent(admitCtx, agentID, func(agent *agentConn) error {
 		h.mu.Lock()
-		agent = h.conns[agentID]
-		if agent == nil || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) || len(h.tunnels) >= 64 {
+		if h.conns[agentID] != agent || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) || len(h.tunnels) >= 64 {
 			h.mu.Unlock()
 			return errors.New("Agent 离线、不支持 TCP 转发或通道已满")
 		}
@@ -150,9 +148,13 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 	openCtx, openCancel := context.WithTimeout(lifetime, 10*time.Second)
 	defer openCancel()
 	select {
-	case conn := <-pending.ready:
+	case conn, ok := <-pending.ready:
+		if !ok {
+			cancel()
+			return nil, ErrAgentUpdating
+		}
 		return conn, nil
-	case <-agent.stop:
+	case <-pending.agent.stop:
 		cancel()
 		return nil, errors.New("Agent 已断开")
 	case <-openCtx.Done():
@@ -235,11 +237,11 @@ func (s *Server) acceptDataStreamOptions(stream dataServer, files, execution, do
 	}
 	var pending *pendingTunnel
 	admitCtx, stopAdmission := context.WithTimeout(stream.Context(), 3*time.Second)
-	err := s.hub.withActiveAgent(admitCtx, agent.ID, func() error {
+	err := s.hub.withActiveAgent(admitCtx, agent.ID, func(current *agentConn) error {
 		s.hub.mu.Lock()
 		defer s.hub.mu.Unlock()
 		pending = s.hub.tunnels[frame.GetSessionId()]
-		if pending == nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent.agentID != agent.ID ||
+		if pending == nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent != current ||
 			s.hub.conns[agent.ID] != pending.agent || subtle.ConstantTimeCompare([]byte(frame.GetToken()), []byte(pending.token)) != 1 {
 			return status.Error(codes.PermissionDenied, "TCP 通道身份不匹配或令牌已消费")
 		}

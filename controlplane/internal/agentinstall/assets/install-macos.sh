@@ -12,7 +12,15 @@ printf '\n%s\n%s\n%s\n' 'OpsCairn Agent | macOS' '------------------------------
 
 server= endpoint= token= ca_sha256= allow_http=false replace_agent=
 update_agent= update_from= update_arch= update_mode= force=false
+remote_choice=
 while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --disable-remote-update|--enable-remote-update)
+      [ -z "$remote_choice" ] || fail '远程升级选项冲突' 'Supply only one remote update option.'
+      remote_choice=$1
+      shift
+      continue ;;
+  esac
   if [ "$1" = --force ]; then
     force=true
     shift
@@ -59,6 +67,9 @@ case "$arch" in
   *) fail '当前架构未提供 macOS Agent 安装包' 'No macOS Agent package is available for this architecture.' ;;
 esac
 version=# @AGENT_VERSION@
+if [ "$remote_choice" = --enable-remote-update ] && [ -z "$update_agent" ]; then
+  fail '请通过本机更新命令启用远程升级' 'Use the local update command to enable remote updates.'
+fi
 if [ -n "$update_agent$update_from$update_arch$update_mode" ] || [ "$force" = true ]; then
   [ "$update_mode" = "$install_mode" ] || fail '更新命令与当前执行权限不匹配，请按原安装模式运行' \
       'Run the update with the same privileges as the original installation.'
@@ -141,6 +152,13 @@ owned_file() {
 
 # @MACOS_DAEMON@
 
+valid_update_argument() {
+  if plutil -extract ProgramArguments.5 raw -o - "$plist" >/dev/null 2>&1; then
+    [ "$(plutil -extract ProgramArguments.5 raw -o - "$plist")" = --disable-remote-update ] &&
+      ! plutil -extract ProgramArguments.6 raw -o - "$plist" >/dev/null 2>&1
+  fi
+}
+
 job_read() {
   launchctl print "$service" 2>/dev/null
 }
@@ -155,7 +173,7 @@ job_matches() {
     $0 == "arguments = {" { inargs=1; n=0; next }
     inargs && $0 == "}" { inargs=0; argc=n; next }
     inargs { args[++n]=$0 }
-    END { exit !(pathok && binok && argc == 5 && args[1] == binary &&
+    END { exit !(pathok && binok && (argc == 5 || (argc == 6 && args[6] == "--disable-remote-update")) && args[1] == binary &&
       args[2] == "-endpoint" && args[3] != "" && (endpoint == "" || args[3] == endpoint) && args[4] == "-state" && args[5] == state) }
   '
 }
@@ -221,6 +239,7 @@ if [ -n "$update_agent$replace_agent" ]; then
       owned_dir "$state_dir" && owned_file "$plist" 600 && owned_file "$binary" 700 ||
       fail '找不到与当前账号匹配的标准 LaunchAgent' 'No standard LaunchAgent matching this account was found.'
   fi
+  valid_update_argument || fail '原服务启动参数不匹配' 'Unexpected service arguments.'
   if [ -n "$replace_agent" ]; then
     plutil -lint "$plist" >/dev/null &&
       [ "$(plutil -extract Label raw -o - "$plist")" = "$label" ] &&
@@ -229,7 +248,6 @@ if [ -n "$update_agent$replace_agent" ]; then
       [ "$(plutil -extract ProgramArguments.2 raw -o - "$plist")" = "$endpoint" ] &&
       [ "$(plutil -extract ProgramArguments.3 raw -o - "$plist")" = -state ] &&
       [ "$(plutil -extract ProgramArguments.4 raw -o - "$plist")" = "$state" ] &&
-      ! plutil -extract ProgramArguments.5 raw -o - "$plist" >/dev/null 2>&1 &&
       ! plutil -extract Program raw -o - "$plist" >/dev/null 2>&1 ||
       fail '原服务的程序、状态路径或接入地址不匹配' 'The original service executable, state path or endpoint does not match.'
     if job_read >/dev/null && ! job_matches; then fail '当前 launchd 任务定义存在冲突' \
@@ -271,6 +289,28 @@ update_needs_restart=false
 binary_replaced=false
 published_plist=false
 success=false
+saved_release=false
+policy_changed=false
+disabled=false
+policy=$root/disable-remote-update
+apply_policy() {
+  if [ "$disabled" = true ]; then
+    if ! path_present "$policy"; then mkdir "$policy"; fi
+  elif path_present "$policy"; then
+    rmdir "$policy"
+  fi
+  if [ -n "$update_agent$replace_agent" ]; then
+    cp -p "$plist" "$work/job.plist"
+    if plutil -extract ProgramArguments.5 raw -o - "$plist" >/dev/null 2>&1; then
+      plutil -remove ProgramArguments.5 "$work/job.plist"
+    fi
+    if [ "$disabled" = true ] && [ "$supports_update" = true ]; then
+      plutil -insert ProgramArguments.5 -string --disable-remote-update "$work/job.plist"
+    fi
+    mv -f "$work/job.plist" "$plist"
+  fi
+}
+
 cleanup() {
   local status=$?
   trap - EXIT HUP INT TERM
@@ -278,7 +318,16 @@ cleanup() {
   if [ "$success" = false ]; then
     if [ "$update_needs_restart" = true ]; then
       if [ "$binary_replaced" = true ] && job_matches; then unload_job; fi
-      if [ "$binary_replaced" = false ] && job_matches; then
+      if ! job_read >/dev/null; then
+        if [ "$policy_changed" = true ]; then
+          mv -f "$work/previous.plist" "$plist"
+          if [ "$was_disabled" = true ]; then mkdir -p "$policy"; else rmdir "$policy" 2>/dev/null || :; fi
+        fi
+        if [ "$saved_release" = true ]; then
+          as_agent "$work/previous-agent" -internal-darwin-release restore "$state" || work=
+        fi
+      fi
+      if [ -z "$work" ]; then :; elif [ "$binary_replaced" = false ] && job_matches; then
         : # The original binary and job are still in place.
       elif ! job_read >/dev/null &&
         { [ "$binary_replaced" = false ] || mv -f "$work/previous-agent" "$binary"; }; then
@@ -294,7 +343,7 @@ cleanup() {
   fi
   [ -z "$plist_tmp" ] || rm -f "$plist_tmp"
   if [ -n "$work" ]; then
-    rm -f "$work"/{agent.tar.gz,opscairn-agent,previous-agent,controlplane-ca.pem,entry-list}
+    rm -f "$work"/{agent.tar.gz,opscairn-agent,previous-agent,job.plist,previous.plist,controlplane-ca.pem,entry-list}
     rmdir "$work"
   fi
   rmdir "$lock"
@@ -304,8 +353,25 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 work=$(mktemp -d "$root/.install.XXXXXXXX")
+if path_present "$policy" || { [ -f "$plist" ] && plutil -extract ProgramArguments.5 raw -o - "$plist" >/dev/null 2>&1; }; then
+  disabled=true
+fi
+was_disabled=$disabled
+case "$remote_choice" in
+  --disable-remote-update) disabled=true ;;
+  --enable-remote-update) disabled=false ;;
+esac
+old_support=false
+if [ -n "$update_agent$replace_agent" ] && [ "$(as_agent "$binary" --service-template-version 2>/dev/null || :)" = 2 ]; then
+  old_support=true
+fi
 if [ -n "$update_agent" ]; then
-  [ "$(as_agent "$binary" -version)" = "$update_from" ] || fail '本机版本与 Panel 记录不一致' \
+  if [ "$old_support" = true ]; then
+    installed=$(as_agent "$binary" -internal-darwin-release version "$state")
+  else
+    installed=$(as_agent "$binary" -version)
+  fi
+  [ "$installed" = "$update_from" ] || fail '本机版本与 Panel 记录不一致' \
       'The installed version does not match the version recorded in Panel.'
   as_agent "$binary" -state "$state" -check-update-agent "$update_agent"
 fi
@@ -329,14 +395,26 @@ fi
 [ "$(as_agent "$work/opscairn-agent" -version)" = "$version" ] || fail 'Agent 二进制版本与安装清单不一致' \
     'The Agent binary version does not match the installation manifest.'
 
+supports_update=false
+if [ "$(as_agent "$work/opscairn-agent" --service-template-version 2>/dev/null || :)" = 2 ]; then supports_update=true; fi
 if [ -n "$update_agent" ]; then
   as_agent "$work/opscairn-agent" -state "$state" -check-update-agent "$update_agent"
   cp -p "$binary" "$work/previous-agent"
   update_needs_restart=true
   unload_job || fail '无法确认旧服务已停止；未替换二进制' 'Could not confirm the old service stopped. Its binary was not replaced.'
+  if [ "$old_support" = true ]; then
+    as_agent "$binary" -internal-darwin-release save "$state"
+    saved_release=true
+  fi
+  cp -p "$plist" "$work/previous.plist"
+  policy_changed=true
+  apply_policy
   binary_replaced=true
   mv -f "$work/opscairn-agent" "$binary"
   load_job || fail '新服务未稳定启动，正在恢复旧版' 'The new service did not stay running. Restoring the previous version.'
+  if [ "$saved_release" = true ]; then
+    as_agent "$work/previous-agent" -internal-darwin-release finish "$state"
+  fi
 else
   curl --disable -fsS --proto "$protocols" --tlsv1.2 --output "$work/controlplane-ca.pem" "${server%/}/api/agent/ca.pem" ||
     fail 'Agent CA 下载失败' 'Could not download the Agent CA.'
@@ -355,6 +433,8 @@ else
       fail '恢复未确认；先核实 Panel 和本地身份，勿重放原命令' \
           'Recovery was not confirmed. Check Panel and the local identity before issuing another command.'
     token=
+    supports_update=$old_support
+    apply_policy
     load_job || fail '新身份已保存，原服务未稳定启动；保留材料，请核实 Panel 和原服务' \
         'The new identity was saved but the original service did not stay running. Check Panel and the original service before retrying.'
     success=true
@@ -373,6 +453,10 @@ else
     plutil -insert "ProgramArguments.$i" -string "$arg" "$plist_tmp"
     i=$((i+1))
   done
+  apply_policy
+  if [ "$disabled" = true ] && [ "$supports_update" = true ]; then
+    plutil -insert ProgramArguments.5 -string --disable-remote-update "$plist_tmp"
+  fi
   plutil -insert EnvironmentVariables -json '{}' "$plist_tmp"
   plutil -insert EnvironmentVariables.HOME -string "$account_home" "$plist_tmp"
   if [ "$install_mode" = darwin-launchdaemon ]; then

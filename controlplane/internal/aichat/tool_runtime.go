@@ -184,6 +184,8 @@ func safeToolError(err error) aitools.Outcome {
 		code, message = "invalid_arguments", aitools.ErrInvalid.Error()
 	case errors.Is(err, aitools.ErrResultTooLarge):
 		message, reasonCode = aitools.ErrResultTooLarge.Error(), "result_too_large"
+	case errors.Is(err, agentapi.ErrAgentUpdating):
+		message, reasonCode = agentapi.ErrAgentUpdating.Error(), "agent_updating"
 	case errors.Is(err, agentapi.ErrExecutionAgentOffline):
 		message = agentapi.ErrExecutionAgentOffline.Error()
 	case errors.Is(err, agentapi.ErrExecutionUnsupported):

@@ -71,7 +71,7 @@ func SupportsUpdateCommand(target Target, method string) bool {
 	// Released Windows service builds did not report an install method.
 	// The updater must identify the exact service and identity on the host.
 	if target.OS == "windows" {
-		return method == ""
+		return method == "" || method == "windows-service"
 	}
 	if target.OS != "linux" {
 		return false
@@ -97,6 +97,10 @@ func SupportsManualUpdate(target Target, method string, action UpdateAction, for
 }
 
 func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method string, force bool) (string, error) {
+	return s.UpdateCommandWithOptions(publicURL, agentID, current, os, arch, method, force, false)
+}
+
+func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch, method string, force, disableRemoteUpdate bool) (string, error) {
 	id, err := uuid.Parse(agentID)
 	target, action := s.UpdateTarget(current, os, arch)
 	if err != nil || id == uuid.Nil || id.String() != agentID || !SupportsManualUpdate(target, method, action, force) {
@@ -108,7 +112,7 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 	}
 	_ = file.Close()
 	if target.OS == "windows" {
-		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force)
+		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force, disableRemoteUpdate)
 	}
 	scriptURL, err := url.JoinPath(publicURL, "api/agent/install.sh")
 	if err != nil {
@@ -116,6 +120,9 @@ func (s *Service) UpdateCommand(publicURL, agentID, current, os, arch, method st
 	}
 	updateArgs := " --update-agent " + shellQuote(agentID) +
 		" --update-from " + shellQuote(current) + " --update-arch " + shellQuote(target.Arch)
+	if disableRemoteUpdate {
+		updateArgs += " --disable-remote-update"
+	}
 	if force {
 		updateArgs += " --force"
 	}

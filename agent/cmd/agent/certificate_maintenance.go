@@ -29,7 +29,7 @@ func trustReceiptPath(statePath string) string {
 	return strings.TrimSuffix(statePath, filepath.Ext(statePath)) + "-trust.json"
 }
 
-func certificateMaintenance(ctx context.Context, endpoint, statePath string) {
+func certificateMaintenance(ctx context.Context, endpoint, statePath string, updates *updateOptions) {
 	delay := time.Duration(0)
 	backoff := time.Minute
 	for {
@@ -40,7 +40,10 @@ func certificateMaintenance(ctx context.Context, endpoint, statePath string) {
 			return
 		case <-timer.C:
 		}
-		if err := refreshIdentity(ctx, endpoint, statePath); err != nil {
+		updates.renewal.Lock()
+		err := refreshIdentity(ctx, endpoint, statePath)
+		updates.renewal.Unlock()
+		if err != nil {
 			// Never log an RPC body, key, registration token or driver error.
 			log.Print("Agent identity maintenance did not complete. Keeping the current identity and retrying later without re-enrollment.")
 			delay = backoff + time.Duration(rand.IntN(30))*time.Second

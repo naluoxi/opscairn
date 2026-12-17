@@ -17,7 +17,8 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
-func TestQueryReadOnlyServiceBindsAuthorizationAndTargetVersion(t *testing.T) {
+func newQueryTestService(t *testing.T) (*Service, *auth.User, string, idgen.ID) {
+	t.Helper()
 	adminDB := executionTestDatabase(t)
 	config, err := pgx.ParseConfig(os.Getenv("OPSCAIRN_DATABASE_TEST_DSN"))
 	if err != nil {
@@ -52,15 +53,11 @@ func TestQueryReadOnlyServiceBindsAuthorizationAndTargetVersion(t *testing.T) {
 	}
 	ctx := context.Background()
 	audit := auth.NewService(controlDB, time.Hour, 4, ids)
-	admin, _, err := audit.CreateUserWithRole(ctx, "query-admin", "admin")
+	admin, password, err := audit.CreateUserWithRole(ctx, "query-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor, password, err := audit.CreateUser(ctx, "query-user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, token, err := audit.Authenticate(ctx, actor.Username, password)
+	_, token, err := audit.Authenticate(ctx, admin.Username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +67,21 @@ func TestQueryReadOnlyServiceBindsAuthorizationAndTargetVersion(t *testing.T) {
 		Name: "isolated query target", Engine: "postgres", Address: config.Host, Port: int(config.Port),
 		Database: config.Database, Username: config.User, TLSMode: "disable", Password: &config.Password,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, admin, token, target
+}
+
+func TestQueryReadOnlyServiceBindsAuthorizationAndTargetVersion(t *testing.T) {
+	service, admin, _, target := newQueryTestService(t)
+	ctx := t.Context()
+	controlDB, audit := service.db, service.audit
+	actor, password, err := audit.CreateUser(ctx, "query-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := audit.Authenticate(ctx, actor.Username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

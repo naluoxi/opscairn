@@ -82,11 +82,12 @@ export async function pasteFiles(destination: FileEndpoint, moveSupported: boole
       } catch (error) {
         const failure = error as { message?: string; response?: { status?: number; data?: { code?: string } } } | undefined
         failures++
-        task.details.push(`${file.path}${punctuation.value.colon}${failure?.message ?? tr('files.fileClipboard.resultWeiConfirm')}`)
+        const code = failure?.response?.data?.code
+        const detail = code === 'agent_updating' ? tr('common.forms.agentUpdating') : failure?.message ?? tr('files.fileClipboard.resultWeiConfirm')
+        task.details.push(`${file.path}${punctuation.value.colon}${detail}`)
         if (error instanceof FileCopyError) for (const name of error.skipped) task.details.push(tr('files.fileClipboard.yiTiaoGuoLianJieHuoTeShuFile', { name }))
         const status = failure?.response?.status
-        const code = failure?.response?.data?.code
-        unknown = error instanceof FileCopyError ? error.unknown : moving && (!status || status >= 500 || code === 'outcome_unknown')
+        unknown = error instanceof FileCopyError ? error.unknown : moving && code !== 'agent_updating' && (!status || status >= 500 || code === 'outcome_unknown')
         if (unknown || status === 401 || status === 403) break
       }
       task.percentage = (task.completed + failures) / queue.length * 100

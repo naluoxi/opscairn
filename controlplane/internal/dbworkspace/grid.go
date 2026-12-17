@@ -194,6 +194,9 @@ func (s *Service) ResultGrid(ctx context.Context, actor *auth.User, token string
 			s.mu.Unlock()
 			defer func() { s.mu.Lock(); delete(s.active, page.ID); s.mu.Unlock() }()
 		}
+		if err := s.checkGateway(ctx, c); err != nil {
+			return state, err
+		}
 		page.generation++ // Consume before dispatch, including a lost HTTP reply.
 		op := s.ids.NewID()
 		audit := func(outcome string) error {
@@ -302,7 +305,7 @@ func (s *Service) saveGrid(ctx context.Context, c Connection, item *transactionS
 		defer db.Close()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
-			return nil, ErrRemote
+			return nil, remoteError(err)
 		}
 		defer tx.Rollback()
 		g.native = tx

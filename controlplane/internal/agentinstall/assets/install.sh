@@ -17,13 +17,52 @@ install_agent() {
   [ "$(uname -s)" = Linux ] || fail '仅支持 Linux Agent 安装' 'Run this installer on Linux.'
 
 # @LINUX_SERVICES@
+# @SERVICE_MIGRATION@
   configure_linux_service
 
-  if [ "$#" -eq 2 ] && [ "$1" = --uninstall ] && [ "$2" = true ]; then
+  preserve_unit=false
+  remote_disabled=false
+  remote_option=keep
+  lock_installation() {
     command -v flock >/dev/null 2>&1 || fail '缺少 flock，无法独占 Agent 安装操作' \
         'Install flock so the installer can lock the Agent installation.'
     exec 9>"$install_lock"
     flock --nonblock 9 || fail '已有 Agent 安装或更新操作在运行' 'Another Agent installation or update is in progress.'
+    [ ! -L "$state_dir" ] || fail '身份目录不能是符号链接' 'The identity directory must not be a symbolic link.'
+    state=$state_dir/agent-state.json
+    migration=$state_dir/.service-update
+    disable_file=$state_dir/disable-remote-update
+    template_hash=$state_dir/service-template.sha256
+    local file
+    for file in "$disable_file" "$template_hash" "$state_dir/update-state.json"; do
+      [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } ||
+        fail '本机升级状态文件无效' 'Invalid local update state file.'
+    done
+    if [ -f "$disable_file" ]; then
+      remote_disabled=true
+    fi
+    if [ -e "$unit" ]; then
+      inspect_linux_unit || fail '已有服务不是标准模板，请使用原部署方式维护' \
+          'Existing service configuration is nonstandard. Use the original deployment method.'
+    fi
+    if [ -e "$migration.new" ] || [ -L "$migration.new" ]; then
+      remove_service_backup || fail '未能清理迁移工作目录' 'Failed to clean up the migration staging directory.'
+    fi
+    if [ "${1:-}" != recover ] && { [ -e "$migration" ] || [ -L "$migration" ]; }; then
+      fail '上次手动升级中断，请先运行安装脚本并仅传入 --recover-service-update' \
+          'A manual update was interrupted. Run the installer with --recover-service-update alone first.'
+    fi
+  }
+
+  if [ "$#" -eq 1 ] && [ "$1" = --recover-service-update ]; then
+    lock_installation recover
+    [ -f "$unit" ] && recover_service_update ||
+      fail '无法确认原安装或恢复服务，请核实本机文件和服务状态' 'Cannot confirm or restore the previous installation. Check local files and service status.'
+    printf '%s\n' '已恢复上次手动升级前的服务。' 'Restored the service prior to the interrupted update.'
+    return
+  fi
+  if [ "$#" -eq 2 ] && [ "$1" = --uninstall ] && [ "$2" = true ]; then
+    lock_installation
     uninstall_linux_service
     return
   fi
@@ -31,6 +70,13 @@ install_agent() {
   panel_url= endpoint= ca_base64= ca_sha256= token= replace_agent= allow_http=false
   local update_agent= update_from= update_arch= update_mode=false force=false systemd_only=false
   while [ "$#" -gt 0 ]; do
+    if [ "$1" = --disable-remote-update ] || [ "$1" = --enable-remote-update ]; then
+      [ "$remote_option" = keep ] || fail '远程升级选项重复' 'Specify only one remote update option.'
+      remote_option=${1#--}
+      remote_option=${remote_option%-remote-update}
+      shift
+      continue
+    fi
     if [ "$1" = --force ]; then
       force=true
       update_mode=true
@@ -104,13 +150,15 @@ install_agent() {
       fail '架构或版本不符合此更新命令' 'The architecture or release does not match this update command.'
   fi
 
-  command -v flock >/dev/null 2>&1 || fail '缺少 flock，无法独占 Agent 安装操作' \
-      'Install flock so the installer can lock the Agent installation.'
-  exec 9>"$install_lock"
-  flock --nonblock 9 || fail '已有 Agent 安装或更新操作在运行' 'Another Agent installation or update is in progress.'
-
-  [ ! -L "$state_dir" ] || fail '身份目录不能是符号链接' 'The identity directory must not be a symbolic link.'
-  state=$state_dir/agent-state.json
+  lock_installation
+  if [ "$preserve_unit" = true ] && { [ -z "$update_agent" ] || [ "$remote_option" = enable ]; }; then
+    fail '服务含 systemd 覆盖配置，未改写服务' 'The service has systemd overrides. It was left unchanged.'
+  fi
+  previous_disabled=$remote_disabled
+  case "$remote_option" in
+    disable) remote_disabled=true ;;
+    enable) remote_disabled=false ;;
+  esac
   parts=0
   for file in "$state" "$state_dir/agent-state-client-cert.pem" "$state_dir/agent-state-client-key.pem" "$state_dir/agent-state-ca.pem"; do
     [ ! -L "$file" ] || fail '身份文件不能是符号链接，请人工检查' 'An identity file is a symbolic link. Inspect it before continuing.'
@@ -145,6 +193,7 @@ install_agent() {
   committed=false
   binary_installed=false
   unit_installed=false
+  enable_attempted=false
   was_active=false
   was_enabled=false
   service_stopped=false
@@ -155,20 +204,26 @@ install_agent() {
     local exit_status=$?
     trap - EXIT HUP INT TERM
     set +e
-    if [ "$committed" = false ]; then
+    if [ "$committed" = false ] && [ -d "$migration" ]; then
+      recover_service_update || printf '%s\n' '未能恢复原服务，请核实后使用 --recover-service-update' \
+          'Could not restore the previous service. Check the host before using --recover-service-update.' >&2
+    elif [ "$committed" = false ]; then
       if [ "$service_stopped" = true ]; then
         service_command stop >/dev/null 2>&1
       fi
-      if [ "$unit_installed" = true ]; then
-        if [ "$was_enabled" = false ]; then
-          if [ -f "$work/previous.service" ]; then
-            service_disable >/dev/null 2>&1
-          else
-            service_disable remove >/dev/null 2>&1
-          fi
-        fi
+      if [ "$service_stopped" = true ] && [ -d "$state_dir" ]; then
+        restore_service_metadata "$work"
+      fi
+      if [ "$enable_attempted" = true ] && [ "$was_enabled" = false ]; then
         if [ -f "$work/previous.service" ]; then
-          cp -p "$work/previous.service" "$unit"
+          service_disable >/dev/null 2>&1
+        else
+          service_disable remove >/dev/null 2>&1
+        fi
+      fi
+      if [ "$unit_installed" = true ]; then
+        if [ -f "$work/previous.service" ]; then
+          restore_managed_file "$work/previous.service" "$unit"
         else
           rm -f "$unit"
         fi
@@ -176,14 +231,8 @@ install_agent() {
       fi
       if [ "$binary_installed" = true ]; then
         if [ -f "$work/previous-agent" ]; then
-          local restore_tmp
-          if restore_tmp=$(mktemp "${binary%/*}/.opscairn-agent-restore.XXXXXXXX") &&
-            cp -p "$work/previous-agent" "$restore_tmp" && mv -f "$restore_tmp" "$binary"; then
-            :
-          else
-            [ -z "$restore_tmp" ] || rm -f -- "$restore_tmp"
+          restore_managed_file "$work/previous-agent" "$binary" ||
             printf '%s\n' '恢复旧 Agent 二进制失败，请核实服务状态' 'Could not restore the previous Agent binary. Check the service status.' >&2
-          fi
         else
           rm -f "$binary"
         fi
@@ -199,7 +248,8 @@ install_agent() {
     [ -z "$binary_tmp" ] || rm -f "$binary_tmp"
     if [ -n "$work" ]; then
       rm -f -- "$work/.exec-probe" "$work/agent.tar.gz" "$work/opscairn-agent" \
-        "$work/previous.service" "$work/previous-agent" "$work/controlplane-ca.pem" "$work/opscairn-agent.service"
+        "$work/previous.service" "$work/previous-agent" "$work/previous.sha256" "$work/update-state.json" \
+        "$work/controlplane-ca.pem" "$work/opscairn-agent.service"
       if [[ ! -L "$work_path" && . -ef "$work_path" ]]; then
         rmdir -- "$work_path"
       fi
@@ -254,11 +304,14 @@ install_agent() {
   fi
 
   [ ! -L "$unit" ] && [ ! -L "$binary" ] || fail '安装路径不能是符号链接' 'The installation path must not be a symbolic link.'
-  if [ -f "$unit" ]; then
-    cp -p "$unit" "$work/previous.service"
-  fi
-  if [ -f "$binary" ]; then
-    cp -p "$binary" "$work/previous-agent"
+  if [ -z "$update_agent" ]; then
+    save_service_metadata "$work"
+    if [ -f "$unit" ]; then
+      cp -p "$unit" "$work/previous.service"
+    fi
+    if [ -f "$binary" ]; then
+      cp -p "$binary" "$work/previous-agent"
+    fi
   fi
   if service_active; then
     was_active=true
@@ -286,26 +339,35 @@ install_agent() {
     binary=$(running_service_binary) ||
       fail 'Agent 服务路径不属于标准安装，请使用原安装方式更新' \
           'The Agent service path is nonstandard. Use the original installation method to update it.'
+    [ "$binary" = "$installed_path" ] || fail '当前服务与配置不匹配' 'The active service does not match the unit file.'
+    endpoint=$installed_endpoint
+    prepare_linux_unit
     [ "$("$binary" --version)" = "$update_from" ] || fail '已安装版本发生变化，请刷新 Panel 后重新获取命令' \
         'The installed version has changed. Refresh Panel and generate a new command.'
     "$work/opscairn-agent" --check-update-agent "$update_agent" --state "$state" ||
       fail '更新前身份检查未通过；服务和身份保持原状' 'The identity check failed before the update. The service and identity were preserved.'
 
-    cp -p "$binary" "$work/previous-agent"
     binary_tmp=$(mktemp "${binary%/*}/.opscairn-agent.XXXXXXXX")
     install -m 755 "$work/opscairn-agent" "$binary_tmp"
-    service_stopped=true
+    begin_service_update
     service_command stop
     service_active && fail '旧服务仍在运行，未替换二进制' 'The old service is still running. Its binary was not replaced.'
-    binary_installed=true
+    if [ -f "$state_dir/update-state.json" ]; then
+      mv "$state_dir/update-state.json" "$migration/update-state.json"
+    fi
     mv -f "$binary_tmp" "$binary"
     binary_tmp=
+    apply_linux_unit
     sync
     service_command start || fail '新版本启动失败，正在恢复旧版本' 'The new version failed to start. Restoring the previous version.'
     local tries
     for tries in 1 2 3 4 5; do
       if pid=$(service_pid) && [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
         service_active && [ "$binary" -ef "/proc/$pid/exe" ]; then
+        [ "$("$binary" --version)" = "$version" ] &&
+          "$binary" --check-update-agent "$update_agent" --state "$state" ||
+          fail '升级后版本或身份不符，正在恢复旧版本' 'Version or identity mismatch after update. Restoring the previous version.'
+        finish_service_update
         committed=true
         printf '\n%s\n' '----------------------------------------' >&2 || :
         printf '%s\n' "Agent 已更新到 $version。请在 Panel 核实同一 Agent 已重新连接。"
@@ -326,6 +388,7 @@ install_agent() {
         'The local identity check failed. The service and identity were left in place.'
   fi
 
+  prepare_linux_unit
   install -d -m 700 "$state_dir"
   install -d -m 755 "/usr/local/lib/opscairn-agent/$version"
   service_stopped=true
@@ -333,6 +396,9 @@ install_agent() {
     service_command stop
   fi
   service_active && fail '旧服务仍在运行，未移动或替换身份' 'The old service is still running. Its identity was not moved or replaced.'
+  if [ -f "$state_dir/update-state.json" ]; then
+    mv "$state_dir/update-state.json" "$work/update-state.json"
+  fi
   binary_tmp=$(mktemp "/usr/local/lib/opscairn-agent/$version/.opscairn-agent.XXXXXXXX")
   install -m 755 "$work/opscairn-agent" "$binary_tmp"
   binary_installed=true
@@ -354,38 +420,8 @@ install_agent() {
   fi
   unset token
 
-  if [ "$init_kind" = systemd ]; then
-    cat > "$work/opscairn-agent.service" <<UNIT
-[Unit]
-Description=OpsCairn Agent
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/var/lib/opscairn-agent
-ExecStart=$binary --endpoint $endpoint --state /var/lib/opscairn-agent/agent-state.json
-Restart=on-failure
-RestartSec=5
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  else
-    write_linux_init_script > "$work/opscairn-agent.service"
-  fi
-  unit_tmp=$(mktemp "${unit%/*}/.opscairn-agent.XXXXXXXX")
-  if [ "$init_kind" = systemd ]; then
-    install -m 644 "$work/opscairn-agent.service" "$unit_tmp"
-  else
-    install -m 755 "$work/opscairn-agent.service" "$unit_tmp"
-  fi
-  unit_installed=true
-  mv -f "$unit_tmp" "$unit"
-  unit_tmp=
-  service_reload
+  apply_linux_unit
+  enable_attempted=true
   service_enable || fail '无法启用 Agent 服务；身份已保留，请检查本机服务状态后再安装' \
       'Could not enable the Agent service. The identity was retained. Check the local service before reinstalling.'
   sync

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -86,8 +87,15 @@ type running struct {
 	cancel      context.CancelFunc
 }
 
+type databaseGateway interface {
+	Get(context.Context, string, idgen.ID) (gateway.Path, error)
+	Save(context.Context, *sql.Tx, string, idgen.ID, gateway.Path, string, int) error
+	Dial(context.Context, *auth.User, string, idgen.ID, string, int) (net.Conn, error)
+	CheckDatabaseAdmission(context.Context, *auth.User, idgen.ID) error
+}
+
 type Service struct {
-	gateway           *gateway.Service
+	gateway           databaseGateway
 	db                *sql.DB
 	ids               *idgen.Generator
 	vault             *credential.Vault
@@ -121,8 +129,27 @@ func New(db *sql.DB, ids *idgen.Generator, vault *credential.Vault, access *auth
 }
 
 func (s *Service) WithGateway(service *gateway.Service) *Service {
-	s.gateway = service
+	if service == nil {
+		s.gateway = nil
+	} else {
+		s.gateway = service
+	}
 	return s
+}
+
+func (s *Service) checkGateway(ctx context.Context, c Connection) error {
+	if s.gateway == nil {
+		return nil
+	}
+	return s.gateway.CheckDatabaseAdmission(ctx, c.actor, c.ID)
+}
+
+// Keep the admission reason without returning driver or endpoint details.
+func remoteError(err error) error {
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return agentapi.ErrAgentUpdating
+	}
+	return ErrRemote
 }
 
 func (s *Service) Enabled() bool {
@@ -536,18 +563,18 @@ func (s *Service) TestForSession(ctx context.Context, actor *auth.User, token st
 		}
 		result, err := s.jdbcMetadata(ctx, c, statement, nil, true)
 		if err != nil {
-			return ConnectionTest{}, ErrRemote
+			return ConnectionTest{}, remoteError(err)
 		}
 		version = result.ServerVersion
 	} else {
 		db, err := s.open(ctx, c)
 		if err != nil {
-			return ConnectionTest{}, ErrRemote
+			return ConnectionTest{}, remoteError(err)
 		}
 		defer db.Close()
 		conn, err := db.Conn(ctx)
 		if err != nil {
-			return ConnectionTest{}, ErrRemote
+			return ConnectionTest{}, remoteError(err)
 		}
 		defer conn.Close()
 		if err := conn.PingContext(ctx); err != nil {

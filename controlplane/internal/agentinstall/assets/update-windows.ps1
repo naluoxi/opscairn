@@ -24,8 +24,36 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
     [string]$ServiceName = 'OpsCairnAgent',
 
+    [switch]$DisableRemoteUpdate,
+    [switch]$EnableRemoteUpdate,
+
     [switch]$Force
 )
+
+function Enable-UpdateService {
+    & "$env:SystemRoot\System32\sc.exe" sidtype $ServiceName unrestricted | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not enable the service SID.' }
+    $sid = [Security.Principal.NTAccount]::new("NT SERVICE\$ServiceName").Translate([Security.Principal.SecurityIdentifier])
+    $sddl = (& "$env:SystemRoot\System32\sc.exe" sdshow $ServiceName | Out-String).Trim()
+    if ($LASTEXITCODE -or -not $sddl.StartsWith('D:')) { throw 'Cannot read the service DACL.' }
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    $acl = $descriptor.DiscretionaryAcl
+    # SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START
+    if (-not ($acl | Where-Object { $_.SecurityIdentifier -eq $sid -and $_.AccessMask -eq 0x15 -and $_.AceQualifier -eq 'AccessAllowed' })) {
+        $acl.InsertAce($acl.Count, [Security.AccessControl.CommonAce]::new('None', 'AccessAllowed', 0x15, $sid, $false, $null))
+        $updated = $descriptor.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+        & "$env:SystemRoot\System32\sc.exe" sdset $ServiceName $updated | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not grant the Agent permission to start its service.' }
+    }
+    # Permit replacement of files, never replacement of the directory itself.
+    $acl = Get-Acl -LiteralPath $bin
+    $rights = 'ReadAndExecute,CreateFiles,DeleteSubdirectoriesAndFiles'
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, $rights, 'Allow'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, 'Modify', 'ObjectInherit', 'InheritOnly', 'Allow'
+    ))
+    Set-Acl -LiteralPath $bin -AclObject $acl
+}
 
 function Test-ReleaseUpdate([string]$Target, [string]$Current, [bool]$AllowForce) {
     $pattern = '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.(0|[1-9][0-9]*))?\z'
@@ -46,6 +74,10 @@ function Test-ReleaseUpdate([string]$Target, [string]$Current, [bool]$AllowForce
 }
 
 $ErrorActionPreference = 'Stop'
+if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
+    throw 'Choose only one remote update policy.'
+}
+
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion -lt [Version]'5.1' -or -not [Environment]::Is64BitProcess) {
     throw 'Run this command in native 64-bit Windows PowerShell 5.1.'
 }
@@ -71,7 +103,7 @@ function Get-PlainItem([string]$Path, [bool]$Directory) {
     return $item
 }
 
-function Assert-ProtectedProgramPath([string]$Path) {
+function Assert-ProtectedProgramPath([string]$Path, [switch]$ServiceFiles) {
     $acl = Get-Acl -LiteralPath $Path
     $trusted = @('S-1-5-18', 'S-1-5-32-544')
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
@@ -79,6 +111,9 @@ function Assert-ProtectedProgramPath([string]$Path) {
     # Only that same elevated administrator may update such a legacy layout.
     if ($owner -notin $trusted -and $owner -ne $operatorIdentity.User.Value) {
         throw "The program path is not owned by Administrators, SYSTEM, or the current administrator: $Path."
+    }
+    if ($ServiceFiles) {
+        $trusted += [Security.Principal.NTAccount]::new("NT SERVICE\$ServiceName").Translate([Security.Principal.SecurityIdentifier]).Value
     }
     $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
@@ -96,7 +131,7 @@ function Get-ExpectedService {
     }
     $endpointPattern = '(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.%]+\]):[0-9]{1,5}'
     $pattern = '^"' + [Regex]::Escape($agent) + '" -windows-service ' + [Regex]::Escape($ServiceName) +
-        ' -endpoint "' + $endpointPattern + '" -state "' + [Regex]::Escape($state) + '"$'
+        ' -endpoint "' + $endpointPattern + '" -state "' + [Regex]::Escape($state) + '"( --disable-remote-update)?$'
     if ($entry.PathName -inotmatch $pattern) {
         throw 'The service command line or installation directory differs from the standard layout.'
     }
@@ -149,14 +184,24 @@ function Start-CheckedService {
 
 $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
 $directory = Join-Path $programFiles $ServiceName
-$agent = Join-Path $directory 'opscairn-agent.exe'
+$bin = Join-Path $directory 'bin'
+$legacy = Join-Path $directory 'opscairn-agent.exe'
+$managed = Join-Path $bin 'opscairn-agent.exe'
+$agent = $legacy
+$originalEntry = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'"
+if ($originalEntry -and $originalEntry.PathName.StartsWith(('"' + $managed + '" '), [StringComparison]::OrdinalIgnoreCase)) {
+    [void](Get-PlainItem $bin $true)
+    Assert-ProtectedProgramPath $bin -ServiceFiles
+    $agent = $managed
+}
+$originalAgent = $agent
 $stateDirectory = Join-Path $directory 'state'
 $state = Join-Path $stateDirectory 'agent-state.json'
 [void](Get-PlainItem $programFiles $true)
 [void](Get-PlainItem $directory $true)
 [void](Get-PlainItem $agent $false)
 Assert-ProtectedProgramPath $directory
-Assert-ProtectedProgramPath $agent
+if ($agent -eq $legacy) { Assert-ProtectedProgramPath $agent }
 $oldEntry = Get-ExpectedService
 if ($oldEntry.State -ne 'Running') {
     throw 'The original Agent service must be running to update it.'
@@ -177,8 +222,19 @@ $stopAttempted = $false
 $committed = $false
 try {
     Assert-LocalIdentity
-    Assert-AgentVersion $agent $FromVersion
     $oldHash = (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash
+    if ($agent -eq $legacy) {
+        Assert-AgentVersion $agent $FromVersion
+    } else {
+        # Never execute service-writable files as Administrator.
+        $observation = Get-PlainItem (Join-Path $bin 'installed.txt') $false
+        if ($observation.Length -gt 512 -or [IO.File]::ReadAllText($observation.FullName) -ine "$FromVersion $oldHash") {
+            throw 'The active Agent version or digest changed.'
+        }
+        if (Test-Path -LiteralPath (Join-Path $bin 'update-state.json')) {
+            throw 'A remote update is pending. Verify it before continuing.'
+        }
+    }
 
     $response = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $PackageUri
     $archiveStream = $response.RawContentStream
@@ -217,6 +273,14 @@ try {
         $archive.Dispose()
     }
     Assert-AgentVersion $stage $ToVersion
+    $revision = $null
+    try { $revision = & $stage '--service-template-version' 2>$null } catch {}
+    $newLayout = ($revision -ceq '2')
+    $disabled = $DisableRemoteUpdate -or (-not $EnableRemoteUpdate -and
+        ($oldEntry.PathName.EndsWith(' --disable-remote-update') -or (Test-Path -LiteralPath (Join-Path $directory 'disable-remote-update'))))
+    $target = if ($newLayout) { $managed } else { $legacy }
+    $newCommand = $oldEntry.PathName.Replace($agent, $target) -replace ' --disable-remote-update$', ''
+    if ($newLayout -and $disabled) { $newCommand += ' --disable-remote-update' }
 
     $entry = Get-ExpectedService
     if ($entry.State -ne 'Running' -or $entry.ProcessId -ne $oldEntry.ProcessId -or $entry.PathName -cne $oldEntry.PathName -or
@@ -227,19 +291,51 @@ try {
     $stopAttempted = $true
     Stop-Service -InputObject $service
     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-    [IO.File]::Replace($stage, $agent, $backup)
+    if ($target -eq $agent) {
+        [IO.File]::Replace($stage, $agent, $backup)
+    } else {
+        if ($newLayout -and -not (Test-Path -LiteralPath $bin)) {
+            [IO.Directory]::CreateDirectory($bin) | Out-Null
+            foreach ($tool in @('smartctl.exe', 'drivedb.h')) {
+                $source = Join-Path $directory $tool
+                if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $bin }
+            }
+        }
+        if ($newLayout) {
+            [void](Get-PlainItem $bin $true)
+            Assert-ProtectedProgramPath $bin -ServiceFiles
+        }
+        if (Test-Path -LiteralPath $target) { throw 'Found an unexpected file at the new service path.' }
+        [IO.File]::Move($stage, $target)
+        $agent = $target
+        if ($newLayout) { Enable-UpdateService }
+    }
+    if ($newCommand -cne $oldEntry.PathName) {
+        $result = Invoke-CimMethod -InputObject $oldEntry -MethodName Change -Arguments @{ PathName = $newCommand }
+        if ($result.ReturnValue) { throw 'Could not update the service configuration.' }
+    }
     Start-CheckedService
+    $policyFile = Join-Path $directory 'disable-remote-update'
+    if ($disabled) { [IO.File]::WriteAllBytes($policyFile, [byte[]]@()) }
+    elseif (Test-Path -LiteralPath $policyFile) { Remove-Item -LiteralPath $policyFile }
+    if ($agent -ne $originalAgent) { Remove-Item -LiteralPath $originalAgent -ErrorAction Continue }
     $committed = $true
     Write-Output "Updated $ServiceName to $ToVersion. Verify the same Agent is online in OpsCairn."
 } catch {
     if ($stopAttempted) {
         try {
+            $service.Refresh()
+            if ($service.Status -ne 'Stopped') {
+                Stop-Service -InputObject $service
+                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+            }
+            $result = Invoke-CimMethod -InputObject $oldEntry -MethodName Change -Arguments @{ PathName = $oldEntry.PathName }
+            if ($result.ReturnValue) { throw 'Could not restore the service configuration.' }
+            if ($agent -ne $originalAgent) {
+                Remove-Item -LiteralPath $agent
+                $agent = $originalAgent
+            }
             if (Test-Path -LiteralPath $backup -PathType Leaf) {
-                $service.Refresh()
-                if ($service.Status -ne 'Stopped') {
-                    Stop-Service -InputObject $service
-                    $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-                }
                 if (Test-Path -LiteralPath $agent -PathType Leaf) {
                     [IO.File]::Replace($backup, $agent, [NullString]::Value)
                 } else {

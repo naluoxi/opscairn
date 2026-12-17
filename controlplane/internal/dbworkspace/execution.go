@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -341,6 +342,9 @@ func (s *Service) Run(ctx context.Context, actor *auth.User, token string, execu
 			return err
 		}
 	}
+	if err := s.checkGateway(ctx, c); err != nil {
+		return err
+	}
 	release := func() {}
 	if payload.TransactionID != 0 {
 		item, err := s.transaction(actor, token, payload.TransactionID)
@@ -431,6 +435,18 @@ func (s *Service) Run(ctx context.Context, actor *auth.User, token string, execu
 	return nil
 }
 
+// Only use this before dispatch. Once a statement or commit has reached the
+// driver, an interruption must retain its original outcome semantics.
+func (r *Result) admissionFailure(err error) string {
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		r.ErrorCode = "agent_updating"
+		r.Message = agentapi.ErrAgentUpdating.Error()
+		return "failed"
+	}
+	r.Message = "连接准备失败，SQL 未派发。"
+	return "expired"
+}
+
 func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash string, execution idgen.ID, c Connection, payload preparedSQL, readOnlyPlan SQLPlan) {
 	started := time.Now()
 	statementCount := 0
@@ -496,6 +512,8 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 		var err error
 		result, statementCount, err = s.executeReadOnlyBatch(ctx, c, readOnlyPlan, check)
 		switch {
+		case errors.Is(err, agentapi.ErrAgentUpdating):
+			status = result.admissionFailure(err)
 		case err == nil:
 			status = "succeeded"
 			result.Message = "数据库已返回成功。"
@@ -525,8 +543,7 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 	}
 	db, err := s.open(ctx, c)
 	if err != nil {
-		status = "expired"
-		result.Message = "连接准备失败，SQL 未派发。"
+		status = result.admissionFailure(err)
 		return
 	}
 	defer db.Close()
@@ -537,6 +554,10 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 	}
 	if isMySQL(c.Engine) {
 		statementCount, err = executeMySQLAutomatic(ctx, db, c.Engine, payload, &result)
+		if statementCount == 0 && errors.Is(err, agentapi.ErrAgentUpdating) {
+			status = result.admissionFailure(err)
+			return
+		}
 		if err != nil {
 			safeError(&result, err)
 			return
@@ -545,13 +566,17 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 		result.Message = "数据库已返回成功。"
 		return
 	}
-	if payload.ReadOnly {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			safeError(&result, err)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			status = result.admissionFailure(err)
 			return
 		}
-		defer conn.Close()
+		safeError(&result, err)
+		return
+	}
+	defer conn.Close()
+	if payload.ReadOnly {
 		tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			safeError(&result, err)
@@ -566,12 +591,6 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 			return
 		}
 	} else {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			safeError(&result, err)
-			return
-		}
-		defer conn.Close()
 		statements := batchStatements(payload.SQL)
 		if len(statements) > 1 {
 			tx, err := conn.BeginTx(ctx, nil)
@@ -785,7 +804,11 @@ func (s *Service) finish(actor *auth.User, c Connection, id idgen.ID, status str
 			} else if status == "failed" {
 				outcome = "failed"
 			}
-			err = s.audit.AuditEventInTx(ctx, tx, actor.Username, "database.sql."+status, fmt.Sprint(id), executionAudit(actor, c, outcome, id, result.TransactionID))
+			detail := executionAudit(actor, c, outcome, id, result.TransactionID)
+			if status == "failed" && result.ErrorCode == "agent_updating" {
+				detail.Outcome, detail.ReasonCode = "denied", "agent_updating"
+			}
+			err = s.audit.AuditEventInTx(ctx, tx, actor.Username, "database.sql."+status, fmt.Sprint(id), detail)
 		}
 		if err == nil {
 			err = tx.Commit()

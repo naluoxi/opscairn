@@ -2,11 +2,15 @@
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { locale, tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { agentEnrollmentApi, type AgentCommand, type AgentEnrollmentStatus, type AgentInstallPlatform, type InstallationCommand } from '@/apis/agentEnrollment'
+import {
+  agentEnrollmentApi, agentUpdateActive, agentUpdateLocked,
+  type AgentCommand, type AgentEnrollmentStatus, type AgentInstallPlatform, type InstallationCommand,
+} from '@/apis/agentEnrollment'
 import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { useAuth } from '@/stores/auth'
 import CollectionState from './CollectionState.vue'
+import AgentRemoteUpdate from './AgentRemoteUpdate.vue'
 import AppIcon from './AppIcon.vue'
 import { useCopyFeedback } from '@/utils/useCopyFeedback'
 
@@ -31,7 +35,14 @@ const issuing = ref(false)
 const retiring = ref(false)
 const needsRefresh = ref(false)
 const error = ref('')
-const busy = computed(() => issuing.value || retiring.value || requestingUpdate.value)
+const remoteBusy = ref(false)
+const allowRemoteUpdate = ref(true)
+const busy = computed(() => issuing.value || retiring.value || requestingUpdate.value || remoteBusy.value)
+const updating = computed(() => agentUpdateActive(status.value?.update_task))
+const updateLocked = computed(() => agentUpdateLocked(status.value?.update_task))
+const supportsRemoteUpdate = computed(() => ['linux', 'darwin', 'windows'].includes(status.value?.agent_os ?? ''))
+const firstUpgrade = computed(() => supportsRemoteUpdate.value && status.value?.update?.command_available &&
+  ['unsupported', 'incompatible', 'offline'].includes(status.value.remote_update_state ?? ''))
 const replacement = computed(() => !status.value?.bound && Boolean(status.value?.retired_agent_id))
 const updateOffer = computed(() => status.value?.update ?? status.value?.force_update)
 const forceCommandLabel = computed(() => {
@@ -97,8 +108,11 @@ async function load(automatic = false) {
     const result = await agentEnrollmentApi.status(props.hostId)
     if (disposed || !allowed.value) return
     const identityChanged = previous && (previous.agent_id !== result.agent_id || previous.retired_agent_id !== result.retired_agent_id)
+    if (identityChanged) allowRemoteUpdate.value = true
     const nextOffer = result.update ?? result.force_update
-    if (identityChanged || previous?.agent_version !== result.agent_version ||
+    if (identityChanged || previous?.remote_update_state !== result.remote_update_state || agentUpdateLocked(result.update_task) ||
+      previous?.update?.sha256 !== result.update?.sha256 ||
+      previous?.agent_version !== result.agent_version ||
       previous?.agent_os !== result.agent_os || previous?.agent_arch !== result.agent_arch ||
       previous?.force_update?.action !== result.force_update?.action || updateOffer.value?.version !== nextOffer?.version ||
       updateOffer.value?.macos_system_service !== nextOffer?.macos_system_service || !nextOffer?.command_available) {
@@ -127,13 +141,27 @@ async function load(automatic = false) {
     }
   } finally {
     loading.value = false
-    if (!disposed && !needsRefresh.value) timer = setTimeout(() => load(true), 5000)
+    if (!disposed && !needsRefresh.value) timer = setTimeout(() => load(true), updating.value ? 2000 : 5000)
   }
+}
+
+function remotePending(value: boolean) {
+  remoteBusy.value = value
+  emit('busy', value)
+  if (!value && !needsRefresh.value) void load(true)
+}
+
+function remoteChanged(change: Partial<AgentEnrollmentStatus>) {
+  if (!status.value) return
+  status.value = { ...status.value, ...change }
+  error.value = ''
+  updateCommand.value = undefined
 }
 
 async function issue() {
   if (!ready.value || busy.value || loading.value || !status.value) return
   const selected = platform.value
+  const disableRemoteUpdate = !allowRemoteUpdate.value
   const replace = Boolean(status.value?.pending)
   const replaceAgentId = status.value.retired_agent_id || undefined
   if (replace) {
@@ -149,7 +177,7 @@ async function issue() {
   error.value = ''
   clearInstallation()
   try {
-    const result = await agentEnrollmentApi.issue(props.hostId, replace, replaceAgentId, selected)
+    const result = await agentEnrollmentApi.issue(props.hostId, replace, replaceAgentId, selected, disableRemoteUpdate)
     if (disposed || !allowed.value || platform.value !== selected) return
     installation.value = result
     checkInstallationExpiry()
@@ -177,7 +205,7 @@ function mutationFailed(cause: unknown, fallback: string) {
 }
 
 async function retire() {
-  if (!allowed.value || busy.value || loading.value || needsRefresh.value || !status.value?.bound || !status.value.agent_id) return
+  if (!allowed.value || busy.value || loading.value || needsRefresh.value || updating.value || !status.value?.bound || !status.value.agent_id) return
   const agentId = status.value.agent_id
   const name = props.hostName ? tr('assets.agentEnrollment.de', { hostName: props.hostName }) : tr('assets.agentEnrollment.current')
   try {
@@ -187,7 +215,7 @@ async function retire() {
   } catch {
     return
   }
-  if (disposed || !allowed.value || busy.value || needsRefresh.value) return
+  if (disposed || !allowed.value || busy.value || needsRefresh.value || updating.value) return
   if (status.value?.agent_id !== agentId) {
     needsRefresh.value = true
     error.value = tr('assets.agentEnrollment.agentStatusYiGengGaiQingHouHeShi')
@@ -214,7 +242,7 @@ async function retire() {
 async function showUpdateCommand() {
   const current = status.value
   const offer = updateOffer.value
-  if (!allowed.value || busy.value || needsRefresh.value || !current?.bound || !current.agent_version || !offer?.command_available) return
+  if (!allowed.value || busy.value || updateLocked.value || needsRefresh.value || !current?.bound || !current.agent_version || !offer?.command_available) return
   requestingUpdate.value = true
   updateCommand.value = undefined
   emit('busy', true)
@@ -222,7 +250,10 @@ async function showUpdateCommand() {
   clearForceFeedback()
   resetCopy()
   try {
-    const result = await agentEnrollmentApi.updateCommand(props.hostId, current.agent_id, current.agent_version, offer.version, Boolean(current.force_update))
+    const result = await agentEnrollmentApi.updateCommand(
+      props.hostId, current.agent_id, current.agent_version, offer.version,
+      Boolean(current.force_update), Boolean(firstUpgrade.value && !allowRemoteUpdate.value),
+    )
     if (!disposed && allowed.value && status.value === current) {
       updateCommand.value = result
       if (current.force_update) {
@@ -259,6 +290,10 @@ async function copyCommand() {
 
 onMounted(() => load())
 watch(platform, () => clearInstallation())
+watch(allowRemoteUpdate, () => {
+  updateCommand.value = undefined
+  clearInstallation()
+})
 watch(allowed, (permitted) => {
   if (!permitted) {
     updateCommand.value = undefined
@@ -291,10 +326,14 @@ onBeforeUnmount(() => {
         <p class="agent-version">
           <span>
             {{ tr('assets.agentEnrollment.versionReported', { version: status.agent_version || '—' }) }}
+            <strong v-if="updating && status.update_task"> → {{ status.update_task.to_version }}</strong>
             <template v-if="status.agent_os && status.agent_arch"> · {{ status.agent_os }}/{{ status.agent_arch }}</template>
           </span>
+          <strong v-if="!updating && status.update">
+            {{ tr('assets.agentEnrollment.updateAvailable', { version: status.update.version }) }}
+          </strong>
           <el-button
-            v-if="status.force_update"
+            v-if="status.force_update && !updating"
             class="oc-stable-loading"
             link
             type="primary"
@@ -309,18 +348,25 @@ onBeforeUnmount(() => {
               :size="16" class="command-result" :class="{ 'oc-state-error': forceFeedback === 'failure' }" />
           </el-button>
         </p>
-        <el-button type="danger" plain :loading="retiring" :disabled="busy || loading || needsRefresh" @click="retire">{{ tr('assets.agentEnrollment.tuiYiAgent2') }}</el-button>
-        <el-alert
-          v-if="status.update"
-          :title="tr('assets.agentEnrollment.updateAvailable', { version: status.update.version })"
-          type="info"
-          :closable="false"
-          class="installation-notice"
-        >
+        <AgentRemoteUpdate
+          v-if="supportsRemoteUpdate && status.remote_update_state"
+          :key="status.agent_id"
+          :host-id="hostId"
+          :host-name="hostName"
+          :status="status"
+          :disabled="busy || loading || needsRefresh"
+          @busy="remotePending"
+          @changed="remoteChanged"
+          @failure="mutationFailed($event, tr('assets.agentEnrollment.updateUnconfirmed'))"
+        />
+        <div v-if="status.update && !updateLocked && (firstUpgrade || !updateCommand)" class="manual-update">
+          <el-checkbox v-if="firstUpgrade" v-model="allowRemoteUpdate" :disabled="busy || needsRefresh" class="allow-remote-update">
+            {{ tr('assets.agentEnrollment.allowAfterUpdate') }}
+          </el-checkbox>
           <el-button v-if="status.update.command_available && !updateCommand" type="primary" link :loading="requestingUpdate"
-            :disabled="busy || loading" @click="showUpdateCommand">{{ tr('assets.agentEnrollment.showUpdateCommand') }}</el-button>
+            :disabled="busy || loading || needsRefresh" @click="showUpdateCommand">{{ tr('assets.agentEnrollment.showUpdateCommand') }}</el-button>
           <template v-else-if="!status.update.command_available">{{ tr('assets.agentEnrollment.manualUpdate') }}</template>
-        </el-alert>
+        </div>
         <template v-if="updateCommand">
           <el-alert v-if="updateCommand.http_download" :title="tr('assets.agentEnrollment.httpYeMianHuoXiaZaiCiMingLing')" type="warning" :closable="false" class="installation-notice" />
           <div class="installation-actions">
@@ -332,6 +378,11 @@ onBeforeUnmount(() => {
           </div>
           <pre class="installation-command" tabindex="0" :aria-label="forceCommandLabel || tr('assets.agentEnrollment.showUpdateCommand')">{{ updateCommand.command }}</pre>
         </template>
+        <div class="retire-action">
+          <el-button type="danger" plain :loading="retiring" :disabled="busy || loading || needsRefresh || updating" @click="retire">
+            {{ tr('assets.agentEnrollment.tuiYiAgent2') }}
+          </el-button>
+        </div>
       </template>
       <template v-else>
         <SegmentedControl
@@ -354,6 +405,9 @@ onBeforeUnmount(() => {
             {{ tr(replacement ? 'assets.agentEnrollment.runMacRecovery' : 'assets.agentEnrollment.runMacInstallation') }}
           </p>
           <p v-else>Linux · {{ status.platforms.join(' / ') }} · {{ status.version }}</p>
+          <el-checkbox v-model="allowRemoteUpdate" :disabled="busy || needsRefresh" class="allow-remote-update">
+            {{ tr('assets.agentEnrollment.allowRemoteUpdate') }}
+          </el-checkbox>
           <el-button type="primary" :loading="issuing" :disabled="!ready || loading || busy" @click="issue">
             {{ status.pending ? tr('assets.agentEnrollment.againShengChengJieRuMingLing') : replacement ? tr('assets.agentEnrollment.shengChengAgainJieRuMingLing') : tr('assets.agentEnrollment.shengChengAnZhuangMingLing') }}
           </el-button>
@@ -394,6 +448,37 @@ onBeforeUnmount(() => {
 
 .enrollment-heading h3 {
   margin: 0;
+}
+
+.agent-version strong {
+  color: var(--oc-text);
+  font-weight: 600;
+}
+
+.manual-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 12px;
+  color: var(--oc-secondary);
+  font-size: 14px;
+}
+
+.manual-update .allow-remote-update {
+  margin: 0;
+}
+
+.retire-action {
+  border-top: 1px solid var(--oc-border);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+
+.allow-remote-update {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 8px;
 }
 
 .installation-platforms {

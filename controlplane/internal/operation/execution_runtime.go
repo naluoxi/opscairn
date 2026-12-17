@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
@@ -353,6 +354,9 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if err := s.resource(ctx, actor, token, item.binding); err != nil {
 		return outcome, err
 	}
+	if s.hub != nil && item.binding.Transport == "agent" && action != "get_execution_status" && action != "close_execution_session" && s.hub.Updating(item.binding.AgentID) {
+		return outcome, agentapi.ErrAgentUpdating
+	}
 	if request.PrivateOutput {
 		if request.InputRef != 0 {
 			if _, err := s.resolveInput(ctx, actor, token, conversation, request, item.binding, false); err != nil {
@@ -366,6 +370,9 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 			return outcome, executionFailure("execution_unsupported", "PowerShell 会话不支持私密输出")
 		}
 		instance, err := s.hub.ManagementExecutionInstance(item.binding.AgentID)
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			return outcome, err
+		}
 		if err != nil || instance != item.binding.Instance {
 			return outcome, executionFailure("execution_unsupported", "私密结果交付需要更新后的原 Agent 会话")
 		}
@@ -382,6 +389,9 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	if action == "execute_shell" && item.binding.Transport == "agent" {
 		instance, err := s.hub.BackgroundExecutionInstance(item.binding.AgentID)
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			return outcome, err
+		}
 		if err != nil || instance != item.binding.Instance {
 			return outcome, executionFailure("execution_unsupported", "Agent 不支持后台执行或原进程已变化")
 		}
@@ -686,6 +696,9 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		}
 		if b.Transport == "agent" {
 			response, err := s.hub.ExchangeExecution(ctx, b.AgentID, execution.Request{Action: "close", Instance: b.Instance, Session: b.RemoteID})
+			if errors.Is(err, agentapi.ErrAgentUpdating) {
+				return nil, false, err
+			}
 			if err != nil || response.Error != "" {
 				b.State = "lost"
 				return nil, true, ErrOutcomeUnknown
@@ -712,6 +725,9 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			return nil, false, ErrExecution
 		}
 		response, err := s.hub.ExchangeExecution(ctx, b.AgentID, wire)
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			return nil, false, err
+		}
 		if err != nil {
 			b.State = "lost"
 			return nil, false, err
@@ -811,10 +827,12 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		}
 		b.DatabaseRevision = revision
 		_, b.TransactionState = item.database.Snapshot()
-		unknown := state == "unknown" || state == "lost"
-		if unknown {
+		lost := state == "unknown" || state == "lost"
+		if lost {
 			b.State = "lost"
 		}
+		// A rejected statement was not sent, even if the old connection also died.
+		unknown := lost && !errors.Is(err, agentapi.ErrAgentUpdating)
 		return map[string]any{"session": b.ExecutionSessionView, "result": result, "transaction_state": state}, unknown, err
 	}
 	return nil, false, errors.New("unsupported execution transport")

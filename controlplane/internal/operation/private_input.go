@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -54,6 +55,9 @@ func (s *ExecutionService) inputTarget(ctx context.Context, actor *auth.User, to
 		return "", "", authz.ErrNotFound
 	}
 	if _, err := s.hub.PrivateInputInstance(agent); err != nil {
+		if errors.Is(err, agentapi.ErrAgentUpdating) {
+			return "", "", err
+		}
 		return "", "", executionFailure("private_input_unsupported", "请连接支持私密输入的新版 POSIX Agent")
 	}
 	return agent, name, nil
@@ -229,6 +233,9 @@ func (s *ExecutionService) requestInput(ctx context.Context, actor *auth.User, t
 				return ExecutionOutcome{}, err
 			}
 			current, _, err := s.inputTarget(ctx, actor, token, conversation, v.HostID)
+			if errors.Is(err, agentapi.ErrAgentUpdating) {
+				return ExecutionOutcome{}, err
+			}
 			if err != nil || current != agent {
 				return ExecutionOutcome{}, errPrivateInputUnavailable
 			}
@@ -246,6 +253,9 @@ func (s *ExecutionService) resolveInput(ctx context.Context, actor *auth.User, t
 		return nil, err
 	}
 	instance, err := s.hub.PrivateInputInstance(agent)
+	if errors.Is(err, agentapi.ErrAgentUpdating) {
+		return nil, err
+	}
 	if err != nil || b.Transport != "agent" || b.Resource.Kind != "host" || b.AgentID != agent || instance != b.Instance {
 		return nil, errPrivateInputUnavailable
 	}

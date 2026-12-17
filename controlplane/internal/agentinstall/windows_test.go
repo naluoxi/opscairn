@@ -81,7 +81,10 @@ func TestWindowsCommandPinsPackageAndCA(t *testing.T) {
 		t.Fatal("package and CA must be verified before extraction or execution")
 	}
 	const oldID = "f7627100-850f-47ec-9471-dee621c8b9a1"
-	recovery := s.WindowsRecoveryCommand("http://panel.example/prefix", "fixture-token", caDigest, targets, oldID)
+	recovery := s.WindowsRecoveryCommand("http://panel.example/prefix", "fixture-token", caDigest, targets, oldID, true)
+	if strings.Contains(command, "-DisableRemoteUpdate") || !strings.Contains(recovery, " -DisableRemoteUpdate") {
+		t.Fatal("only the opted-out installation should disable remote updates")
+	}
 	if strings.Contains(command, "-ReplaceAgentId") ||
 		!strings.Contains(recovery, "-ReplaceAgentId '"+oldID+"'") ||
 		!strings.Contains(recovery, scriptDigest) || !strings.Contains(recovery, "-CaSha256 '"+caDigest+"'") {
@@ -162,5 +165,42 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 	}
 	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.1", "windows", "amd64", "", true); err == nil {
 		t.Fatal("corrupt package was accepted")
+	}
+}
+
+// The ZIP installer runs standalone, while a migration runs the script
+// embedded in Panel. Both must grant the same narrowly scoped permissions.
+func TestWindowsServiceUpdatePermissions(t *testing.T) {
+	install, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "windows", "install-agent.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := func(script string) string {
+		t.Helper()
+		_, body, found := strings.Cut(strings.ReplaceAll(script, "\r\n", "\n"), "function Enable-UpdateService {")
+		if !found {
+			t.Fatal("missing service SID configuration")
+		}
+		body, _, found = strings.Cut(body, "\n}")
+		if !found {
+			t.Fatal("incomplete service SID configuration")
+		}
+		return body
+	}
+	policy := permissions(string(install))
+	if policy != permissions(WindowsUpdateScript()) {
+		t.Fatal("fresh installations and migrated services grant different permissions")
+	}
+	for _, want := range []string{`sidtype $ServiceName unrestricted`, `NT SERVICE\$ServiceName`, `'AccessAllowed', 0x15, $sid`, `Set-Acl -LiteralPath $bin`} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("missing %q in service SID configuration", want)
+		}
+	}
+	if strings.Contains(string(install), "& $agent ") || !strings.Contains(string(install), "& $stage '-endpoint'") {
+		t.Fatal("elevated enrollment must use the protected staging location")
+	}
+	script := strings.ReplaceAll(WindowsUpdateScript(), "\r\n", "\n")
+	if !strings.Contains(script, "if ($agent -eq $legacy) {\n        Assert-AgentVersion $agent $FromVersion") || !strings.Contains(script, `-ine "$FromVersion $oldHash"`) {
+		t.Fatal("never execute the service-writable image for an administrative version check")
 	}
 }

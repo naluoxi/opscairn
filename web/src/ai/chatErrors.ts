@@ -3,6 +3,7 @@ import type { AITurn } from '@/apis/ai'
 
 const messages: Record<string, MessageKey> = {
   invalid_arguments: 'ai.turnError.invalid',
+  agent_updating: 'common.forms.agentUpdating',
   ai_unavailable: 'ai.turnError.unavailable',
   ai_busy: 'ai.turnError.busy',
   configuration_changed: 'ai.turnError.modelChanged',

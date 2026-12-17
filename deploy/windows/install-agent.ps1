@@ -20,11 +20,18 @@ param(
     [ValidateSet('Automatic', 'Manual')]
     [string]$StartupType = 'Automatic',
 
+    [switch]$DisableRemoteUpdate,
+    [switch]$EnableRemoteUpdate,
+
     [ValidatePattern('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')]
     [string]$ReplaceAgentId
 )
 
 $ErrorActionPreference = 'Stop'
+if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
+    throw 'Choose only one remote update policy.'
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -77,6 +84,31 @@ function New-AgentDirectoryAcl([Security.AccessControl.FileSystemRights]$LocalSe
     return $acl
 }
 
+function Enable-UpdateService {
+    & "$env:SystemRoot\System32\sc.exe" sidtype $ServiceName unrestricted | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not enable the service SID.' }
+    $sid = [Security.Principal.NTAccount]::new("NT SERVICE\$ServiceName").Translate([Security.Principal.SecurityIdentifier])
+    $sddl = (& "$env:SystemRoot\System32\sc.exe" sdshow $ServiceName | Out-String).Trim()
+    if ($LASTEXITCODE -or -not $sddl.StartsWith('D:')) { throw 'Cannot read the service DACL.' }
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    $acl = $descriptor.DiscretionaryAcl
+    # SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START
+    if (-not ($acl | Where-Object { $_.SecurityIdentifier -eq $sid -and $_.AccessMask -eq 0x15 -and $_.AceQualifier -eq 'AccessAllowed' })) {
+        $acl.InsertAce($acl.Count, [Security.AccessControl.CommonAce]::new('None', 'AccessAllowed', 0x15, $sid, $false, $null))
+        $updated = $descriptor.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+        & "$env:SystemRoot\System32\sc.exe" sdset $ServiceName $updated | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not grant the Agent permission to start its service.' }
+    }
+    # Permit replacement of files, never replacement of the directory itself.
+    $acl = Get-Acl -LiteralPath $bin
+    $rights = 'ReadAndExecute,CreateFiles,DeleteSubdirectoriesAndFiles'
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, $rights, 'Allow'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, 'Modify', 'ObjectInherit', 'InheritOnly', 'Allow'
+    ))
+    Set-Acl -LiteralPath $bin -AclObject $acl
+}
+
 if ($ReplaceAgentId) {
     Write-Host "`n恢复 Agent 身份并检查原服务 / Recovering the Agent identity and checking the original service"
     function Assert-RecoveryPath([string]$Path, [bool]$IsDirectory, [bool]$IsState) {
@@ -86,6 +118,10 @@ if ($ReplaceAgentId) {
         }
         $acl = Get-Acl -LiteralPath $Path
         $trusted = @('S-1-5-18', 'S-1-5-32-544')
+        if ($isManaged -and $Path.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase)) {
+            $trusted += [Security.Principal.NTAccount]::new("NT SERVICE\$ServiceName").Translate([Security.Principal.SecurityIdentifier]).Value
+            if (-not $IsDirectory) { $trusted += 'S-1-5-19' }
+        }
         $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
         if ($owner -notin $trusted -and $owner -ne $identity.User.Value) {
             throw "Unexpected owner at $Path. 文件所有者与预期不符。"
@@ -113,7 +149,18 @@ if ($ReplaceAgentId) {
     $stateDirectory = Join-Path $directory 'state'
     $state = Join-Path $stateDirectory 'agent-state.json'
     $commandLine = '"{0}" -windows-service {1} -endpoint "{2}" -state "{3}"' -f $agent, $ServiceName, $Endpoint, $state
+    $bin = Join-Path $directory 'bin'
+    $current = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'"
+    $isManaged = $current -and $current.PathName.StartsWith(('"' + $bin + '\'), [StringComparison]::OrdinalIgnoreCase)
     Assert-RecoveryPath $directory $true $false
+    if ($isManaged) {
+        Assert-RecoveryPath $bin $true $false
+        $agent = Join-Path $bin 'opscairn-agent.exe'
+        $commandLine = '"{0}" -windows-service {1} -endpoint "{2}" -state "{3}"' -f $agent, $ServiceName, $Endpoint, $state
+        if ($current.PathName -ceq ($commandLine + ' --disable-remote-update')) {
+            $commandLine += ' --disable-remote-update'
+        }
+    }
     Assert-RecoveryPath $agent $false $false
     Assert-RecoveryPath $stateDirectory $true $true
     $entry = Get-RecoveryService
@@ -166,6 +213,15 @@ if ($ReplaceAgentId) {
         } finally {
             Pop-Location
         }
+        if ($isManaged -and ($DisableRemoteUpdate -or $EnableRemoteUpdate)) {
+            $commandLine = $commandLine -replace ' --disable-remote-update$', ''
+            if ($DisableRemoteUpdate) { $commandLine += ' --disable-remote-update' }
+            $result = Invoke-CimMethod -InputObject $entry -MethodName Change -Arguments @{ PathName = $commandLine }
+            if ($result.ReturnValue) { throw 'Could not change the remote update policy.' }
+            $policyFile = Join-Path $directory 'disable-remote-update'
+            if ($DisableRemoteUpdate) { [IO.File]::WriteAllBytes($policyFile, [byte[]]@()) }
+            elseif (Test-Path -LiteralPath $policyFile) { Remove-Item -LiteralPath $policyFile }
+        }
         Start-Service -InputObject $service
         $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
         $processId = (Get-RecoveryService).ProcessId
@@ -190,23 +246,27 @@ if ($ReplaceAgentId) {
 }
 
 Write-Host "`n注册 Agent 并配置 Windows 服务 / Enrolling the Agent and configuring the Windows service"
-# Set the DACL when creating each directory. LocalService can update its state
-# without gaining write access to code that the service executes.
+# Only the dedicated service SID gets access to modify program files, and
+# only after enrollment finishes. Never execute the writable image elevated.
 [IO.Directory]::CreateDirectory($directory, (New-AgentDirectoryAcl 'ReadAndExecute')) | Out-Null
 $registrationAttempted = $false
 try {
-    $agent = Join-Path $directory 'opscairn-agent.exe'
+    $bin = Join-Path $directory 'bin'
+    [IO.Directory]::CreateDirectory($bin) | Out-Null
+    $agent = Join-Path $bin 'opscairn-agent.exe'
+    $stage = Join-Path $directory 'opscairn-enroll.exe'
+    [IO.File]::WriteAllBytes((Join-Path $directory '.opscairn-update.lock'), [byte[]]@())
     $ca = Join-Path $directory 'controlplane-ca.pem'
     $stateDirectory = Join-Path $directory 'state'
     [IO.Directory]::CreateDirectory($stateDirectory, (New-AgentDirectoryAcl 'Modify')) | Out-Null
     $state = Join-Path $stateDirectory 'agent-state.json'
-    Copy-Item -LiteralPath $agentSource.FullName -Destination $agent
+    Copy-Item -LiteralPath $agentSource.FullName -Destination $stage
     Copy-Item -LiteralPath $caSource.FullName -Destination $ca
     if ($SmartctlPath) {
-        Copy-Item -LiteralPath $smartctlSource.FullName -Destination (Join-Path $directory 'smartctl.exe')
+        Copy-Item -LiteralPath $smartctlSource.FullName -Destination (Join-Path $bin 'smartctl.exe')
         $driveDB = Join-Path $smartctlSource.DirectoryName 'drivedb.h'
         if (Test-Path -LiteralPath $driveDB -PathType Leaf) {
-            Copy-Item -LiteralPath $driveDB -Destination (Join-Path $directory 'drivedb.h')
+            Copy-Item -LiteralPath $driveDB -Destination (Join-Path $bin 'drivedb.h')
         }
     }
 
@@ -214,7 +274,7 @@ try {
     $secret = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($EnrollmentToken)
     try {
         $tokenText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($secret)
-        & $agent '-endpoint' $Endpoint '-ca' $ca '-state' $state '-token' $tokenText '-enroll-only'
+        & $stage '-endpoint' $Endpoint '-ca' $ca '-state' $state '-token' $tokenText '-enroll-only'
         if ($LASTEXITCODE -ne 0) {
             throw 'Agent enrollment failed. Check the Panel before issuing or trying another token. Agent 注册失败，请先核实 Panel，再签发或使用新令牌。'
         }
@@ -224,11 +284,14 @@ try {
     }
 
     $commandLine = '"{0}" -windows-service {1} -endpoint "{2}" -state "{3}"' -f $agent, $ServiceName, $Endpoint, $state
+    [IO.File]::Move($stage, $agent)
+    if ($DisableRemoteUpdate) { $commandLine += ' --disable-remote-update' }
     $serviceCredential = [Management.Automation.PSCredential]::new(
         'NT AUTHORITY\LocalService', [Security.SecureString]::new()
     )
     New-Service -Name $ServiceName -DisplayName 'OpsCairn Agent' -Description 'OpsCairn host Agent' `
         -BinaryPathName $commandLine -StartupType $StartupType -Credential $serviceCredential | Out-Null
+    Enable-UpdateService
     Start-Service -Name $ServiceName
     (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
     Write-Host "`n----------------------------------------"

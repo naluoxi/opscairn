@@ -15,7 +15,7 @@ try {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
     const fixtures = {
-      '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true },
+      '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true, locale: 'zh-CN' },
       '/api/account/appearance': { version: '0', media: {} },
       '/api/settings/watermark': { value: { enabled: false } },
       '/api/databases': connections.map((item) => ({
@@ -78,6 +78,11 @@ try {
   await newArchive.fulfill({ json: { ok: true, server_version: '16.4' } })
   await details.getByText('16.4', { exact: true }).waitFor()
   assert.equal(await details.getByText('new_archive', { exact: true }).isVisible(), true)
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  const updating = await start(renamed)
+  await updating.fulfill({ status: 503, json: { code: 'agent_updating' } })
+  await page.getByRole('dialog').getByText(/Agent 正在升级/).waitFor()
   console.log('Passed database connection result visibility, targeting, keyboard and refresh regressions')
 } finally {
   await browser?.close()

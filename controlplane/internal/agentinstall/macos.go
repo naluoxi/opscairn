@@ -45,11 +45,14 @@ func (s *Service) MacOSScript(targets []Target) []byte {
 }
 
 func (s *Service) MacOSCommand(publicURL, token, caSHA256 string, targets []Target) string {
-	return s.MacOSRecoveryCommand(publicURL, token, caSHA256, targets, "")
+	return s.MacOSRecoveryCommand(publicURL, token, caSHA256, targets, "", false)
 }
 
-func (s *Service) MacOSRecoveryCommand(publicURL, token, caSHA256 string, targets []Target, oldID string) string {
+func (s *Service) MacOSRecoveryCommand(publicURL, token, caSHA256 string, targets []Target, oldID string, disableRemoteUpdate bool) string {
 	args := " --endpoint " + shellQuote(s.settings.AgentEndpoint) + " --token " + shellQuote(token)
+	if disableRemoteUpdate {
+		args += " --disable-remote-update"
+	}
 	if oldID != "" {
 		args += " --replace-agent " + shellQuote(oldID)
 	}

@@ -70,14 +70,17 @@ func WindowsScript(targets []Target) []byte {
 // When delivery is not verified HTTPS, it checks the bootstrap's exact bytes
 // in memory before constructing a script block.
 func (s *Service) WindowsCommand(publicURL, token, caSHA256 string, targets []Target) string {
-	return s.WindowsRecoveryCommand(publicURL, token, caSHA256, targets, "")
+	return s.WindowsRecoveryCommand(publicURL, token, caSHA256, targets, "", false)
 }
 
-func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targets []Target, oldID string) string {
+func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targets []Target, oldID string, disableRemoteUpdate bool) string {
 	scriptURL, _ := url.JoinPath(publicURL, windowsScriptPath)
 	arguments := " -Server " + powerShellLiteral(publicURL) +
 		" -Endpoint " + powerShellLiteral(s.settings.AgentEndpoint) +
 		" -EnrollmentToken " + powerShellLiteral(token)
+	if disableRemoteUpdate {
+		arguments += " -DisableRemoteUpdate"
+	}
 	if oldID != "" {
 		arguments += " -ReplaceAgentId " + powerShellLiteral(oldID)
 	}
@@ -96,7 +99,7 @@ func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targ
 	return pinnedPowerShellCommand(scriptURL, arguments, WindowsScript(targets), "Agent installer SHA-256 mismatch. 安装脚本 SHA-256 校验失败，未执行。")
 }
 
-func windowsUpdateCommand(publicURL, id, current, next string, target Target, force bool) (string, error) {
+func windowsUpdateCommand(publicURL, id, current, next string, target Target, force, disableRemoteUpdate bool) (string, error) {
 	scriptURL, err := url.JoinPath(publicURL, windowsUpdateScriptPath)
 	if err != nil {
 		return "", err
@@ -111,6 +114,9 @@ func windowsUpdateCommand(publicURL, id, current, next string, target Target, fo
 		" -FromVersion " + powerShellLiteral(current) +
 		" -ToVersion " + powerShellLiteral(next) +
 		" -Architecture " + powerShellLiteral(target.Arch)
+	if disableRemoteUpdate {
+		args += " -DisableRemoteUpdate"
+	}
 	if force {
 		args += " -Force"
 	}

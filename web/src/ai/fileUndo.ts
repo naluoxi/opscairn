@@ -53,6 +53,7 @@ export function fileUndoMessage(code?: string) {
     file_undo_read_failed: tr('ai.fileUndo.cannotReadCurrentFileWeiExecuteCheXiao'),
     execution_unsupported: tr('ai.fileUndo.currentMuBiaoUnsupportedFileCheXiao'),
     execution_previous_unresolved: tr('ai.fileUndo.ciQianActionResultDaiConfirmNengCheXiao'),
+    agent_updating: tr('common.forms.agentUpdating'),
     agent_unavailable: tr('ai.fileUndo.agentCurrentUnavailable'),
     agent_offline: tr('ai.fileUndo.agentCurrentLiXian'),
     access_denied: tr('ai.fileUndo.yiWuQuanFangWenCiZiYuan'),
@@ -254,7 +255,7 @@ export function createFileUndoController(options: {
           entry.state.error = response?.status === 403
             ? fileUndoMessage(response.data?.code) : tr('ai.fileUndo.yiYouCheXiaoRequestZanCannotQueryResult')
         }
-      } else if (response?.status && response.status >= 400 && response.status < 500) {
+      } else if (response?.data?.code === 'agent_updating' || (response?.status && response.status >= 400 && response.status < 500)) {
         entry.state.error = fileUndoMessage(response.data?.code)
         entry.state.requestID = undefined
         remember(source)

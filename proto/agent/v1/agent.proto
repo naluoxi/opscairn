@@ -49,6 +49,9 @@ service AgentChannel {
   // Agent-initiated SMB stream for one registered temporary personal mount.
   // The destination is resolved by the control plane, never supplied by Agent.
   rpc SpaceTunnel(stream TunnelFrame) returns (stream TunnelFrame);
+
+  // Only the current authenticated Agent may fetch its assigned archive.
+  rpc FetchAgentUpdate(UpdateFetch) returns (stream UpdateChunk);
 }
 
 // ---------- 注册 ----------
@@ -104,6 +107,7 @@ message AgentMessage {
     bytes smart_snapshot_json = 9;
     SmartPolicyState smart_policy_state = 10;
     SmartLeaseRequest smart_lease_request = 11;
+    UpdateReport update = 12;
   }
 }
 
@@ -126,6 +130,7 @@ message ControlMessage {
     FileOpen smart_open = 14;
     SmartPolicy smart_policy = 15;
     SmartLease smart_lease = 16;
+    UpdateCommand update = 17;
   }
 }
 
@@ -143,6 +148,7 @@ message AgentHello {
   string os = 6;
   string arch = 7;
   string install_method = 8;
+  UpdateReport update = 9;
 }
 
 // Heartbeat 只表达认证通道存活与健康信息，不代表目标服务健康，
@@ -400,4 +406,46 @@ message SmartLease {
   bool enabled = 2;
   int64 revision = 3;
   uint32 ttl_ms = 4;
+}
+
+// One immutable target per task. Renew the attempt nonce on redispatch.
+message UpdateCommand {
+  string action = 1; // offer, apply, commit, receipt, cancel
+  string task_id = 2;
+  string attempt = 3;
+  string instance = 4;
+  string from_version = 5;
+  string version = 6;
+  string commit = 7;
+  string os = 8;
+  string arch = 9;
+  string sha256 = 10;
+  string binary_sha256 = 11;
+  int64 size = 12;
+  int64 binary_size = 13;
+  int64 expires_unix = 14;
+  bool manual = 15; // Administrator confirmed interruption of active work.
+}
+
+message UpdateReport {
+  string state = 1; // available, disabled or incompatible
+  string task_id = 2;
+  string attempt = 3;
+  string phase = 4;
+  string reason = 5;
+  string commit = 6;
+  string binary_sha256 = 7;
+  int64 received = 8;
+  uint64 sequence = 9;
+}
+
+message UpdateFetch {
+  string task_id = 1;
+  string attempt = 2;
+  string instance = 3;
+}
+
+message UpdateChunk {
+  int64 offset = 1;
+  bytes data = 2;
 }

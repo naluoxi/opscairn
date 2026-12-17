@@ -6,11 +6,12 @@ import { hostApi } from '@/apis/hosts'
 import { bytes, isPrimaryNetwork, networkRoleLabel, percent } from '@/apis/monitoring'
 import { formatNetworkRates } from '@/networkRates'
 import type { Host } from '@/apis/types'
+import { isAgentUpdating } from '@/utils/forms'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ hostId: string; connectionId?: string; active: boolean; disconnected?: boolean }>()
 const host = ref<Host>()
-const failed = ref(false)
+const failed = ref<'updating' | 'failed'>()
 const sshStatus = ref<SSHStatus>()
 const metric = computed(() => props.connectionId ? sshStatus.value : host.value?.latest_metric)
 const details = computed(() => metric.value?.details)
@@ -30,6 +31,7 @@ const stale = computed(
 const emptyState = computed(() => {
   if (!props.active)
     return { icon: 'pause', message: props.disconnected ? tr('monitoring.workspaceStatus.connectionYiDuanKaiYiZanTingCaiJi') : tr('monitoring.workspaceStatus.sessionWeiJiHuoYiZanTingCaiJi') }
+  if (failed.value === 'updating') return { icon: 'warning', message: tr('common.forms.agentUpdating') }
   if (failed.value)
     return { icon: 'warning', message: tr('monitoring.workspaceStatus.statusCaiJiFailedYiTingZhiRefresh') }
   if (!host.value && !sshStatus.value)
@@ -105,7 +107,7 @@ async function refresh() {
   const current = generation
   const request = new AbortController()
   controller = request
-  failed.value = false
+  failed.value = undefined
   try {
     if (props.connectionId) {
       const result = await sshApi.status(props.hostId, props.connectionId, request.signal)
@@ -118,9 +120,9 @@ async function refresh() {
       host.value = result.find((item) => item.host_id === props.hostId)
       if (!host.value) throw new Error(tr('monitoring.workspaceStatus.assetUnavailable'))
     }
-  } catch {
+  } catch (cause) {
     if (current === generation && !request.signal.aborted) {
-      failed.value = true
+      failed.value = isAgentUpdating(cause) ? 'updating' : 'failed'
       sshStatus.value = undefined
       host.value = undefined
     }
@@ -139,7 +141,7 @@ function restart() {
   stop()
   sshStatus.value = undefined
   host.value = undefined
-  failed.value = false
+  failed.value = undefined
   void refresh()
 }
 
