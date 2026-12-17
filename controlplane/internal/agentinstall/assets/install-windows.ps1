@@ -19,11 +19,18 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')]
     [string]$CaSha256,
 
+    [switch]$DisableRemoteUpdate,
+    [switch]$EnableRemoteUpdate,
+
     [ValidatePattern('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')]
     [string]$ReplaceAgentId
 )
 
 $ErrorActionPreference = 'Stop'
+if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
+    throw 'Choose only one remote update policy.'
+}
+
 Write-Host "`nOpsCairn Agent | Windows"
 Write-Host '----------------------------------------'
 Write-Host '检查运行环境 / Checking the host'
@@ -63,6 +70,8 @@ try {
     $token = ConvertTo-SecureString $EnrollmentToken -AsPlainText -Force
     try {
         $installArgs = @{Endpoint = $Endpoint; CAPath = $ca; EnrollmentToken = $token}
+        if ($DisableRemoteUpdate) { $installArgs.DisableRemoteUpdate = $true }
+        if ($EnableRemoteUpdate) { $installArgs.EnableRemoteUpdate = $true }
         if ($ReplaceAgentId) {
             $installArgs.ReplaceAgentId = $ReplaceAgentId
         }

@@ -24,10 +24,11 @@ type windowsAgentService struct {
 	run func(context.Context)
 }
 
-func (s windowsAgentService) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
+func (s windowsAgentService) Execute(args []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	changes <- svc.Status{State: svc.StartPending}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	serviceArgs = args
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -39,8 +40,14 @@ func (s windowsAgentService) Execute(_ []string, requests <-chan svc.ChangeReque
 		select {
 		case <-done:
 			return false, 0
+		case <-serviceSwitch:
+			changes <- svc.Status{State: svc.StopPending, WaitHint: 30000}
+			cancel()
+			<-done
+			return false, 0
 		case request, ok := <-requests:
 			if !ok || request.Cmd == svc.Stop || request.Cmd == svc.Shutdown {
+				markWindowsStop()
 				changes <- svc.Status{State: svc.StopPending, WaitHint: 30000}
 				cancel()
 				<-done
