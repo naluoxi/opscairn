@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"golang.org/x/sys/unix"
 )
 
 type platformUpdate struct{}
@@ -63,6 +65,10 @@ func (u *serviceUpdater) commit(ctx context.Context, cmd *agentv1.UpdateCommand)
 	if ctx.Err() != nil || cmd.ExpiresUnix <= time.Now().Unix() || !guardAlive(u.guard) {
 		os.Exit(1)
 	}
+	u.installCandidate()
+}
+
+func (u *serviceUpdater) installCandidate() {
 	if err := os.Rename(u.candidate, u.commitPath()); err != nil {
 		os.Exit(1)
 	}
@@ -79,6 +85,13 @@ func (u *serviceUpdater) commit(ctx context.Context, cmd *agentv1.UpdateCommand)
 	}
 	u.releaseGuard()
 	u.release()
+	if runtime.GOOS == "darwin" {
+		// Darwin caches the executable path at startup. Re-enter through the
+		// committed path before any helper can use the old candidate name.
+		// The next hello reports the durable commit, even if launchd restarts us.
+		unix.Exec(u.live, os.Args, os.Environ())
+		os.Exit(1)
+	}
 }
 
 func (u *serviceUpdater) touchBackup() {

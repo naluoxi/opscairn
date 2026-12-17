@@ -2,9 +2,57 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func TestDarwinCommittedExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := os.Getenv("OPSCAIRN_TEST_COMMIT_DIR")
+	if dir == "" {
+		dir, err = filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := filepath.Join(dir, ".opscairn-agent.candidate")
+		if err := copyAgentBinary(exe, candidate); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(candidate, 0700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(candidate, "-test.run=^TestDarwinCommittedExecutable$")
+		cmd.Env = append(os.Environ(), "OPSCAIRN_TEST_COMMIT_DIR="+dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		return
+	}
+	switch exe {
+	case filepath.Join(dir, ".opscairn-agent.candidate"):
+		u := &serviceUpdater{
+			candidate: exe,
+			journal:   filepath.Join(dir, "update-state.json"),
+			record:    &updateRecord{Phase: "committing"},
+		}
+		u.installCandidate()
+		t.Fatal("still running with the removed candidate path")
+	case filepath.Join(dir, "active-agent"):
+		// Mount helpers and runtime path checks must work before a service restart.
+		if _, err := filepath.EvalSymlinks(exe); err != nil {
+			t.Fatal(err)
+		}
+		if err := exec.Command(exe, "-test.run=^$").Run(); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("unexpected executable after commit: %s", exe)
+	}
+}
 
 func TestDarwinUpdateWaitsForInstaller(t *testing.T) {
 	root := t.TempDir()
