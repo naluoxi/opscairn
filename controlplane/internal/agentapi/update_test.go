@@ -2,9 +2,13 @@ package agentapi
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +23,10 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/store"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 func TestUpdateAdmission(t *testing.T) {
@@ -69,13 +77,30 @@ func TestUpdateAdmission(t *testing.T) {
 }
 
 type testUpdatePackages struct {
-	*agentinstall.Service
 	manifest agentinstall.Manifest
+	opened   agentinstall.Target
 }
 
 func (p testUpdatePackages) Manifest() agentinstall.Manifest { return p.manifest }
 func (p testUpdatePackages) UpdateTarget(_, _, _ string) (agentinstall.Target, agentinstall.UpdateAction) {
 	return p.manifest.Targets[0], agentinstall.Upgrade
+}
+
+func (p testUpdatePackages) OpenArtifact(name string) (*os.File, agentinstall.Target, error) {
+	file, err := os.Open(name)
+	return file, p.opened, err
+}
+
+type testUpdateStream struct {
+	agentv1.AgentChannel_FetchAgentUpdateServer
+	ctx      context.Context
+	received int64
+}
+
+func (s *testUpdateStream) Context() context.Context { return s.ctx }
+func (s *testUpdateStream) Send(chunk *agentv1.UpdateChunk) error {
+	s.received += int64(len(chunk.Data))
+	return nil
 }
 
 func updateDB(t *testing.T) *sql.DB {
@@ -108,7 +133,55 @@ func updateDB(t *testing.T) *sql.DB {
 	return db
 }
 
+func TestUpdatePlatformBinding(t *testing.T) {
+	pkg := agentinstall.Target{OS: "windows", Arch: "amd64", SHA256: strings.Repeat("a", 64), BinarySHA256: strings.Repeat("b", 64), Size: 100, BinarySize: 200}
+	u := &Updates{installer: testUpdatePackages{manifest: agentinstall.Manifest{Targets: []agentinstall.Target{pkg}}}}
+	h := &agentv1.AgentHello{Os: pkg.OS, Arch: pkg.Arch, InstallMethod: "windows-service", Update: &agentv1.UpdateReport{
+		State: "available", Commit: strings.Repeat("c", 40), BinarySha256: strings.Repeat("d", 64),
+	}}
+	c := &agentConn{updateInfo: h}
+	if _, ok := u.target(c); !ok {
+		t.Fatal("standard service did not get an update")
+	}
+	for _, method := range []string{"", "windows-task", "darwin-launchd", "linux-systemd"} {
+		h.InstallMethod = method
+		if _, ok := u.target(c); ok {
+			t.Fatalf("accepted Windows update with method %q", method)
+		}
+	}
+	h.Os, h.InstallMethod = "darwin", "darwin-launchd"
+	if _, ok := u.target(c); ok {
+		t.Fatal("offered Windows package to macOS")
+	}
+	h.Os, h.InstallMethod, h.Arch = pkg.OS, "windows-service", "arm64"
+	if _, ok := u.target(c); ok {
+		t.Fatal("offered amd64 package to arm64")
+	}
+	task := &UpdateTask{method: "darwin-launchd", arch: pkg.Arch, sha: pkg.SHA256, binarySHA: pkg.BinarySHA256, Size: pkg.Size, binarySize: pkg.BinarySize}
+	if task.matchesPackage(pkg) {
+		t.Fatal("task accepted a different OS with the same digests")
+	}
+	h.Os, h.InstallMethod, h.Arch = "darwin", "darwin-launchdaemon", pkg.Arch
+	if task.matchesPlatform(h) {
+		t.Fatal("a LaunchDaemon took over a LaunchAgent task")
+	}
+}
+
 func TestUpdateLifecycle(t *testing.T) {
+	for _, tc := range []struct{ platform, arch, method string }{
+		{"linux", "arm64", "linux-systemd"},
+		{"darwin", "arm64", "darwin-launchd"},
+		{"darwin", "amd64", "darwin-launchdaemon"},
+		{"windows", "amd64", "windows-service"},
+		{"windows", "arm64", "windows-service"},
+	} {
+		t.Run(tc.method+"/"+tc.arch, func(t *testing.T) {
+			testUpdateLifecycle(t, tc.platform, tc.arch, tc.method)
+		})
+	}
+}
+
+func testUpdateLifecycle(t *testing.T, platform, arch, method string) {
 	ctx := t.Context()
 	check := func(err error) {
 		t.Helper()
@@ -125,17 +198,33 @@ func TestUpdateLifecycle(t *testing.T) {
 	_, err = db.Exec("INSERT INTO hosts(id,name) VALUES(1,'test'); INSERT INTO agents(id,host_id,credential_hash) VALUES ('agent',1,'test')")
 	check(err)
 	h := NewHub()
-	pkg := agentinstall.Target{OS: "linux", Arch: "arm64", SHA256: strings.Repeat("b", 64), BinarySHA256: strings.Repeat("c", 64), Size: 100, BinarySize: 200}
+	pkg := agentinstall.Target{OS: platform, Arch: arch, SHA256: strings.Repeat("b", 64), BinarySHA256: strings.Repeat("c", 64), Size: 100, BinarySize: 200}
+	pkg.Filename = filepath.Join(t.TempDir(), "package")
+	check(os.WriteFile(pkg.Filename, make([]byte, pkg.Size), 0600))
 	m := agentinstall.Manifest{Version: "v1.2.0", Commit: strings.Repeat("a", 40), Targets: []agentinstall.Target{pkg}}
 	u := &Updates{db: db, hub: h, auditLog: audit, installer: testUpdatePackages{manifest: m}}
 	h.updates = u
-	old := &agentv1.AgentHello{AgentVersion: "v1.1.0", Os: "linux", Arch: pkg.Arch, InstallMethod: "linux-systemd", Capabilities: []string{updateCapability}, Update: &agentv1.UpdateReport{State: "available", Commit: strings.Repeat("1", 40), BinarySha256: strings.Repeat("2", 64)}}
+	old := &agentv1.AgentHello{AgentVersion: "v1.1.0", Os: pkg.OS, Arch: pkg.Arch, InstallMethod: method, Capabilities: []string{updateCapability}, Update: &agentv1.UpdateReport{State: "available", Commit: strings.Repeat("1", 40), BinarySha256: strings.Repeat("2", 64)}}
 	c := &agentConn{agentID: "agent", executionInstance: strings.Repeat("0", 48), outCh: make(chan *agentv1.ControlMessage, 16)}
 	(&Server{hub: h}).prepareUpdates(context.Background(), c, &enrollment.Agent{ID: "agent"}, old)
 	if c.updateInfo != nil {
 		t.Fatal("plaintext accepted")
 	}
-	c.updateInfo, c.updateHost = old, 1
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent"}}
+	tlsCtx := peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}},
+	}}})
+	(&Server{hub: h}).prepareUpdates(tlsCtx, c, &enrollment.Agent{ID: "agent", HostID: 1}, old)
+	if c.updateInfo == nil || c.updateHost != 1 {
+		t.Fatal("supported agent did not negotiate updates")
+	}
+	service := enrollment.NewService(db, time.Hour, nil, ids)
+	service.ReportHello(ctx, c.agentID, old.AgentVersion, platform, arch, method, time.Now())
+	var storedMethod string
+	check(db.QueryRow("SELECT agent_install_method FROM agents WHERE id='agent'").Scan(&storedMethod))
+	if storedMethod != method {
+		t.Fatalf("reported method %q stored as %q", method, storedMethod)
+	}
 	h.RegisterConn(c)
 	status := func(want string) *UpdateTask {
 		t.Helper()
@@ -163,6 +252,23 @@ func TestUpdateLifecycle(t *testing.T) {
 	}
 	due(task.ID)
 	task = status("downloading")
+	if offer := (<-c.outCh).GetUpdate(); offer.GetOs() != platform || offer.GetArch() != arch {
+		t.Fatalf("wrong platform in offer: %v", offer)
+	}
+	stream := &testUpdateStream{ctx: context.WithValue(tlsCtx, agentContextKey{}, &enrollment.Agent{ID: "agent", HostID: 1})}
+	req := &agentv1.UpdateFetch{TaskId: task.ID, Attempt: task.attempt, Instance: task.instance}
+	wrong := pkg
+	wrong.OS = "other"
+	u.installer = testUpdatePackages{manifest: m, opened: wrong}
+	server := &Server{hub: h}
+	if err := server.FetchAgentUpdate(req, stream); grpcstatus.Code(err) != codes.DataLoss || stream.received != 0 {
+		t.Fatalf("wrong package sent %d bytes: %v", stream.received, err)
+	}
+	u.installer = testUpdatePackages{manifest: m, opened: pkg}
+	check(server.FetchAgentUpdate(req, stream))
+	if stream.received != pkg.Size {
+		t.Fatal("incomplete package")
+	}
 	send := func(conn *agentConn, phase, reason string) error {
 		return u.report(ctx, conn, &agentv1.UpdateReport{TaskId: task.ID, Attempt: task.attempt, Phase: phase, Reason: reason, Commit: conn.updateInfo.Update.Commit, BinarySha256: conn.updateInfo.Update.BinarySha256})
 	}
@@ -194,7 +300,7 @@ func TestUpdateLifecycle(t *testing.T) {
 		t.Fatal("accepted false commit")
 	}
 	next := &agentConn{agentID: "agent", updateHost: 1, executionInstance: strings.Repeat("3", 48), outCh: c.outCh, draining: task.ID,
-		updateInfo: &agentv1.AgentHello{AgentVersion: m.Version, InstallMethod: old.InstallMethod, Arch: pkg.Arch, Update: &agentv1.UpdateReport{State: "available", Commit: m.Commit, BinarySha256: pkg.BinarySHA256}}}
+		updateInfo: &agentv1.AgentHello{AgentVersion: m.Version, InstallMethod: old.InstallMethod, Os: pkg.OS, Arch: pkg.Arch, Update: &agentv1.UpdateReport{State: "available", Commit: m.Commit, BinarySha256: pkg.BinarySHA256}}}
 	h.RegisterConn(next)
 	if err = send(c, "failed", "stale"); err == nil {
 		t.Fatal("stale stream")
@@ -209,10 +315,10 @@ func TestUpdateLifecycle(t *testing.T) {
 	if h.Updating("agent") {
 		t.Fatal("receipt did not unblock agent")
 	}
-	var ver string
-	check(db.QueryRow("SELECT agent_version FROM agents WHERE id='agent'").Scan(&ver))
-	if ver != m.Version {
-		t.Fatal(ver)
+	var ver, storedOS, storedArch string
+	check(db.QueryRow("SELECT agent_version,agent_os,agent_arch,agent_install_method FROM agents WHERE id='agent'").Scan(&ver, &storedOS, &storedArch, &storedMethod))
+	if ver != m.Version || storedOS != platform || storedArch != arch || storedMethod != method {
+		t.Fatal(ver, storedOS, storedArch, storedMethod)
 	}
 }
 

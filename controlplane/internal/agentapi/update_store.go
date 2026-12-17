@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -185,17 +186,37 @@ func (u *Updates) Resolve(ctx context.Context, host idgen.ID, actor idgen.ID, ag
 	return t, nil
 }
 
+// Migration 005 pins the installation method. Each standard method identifies
+// one OS, even after a restart. An empty legacy method is manual-only.
+func updateOS(method string) string {
+	platform, _, ok := strings.Cut(method, "-")
+	if !ok || !agentinstall.SupportsUpdateCommand(agentinstall.Target{OS: platform}, method) {
+		return ""
+	}
+	return platform
+}
+
 func (u *Updates) target(c *agentConn) (agentinstall.Target, bool) {
 	h := c.updateInfo
-	if h == nil || h.Update == nil || len(h.Update.BinarySha256) != 64 || len(h.Update.Commit) != 40 || h.Update.State != "available" || h.Os != "linux" {
+	if h == nil || h.Update == nil || len(h.Update.BinarySha256) != 64 || len(h.Update.Commit) != 40 || h.Update.State != "available" ||
+		h.Os == "" || h.Os != updateOS(h.InstallMethod) {
 		return agentinstall.Target{}, false
 	}
 	target, action := u.installer.UpdateTarget(h.AgentVersion, h.Os, h.Arch)
-	return target, action == agentinstall.Upgrade && agentinstall.SupportsUpdateCommand(target, h.InstallMethod) && len(target.BinarySHA256) == 64 && target.BinarySize > 0
+	return target, action == agentinstall.Upgrade && target.OS == h.Os && target.Arch == h.Arch && len(target.BinarySHA256) == 64 && target.BinarySize > 0
+}
+
+func (t *UpdateTask) matchesPackage(a agentinstall.Target) bool {
+	return a.OS != "" && a.OS == updateOS(t.method) && a.Arch == t.arch &&
+		a.SHA256 == t.sha && a.BinarySHA256 == t.binarySHA && a.Size == t.Size && a.BinarySize == t.binarySize
+}
+
+func (t *UpdateTask) matchesPlatform(h *agentv1.AgentHello) bool {
+	return h != nil && h.Update != nil && h.Os != "" && h.Os == updateOS(t.method) && h.InstallMethod == t.method && h.Arch == t.arch
 }
 
 func (t *UpdateTask) matchesSource(h *agentv1.AgentHello) bool {
-	return h != nil && h.Update != nil && h.AgentVersion == t.From && h.Arch == t.arch && h.InstallMethod == t.method && h.Update.BinarySha256 == t.sourceSHA && h.Update.Commit == t.sourceCommit
+	return t.matchesPlatform(h) && h.AgentVersion == t.From && h.Update.BinarySha256 == t.sourceSHA && h.Update.Commit == t.sourceCommit
 }
 
 func (u *Updates) Start(ctx context.Context, host, actor idgen.ID, agent, from, to, sha string) (*UpdateTask, error) {
@@ -242,7 +263,7 @@ func (u *Updates) queue(ctx context.Context, c *agentConn, target agentinstall.T
 		return nil, err
 	}
 	if old != nil {
-		same := old.sha == target.SHA256 && old.To == m.Version && old.commit == m.Commit && old.matchesSource(c.updateInfo)
+		same := old.matchesPackage(target) && old.To == m.Version && old.commit == m.Commit && old.matchesSource(c.updateInfo)
 		if !old.terminal() {
 			if !same {
 				if !old.waiting() {

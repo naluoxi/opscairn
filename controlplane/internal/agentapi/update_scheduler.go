@@ -241,7 +241,7 @@ func (u *Updates) dispatch(ctx context.Context, id string) error {
 	}
 	if reason == "" {
 		target, ok := u.target(c)
-		if !ok || target.SHA256 != t.sha || !t.matchesSource(c.updateInfo) || c.updateHost != int64(t.host) {
+		if !ok || !t.matchesPackage(target) || !t.matchesSource(c.updateInfo) || c.updateHost != int64(t.host) {
 			reason = "superseded"
 		}
 	}
@@ -341,7 +341,7 @@ func (u *Updates) denial(ctx context.Context, tx *sql.Tx, t *UpdateTask) (string
 		return "superseded", nil
 	}
 	for _, a := range m.Targets {
-		if a.OS == "linux" && a.Arch == t.arch && a.SHA256 == t.sha && a.BinarySHA256 == t.binarySHA && a.Size == t.Size && a.BinarySize == t.binarySize {
+		if t.matchesPackage(a) {
 			return "", nil
 		}
 	}

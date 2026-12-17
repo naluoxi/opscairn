@@ -35,12 +35,19 @@ func validUpdateIDs(r *agentv1.UpdateReport) bool {
 }
 
 func (s *Server) prepareUpdates(ctx context.Context, c *agentConn, a *enrollment.Agent, h *agentv1.AgentHello) {
-	if s.hub.updates == nil || h.Update == nil || h.Os != "linux" || len(c.executionInstance) != 48 ||
+	if s.hub.updates == nil || h.Update == nil || len(c.executionInstance) != 48 ||
 		!slices.Contains(h.Capabilities, updateCapability) || !updateTLS(ctx, a.ID) {
 		return
 	}
+	if h.Os != "linux" && h.Os != "darwin" && h.Os != "windows" {
+		return
+	}
 	switch h.Update.State {
-	case "available", "disabled", "incompatible":
+	case "available":
+		if h.Os != updateOS(h.InstallMethod) {
+			return
+		}
+	case "disabled", "incompatible":
 	default:
 		return
 	}
@@ -57,7 +64,7 @@ func (u *Updates) send(c *agentConn, t *UpdateTask, action string) error {
 		return status.Error(codes.Aborted, "update connection changed")
 	}
 	cmd := &agentv1.UpdateCommand{Action: action, TaskId: t.ID, Attempt: t.attempt, Instance: c.executionInstance,
-		FromVersion: t.From, Version: t.To, Commit: t.commit, Os: "linux", Arch: t.arch, Sha256: t.sha,
+		FromVersion: t.From, Version: t.To, Commit: t.commit, Os: updateOS(t.method), Arch: t.arch, Sha256: t.sha,
 		BinarySha256: t.binarySHA, Size: t.Size, BinarySize: t.binarySize, ExpiresUnix: t.due.Unix(), Manual: t.actor != 0}
 	return c.sendCtrl(&agentv1.ControlMessage{Payload: &agentv1.ControlMessage_Update{Update: cmd}})
 }
@@ -126,7 +133,8 @@ func shortReason(value string) string {
 func (u *Updates) advance(ctx context.Context, tx *sql.Tx, t *UpdateTask, c *agentConn, r *agentv1.UpdateReport) (string, error) {
 	h := c.updateInfo
 	original := t.instance == c.executionInstance && t.matchesSource(h)
-	target := h.InstallMethod == t.method && h.AgentVersion == t.To && h.Update.Commit == t.commit && h.Update.BinarySha256 == t.binarySHA && c.executionInstance != t.instance && h.Arch == t.arch && r.Commit == t.commit && r.BinarySha256 == t.binarySHA
+	target := t.matchesPlatform(h) && h.AgentVersion == t.To && h.Update.Commit == t.commit && h.Update.BinarySha256 == t.binarySHA &&
+		c.executionInstance != t.instance && r.Commit == t.commit && r.BinarySha256 == t.binarySHA
 	invalid := errors.New("unexpected phase or build")
 	switch r.Phase {
 	case "downloading":
@@ -211,7 +219,7 @@ func (u *Updates) advance(ctx context.Context, tx *sql.Tx, t *UpdateTask, c *age
 		if !target || !t.commitPermitted || (t.Status != "committing" && t.Status != "reconciling") {
 			return "", invalid
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE agents SET agent_version=$2,agent_os='linux',agent_arch=$3,agent_install_method=$4,agent_hello_at=now() WHERE id=$1 AND revoked_at IS NULL AND host_id=$5`, t.agent, t.To, t.arch, h.InstallMethod, t.host)
+		result, err := tx.ExecContext(ctx, `UPDATE agents SET agent_version=$2,agent_os=$3,agent_arch=$4,agent_install_method=$5,agent_hello_at=now() WHERE id=$1 AND revoked_at IS NULL AND host_id=$6`, t.agent, t.To, h.Os, t.arch, t.method, t.host)
 		if err != nil {
 			return "", err
 		}
@@ -246,14 +254,15 @@ func (s *Server) FetchAgentUpdate(req *agentv1.UpdateFetch, stream agentv1.Agent
 		return denied
 	}
 	target, ok := u.target(c)
-	if !ok || target.SHA256 != t.sha || target.Size != t.Size || target.Arch != t.arch || t.commit != u.installer.Manifest().Commit {
+	m := u.installer.Manifest()
+	if !ok || !t.matchesSource(c.updateInfo) || !t.matchesPackage(target) || t.commit != m.Commit || t.To != m.Version {
 		return denied
 	}
 	if !c.fetching.CompareAndSwap(false, true) {
 		return status.Error(codes.AlreadyExists, "archive transfer in progress")
 	}
 	defer c.fetching.Store(false)
-	file, _, err := u.installer.OpenArtifact(target.Filename)
+	file, opened, err := u.installer.OpenArtifact(target.Filename)
 	if errors.Is(err, agentinstall.ErrUnavailable) {
 		return status.Error(codes.DataLoss, "archive verification failed")
 	}
@@ -261,6 +270,9 @@ func (s *Server) FetchAgentUpdate(req *agentv1.UpdateFetch, stream agentv1.Agent
 		return status.Error(codes.Unavailable, "archive unavailable")
 	}
 	defer file.Close()
+	if !t.matchesPackage(opened) {
+		return status.Error(codes.DataLoss, "archive does not match update task")
+	}
 	for offset := int64(0); offset < t.Size; {
 		if current, _ := s.hub.Conn(a.ID); current != c || time.Now().After(t.due) {
 			return denied
