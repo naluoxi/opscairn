@@ -376,7 +376,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		}
 		windows := request.Platform == "windows"
 		macOS := request.Platform == "darwin"
-		if request.DisableRemoteUpdate && (windows || macOS) || request.Platform != "" && request.Platform != "linux" && !windows && !macOS {
+		if request.Platform != "" && request.Platform != "linux" && !windows && !macOS {
 			c.JSON(400, gin.H{"error": "此平台没有安装命令", "code": "enrollment_platform_unsupported"})
 			return
 		}
@@ -429,9 +429,9 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		}
 		var command string
 		if windows {
-			command = s.installer.WindowsRecoveryCommand(publicURL, token, pin, windowsTargets, request.ReplaceAgentID)
+			command = s.installer.WindowsRecoveryCommand(publicURL, token, pin, windowsTargets, request.ReplaceAgentID, request.DisableRemoteUpdate)
 		} else if macOS {
-			command = s.installer.MacOSRecoveryCommand(publicURL, token, pin, macOSTargets, request.ReplaceAgentID)
+			command = s.installer.MacOSRecoveryCommand(publicURL, token, pin, macOSTargets, request.ReplaceAgentID, request.DisableRemoteUpdate)
 		} else if request.ReplaceAgentID != "" {
 			command, err = s.installer.ReplacementCommandWithOptions(publicURL, token, pin, request.ReplaceAgentID, request.DisableRemoteUpdate)
 			if err != nil {

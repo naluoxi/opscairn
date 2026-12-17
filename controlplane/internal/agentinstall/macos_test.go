@@ -44,7 +44,10 @@ func TestMacOSInstallerPinsScriptAndBothPackageArchitectures(t *testing.T) {
 		}
 	}
 	const oldID = "f7627100-850f-47ec-9471-dee621c8b9a1"
-	recovery := s.MacOSRecoveryCommand("http://panel.example/prefix", "fixture-token", anchor, targets, oldID)
+	recovery := s.MacOSRecoveryCommand("http://panel.example/prefix", "fixture-token", anchor, targets, oldID, true)
+	if strings.Contains(command, "--disable-remote-update") || !strings.Contains(recovery, " --disable-remote-update") {
+		t.Fatal("only the opted-out installation should disable remote updates")
+	}
 	if strings.Contains(command, "--replace-agent") ||
 		!strings.Contains(recovery, "--replace-agent '"+oldID+"'") ||
 		!strings.Contains(recovery, pin) || !strings.Contains(recovery, "--ca-sha256 '"+anchor+"'") {

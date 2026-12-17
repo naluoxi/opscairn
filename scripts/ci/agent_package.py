@@ -100,13 +100,11 @@ def build_agent_packages(version, sha, output, targets=AGENT_TARGETS, *, workers
                 destination = standalone_dir / target / "opscairn-agent"
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(binary, destination)
-            entry = {
+            return {
                 "os": system, "arch": "armv7" if arm else architecture,
                 "filename": archive.name, "sha256": sha256(archive), "size": archive.stat().st_size,
+                "binary_sha256": sha256(binary), "binary_size": binary.stat().st_size,
             }
-            if system == "linux":
-                entry.update(binary_sha256=sha256(binary), binary_size=binary.stat().st_size)
-            return entry
 
     # map preserves the target order in the manifest and release attachment list.
     with ThreadPoolExecutor(max_workers=workers) as pool:

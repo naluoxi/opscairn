@@ -71,7 +71,7 @@ func SupportsUpdateCommand(target Target, method string) bool {
 	// Released Windows service builds did not report an install method.
 	// The updater must identify the exact service and identity on the host.
 	if target.OS == "windows" {
-		return method == ""
+		return method == "" || method == "windows-service"
 	}
 	if target.OS != "linux" {
 		return false
@@ -112,7 +112,7 @@ func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch
 	}
 	_ = file.Close()
 	if target.OS == "windows" {
-		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force)
+		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force, disableRemoteUpdate)
 	}
 	scriptURL, err := url.JoinPath(publicURL, "api/agent/install.sh")
 	if err != nil {
@@ -120,6 +120,9 @@ func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch
 	}
 	updateArgs := " --update-agent " + shellQuote(agentID) +
 		" --update-from " + shellQuote(current) + " --update-arch " + shellQuote(target.Arch)
+	if disableRemoteUpdate {
+		updateArgs += " --disable-remote-update"
+	}
 	if force {
 		updateArgs += " --force"
 	}
@@ -129,9 +132,6 @@ func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch
 	arguments := "--server " + shellQuote(publicURL) + updateArgs
 	if method == "" {
 		arguments += " --update-mode linux-systemd"
-	}
-	if disableRemoteUpdate {
-		arguments += " --disable-remote-update"
 	}
 	httpDownload := strings.HasPrefix(publicURL, "http://")
 	return s.pinnedScriptCommand(scriptURL, arguments, httpDownload, "Agent 更新脚本下载或 SHA-256 校验失败，未执行 / Agent update script download or SHA-256 verification failed. The script was not run."), nil

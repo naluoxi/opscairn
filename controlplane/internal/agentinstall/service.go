@@ -76,7 +76,7 @@ func New(settings config.Enrollment) (*Service, error) {
 		if seen[platform] || !safeName.MatchString(target.Filename) || !digestPattern.MatchString(target.SHA256) || target.Size <= 0 || target.Size > 128*1024*1024 {
 			return nil, ErrUnavailable
 		}
-		if target.OS == "linux" && (!digestPattern.MatchString(target.BinarySHA256) || target.BinarySize <= 0 || target.BinarySize > 128*1024*1024) {
+		if !digestPattern.MatchString(target.BinarySHA256) || target.BinarySize <= 0 || target.BinarySize > 128*1024*1024 {
 			return nil, ErrUnavailable
 		}
 		seen[platform] = true
