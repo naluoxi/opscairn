@@ -15,10 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func testUpdater(t *testing.T, phase string) *linuxUpdater {
+func testUpdater(t *testing.T, phase string) *serviceUpdater {
 	t.Helper()
 	dir := t.TempDir()
-	u := &linuxUpdater{
+	u := &serviceUpdater{
 		live:      filepath.Join(dir, "opscairn-agent"),
 		candidate: filepath.Join(dir, ".opscairn-agent.candidate"),
 		previous:  filepath.Join(dir, ".opscairn-agent.previous"),
@@ -306,7 +306,7 @@ func TestUpdateProcessHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	u := &linuxUpdater{options: options, lock: lock, live: filepath.Join(dir, "agent"), candidate: os.Getenv("OPSCAIRN_TEST_AGENT_BINARY")}
+	u := &serviceUpdater{options: options, lock: lock, live: filepath.Join(dir, "agent"), candidate: os.Getenv("OPSCAIRN_TEST_AGENT_BINARY")}
 	if handoff.pid != 0 {
 		u.guardPID = handoff.pid
 		u.guard = os.NewFile(uintptr(handoff.pipe), "guard")

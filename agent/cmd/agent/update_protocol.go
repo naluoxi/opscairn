@@ -1,3 +1,5 @@
+//go:build linux
+
 package main
 
 import (
@@ -11,7 +13,7 @@ import (
 
 // All mutations of the updater live on the Connect receive loop. A failed
 // transport can discard download progress, but never replay an apply permit.
-func (u *linuxUpdater) blocked() bool {
+func (u *serviceUpdater) blocked() bool {
 	if u.record == nil {
 		return false
 	}
@@ -23,17 +25,17 @@ func (u *linuxUpdater) blocked() bool {
 	}
 }
 
-func (u *linuxUpdater) awaitingReceipt() bool {
+func (u *serviceUpdater) awaitingReceipt() bool {
 	return u.record != nil && u.record.Phase == "committed"
 }
 
-func (u *linuxUpdater) hello() *agentv1.UpdateReport {
+func (u *serviceUpdater) hello() *agentv1.UpdateReport {
 	report := u.report()
 	report.State = u.state()
 	return report
 }
 
-func (u *linuxUpdater) report() *agentv1.UpdateReport {
+func (u *serviceUpdater) report() *agentv1.UpdateReport {
 	u.seq++
 	report := &agentv1.UpdateReport{Commit: buildCommit, BinarySha256: u.digest, Sequence: u.seq}
 	if u.record != nil {
@@ -46,7 +48,7 @@ func (u *linuxUpdater) report() *agentv1.UpdateReport {
 	return report
 }
 
-func (u *linuxUpdater) fail(reason string) {
+func (u *serviceUpdater) fail(reason string) {
 	u.record.Phase, u.record.Reason = "failed", reason
 	if u.persist() != nil {
 		u.invalid = true
@@ -54,7 +56,7 @@ func (u *linuxUpdater) fail(reason string) {
 	u.release()
 }
 
-func (u *linuxUpdater) disconnected() {
+func (u *serviceUpdater) disconnected() {
 	if u.record != nil && u.record.Phase == "downloading" {
 		u.fail("download_interrupted")
 	}
@@ -68,7 +70,7 @@ func sameUpdateTarget(a, b *agentv1.UpdateCommand) bool {
 		a.BinarySha256 == b.BinarySha256 && a.BinarySize == b.BinarySize && a.Manual == b.Manual
 }
 
-func (u *linuxUpdater) command(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
+func (u *serviceUpdater) command(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
 	if cmd == nil || cmd.TaskId == "" || cmd.Attempt == "" || cmd.Instance != s.instance || s.instance == "" || ctx.Err() != nil {
 		return
 	}
@@ -112,6 +114,11 @@ func (u *linuxUpdater) command(ctx context.Context, cmd *agentv1.UpdateCommand, 
 			return
 		}
 		u.apply(ctx, cmd, s)
+		// Only the replacement instance may report trial. On Windows
+		// the original service returns to SCM before the replacement starts.
+		if u.record.Phase == "trial" {
+			return
+		}
 	case "commit":
 		if u.record == nil || u.record.Phase != "trial" {
 			return
@@ -123,7 +130,7 @@ func (u *linuxUpdater) command(ctx context.Context, cmd *agentv1.UpdateCommand, 
 	s.send(ctx, u.report())
 }
 
-func (u *linuxUpdater) offer(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
+func (u *serviceUpdater) offer(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
 	reject := func(phase, reason string) {
 		report := u.report()
 		report.TaskId, report.Attempt = cmd.TaskId, cmd.Attempt
@@ -142,7 +149,7 @@ func (u *linuxUpdater) offer(ctx context.Context, cmd *agentv1.UpdateCommand, s 
 		reject("busy", "active_sessions")
 		return
 	}
-	lock, err := updateLock(updateLockPath(), 0)
+	lock, err := u.lockUpdate()
 	if err != nil {
 		reject("busy", "install_in_progress")
 		return
@@ -181,7 +188,7 @@ func (u *linuxUpdater) offer(ctx context.Context, cmd *agentv1.UpdateCommand, s 
 	}()
 }
 
-func (u *linuxUpdater) advance(ctx context.Context, s *updateSession, event *downloadEvent) {
+func (u *serviceUpdater) advance(ctx context.Context, s *updateSession, event *downloadEvent) {
 	if u.record == nil {
 		if installMethod != "" && !u.invalid && time.Now().After(u.cleanupAt) {
 			u.cleanupAt = time.Now().Add(time.Hour)
@@ -213,7 +220,7 @@ func (u *linuxUpdater) advance(ctx context.Context, s *updateSession, event *dow
 	s.send(ctx, u.report())
 }
 
-func (u *linuxUpdater) apply(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
+func (u *serviceUpdater) apply(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
 	target := u.record.Target
 	if target.Instance != s.instance || !target.Manual && s.busy() {
 		u.fail("active_sessions")
@@ -225,7 +232,7 @@ func (u *linuxUpdater) apply(ctx context.Context, cmd *agentv1.UpdateCommand, s 
 		return
 	}
 	digest, err := fileDigest(u.candidate)
-	if err != nil || digest != target.BinarySha256 || !rootManaged(u.candidate, false) {
+	if err != nil || digest != target.BinarySha256 || !u.validCandidate() {
 		u.fail("checksum_mismatch")
 		return
 	}
@@ -252,40 +259,4 @@ func (u *linuxUpdater) apply(ctx context.Context, cmd *agentv1.UpdateCommand, s 
 	if err := u.switchProgram(); err != nil {
 		u.fail("switch_failed")
 	}
-}
-
-func (u *linuxUpdater) commit(ctx context.Context, cmd *agentv1.UpdateCommand) {
-	if !u.ready() || u.guard == nil || !guardAlive(u.guard) {
-		os.Exit(1)
-	}
-	candidate, err := os.Stat(u.candidate)
-	running, runErr := os.Stat("/proc/self/exe")
-	if err != nil || runErr != nil || !os.SameFile(candidate, running) || !rootManaged(u.candidate, false) {
-		os.Exit(1)
-	}
-	if digest, err := fileDigest(u.live); err != nil || digest != u.record.OldDigest {
-		os.Exit(1)
-	}
-	u.record.Phase = "committing"
-	if err := u.persist(); err != nil {
-		os.Exit(1)
-	}
-	if ctx.Err() != nil || cmd.ExpiresUnix <= time.Now().Unix() || !guardAlive(u.guard) {
-		os.Exit(1)
-	}
-	if err := os.Rename(u.candidate, u.live); err != nil {
-		os.Exit(1)
-	}
-	// Once rename succeeds, never claim a rollback. Restart from the
-	// installed path and reconcile the digest if durability is uncertain.
-	if syncDirectory(filepath.Dir(u.live)) != nil {
-		os.Exit(1)
-	}
-	u.touchBackup()
-	u.record.Phase = "committed"
-	if err := u.persist(); err != nil {
-		os.Exit(1)
-	}
-	u.releaseGuard()
-	u.release()
 }

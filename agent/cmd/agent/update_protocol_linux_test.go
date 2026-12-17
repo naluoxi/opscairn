@@ -53,7 +53,7 @@ func (s *lostReceiptStream) Recv() (*agentv1.ControlMessage, error) {
 	}
 }
 
-type committedTestUpdater struct{ *linuxUpdater }
+type committedTestUpdater struct{ *serviceUpdater }
 
 func (u committedTestUpdater) command(ctx context.Context, cmd *agentv1.UpdateCommand, s *updateSession) {
 	if cmd.Action == "commit" {

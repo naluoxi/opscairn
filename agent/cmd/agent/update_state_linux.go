@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,37 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
 )
-
-// No remote paths or shell arguments are used during recovery. Recover only
-// a transaction bound to this host's enrolled identity and the actual files.
-type updateRecord struct {
-	Revision  int                    `json:"revision"`
-	AgentID   string                 `json:"agent_id"`
-	Method    string                 `json:"method"`
-	OldDigest string                 `json:"old_sha256"`
-	Target    *agentv1.UpdateCommand `json:"target"`
-	Phase     string                 `json:"phase"`
-	Reason    string                 `json:"reason,omitempty"`
-}
-
-type linuxUpdater struct {
-	cleanupAt                          time.Time
-	options                            *updateOptions
-	live, candidate, previous, journal string
-	agentID, digest                    string
-	record                             *updateRecord
-	invalid                            bool
-	lock, guard                        *os.File
-	guardPID                           int
-	seq                                uint64
-	received                           int64
-	downloadCancel                     context.CancelFunc
-	downloadDone                       chan struct{}
-	renewalHeld                        bool
-}
 
 func (o *updateOptions) updater() remoteUpdater {
 	path, _ := os.Executable()
@@ -54,7 +23,7 @@ func (o *updateOptions) updater() remoteUpdater {
 	if err != nil {
 		return nil
 	}
-	u := &linuxUpdater{
+	u := &serviceUpdater{
 		options:   o,
 		agentID:   state.AgentID,
 		live:      filepath.Join(dir, "opscairn-agent"),
@@ -82,15 +51,7 @@ func (o *updateOptions) updater() remoteUpdater {
 	return u
 }
 
-func (u *linuxUpdater) persist() error {
-	content, err := json.Marshal(u.record)
-	if err != nil {
-		return err
-	}
-	return atomicIdentityFile(u.journal, content)
-}
-
-func (u *linuxUpdater) restore(path string, h updateHandoff) error {
+func (u *serviceUpdater) restore(path string, h updateHandoff) error {
 	_, err := privateIdentityFile(u.journal, false)
 	if os.IsNotExist(err) && h.pid == 0 {
 		return nil
@@ -129,31 +90,7 @@ func (u *linuxUpdater) restore(path string, h updateHandoff) error {
 		u.holdRenewal()
 		return nil
 	}
-	switch u.digest {
-	case r.OldDigest:
-		switch r.Phase {
-		case "trial", "committing":
-			r.Phase, r.Reason = "rolled_back", "trial_interrupted"
-		case "staged", "downloading":
-			r.Phase, r.Reason = "failed", "download_interrupted"
-		case "rolled_back", "failed":
-			return nil
-		default:
-			return errors.New("unexpected previous binary")
-		}
-	case r.Target.BinarySha256:
-		if version != r.Target.Version || buildCommit != r.Target.Commit ||
-			(r.Phase != "committing" && r.Phase != "committed") {
-			return errors.New("unconfirmed update")
-		}
-		if r.Phase == "committing" {
-			u.touchBackup()
-		}
-		r.Phase, r.Reason = "committed", ""
-	default:
-		return errors.New("unrecognized binary")
-	}
-	return u.persist()
+	return u.reconcile()
 }
 
 func rootManaged(path string, dir bool) bool {
@@ -165,7 +102,7 @@ func rootManaged(path string, dir bool) bool {
 	return ok && stat.Uid == 0
 }
 
-func (u *linuxUpdater) state() string {
+func (u *serviceUpdater) state() string {
 	disabled := filepath.Join(filepath.Dir(u.options.statePath), "disable-remote-update")
 	if _, err := os.Lstat(disabled); u.options.disabled || !os.IsNotExist(err) {
 		return "disabled"
@@ -194,7 +131,7 @@ func openRCOverride(dir string) bool {
 	return false
 }
 
-func (u *linuxUpdater) managedService() bool {
+func (u *serviceUpdater) managedService() bool {
 	unit := "/etc/init.d/opscairn-agent"
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -256,7 +193,7 @@ func (u *linuxUpdater) managedService() bool {
 
 // Only the installer's endpoint and state flags are supported. In
 // particular, never pass registration arguments into a watchdog process.
-func (u *linuxUpdater) serviceArguments(body []byte, args []string) bool {
+func (u *serviceUpdater) serviceArguments(body []byte, args []string) bool {
 	if len(args) != 4 || args[0] != "--endpoint" || args[1] == "" || args[2] != "--state" || args[3] != u.options.statePath || bytes.Contains(body, []byte("--disable-remote-update")) {
 		return false
 	}
@@ -266,7 +203,7 @@ func (u *linuxUpdater) serviceArguments(body []byte, args []string) bool {
 	return bytes.Contains(body, []byte("\nagent_binary='"+u.live+"'\n")) && bytes.Contains(body, []byte("\nendpoint='"+args[1]+"'\n"))
 }
 
-func (u *linuxUpdater) validTemplate(body []byte) bool {
+func (u *serviceUpdater) validTemplate(body []byte) bool {
 	path := filepath.Join(filepath.Dir(u.options.statePath), "service-template.sha256")
 	if !rootManaged(path, false) {
 		return false
@@ -278,119 +215,28 @@ func (u *linuxUpdater) validTemplate(body []byte) bool {
 
 // The installer starts the service before retiring its migration journal.
 // Advertise support on the first hello, but never act on an unfinished migration.
-func (u *linuxUpdater) ready() bool {
+func (u *serviceUpdater) ready() bool {
 	_, err := os.Lstat(filepath.Join(filepath.Dir(u.options.statePath), ".service-update"))
 	return os.IsNotExist(err) && u.state() == "available"
 }
 
-func (u *linuxUpdater) touchBackup() {
-	// A hard link inherits the original installation time. Retain the old
-	// version for a full observation window starting at the actual commit.
-	if rootManaged(u.previous, false) {
-		now := time.Now()
-		_ = os.Chtimes(u.previous, now, now)
-	}
+func (u *serviceUpdater) lockUpdate() (*os.File, error) {
+	return updateLock(updateLockPath(), 0)
 }
 
-func (u *linuxUpdater) backup() error {
-	tmp, err := os.CreateTemp(filepath.Dir(u.live), ".opscairn-backup-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	tmp.Close()
-	if err = os.Remove(name); err != nil {
-		return err
-	}
-	defer os.Remove(name)
-	if err = os.Link(u.live, name); err != nil {
-		if err = copyAgentBinary(u.live, name); err != nil {
-			return err
-		}
-		if err = os.Chmod(name, 0755); err != nil {
-			return err
-		}
-	}
-	if digest, err := fileDigest(name); err != nil || digest != u.digest {
-		return errors.New("backup checksum mismatch")
-	}
-	return replaceIdentityFile(name, u.previous)
-}
-
-func (u *linuxUpdater) holdRenewal() {
-	u.options.renewal.Lock()
-	u.renewalHeld = true
-}
-
-func (u *linuxUpdater) release() {
-	if u.downloadCancel != nil {
-		u.downloadCancel()
-		<-u.downloadDone
-		u.downloadCancel = nil
-	}
-	if u.lock != nil {
-		if pidfile(installMethod) != "" {
-			os.Remove(trialMarker)
-		}
-		os.Remove(u.candidate)
-		u.lock.Close()
-		u.lock = nil
-	}
-	if u.renewalHeld {
-		u.options.renewal.Unlock()
-		u.renewalHeld = false
-	}
-}
-
-func copyAgentBinary(source, dest string) error {
-	src, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err = io.Copy(out, src); err != nil {
-		return err
-	}
-	return out.Sync()
-}
-
-// A crash drops the installer lock. Reacquire it before cleaning a
-// rejected candidate so a concurrent manual installation wins.
-func (u *linuxUpdater) cleanupRecovered() {
-	if u.lock != nil || (u.record.Phase != "rolled_back" && u.record.Phase != "failed") ||
-		!rootManaged(u.candidate, false) {
-		return
-	}
-	lock, err := updateLock(updateLockPath(), 0)
-	if err != nil {
-		return
-	}
-	defer lock.Close()
+func (u *serviceUpdater) removeTrialMarker() {
 	if pidfile(installMethod) != "" {
 		os.Remove(trialMarker)
 	}
-	os.Remove(u.candidate)
 }
 
-func (u *linuxUpdater) expireBackup() {
-	if !rootManaged(u.previous, false) {
-		return
-	}
-	lock, err := updateLock(updateLockPath(), 0)
-	if err != nil {
-		return
-	}
-	defer lock.Close()
-	if _, err := os.Lstat(u.journal); !os.IsNotExist(err) {
-		return
-	}
-	info, err := os.Lstat(u.previous)
-	if err == nil && time.Since(info.ModTime()) >= 24*time.Hour {
-		os.Remove(u.previous)
-	}
+func (u *serviceUpdater) validCandidate() bool {
+	return rootManaged(u.candidate, false)
 }
+
+func (u *serviceUpdater) commitPath() string { return u.live }
+func runningExecutable() string              { return "/proc/self/exe" }
+
+func ownedUpdateFile(path string) bool { return rootManaged(path, false) }
+
+func linkBackup(source, target string) error { return os.Link(source, target) }
