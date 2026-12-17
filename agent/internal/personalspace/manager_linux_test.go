@@ -305,6 +305,7 @@ func TestForeignMountAndSymlinkAreNeverUnmounted(t *testing.T) {
 
 func TestBusyStopsFlowsAndRetriesNormalUnmount(t *testing.T) {
 	m, fs, _ := testManager(t)
+	manager := &Manager{backend: m}
 	dialled := make(chan context.Context, 1)
 	peerDone := make(chan struct{})
 	dialCount := 0
@@ -327,6 +328,9 @@ func TestBusyStopsFlowsAndRetriesNormalUnmount(t *testing.T) {
 	}
 	if status := m.Start(context.Background(), testMount(), dial); status.State != "mounted" {
 		t.Fatalf("start: %+v", status)
+	}
+	if !manager.Busy() {
+		t.Fatal("an active mount must block automatic updates")
 	}
 	e := m.entry(testID)
 	e.mu.Lock()
@@ -361,6 +365,9 @@ func TestBusyStopsFlowsAndRetriesNormalUnmount(t *testing.T) {
 	}
 	if status := m.Stop(context.Background(), testID); status.State != "busy" || status.Code != "mount_busy" {
 		t.Fatalf("busy: %+v", status)
+	}
+	if !manager.Busy() {
+		t.Fatal("a pending unmount must block automatic updates")
 	}
 	if !<-drainedBeforeCancel {
 		t.Fatal("normal unmount cancelled existing flows before attempting to drain")
@@ -419,6 +426,9 @@ func TestBusyStopsFlowsAndRetriesNormalUnmount(t *testing.T) {
 	fs.busy = false
 	fs.mu.Unlock()
 	waitFor(t, func() bool { return m.Status(testID).State == "unmounted" })
+	if manager.Busy() {
+		t.Fatal("a completed unmount still blocks automatic updates")
+	}
 	if conn, err := net.DialTimeout("tcp", address, time.Second); err == nil {
 		conn.Close()
 		t.Fatal("loopback endpoint remained open after confirmed unmount")
@@ -654,6 +664,9 @@ func TestCleanupRefusesPopulatedOrReplacedDirectory(t *testing.T) {
 			}
 			if got := m.Stop(context.Background(), testID); got.Code != "state_cleanup_failed" {
 				t.Fatalf("unsafe directory removed: %+v", got)
+			}
+			if !m.busy() {
+				t.Fatal("unresolved cleanup must block automatic updates")
 			}
 			if _, err := os.Stat(status.Path); err != nil {
 				t.Fatalf("unsafe directory removed: %v", err)
