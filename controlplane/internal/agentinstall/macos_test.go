@@ -32,6 +32,16 @@ func TestMacOSInstallerPinsScriptAndBothPackageArchitectures(t *testing.T) {
 			t.Errorf("installer lacks %q", want)
 		}
 	}
+	for _, server := range []string{"http://panel.example", "https://panel.example"} {
+		cmd := s.MacOSCommand(server, "fixture-token", anchor, targets)
+		if !strings.Contains(cmd, "/v1.2.3/install-macos.sh' | /bin/bash -p -s -- --server ") ||
+			!strings.Contains(cmd, "--ca-sha256 '"+anchor+"'") ||
+			strings.Contains(cmd, "--allow-http") != strings.HasPrefix(server, "http:") {
+			t.Errorf("unexpected release command: %s", cmd)
+		}
+	}
+	s.manifest.Version = "v0.0.1-dev-fixture"
+	script = string(s.MacOSScript(targets))
 	pin := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
 	command := s.MacOSCommand("http://panel.example/prefix", "fixture-token", anchor, targets)
 	for _, want := range []string{
@@ -85,6 +95,7 @@ func TestMacOSUpdateRejectsMismatchedExecutionModeBeforeSideEffects(t *testing.T
 	cmd := exec.Command("/bin/bash", "-p", "-s", "--", "--server", "https://panel.invalid",
 		"--update-mode", "darwin-launchdaemon", "--update-agent", "f7627100-850f-47ec-9471-dee621c8b9a1",
 		"--update-from", "v1.2.2", "--update-arch", runtime.GOARCH)
+	cmd.Env = append(os.Environ(), "LC_ALL=", "LC_MESSAGES=", "LANG=zh_CN.UTF-8")
 	cmd.Stdin = bytes.NewReader(s.MacOSScript(targets))
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "更新命令与当前执行权限不匹配") {

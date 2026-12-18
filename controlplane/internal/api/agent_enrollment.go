@@ -85,53 +85,9 @@ func (s *Server) registerAgentDownloads(group *gin.RouterGroup) {
 		}
 		c.Data(200, "application/x-pem-file", bundle)
 	})
-	group.GET("/agent/install.sh", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if s.installer == nil {
-			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
-			return
-		}
-		script, err := s.installer.Script()
-		if err != nil {
-			c.JSON(503, gin.H{"error": "安装脚本不可用"})
-			return
-		}
-		c.Data(200, "text/x-shellscript; charset=utf-8", script)
-	})
-	group.GET("/agent/install-macos.sh", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if s.installer == nil {
-			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
-			return
-		}
-		targets := s.installer.MacOSTargets()
-		if len(targets) == 0 {
-			c.JSON(503, gin.H{"error": "macOS Agent 安装脚本不可用"})
-			return
-		}
-		c.Data(200, "text/x-shellscript; charset=utf-8", s.installer.MacOSScript(targets))
-	})
-	group.GET("/agent/update-windows.ps1", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if s.installer == nil {
-			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
-			return
-		}
-		c.Data(200, "text/x-shellscript; charset=utf-8", []byte(agentinstall.WindowsUpdateScript()))
-	})
-	group.GET("/agent/install-windows.ps1", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if s.installer == nil {
-			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
-			return
-		}
-		targets := s.installer.WindowsTargets()
-		if len(targets) == 0 {
-			c.JSON(503, gin.H{"error": "Windows Agent 安装脚本不可用"})
-			return
-		}
-		c.Data(200, "text/plain; charset=utf-8", agentinstall.WindowsScript(targets))
-	})
+	if !s.installer.UsesReleaseScripts() {
+		s.registerDevelopmentInstallers(group)
+	}
 	group.GET("/agent/manifest", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if s.installer == nil {
@@ -464,5 +420,47 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			return
 		}
 		c.Status(204)
+	})
+}
+
+func (s *Server) registerDevelopmentInstallers(group *gin.RouterGroup) {
+	group.GET("/agent/install.sh", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if s.installer == nil {
+			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
+			return
+		}
+		script, err := s.installer.Script()
+		if err != nil {
+			c.JSON(503, gin.H{"error": "安装脚本不可用"})
+			return
+		}
+		c.Data(200, "text/x-shellscript; charset=utf-8", script)
+	})
+	group.GET("/agent/install-macos.sh", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if s.installer == nil {
+			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
+			return
+		}
+		targets := s.installer.MacOSTargets()
+		if len(targets) == 0 {
+			c.JSON(503, gin.H{"error": "macOS Agent 安装脚本不可用"})
+			return
+		}
+		c.Data(200, "text/x-shellscript; charset=utf-8", s.installer.MacOSScript(targets))
+	})
+	group.GET("/agent/install-windows.ps1", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if s.installer == nil {
+			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
+			return
+		}
+		targets := s.installer.WindowsTargets()
+		if len(targets) == 0 {
+			c.JSON(503, gin.H{"error": "Windows Agent 安装脚本不可用"})
+			return
+		}
+		c.Data(200, "text/plain; charset=utf-8", agentinstall.WindowsScript(targets))
 	})
 }

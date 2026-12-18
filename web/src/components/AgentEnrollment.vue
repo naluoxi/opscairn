@@ -10,6 +10,8 @@ import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { useAuth } from '@/stores/auth'
 import CollectionState from './CollectionState.vue'
+import AgentDownloadOptions from './AgentDownloadOptions.vue'
+import { downloadCommand, downloadOptions, releaseTag } from '@/utils/agentDownload'
 import AgentRemoteUpdate from './AgentRemoteUpdate.vue'
 import AppIcon from './AppIcon.vue'
 import { useCopyFeedback } from '@/utils/useCopyFeedback'
@@ -18,7 +20,6 @@ const props = defineProps<{ hostId: string; hostName?: string }>()
 const emit = defineEmits<{ busy: [value: boolean]; changed: [] }>()
 const showAlert = useAlertDialog()
 const { user } = useAuth()
-const pageUsesHTTP = typeof window !== 'undefined' && window.location?.protocol === 'http:'
 const allowed = computed(() => user.value?.role === 'admin' && user.value.id !== '0')
 const status = ref<AgentEnrollmentStatus>()
 const platform = ref<AgentInstallPlatform>('linux')
@@ -45,6 +46,13 @@ const firstUpgrade = computed(() => supportsRemoteUpdate.value && status.value?.
   ['unsupported', 'incompatible', 'offline'].includes(status.value.remote_update_state ?? ''))
 const replacement = computed(() => !status.value?.bound && Boolean(status.value?.retired_agent_id))
 const updateOffer = computed(() => status.value?.update ?? status.value?.force_update)
+const download = ref(downloadOptions())
+const isRelease = computed(() => releaseTag(status.value?.bound ? updateOffer.value?.version : status.value?.version))
+const windows = computed(() => (status.value?.bound ? status.value.agent_os : platform.value) === 'windows')
+const preview = computed(() => {
+  const command = (updateCommand.value ?? installation.value)?.command ?? ''
+  return isRelease.value ? downloadCommand(command, download.value, windows.value) : { command }
+})
 const forceCommandLabel = computed(() => {
   const offer = status.value?.force_update
   if (!offer) return ''
@@ -63,7 +71,7 @@ const platformNotice = computed(() => {
   }
   return status.value?.platforms.length ? '' : tr('assets.agentEnrollment.notYetTiGongPiPeiAnZhuangBao')
 })
-const ready = computed(() => allowed.value && !needsRefresh.value && !failed.value && status.value?.configured && !status.value.bound && !platformNotice.value)
+const ready = computed(() => allowed.value && !needsRefresh.value && !failed.value && !preview.value.error && status.value?.configured && !status.value.bound && !platformNotice.value)
 let timer: ReturnType<typeof setTimeout> | undefined
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let forceFeedbackTimer: ReturnType<typeof setTimeout> | undefined
@@ -108,7 +116,10 @@ async function load(automatic = false) {
     const result = await agentEnrollmentApi.status(props.hostId)
     if (disposed || !allowed.value) return
     const identityChanged = previous && (previous.agent_id !== result.agent_id || previous.retired_agent_id !== result.retired_agent_id)
-    if (identityChanged) allowRemoteUpdate.value = true
+    if (identityChanged) {
+      allowRemoteUpdate.value = true
+      download.value = downloadOptions()
+    }
     const nextOffer = result.update ?? result.force_update
     if (identityChanged || previous?.remote_update_state !== result.remote_update_state || agentUpdateLocked(result.update_task) ||
       previous?.update?.sha256 !== result.update?.sha256 ||
@@ -281,8 +292,8 @@ async function showUpdateCommand() {
 
 async function copyCommand() {
   const command = updateCommand.value ?? installation.value
-  if (!allowed.value || !command || (!updateCommand.value && !checkInstallationExpiry())) return
-  await copy(command.command, enrollmentSection.value)
+  if (!allowed.value || !command || !preview.value.command || (!updateCommand.value && !checkInstallationExpiry())) return
+  await copy(preview.value.command, enrollmentSection.value)
   if (command === (updateCommand.value ?? installation.value) && copyState.value === 'failed') {
     void showAlert(tr('assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy'), tr('assets.agentEnrollment.mingLingCopyFailed'))
   }
@@ -290,12 +301,14 @@ async function copyCommand() {
 
 onMounted(() => load())
 watch(platform, () => clearInstallation())
+watch(() => preview.value.command, resetCopy)
 watch(allowRemoteUpdate, () => {
   updateCommand.value = undefined
   clearInstallation()
 })
 watch(allowed, (permitted) => {
   if (!permitted) {
+    download.value = downloadOptions()
     updateCommand.value = undefined
     clearForceFeedback()
     clearInstallation()
@@ -367,16 +380,16 @@ onBeforeUnmount(() => {
             :disabled="busy || loading || needsRefresh" @click="showUpdateCommand">{{ tr('assets.agentEnrollment.showUpdateCommand') }}</el-button>
           <template v-else-if="!status.update.command_available">{{ tr('assets.agentEnrollment.manualUpdate') }}</template>
         </div>
-        <template v-if="updateCommand">
-          <el-alert v-if="updateCommand.http_download" :title="tr('assets.agentEnrollment.httpYeMianHuoXiaZaiCiMingLing')" type="warning" :closable="false" class="installation-notice" />
+        <AgentDownloadOptions v-if="updateCommand && isRelease" v-model="download" :windows="windows" :error="preview.error" />
+        <template v-if="updateCommand && preview.command">
           <div class="installation-actions">
-            <span>{{ tr(updateOffer?.macos_system_service ? 'assets.agentEnrollment.runMacSystemUpdate' : 'assets.agentEnrollment.runUpdateOnHost') }}</span>
+            <span>{{ tr(!updateOffer?.macos_system_service ? 'assets.agentEnrollment.runUpdateOnHost' : isRelease ? 'assets.agentEnrollment.releaseMacSystemUpdate' : 'assets.agentEnrollment.runMacSystemUpdate') }}</span>
             <el-button type="primary" link class="copy-command" @click="copyCommand">
               <AppIcon v-if="copyState === 'copied'" name="check" :size="14" />
               <span aria-live="polite">{{ copyState === 'copied' ? tr('assets.agentEnrollment.copied') : tr('assets.agentEnrollment.copyUpdateCommand') }}</span>
             </el-button>
           </div>
-          <pre class="installation-command" tabindex="0" :aria-label="forceCommandLabel || tr('assets.agentEnrollment.showUpdateCommand')">{{ updateCommand.command }}</pre>
+          <pre class="installation-command" tabindex="0" :aria-label="forceCommandLabel || tr('assets.agentEnrollment.showUpdateCommand')">{{ preview.command }}</pre>
         </template>
         <div class="retire-action">
           <el-button type="danger" plain :loading="retiring" :disabled="busy || loading || needsRefresh || updating" @click="retire">
@@ -402,12 +415,15 @@ onBeforeUnmount(() => {
           <p v-if="platform === 'windows'">Windows {{ windowsArchitectures }} · {{ status.version }}<br>{{ tr('assets.agentEnrollment.zaiManageYuanWindowsPowershell5XingMingLing') }}</p>
           <p v-else-if="platform === 'darwin'">
             macOS · {{ macOSArchitectures }} · {{ status.version }}<br>
-            {{ tr(replacement ? 'assets.agentEnrollment.runMacRecovery' : 'assets.agentEnrollment.runMacInstallation') }}
+            {{ isRelease
+                ? tr(replacement ? 'assets.agentEnrollment.releaseMacRecovery' : 'assets.agentEnrollment.releaseMacInstallation')
+                : tr(replacement ? 'assets.agentEnrollment.runMacRecovery' : 'assets.agentEnrollment.runMacInstallation') }}
           </p>
           <p v-else>Linux · {{ status.platforms.join(' / ') }} · {{ status.version }}</p>
           <el-checkbox v-model="allowRemoteUpdate" :disabled="busy || needsRefresh" class="allow-remote-update">
             {{ tr('assets.agentEnrollment.allowRemoteUpdate') }}
           </el-checkbox>
+          <AgentDownloadOptions v-if="isRelease" v-model="download" :windows="windows" :error="preview.error" />
           <el-button type="primary" :loading="issuing" :disabled="!ready || loading || busy" @click="issue">
             {{ status.pending ? tr('assets.agentEnrollment.againShengChengJieRuMingLing') : replacement ? tr('assets.agentEnrollment.shengChengAgainJieRuMingLing') : tr('assets.agentEnrollment.shengChengAnZhuangMingLing') }}
           </el-button>
@@ -415,8 +431,7 @@ onBeforeUnmount(() => {
       </template>
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="installation-error" />
       <el-alert v-if="installationExpired" :title="tr('assets.agentEnrollment.anZhuangMingLingYiExpiredAgainShengCheng')" type="warning" :closable="false" class="installation-notice" />
-      <template v-if="installation">
-        <el-alert v-if="pageUsesHTTP || installation.http_download" :title="tr('assets.agentEnrollment.httpYeMianHuoXiaZaiCiMingLing')" type="warning" :closable="false" class="installation-notice" />
+      <template v-if="installation && preview.command">
         <p v-if="replacement" class="replacement-action">{{ tr('assets.agentEnrollment.yunXingMingLingJiangBeiRuCiAsset') }}</p>
         <div class="installation-actions">
           <span>{{ tr('assets.agentEnrollment.youXiaoZhi', { date: new Date(installation.expires_at).toLocaleString(locale, { hour12: false }) }) }}</span>
@@ -425,7 +440,7 @@ onBeforeUnmount(() => {
             <span aria-live="polite">{{ copyState === 'copied' ? tr('assets.agentEnrollment.copied') : replacement ? tr('assets.agentEnrollment.copyAgainJieRuMingLing') : tr('assets.agentEnrollment.copyAnZhuangMingLing') }}</span>
           </el-button>
         </div>
-        <pre class="installation-command" tabindex="0" :aria-label="replacement ? tr('assets.agentEnrollment.againJieRuMingLingYuLan') : tr('assets.agentEnrollment.anZhuangMingLingYuLan')">{{ installation.command }}</pre>
+        <pre class="installation-command" tabindex="0" :aria-label="replacement ? tr('assets.agentEnrollment.againJieRuMingLingYuLan') : tr('assets.agentEnrollment.anZhuangMingLingYuLan')">{{ preview.command }}</pre>
       </template>
     </section>
   </CollectionState>

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,10 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 func Run(ctx context.Context, binary string, args ...string) ([]byte, int, bool) {
+	// In particular, Raw may use a path found before /opt was remounted.
+	if !trustedSmartctl(binary) {
+		return nil, -1, false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var output boundedOutput
@@ -139,30 +144,15 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 		snapshot.Code = "platform_unsupported"
 		return snapshot
 	}
-	binary, err := findSmartctl()
-	if c.Run != nil && runtime.GOOS == "darwin" {
-		binary, err = exec.LookPath("smartctl")
-	}
-	if err != nil {
-		snapshot.Code = "backend_missing"
-		return snapshot
-	}
-	snapshot.Backend = binary
+	paths := c.smartctlPaths()
 	run := c.runner()
-	if force || c.scan == nil || !c.now().Before(c.discoverAt) {
-		version, exit, _ := run(ctx, binary, "--version")
-		if exit != 0 {
-			snapshot.Code = "backend_unavailable"
-			return snapshot
-		}
-		line := strings.SplitN(string(version), "\n", 2)[0]
-		if len(line) > 256 {
-			snapshot.Code = "backend_unavailable"
-			return snapshot
-		}
-		c.guard = backendPowerGuard(line)
-		if !regexp.MustCompile(`smartctl (?:[7-9]|[1-9][0-9]+)\.`).MatchString(line) {
-			snapshot.Code = "json_unsupported"
+	binary := c.binary
+	if force || !c.now().Before(c.discoverAt) || !slices.Contains(paths, binary) || !c.validBackend(binary) {
+		var line, code string
+		binary, line, code = c.selectSmartctl(ctx, paths)
+		snapshot.Backend = binary
+		if code != "" {
+			snapshot.Code = code
 			return snapshot
 		}
 		var scan struct {
@@ -171,6 +161,7 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 		if runtime.GOOS == "windows" && c.Run == nil {
 			// Windows smartctl --scan opens PhysicalDrive with read/write
 			// access before checking power. Use query-only discovery instead.
+			var err error
 			scan.Devices, err = windowsDisks(ctx)
 			if err != nil {
 				snapshot.Code = "discovery_failed"
@@ -200,10 +191,15 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 				}
 			}
 		}
+		if binary != c.binary || line != c.version {
+			c.entries = nil
+		}
+		c.guard = backendPowerGuard(line)
 		c.scan = scan.Devices
 		c.version = line
 		c.discoverAt = c.now().Add(10 * time.Minute)
 	}
+	snapshot.Backend = binary
 	snapshot.Version = c.version
 	discovered := make(map[string]device)
 	snapshot.Status = "ok"
@@ -459,6 +455,9 @@ func (c *Collector) Raw(ctx context.Context, id string) diskhealth.RawResponse {
 	defer c.opMu.Unlock()
 	if ctx.Err() != nil {
 		response.Code = "cancelled"
+		return response
+	}
+	if binary != c.binary {
 		return response
 	}
 	if power := c.power(d); power != "active" {

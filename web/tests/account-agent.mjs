@@ -270,9 +270,33 @@ try {
   clearTimeout(enrollment.timer)
 
   auth.user.value = { id: '2', username: 'administrator', role: 'admin', enabled: true }
-  const command = 'unit-generated-command --token unit-fixture'
+  const { downloadOptions, downloadCommand, releaseTag } = await server.ssrLoadModule('/src/utils/agentDownload.ts')
+  assert.equal(releaseTag('v0.0.1-dev-1f94af092821'), false)
+  assert.equal(releaseTag('v0.2.0'), true)
+  const url = 'https://github.com/naluoxi/opscairn/releases/download/v0.2.0-rc.1/'
+  const curl = "curl --disable -fsSL --proto '=https' "
+  const command = curl + `'${url}install.sh' | sudo sh -s -- --server 'https://panel.example' --token 'unit-fixture'`
+  const proxy = 'http://127.0.0.1:7890'
+  const options = { ...downloadOptions(), proxy, ghProxy: 'https://mirror.example/github///', trusted: true }
+  const mirror = 'https://mirror.example/github/'
+  const proxied = command.replace(curl, curl + `--proxy '${proxy}' `).replace(url, mirror + url)
+  assert.equal(downloadCommand(command, options, false).command, proxied)
+  assert.match(downloadCommand(command, { ...options, proxy: 'http://proxy.example:80' }, false).command, /proxy.example:80'/)
+  const mac = curl + `'${url}install-macos.sh' | sudo /bin/bash -p -s -- --update-agent 'old-agent'`
+  const httpProxy = 'http://[::1]:7891'
+  assert.equal(downloadCommand(mac, { ...options, separate: true, httpProxy }, false).command,
+    `http_proxy='${httpProxy}' https_proxy='${proxy}' ` + mac.replace(url, mirror + url))
+  const ps = `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((iwr -UseBasicParsing -ErrorAction Stop -Uri '${url}install.ps1').RawContentStream.ToArray()))) -Token 'unit-fixture'`
+  assert.equal(downloadCommand(ps, options, true).command, ps.replace('-Uri', `-Proxy '${proxy}' -Uri`).replace(url, mirror + url))
+  assert.equal(downloadCommand(ps, options, false).error, 'unsupported')
+  assert.equal(downloadCommand(command, { ...options, ghProxy: proxy }, false).error, 'prefix')
+  for (const unsafe of ["https://example.com/'", 'http://user:password@host', 'https://proxy.example/?q=token',
+    'https://proxy.example/#fragment', 'https://host/../path', "https://proxy.example/’", 'https://host/$(foo)', 'https://host/\nscript']) {
+    assert.equal(downloadCommand(command, { ...options, proxy: unsafe }, false).error, 'proxy')
+    assert.equal(downloadCommand(ps, { ...options, ghProxy: unsafe }, true).error, 'prefix')
+  }
   const preview = await setup(Enrollment, { hostId: 'host-two' })
-  agentEnrollmentApi.status = async () => ({ ...active, bound: false, agent_id: '' })
+  agentEnrollmentApi.status = async () => ({ ...active, version: 'v0.2.0-rc.1', bound: false, agent_id: '' })
   await preview.load()
   clearTimeout(preview.timer)
   let requests = 0
@@ -290,10 +314,17 @@ try {
     assert.equal(preview.installation.command, command)
     await preview.copyCommand()
     assert.deepEqual(captured, [command], 'Copy uses the generated command verbatim')
-    assert.equal(requests, 1, 'Copy never issues a token')
+    preview.download = { ...options, trusted: false }
+    await preview.copyCommand()
+    assert.equal(preview.preview.error, 'trust')
+    assert.deepEqual(captured, [command], 'Untrusted GHProxy blocks copying')
+    preview.download.trusted = true
+    await preview.copyCommand()
+    assert.deepEqual(captured, [command, proxied], 'Copy uses the preview, preserving the original token')
+    assert.equal(requests, 1, 'Editing download settings and copying never issue a new token')
     preview.installation.expires_at = new Date(Date.now() - 1).toISOString()
     await preview.copyCommand()
-    assert.deepEqual(captured, [command], 'Copy rechecks expiry even if the timer has been throttled')
+    assert.deepEqual(captured, [command, proxied], 'Copy rechecks expiry even if the timer has been throttled')
     assert.equal(preview.installation, undefined)
     assert.equal(preview.installationExpired, true)
   } finally {

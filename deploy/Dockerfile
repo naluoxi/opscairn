@@ -42,7 +42,8 @@ RUN python3 scripts/ci/agent_assets.py --source-revision "$SOURCE_REVISION" \
  && python3 scripts/ci/go_notices.py --product panel \
  && python3 scripts/ci/web_assets.py \
  && cp dist/agent-assets/agent-manifest.json controlplane/internal/agentinstall/assets/release-manifest.json \
- && mkdir -p /out/agent-artifacts \
+ && mkdir -p /out/agent-artifacts /out/agent-scripts \
+ && if [ -n "$RELEASE_VERSION" ]; then cp dist/agent-scripts/* /out/agent-scripts/; fi \
  && mv dist/agent-assets/*.tar.gz dist/agent-assets/*.zip /out/agent-artifacts/ \
  && panel_version="$(python3 -c 'import json; print(json.load(open("dist/agent-assets/agent-manifest.json"))["version"])')" \
  && go build -mod=readonly -trimpath -buildvcs=false \
@@ -102,6 +103,8 @@ COPY --from=jdbc /out/ /usr/local/share/opscairn/jdbc/
 ENV WORKSPACE_JDBC_WORKER_JAR=/usr/local/share/opscairn/jdbc/worker.jar \
     WORKSPACE_DATA_DIR=/var/lib/opscairn
 COPY --from=build /out/controlplane /usr/local/bin/controlplane
+# Private release export for CI. Not in the directory served by the Panel.
+COPY --from=build /out/agent-scripts/ /usr/local/share/opscairn/agent-scripts/
 COPY --from=build /out/agent-artifacts/ /usr/local/share/opscairn/agent-artifacts/
 ARG SOURCE_REVISION
 ARG RELEASE_VERSION

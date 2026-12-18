@@ -44,6 +44,14 @@ begin_service_update() {
   identity_hash=$(service_digest "$state")
   printf '%s %s %s %s %s %s %s\n' "$init_kind" "$binary" "$previous_disabled" "$old_hash" "$new_hash" "$unit_hash" "$identity_hash" > "$dir/record"
   sync
+  # Until publication there is nothing to roll back. Do not stop a service
+  # restarted, replaced or reconfigured during the download and backup.
+  if ! cmp -s "$unit" "$dir/previous.service" ||
+    [ "$(verified_service_process)" != "$update_process" ]; then
+    remove_service_backup
+    fail '更新期间 Agent 进程或配置发生变化，未停止服务' \
+        'The Agent process or configuration changed during the update. The service was not stopped.'
+  fi
   mv "$dir" "$migration"
   sync
 }

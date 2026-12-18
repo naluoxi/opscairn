@@ -63,6 +63,9 @@ func newMigrationFixture(t *testing.T) *installerFixture {
 	if err := os.Symlink(f.binary, filepath.Join(proc, "exe")); err != nil {
 		t.Fatal(err)
 	}
+	fixtureWrite(t, filepath.Join(proc, "stat"), []byte("123 (opscairn-agent) S "+strings.Repeat("0 ", 18)+"456\n"), 0444)
+	fixtureWrite(t, filepath.Join(proc, "status"), []byte("Uid:\t0\t0\t0\t0\n"), 0444)
+	fixtureWrite(t, filepath.Join(proc, "cmdline"), []byte(f.binary+"\x00--endpoint\x00isolated.invalid:9091\x00--state\x00"+f.state+"/agent-state.json\x00"), 0600)
 	f.script = strings.Replace(f.script, "version='v1'", "version='v1.1.0'", 1)
 	return f
 }
@@ -103,7 +106,7 @@ func TestInstallerMigratesAndPreservesLocalPreference(t *testing.T) {
 		f.checkPreference(t, legacy, true)
 	}
 	args := []string{"-s", "--", "--server", "https://isolated.invalid", "--endpoint", "isolated.invalid:9091", "--enable-remote-update"}
-	if output, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0"); err != nil {
+	if output, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0", "LANG=C"); err != nil {
 		t.Fatalf("local opt-in: %v: %s", err, output)
 	}
 	f.checkPreference(t, false, false)
@@ -111,7 +114,7 @@ func TestInstallerMigratesAndPreservesLocalPreference(t *testing.T) {
 
 func TestInstallerDoesNotMigrateLocalOverrides(t *testing.T) {
 	f := newMigrationFixture(t)
-	if output, err := f.migrate(t, nil, "TEST_DROPINS=/etc/example.conf"); err != nil || !bytes.Contains(output, []byte("systemd overrides")) {
+	if output, err := f.migrate(t, nil, "LANG=C", "TEST_DROPINS=/etc/example.conf"); err != nil || !bytes.Contains(output, []byte("systemd overrides")) {
 		t.Fatalf("manual update: %v: %s", err, output)
 	}
 	if body, err := os.ReadFile(f.unit); err != nil || !bytes.Equal(body, f.previousUnit) {
@@ -120,7 +123,7 @@ func TestInstallerDoesNotMigrateLocalOverrides(t *testing.T) {
 	f = newMigrationFixture(t)
 	f.previousUnit = append(f.previousUnit, []byte("# custom directive\n")...)
 	fixtureWrite(t, f.unit, f.previousUnit, 0644)
-	if output, err := f.migrate(t, nil); err == nil || !bytes.Contains(output, []byte("nonstandard")) {
+	if output, err := f.migrate(t, nil, "LANG=C"); err == nil || !bytes.Contains(output, []byte("nonstandard")) {
 		t.Fatalf("expected refusal for locally edited service: %v: %s", err, output)
 	}
 	f.assertUnchanged(t)
@@ -163,6 +166,84 @@ func TestManualUpdateRecoversInterruptedMigration(t *testing.T) {
 			if _, err := os.Stat(journal); !os.IsNotExist(err) {
 				t.Fatal("manual update left a stale update record for a different binary")
 			}
+		})
+	}
+}
+
+func TestLinuxShortUpdateAndUninstall(t *testing.T) {
+	f := newMigrationFixture(t)
+	args := []string{"-s", "--", "--server", "https://isolated.invalid", "--update-agent", installerOldID}
+	if out, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0", "LANG=C"); err != nil {
+		t.Fatalf("short update: %v: %s", err, out)
+	}
+	f.checkPreference(t, false, false)
+	if out, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0", "LANG=C"); err == nil || !bytes.Contains(out, []byte("not eligible")) {
+		t.Fatalf("duplicate update: %v: %s", err, out)
+	}
+	if out, err := f.runArgs(t, []string{"-s", "--", "--uninstall"}); err != nil {
+		t.Fatalf("short uninstall: %v: %s", err, out)
+	}
+	for _, path := range []string{f.unit, f.binary} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed: %v", path, err)
+		}
+	}
+	for name, want := range f.identity {
+		if got, err := os.ReadFile(filepath.Join(f.state, name)); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("lost identity %s: %v", name, err)
+		}
+	}
+}
+
+func TestLinuxUpdateRejectsUnverifiedServiceBeforeStop(t *testing.T) {
+	for _, name := range []string{"downgrade", "force-unbound", "wrong-arch", "wrong-version", "writable-unit", "writable-parent", "wrong-state", "non-root", "pid-reuse"} {
+		t.Run(name, func(t *testing.T) {
+			f := newMigrationFixture(t)
+			args := []string{"-s", "--", "--server", "https://isolated.invalid", "--update-agent", installerOldID}
+			switch name {
+			case "downgrade":
+				f.previousBinary = []byte("#!/bin/bash\necho v2.0.0\n")
+				fixtureWrite(t, f.binary, f.previousBinary, 0755)
+			case "force-unbound":
+				args = append(args, "--force")
+			case "wrong-arch":
+				args = append(args, "--update-from", "v1.0.0", "--update-arch", "arm64")
+			case "wrong-version":
+				args = append(args, "--update-from", "v0.1.0", "--update-arch", "amd64")
+			case "writable-unit":
+				if err := os.Chmod(f.unit, 0664); err != nil {
+					t.Fatal(err)
+				}
+			case "writable-parent":
+				if err := os.Chmod(filepath.Dir(f.binary), 0775); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong-state":
+				fixtureWrite(t, filepath.Join(f.root, "proc/123/cmdline"), []byte(f.binary+"\x00--endpoint\x00isolated.invalid:9091\x00--state\x00/unknown\x00"), 0600)
+			case "non-root":
+				filename := filepath.Join(f.root, "proc/123/status")
+				if err := os.Chmod(filename, 0600); err != nil {
+					t.Fatal(err)
+				}
+				fixtureWrite(t, filename, []byte("Uid:\t0\t1000\t0\t0\n"), 0600)
+			case "pid-reuse":
+				// Simulate a restart at the last possible pre-publication check.
+				f.script = strings.Replace(f.script, "\n    begin_service_update\n", `
+    sed -i 's/456/789/' "$TEST_ROOT/proc/123/stat"
+    begin_service_update
+`, 1)
+			}
+			out, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0", "LANG=C")
+			if err == nil {
+				t.Fatalf("unexpected update: %s", out)
+			}
+			if name == "pid-reuse" && !bytes.Contains(out, []byte("process or configuration changed")) {
+				t.Fatalf("PID reuse should fail before stop: %s", out)
+			}
+			if trace, err := os.ReadFile(f.trace); (!os.IsNotExist(err) && err != nil) || bytes.Contains(trace, []byte("stop")) {
+				t.Fatalf("service touched: %v: %s", err, trace)
+			}
+			f.assertUnchanged(t)
 		})
 	}
 }

@@ -9,18 +9,24 @@ Agent 是运行在受管主机上的服务程序。它通过双向 TLS 主动连
 | 系统 | 架构 | 运行方式 |
 | --- | --- | --- |
 | Linux | amd64、arm64、armv7 | 以 root 运行的系统服务，支持 systemd、OpenRC、SysVinit、BusyBox init 和 OpenWrt procd |
-| macOS | amd64、arm64 | 当前登录用户的 LaunchAgent；通过 `sudo` 安装时为 LaunchDaemon |
+| macOS | amd64、arm64 | 当前登录用户的 LaunchAgent；在管道右侧使用 `sudo /bin/bash` 安装时为 LaunchDaemon |
 | Windows | amd64、arm64 | `OpsCairnAgent` 服务，以 LocalService 身份运行 |
 
-Panel 镜像包含上述七个版本的安装包，与 Panel 构建自同一次提交。
+Panel 镜像内置七种 Agent 安装包。正式版和候选版的安装、重新接入及手动更新命令从 [GitHub Releases](https://github.com/naluoxi/opscairn/releases) 下载与 Panel 标签一致的脚本。脚本从指定的 Panel 下载安装包并校验 SHA-256。远程升级（包括自动升级）仍通过 Panel 分发，无需访问 GitHub。开发构建继续从本地 Panel 获取安装脚本。
 
 ## 安装
 
 在**资产管理**中打开主机，进入 **Agent** 页，选择操作系统并生成安装命令。命令包含一次性注册令牌，有效期为 24 小时。三个平台默认勾选**允许远程升级**。若只接受本机手动维护，请在生成命令前取消勾选。
 
-- **Linux**：以 root 身份或通过 `sudo` 执行。主机需要安装 bash、curl、tar、sha256sum 和 flock。
+在**高级选项 · 下载代理**中可为脚本下载指定网络代理或 HTTPS 的 GHProxy 前缀。留空沿用主机设置。Linux 和 macOS 可分别填写 HTTP 和 HTTPS 代理，GitHub 下载使用 HTTPS。界面中的代理仅影响下载脚本的命令，不会写入 Agent 配置。请勿输入含账号或密码的地址。GHProxy 能修改即将执行的脚本并读取令牌，请只使用你信任的服务。无法访问 GitHub 时，可在可信设备下载对应版本的脚本并传到主机，核对摘要后在本地运行，保留 Panel 生成的安装器参数。
+
+- **Linux**：下载命令需要 `curl` 和 `sh`。以 root 运行时可以省略 `sudo`。安装和手动更新会检测缺少的工具及 BusyBox 命令支持的参数，使用系统已有的 APT、DNF、YUM、Zypper、Pacman、APK 或 opkg 补装 Bash、tar、flock 等依赖。必要依赖无法补齐时，脚本会在注册或停止原服务前退出。
 - **macOS**：在“终端”中执行。以普通用户执行时安装 LaunchAgent，需要已登录的桌面会话；通过 `sudo` 执行时安装 LaunchDaemon，以隐藏账号 `_opscairn_agent` 运行。
 - **Windows**：在 64 位 Windows 上，以管理员身份运行 Windows PowerShell 5.1 并执行。
+
+Linux 和 macOS 安装及手动更新会尝试安装或更新 `smartmontools` 至 7.3 或更高版本。macOS 使用已有的 Homebrew，以非 root 用户运行。DSM 使用已有的 Entware，保留系统自带的 `smartctl`。Linux Agent 优先使用支持磁盘休眠保护的系统版本，必要时依次检查 `/opt/sbin/smartctl` 和 `/opt/bin/smartctl`，无需改动 PATH 或服务配置。
+
+SMART 工具不可用时，Agent 仍会安装，部分磁盘健康数据可能缺失。采集由主机设置中的“采集磁盘健康”控制。Agent 不依赖 `smartd`，但部分发行版（如 Debian）安装软件包时会默认启用该服务。卸载 Agent 会保留已安装的依赖包。
 
 安装完成后，主机在数秒内显示为在线。
 
@@ -55,13 +61,13 @@ Panel 使用镜像内置的 Agent 版本，包括候选版。可以跳过中间�
 - **立即升级**可提前执行等待中的自动任务。确认后不等空闲，**可能中断正在运行的任务和连接**。升级执行期间，经过该 Agent 的新任务和连接会被拒绝，请等升级完成后再试。
 - **本机禁用优先**。取消勾选**允许远程升级**，安装命令会带上 `--disable-remote-update`（Windows 为 `-DisableRemoteUpdate`），同时禁用自动升级和立即升级。Panel 仍显示该资产的自动升级设置，但无法远程解除禁用。使用当前安装脚本手动重装或降级时也会保留禁用状态。
 
-要恢复远程升级，请在主机上编辑手动更新或重装命令。Linux 和 macOS 在安装器参数末尾、`; else` 之前加入 `--enable-remote-update`。Windows 在 PowerShell 命令末尾加入 `-EnableRemoteUpdate`。如有禁用参数，请先移除。
+要恢复远程升级，请在主机上编辑手动更新或重装命令。Linux 和 macOS 在发布版命令末尾加入 `--enable-remote-update`。Windows 在 PowerShell 命令末尾加入 `-EnableRemoteUpdate`。如有禁用参数，请先移除。
 
 ### 手动更新与旧版迁移
 
 旧版 Agent 需先手动更新一次。核对目标版本和**升级后允许远程升级**选项，点击**查看更新命令**，在主机上执行命令。macOS LaunchAgent 使用原登录账号，LaunchDaemon 使用管理员 Shell。Windows 使用管理员 PowerShell。安装器会迁移可识别的标准服务配置，保留身份和接入地址。自定义服务请按原部署方式维护。systemd 覆盖配置会保留，远程升级不可用。
 
-如果 Linux Agent 未上报安装方式，Panel 仅提供手动升级到更高版本的命令。脚本会在替换前核对正在运行的标准 systemd 服务、程序路径、版本和 Agent 身份。其他安装方式请沿用原部署流程。
+如果 Linux Agent 未上报安装方式，Panel 仅提供手动升级到更高版本的命令。五种服务管理器共用 `--server` 和 `--update-agent`。脚本在主机上识别架构、当前版本和服务管理器，并核对标准模板、文件权限、运行进程及其参数、身份与证书。下载后会再次核对，若进程或配置改变则停止更新。强制重装和降级仍需匹配来源版本及架构。
 
 对于标准安装，如果两个版本相同，可以查看重装命令；如果 Panel 内置版本更低，可以查看从当前版本降级到目标版本的命令。这两种命令包含 `--force`（Windows 为 `-Force`），保留现有 Agent 身份。开发版本不提供这些命令。
 
@@ -72,7 +78,7 @@ Linux 降级到不支持远程升级参数的版本时，请使用支持服务�
 - 更新包校验失败或多台主机连续升级失败时，Panel 会暂停该包的自动升级。请先检查更新包和失败记录。在自动升级排队或暂停期间，仍可点击**查看更新命令**。
 - 远程升级需在试运行期间取得 Panel 的确认。试运行失败时会尝试恢复旧版本。失败或回滚后，核实原因再手动重试。正式替换后不保证自动回滚，回退 Panel 也不会自动降级 Agent。
 - 若显示**升级结果待核实**，请检查主机上的服务状态、实际运行版本和日志，等待重新连接。确认未成功且不会继续执行后，再选择**标记未成功**。这只结束 Panel 中的任务记录，无法撤回已下发的操作。若程序无法启动，请保留身份目录和已有的程序备份（Linux 的 `.opscairn-agent.previous`、macOS 的 `state/.opscairn-agent.previous` 或 Windows 的 `bin\previous.exe`），核实备份版本和服务参数后再在主机上恢复。
-- Linux **手动更新**失败时，安装器会尝试一并恢复程序和服务配置。若中途中断且安装器提示需要恢复，请用同一份已校验的安装脚本执行 `sudo bash install.sh --recover-service-update`，只传这一个参数。此命令仅恢复中断的手动更新。
+- Linux **手动更新**失败时，安装器会尝试一并恢复程序和服务配置。若中途中断且安装器提示需要恢复，请用同一份已校验的安装脚本执行 `sudo sh install.sh --recover-service-update`，只传这一个参数。此命令仅恢复中断的手动更新。
 
 ## 退役与替换
 
@@ -93,8 +99,8 @@ Agent 始终使用安装时写入的接入地址。修改 `enrollment.agent_endp
 在 Linux 上，安装脚本可以移除服务和程序文件，身份目录保持不变：
 
 ```sh
-curl -fsSL -o install.sh http://<PANEL_IP>:8080/api/agent/install.sh
-sudo bash install.sh --uninstall true
+tag=v0.2.0-rc.2  # 改为当前 Panel 的完整发布标签
+curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/releases/download/$tag/install.sh" | sudo sh -s -- --uninstall
 ```
 
 macOS 和 Windows 暂无卸载程序，需要手动停止并删除服务，再删除上表中的目录：

@@ -37,6 +37,7 @@ func (s *Service) MacOSScript(targets []Target) []byte {
 			pattern, shellQuote(target.Filename), shellQuote(target.SHA256), shellQuote(target.Arch))
 	}
 	return []byte(strings.NewReplacer(
+		"# @INSTALL_OUTPUT@", installerOutput,
 		"# @MACOS_DAEMON@", macOSDaemonTemplate,
 		"# @RELEASE_UPDATE@", releaseUpdateScript,
 		"# @AGENT_TARGETS@", cases.String(),
@@ -58,6 +59,9 @@ func (s *Service) MacOSRecoveryCommand(publicURL, token, caSHA256 string, target
 	}
 	if caSHA256 != "" {
 		args += " --ca-sha256 " + shellQuote(caSHA256)
+	}
+	if s.UsesReleaseScripts() {
+		return s.shellCommand("install-macos.sh", "/bin/bash -p", publicURL, args)
 	}
 	return s.macOSPinnedCommand(publicURL, args, targets)
 }

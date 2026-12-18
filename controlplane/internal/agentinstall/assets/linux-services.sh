@@ -130,7 +130,7 @@ service_command() {
         *) "$unit" "$1" 9>&- ;;
       esac
       ;;
-    openrc) [ -x "$unit" ] && rc-service opscairn-agent "$1" 9>&- ;;
+    openrc) [ -x "$unit" ] && quiet rc-service opscairn-agent "$1" 9>&- ;;
     *) [ -x "$unit" ] && "$unit" "$1" 9>&- ;;
   esac
 }
@@ -243,10 +243,44 @@ managed_binary() {
     path=$(sed -n "s/^agent_binary='\([^']*\)'$/\1/p" "$unit") || return 1
   fi
   [[ "$path" =~ ^/usr/local/lib/opscairn-agent/[A-Za-z0-9][A-Za-z0-9_.-]*/opscairn-agent$ ]] &&
-    [ ! -L /usr/local/lib/opscairn-agent ] && [ ! -L "${path%/*}" ] && [ ! -L "$path" ] &&
-    [ -f "$path" ] && [ -O "$path" ] || return 1
+    [ -f "$path" ] && [ -x "$path" ] &&
+    root_managed /usr/local/lib/opscairn-agent "${path%/*}" "$path" || return 1
   printf '%s\n' "$path"
 }
+
+root_managed() {
+  local file mode
+  for file in "$@"; do
+    [ ! -L "$file" ] && [ -O "$file" ] || return 1
+    mode=$(stat -c %a "$file") || return 1
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 022) == 0 )) || return 1
+  done
+}
+
+# The init system and on-disk template must describe the same running
+# process. Compare the full NUL-delimited argv, including any extra flags.
+# This function runs in a subshell to keep the installer's preferences intact.
+verified_service_process() (
+  local pid started path digest
+  inspect_linux_unit && service_active || return 1
+  digest=$(service_digest "$unit") || return 1
+  path=$(managed_binary) && [ "$path" = "$installed_path" ] || return 1
+  case "$init_kind" in
+    openrc) root_managed /run/opscairn-agent.pid || return 1 ;;
+    sysvinit|busybox-init) root_managed /run/opscairn-agent /run/opscairn-agent/agent.pid || return 1 ;;
+  esac
+  pid=$(service_pid) && [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] || return 1
+  started=$(awk '{print $22}' "/proc/$pid/stat") && [[ "$started" =~ ^[0-9]+$ ]] || return 1
+  [ "$path" -ef "/proc/$pid/exe" ] &&
+    grep -Eq '^Uid:[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+0$' "/proc/$pid/status" || return 1
+  set -- "$path" --endpoint "$installed_endpoint" --state "$state"
+  if grep -Fq -- '--disable-remote-update' "$unit"; then
+    set -- "$@" --disable-remote-update
+  fi
+  printf '%s\0' "$@" | cmp -s - "/proc/$pid/cmdline" || return 1
+  [ "$(awk '{print $22}' "/proc/$pid/stat")" = "$started" ] || return 1
+  printf '%s:%s:%s\n' "$pid" "$started" "$digest"
+)
 
 running_service_binary() {
   local path pid
@@ -258,9 +292,7 @@ running_service_binary() {
 
 uninstall_linux_service() {
   if [ ! -e "$unit" ]; then
-    printf '\n%s\n' '----------------------------------------' >&2 || :
-    printf '%s\n' 'Agent 服务未安装。身份材料已保留。'
-    printf '%s\n' 'The Agent service is not installed. The identity files were retained.' >&2 || :
+    message '[跳过] 未安装 Agent 服务' '[Skip] Agent service is not installed'
     return
   fi
   local installed_binary
@@ -270,15 +302,13 @@ uninstall_linux_service() {
   if service_active; then
     fail 'Agent 仍在运行，未移除服务文件' 'The Agent is still running. The service files were retained.'
   fi
-  service_disable remove || fail '无法移除 Agent 自启规则' 'Could not remove the Agent startup rules.'
+  quiet service_disable remove || fail '无法移除 Agent 自启规则' 'Could not remove the Agent startup rules.'
   rm -f -- "$unit"
   service_reload
   rm -f -- "$installed_binary"
   rmdir "${installed_binary%/*}" /usr/local/lib/opscairn-agent 2>/dev/null || true
   sync
-  printf '\n%s\n' '----------------------------------------' >&2 || :
-  printf '%s\n' 'Agent 服务已卸载。身份与历史版本目录已保留。'
-  printf '%s\n' 'Agent service uninstalled. Identity files and previous version directories were retained.' >&2 || :
+  message "[完成] Agent 已卸载，身份和历史版本已保留" "[OK] Agent removed. Identity and previous versions retained."
 }
 
 # Render revision 1 exactly for comparison and downgrade. Never evaluate the
@@ -487,7 +517,7 @@ INIT_BODY
 # about local edits, extra arguments or systemd overrides.
 inspect_linux_unit() {
   local path existing_endpoint revision=1 disabled=false dropins
-  [ -f "$unit" ] && [ -O "$unit" ] && [ ! -L "$unit" ] || return 1
+  [ -f "$unit" ] && root_managed "${unit%/*}" "$unit" || return 1
   if [ "$init_kind" = systemd ]; then
     path=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit") || return 1
     existing_endpoint=$(sed -n 's/^ExecStart=[^ ]* --endpoint \([^ ]*\) .*/\1/p' "$unit") || return 1
@@ -527,7 +557,7 @@ prepare_linux_unit() {
     [ "$revision" = 2 ] || ! grep -Fq -- '--disable-remote-update' "$unit" ||
       fail '旧 Agent 无法使用当前服务参数，请在主机上核实服务配置' \
         'The older Agent does not support the current service arguments. Review the service configuration on the host.'
-    printf '%s\n' '保留 systemd 覆盖配置，仅手动更新程序。' \
+    message '保留 systemd 覆盖配置，仅更新程序。' \
         'Keeping the systemd overrides. Only the Agent binary will be updated.' >&2
     return
   fi
