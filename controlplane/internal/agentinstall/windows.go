@@ -1,12 +1,10 @@
 package agentinstall
 
 import (
-	"archive/zip"
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 )
 
@@ -26,28 +24,10 @@ var windowsUpdater string
 
 func WindowsUpdateScript() string { return windowsUpdater }
 
-// WindowsTargets also checks the package layout. Older Windows packages did not
-// include an installer, even when their manifest and executable were valid.
 func (s *Service) WindowsTargets() []Target {
 	var targets []Target
 	for _, target := range s.manifest.Targets {
-		if target.OS != "windows" || !s.Available(target) {
-			continue
-		}
-		archive, err := zip.OpenReader(filepath.Join(s.settings.ArtifactsDir, target.Filename))
-		if err != nil {
-			continue
-		}
-		hasInstaller, hasAgent := false, false
-		for _, entry := range archive.File {
-			if !entry.Mode().IsRegular() {
-				continue
-			}
-			hasInstaller = hasInstaller || entry.Name == "install-agent.ps1"
-			hasAgent = hasAgent || entry.Name == "opscairn-agent.exe"
-		}
-		_ = archive.Close()
-		if hasInstaller && hasAgent {
+		if target.OS == "windows" {
 			targets = append(targets, target)
 		}
 	}

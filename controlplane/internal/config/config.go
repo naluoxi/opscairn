@@ -90,9 +90,6 @@ type Enrollment struct {
 	ArtifactsDir  string `yaml:"artifacts_dir"`
 }
 
-// Set only for builds that ship the matching Agent archives alongside Panel.
-var bundledAgentArtifactsDir string
-
 // Auth 是用户体系与会话参数（Phase 2，D024）。
 type Auth struct {
 	SessionTTLHours int  `yaml:"session_ttl_hours"`
@@ -382,7 +379,11 @@ func (c *Config) validate() error {
 	}
 	if c.Enrollment.PublicURL != "" || c.Enrollment.AgentEndpoint != "" || c.Enrollment.ArtifactsDir != "" {
 		if c.Enrollment.ArtifactsDir == "" {
-			c.Enrollment.ArtifactsDir = bundledAgentArtifactsDir
+			root := c.Workspace.DataDir
+			if root == "" {
+				root = "/var/lib/opscairn"
+			}
+			c.Enrollment.ArtifactsDir = filepath.Join(root, "cache", "agents")
 		}
 		if c.Enrollment.ArtifactsDir != "" && !filepath.IsAbs(c.Enrollment.ArtifactsDir) {
 			return fmt.Errorf("enrollment.artifacts_dir must be an absolute directory path")

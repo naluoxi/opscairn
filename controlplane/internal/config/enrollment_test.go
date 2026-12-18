@@ -41,17 +41,15 @@ func TestEnrollmentValidatesConfiguredWebAddressAndExplicitEndpoint(t *testing.T
 	}
 }
 
-func TestEnrollmentBundledArtifactDirectory(t *testing.T) {
-	previous := bundledAgentArtifactsDir
-	bundledAgentArtifactsDir = "/usr/local/share/opscairn/agent-artifacts"
-	t.Cleanup(func() { bundledAgentArtifactsDir = previous })
+func TestEnrollmentCacheDirectory(t *testing.T) {
+	t.Setenv("WORKSPACE_DATA_DIR", "/custom/data")
 	const addresses = "  public_url: https://panel.example\n  agent_endpoint: agent.example:9091\n"
 	const configHeader = "database:\n  name: opscairn\n  user: opscairn\nenrollment:\n"
 	for _, tc := range []struct {
 		name, yaml, env, want string
 	}{
 		{name: "disabled without addresses"},
-		{name: "bundled", yaml: addresses, want: bundledAgentArtifactsDir},
+		{name: "workspace cache", yaml: addresses, want: "/custom/data/cache/agents"},
 		{name: "yaml override", yaml: addresses + "  artifacts_dir: /mnt/agent-assets\n", want: "/mnt/agent-assets"},
 		{name: "environment override", yaml: addresses + "  artifacts_dir: /mnt/agent-assets\n", env: "/mnt/env-assets", want: "/mnt/env-assets"},
 	} {

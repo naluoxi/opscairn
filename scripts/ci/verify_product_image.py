@@ -12,6 +12,7 @@ def verify_image(docker, image):
     ).strip()
     try:
         panel = None
+        release_checksums = None
         with subprocess.Popen([*docker, "export", container], stdout=subprocess.PIPE) as export:
             with tarfile.open(fileobj=export.stdout, mode="r|*") as archive:
                 for entry in archive:
@@ -20,12 +21,20 @@ def verify_image(docker, image):
                         ("DemoToolbar", "DemoPrompts", "DemoMonitoringActions")
                     ):
                         raise SystemExit(f"Unexpected Demo artifact in image: {path}")
+                    if "agent-artifacts" in path.parts or "agent-scripts" in path.parts or (
+                        path.name.startswith("opscairn-agent-") and path.name.endswith((".tar.gz", ".zip"))
+                    ):
+                        raise SystemExit(f"Unexpected Agent release asset in image: {path}")
+                    if path == PurePosixPath("usr/local/share/opscairn/agent-release.sha256") and entry.isfile():
+                        release_checksums = archive.extractfile(entry).read()
                     if path == PurePosixPath("usr/local/bin/controlplane") and entry.isfile():
                         panel = archive.extractfile(entry).read()
             if export.wait() != 0:
                 raise SystemExit("Could not export the product image")
         if not panel or b"<title>OpsCairn</title>" not in panel:
             raise SystemExit("The product image is missing the embedded console")
+        if not release_checksums or b"agent-assets/agent-manifest.json" not in release_checksums:
+            raise SystemExit("The product image is missing the Agent manifest checksum")
         for marker in (b"data-opscairn-demo", b"opscairn-demo.language", b"sales-report-worker"):
             if marker in panel:
                 raise SystemExit(f"The Panel embeds Demo content: {marker!r}")

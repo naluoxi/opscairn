@@ -56,13 +56,12 @@ agent:
 # Lifetime of an Agent enrollment token.
 enrollment:
   token_ttl_hours: 24
-  # Set the Agent endpoint separately. Downloads use public_url when set, or the
+  # Set the Agent endpoint separately. CA requests use public_url when set, or the
   # validated HTTP(S) origin of the current page.
   # public_url: "https://panel.example"
   # agent_endpoint: "panel.example:9091"
-  # Outside the image, set an absolute artifacts path. The Panel image includes matching
-  # packages. Set this option in the image only to use an external directory.
-  # artifacts_dir: "/var/lib/opscairn/agent-artifacts"
+  # Optional absolute cache root for remote Agent updates, grouped by release tag.
+  # artifacts_dir: "/var/lib/opscairn/cache/agents"
 
 # User authentication and sessions.
 auth:

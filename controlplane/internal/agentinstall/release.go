@@ -1,6 +1,7 @@
 package agentinstall
 
 import (
+	"archive/zip"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,15 +28,16 @@ func ReleaseScripts(dir, version, commit string) (map[string][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("verify %s: %w", t.Filename, err)
 		}
+		if t.OS == "windows" && !validWindowsArchive(file, t.Size) {
+			file.Close()
+			return nil, fmt.Errorf("%s must contain the Agent and service installer", t.Filename)
+		}
 		file.Close()
 		if opened != t {
 			return nil, fmt.Errorf("ambiguous Agent package %s", t.Filename)
 		}
 	}
 	win := s.WindowsTargets()
-	if len(win) != 2 {
-		return nil, fmt.Errorf("Windows archives must contain the Agent and service installer")
-	}
 	linux, err := s.Script()
 	if err != nil {
 		return nil, err
@@ -46,4 +48,25 @@ func ReleaseScripts(dir, version, commit string) (map[string][]byte, error) {
 		"install.ps1":      renderWindows(windowsInstallerTemplate, version, win),
 		"update.ps1":       renderWindows(windowsUpdater, version, win),
 	}, nil
+}
+
+// Validate Windows layout while packaging. Runtime previews need only the manifest.
+func validWindowsArchive(file *os.File, size int64) bool {
+	archive, err := zip.NewReader(file, size)
+	if err != nil {
+		return false
+	}
+	var agents, installers int
+	for _, entry := range archive.File {
+		if !entry.Mode().IsRegular() {
+			continue
+		}
+		switch entry.Name {
+		case "opscairn-agent.exe":
+			agents++
+		case "install-agent.ps1":
+			installers++
+		}
+	}
+	return agents == 1 && installers == 1
 }

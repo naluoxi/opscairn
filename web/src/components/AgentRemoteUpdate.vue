@@ -25,11 +25,13 @@ let disposed = false
 
 const remote = computed(() => props.status.remote_update_state)
 const locked = computed(() => agentUpdateLocked(task.value))
+const preparingManual = computed(() => task.value?.source === 'manual' &&
+  task.value.status === 'queued' && task.value.reason === 'preparing_package')
 const canUpgrade = computed(() => remote.value === 'available' && !!props.status.update?.sha256 &&
-  !!props.status.agent_version && !locked.value)
+  !!props.status.agent_version && !locked.value && !preparingManual.value)
 const paused = computed(() => task.value?.status === 'queued' && task.value.reason === 'rollout_paused')
 const reconciling = computed(() => task.value?.status === 'reconciling')
-const running = computed(() => submitting.value === 'upgrade' || (locked.value && !reconciling.value))
+const running = computed(() => submitting.value === 'upgrade' || preparingManual.value || (locked.value && !reconciling.value))
 const remoteHint = computed(() => {
   switch (remote.value) {
     case 'disabled': return tr('assets.agentEnrollment.disabledLocally')
@@ -51,6 +53,7 @@ const reasons: Record<string, MessageKey> = {
   trial_interrupted: 'assets.agentEnrollment.trialInterrupted',
   checksum_mismatch: 'assets.agentEnrollment.packageInvalid',
   invalid_package: 'assets.agentEnrollment.packageInvalid',
+  package_unavailable: 'assets.agentEnrollment.packageUnavailable',
   build_mismatch: 'assets.agentEnrollment.buildMismatch',
   insufficient_space: 'assets.agentEnrollment.insufficientSpace',
 }
@@ -59,7 +62,10 @@ const taskText = computed(() => {
   if (!t) return ''
   if (paused.value) return tr('assets.agentEnrollment.rolloutPaused')
   switch (t.status) {
-    case 'queued': return tr(t.source === 'automatic' ? 'assets.agentEnrollment.scheduled' : 'assets.agentEnrollment.queued')
+    case 'queued':
+      if (t.reason === 'preparing_package') return tr('assets.agentEnrollment.preparingPackage')
+      if (t.reason === 'package_unavailable') return tr('assets.agentEnrollment.packageRetry')
+      return tr(t.source === 'automatic' ? 'assets.agentEnrollment.scheduled' : 'assets.agentEnrollment.queued')
     case 'waiting_idle': return tr(t.source === 'automatic' ? 'assets.agentEnrollment.busy' : 'assets.agentEnrollment.queued')
     case 'downloading': {
       const percent = t.size > 0 ? Math.min(100, Math.floor(100 * t.received / t.size)) : 0
@@ -99,7 +105,8 @@ watch(task, (next, previous) => {
   if (!next || previous?.id !== next.id) return
   if (next.status === 'succeeded') {
     showReceipt('success')
-  } else if (next.status === 'failed' || next.status === 'rolled_back') {
+  } else if (next.status === 'failed' || next.status === 'rolled_back' ||
+    (next.status === 'cancelled' && next.reason === 'package_unavailable')) {
     showReceipt('failure')
   }
 })

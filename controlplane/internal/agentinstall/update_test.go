@@ -72,9 +72,6 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 		settings: config.Enrollment{ArtifactsDir: dir},
 		manifest: Manifest{Version: "v0.1.1", Targets: []Target{target}},
 	}
-	if err := os.WriteFile(dir+"/agent.tar.gz", []byte("abc"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	id := "a39c4786-b81e-466c-8133-3c3a69f8d46d"
 	command, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", false)
 	if err != nil || command != "curl --disable -fsSL --proto '=https' 'https://github.com/naluoxi/opscairn/releases/download/v0.1.1/install.sh' | sudo sh -s -- --server 'https://panel.example' --update-agent '"+id+"'" {
@@ -108,8 +105,8 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 	if err := os.WriteFile(dir+"/agent.tar.gz", []byte("bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", true); err == nil {
-		t.Fatal("generated root command for a tampered package")
+	if _, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", true); err != nil {
+		t.Fatal("manual release command depended on the Panel cache", err)
 	}
 }
 

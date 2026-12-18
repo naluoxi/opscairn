@@ -21,6 +21,8 @@ var ErrAgentUpdating = errors.New("Agent 正在升级，请稍后重试")
 type updatePackages interface {
 	Manifest() agentinstall.Manifest
 	UpdateTarget(current, os, arch string) (agentinstall.Target, agentinstall.UpdateAction)
+	PruneArtifacts(map[string]bool) error
+	PrepareArtifact(context.Context, agentinstall.Target, func()) (bool, error)
 	OpenArtifact(name string) (*os.File, agentinstall.Target, error)
 }
 
@@ -64,6 +66,9 @@ func (u *Updates) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-cleanup.C:
+			if err := u.pruneArtifacts(ctx); err != nil {
+				log.Printf("[agent-update] cache cleanup: %v", err)
+			}
 			if _, err := u.db.ExecContext(ctx, `DELETE FROM agent_update_tasks WHERE finished_at<now()-interval '90 days'
      AND (target_commit<>$1 OR status NOT IN ('failed','rolled_back'))`, u.installer.Manifest().Commit); err != nil {
 				log.Printf("[agent-update] cleanup: %v", err)
@@ -77,6 +82,27 @@ func (u *Updates) run(ctx context.Context) {
 			log.Printf("[agent-update] schedule: %v", err)
 		}
 	}
+}
+
+func (u *Updates) pruneArtifacts(ctx context.Context) error {
+	rows, err := u.db.QueryContext(ctx, `SELECT DISTINCT to_version FROM agent_update_tasks
+ WHERE finished_at IS NULL OR finished_at >= now()-interval '30 days'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	keep := make(map[string]bool)
+	for rows.Next() {
+		var version string
+		if err = rows.Scan(&version); err != nil {
+			return err
+		}
+		keep[version] = true
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	return u.installer.PruneArtifacts(keep)
 }
 
 func (u *Updates) discover(ctx context.Context) {
@@ -191,8 +217,8 @@ func (u *Updates) sweep(ctx context.Context) error {
 	return nil
 }
 
-func (u *Updates) dispatch(ctx context.Context, id string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+func (u *Updates) dispatch(parent context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	tx, err := u.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -239,8 +265,10 @@ func (u *Updates) dispatch(ctx context.Context, id string) error {
 		}
 		reason = "offline"
 	}
+	var target agentinstall.Target
 	if reason == "" {
-		target, ok := u.target(c)
+		var ok bool
+		target, ok = u.target(c)
 		if !ok || !t.matchesPackage(target) || !t.matchesSource(c.updateInfo) || c.updateHost != int64(t.host) {
 			reason = "superseded"
 		}
@@ -280,6 +308,26 @@ func (u *Updates) dispatch(ctx context.Context, id string) error {
 		if full {
 			return nil
 		}
+	}
+	// Keep the Agent usable while the Panel fills its cache. The next
+	// dispatch repeats all checks, including the manual interruption deadline.
+	if ready, prepareErr := u.installer.PrepareArtifact(parent, target, u.wake); !ready {
+		state, reason := "queued", "preparing_package"
+		if prepareErr != nil {
+			reason = "package_unavailable"
+			if t.actor != 0 {
+				state = "cancelled"
+			} else {
+				t.due = time.Now().Add(time.Minute)
+			}
+		}
+		if t.Reason == reason && prepareErr == nil {
+			return nil
+		}
+		if err = u.save(ctx, tx, t, state, reason); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if !u.reserve(c, t) {
 		if t.actor != 0 {

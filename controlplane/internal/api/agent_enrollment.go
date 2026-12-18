@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -27,14 +26,14 @@ func (s *Server) WithAgentEnrollment(service *enrollment.Service, installer *age
 	return s
 }
 
-const noTrustedInstallationOrigin = "请从 Panel 页面同源生成命令，或配置 enrollment.public_url 为可下载 Agent 的完整 HTTP 或 HTTPS 地址"
+const noTrustedInstallationOrigin = "请从 Panel 页面同源生成命令，或配置 enrollment.public_url 为可访问 Panel 的完整 HTTP 或 HTTPS 地址"
 
 func (s *Server) installationConfigurationError() string {
 	if s.installationEndpointError != nil {
 		return s.installationEndpointError.Error()
 	}
 	if s.installer == nil {
-		return "请提供匹配的 Agent 安装产物，或配置 enrollment.artifacts_dir"
+		return "请使用包含匹配 Agent 清单的 Panel 构建"
 	}
 	return ""
 }
@@ -95,37 +94,6 @@ func (s *Server) registerAgentDownloads(group *gin.RouterGroup) {
 			return
 		}
 		c.JSON(200, s.installer.Manifest())
-	})
-	group.GET("/agent/artifacts/:filename", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if s.installer == nil {
-			c.JSON(503, gin.H{"error": "Agent 安装服务未配置"})
-			return
-		}
-		select {
-		case s.fileSlots <- struct{}{}:
-			defer func() { <-s.fileSlots }()
-		default:
-			c.Status(http.StatusTooManyRequests)
-			return
-		}
-		file, target, err := s.installer.OpenArtifact(c.Param("filename"))
-		if errors.Is(err, os.ErrNotExist) {
-			c.JSON(404, gin.H{"error": "该平台 Agent 产物尚未提供"})
-			return
-		}
-		if err != nil {
-			c.JSON(503, gin.H{"error": "Agent 产物校验失败或暂不可用"})
-			return
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			c.Status(503)
-			return
-		}
-		c.Header("ETag", "\""+target.SHA256+"\"")
-		http.ServeContent(c.Writer, c.Request, target.Filename, info.ModTime(), file)
 	})
 }
 
@@ -199,9 +167,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 				if target.OS != "linux" {
 					continue
 				}
-				if s.installer.Available(target) {
-					platforms = append(platforms, target.Arch)
-				}
+				platforms = append(platforms, target.Arch)
 			}
 			for _, target := range s.installer.WindowsTargets() {
 				windows = append(windows, target.Arch)
@@ -340,33 +306,17 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		if windows {
 			windowsTargets = s.installer.WindowsTargets()
 			if len(windowsTargets) == 0 {
-				c.JSON(503, gin.H{"error": "请先提供包含安装脚本的 Windows Agent 产物"})
+				c.JSON(503, gin.H{"error": "当前构建的清单中没有 Windows Agent 安装包"})
 				return
-			}
-			for _, target := range windowsTargets {
-				file, _, err := s.installer.OpenArtifact(target.Filename)
-				if err != nil {
-					c.JSON(503, gin.H{"error": "Windows Agent 产物校验失败"})
-					return
-				}
-				_ = file.Close()
 			}
 		} else if macOS {
 			macOSTargets = s.installer.MacOSTargets()
 			if len(macOSTargets) == 0 {
-				c.JSON(503, gin.H{"error": "请先提供 macOS Agent 产物"})
+				c.JSON(503, gin.H{"error": "当前构建的清单中没有 macOS Agent 安装包"})
 				return
 			}
-			for _, target := range macOSTargets {
-				file, _, err := s.installer.OpenArtifact(target.Filename)
-				if err != nil {
-					c.JSON(503, gin.H{"error": "macOS Agent 产物校验失败"})
-					return
-				}
-				_ = file.Close()
-			}
 		} else if !s.installer.Ready() {
-			c.JSON(503, gin.H{"error": "请先提供校验通过的 Linux Agent 产物"})
+			c.JSON(503, gin.H{"error": "当前构建的清单中没有 Linux Agent 安装包"})
 			return
 		}
 		bundle, err := s.enrollment.Authorities().EnrollmentPublicBundle(c.Request.Context())

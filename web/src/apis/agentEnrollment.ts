@@ -23,6 +23,7 @@ export function agentUpdateActive(task?: AgentUpdateTask): boolean {
 }
 
 export function agentUpdateLocked(task?: AgentUpdateTask): boolean {
+  if (task?.status === 'queued' && task.reason === 'preparing_package') return false
   if (task?.source === 'automatic' && (task.status === 'queued' || task.status === 'waiting_idle')) return false
   return agentUpdateActive(task)
 }

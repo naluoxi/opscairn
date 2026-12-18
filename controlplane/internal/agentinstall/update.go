@@ -1,7 +1,6 @@
 package agentinstall
 
 import (
-	"fmt"
 	"regexp"
 
 	"github.com/google/uuid"
@@ -44,7 +43,7 @@ func releaseAction(candidate, current string) UpdateAction {
 	return Reinstall
 }
 
-// UpdateTarget matches the deployed Agent's OS and architecture to a local
+// UpdateTarget matches the deployed Agent's OS and architecture to a release
 // package from the trusted manifest. Unknown and development versions opt out.
 func (s *Service) UpdateTarget(current, os, arch string) (Target, UpdateAction) {
 	if s == nil {
@@ -55,7 +54,7 @@ func (s *Service) UpdateTarget(current, os, arch string) (Target, UpdateAction) 
 		return Target{}, ""
 	}
 	for _, target := range s.manifest.Targets {
-		if target.OS == os && target.Arch == arch && s.Available(target) {
+		if target.OS == os && target.Arch == arch {
 			return target, action
 		}
 	}
@@ -104,11 +103,6 @@ func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch
 	if err != nil || id == uuid.Nil || id.String() != agentID || !SupportsManualUpdate(target, method, action, force) {
 		return "", ErrUnavailable
 	}
-	file, _, err := s.OpenArtifact(target.Filename)
-	if err != nil {
-		return "", fmt.Errorf("校验 Agent 更新包: %w", err)
-	}
-	_ = file.Close()
 	if target.OS == "windows" {
 		return s.windowsUpdateCommand(publicURL, agentID, current, target, force, disableRemoteUpdate), nil
 	}

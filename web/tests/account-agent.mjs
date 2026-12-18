@@ -131,6 +131,21 @@ try {
   const paused = await remote({ ...available, update_task: pausedTask })
   assert.match(paused.taskText, /暂停/)
   assert.equal(paused.canUpgrade, true)
+  const preparingTask = { ...task, status: 'queued', reason: 'preparing_package' }
+  for (const source of ['manual', 'automatic']) {
+    const preparing = await remote({ ...available, update_task: { ...preparingTask, source } })
+    assert.match(preparing.taskText, /准备更新包/)
+    assert.equal(preparing.locked, false, 'Panel download does not lock the Agent')
+    assert.equal(preparing.canUpgrade, source === 'automatic', 'Only automatic preparation can be preempted')
+    assert.equal(preparing.running, source === 'manual')
+  }
+  const missing = { ...preparingTask, reason: 'package_unavailable' }
+  const retry = await remote({ ...available, update_task: missing })
+  assert.match(retry.taskText, /自动重试/)
+  assert.equal(retry.canUpgrade, true)
+  const cancelled = await remote({ ...available, update_task: { ...missing, source: 'manual', status: 'cancelled' } })
+  assert.match(cancelled.taskText, /请稍后重试/)
+  assert.equal(cancelled.canUpgrade, true)
   agentEnrollmentApi.status = async () => ({ ...available, update_task: pausedTask })
   await enrollment.load()
   await enrollment.showUpdateCommand()

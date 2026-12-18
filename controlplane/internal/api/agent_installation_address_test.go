@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
 )
 
@@ -80,5 +81,21 @@ func TestInstallationCAPinUsesBothDeliveryProtocols(t *testing.T) {
 				t.Fatalf("CA pin requirement = %v", !tc.pin)
 			}
 		})
+	}
+}
+
+func TestAgentDownloadsExcludePackageCache(t *testing.T) {
+	router := gin.New()
+	(&Server{}).registerAgentDownloads(router.Group("/api"))
+	for path, want := range map[string]int{
+		"/api/agent/artifacts/package.tar.gz": 404,
+		"/api/agent/ca.pem":                   503,
+		"/api/agent/manifest":                 503,
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != want {
+			t.Errorf("%s: status %d, want %d", path, rec.Code, want)
+		}
 	}
 }

@@ -19,7 +19,7 @@ var macOSDaemonTemplate string
 func (s *Service) MacOSTargets() []Target {
 	var targets []Target
 	for _, target := range s.manifest.Targets {
-		if target.OS == "darwin" && s.Available(target) {
+		if target.OS == "darwin" {
 			targets = append(targets, target)
 		}
 	}

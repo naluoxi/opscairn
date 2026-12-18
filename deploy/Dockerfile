@@ -55,7 +55,7 @@ RUN python3 scripts/ci/go_notices.py --product panel \
  && cp dist/agent-assets/agent-manifest.json controlplane/internal/agentinstall/assets/release-manifest.json \
  && panel_version="$(python3 -c 'import json; print(json.load(open("dist/agent-assets/agent-manifest.json"))["version"])')" \
  && GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false \
-      -ldflags "-X github.com/naluoxi/opscairn/controlplane/internal/agentinstall.buildCommit=$SOURCE_REVISION -X github.com/naluoxi/opscairn/controlplane/internal/agentapi.serverVersion=$panel_version -X github.com/naluoxi/opscairn/controlplane/internal/config.bundledAgentArtifactsDir=/usr/local/share/opscairn/agent-artifacts" \
+      -ldflags "-X github.com/naluoxi/opscairn/controlplane/internal/agentinstall.buildCommit=$SOURCE_REVISION -X github.com/naluoxi/opscairn/controlplane/internal/agentapi.serverVersion=$panel_version" \
       -o /out/controlplane ./controlplane/cmd/controlplane
 
 
@@ -111,7 +111,6 @@ COPY --from=jdbc /out/ /usr/local/share/opscairn/jdbc/
 ENV WORKSPACE_JDBC_WORKER_JAR=/usr/local/share/opscairn/jdbc/worker.jar \
     WORKSPACE_DATA_DIR=/var/lib/opscairn
 COPY --from=build /out/controlplane /usr/local/bin/controlplane
-COPY --from=agents /src/dist/agent-assets/ /usr/local/share/opscairn/agent-artifacts/
 # CI compares the published image to the Release export before attaching any files.
 COPY --from=agents /src/dist/agent-release.sha256 /usr/local/share/opscairn/
 ARG SOURCE_REVISION
