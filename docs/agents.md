@@ -12,15 +12,21 @@ An Agent is a small service that runs on each managed host. It connects out to t
 | macOS | amd64, arm64 | A LaunchAgent for the signed-in user, or a LaunchDaemon when installed with `sudo` |
 | Windows | amd64, arm64 | The `OpsCairnAgent` service, running as LocalService |
 
-The Panel image contains the installers for all seven builds, made from the same commit as the Panel itself.
+The Panel image bundles all seven Agent packages. For stable and RC builds, installation, replacement and manual updates fetch scripts from [GitHub Releases](https://github.com/naluoxi/opscairn/releases) at the exact Panel tag. The script downloads the package from the specified Panel and checks its SHA-256. Remote updates, including automatic updates, still use the Panel and require no GitHub access. Development builds serve their own installers.
 
 ## Install
 
 Open the host under **Assets**, go to its **Agent** tab, choose the operating system and generate a command. The command contains a one-time enrollment token that stays valid for 24 hours. **Allow remote updates** is selected by default on all three platforms. Clear it before generating the command if you want to update only on the host.
 
-- **Linux:** run the command as root or with `sudo`. The host needs bash, curl, tar, sha256sum and flock.
-- **macOS:** run it in Terminal. As a normal user it installs a LaunchAgent, which needs a logged-in desktop session. With `sudo` it installs a LaunchDaemon that runs as the hidden `_opscairn_agent` account.
+Expand the download proxy options to set a network proxy or an HTTPS GHProxy prefix. Leave them blank to use the host settings. Linux and macOS support separate HTTP and HTTPS proxies. GitHub uses HTTPS. These options apply only to the script download and are never saved to the Agent. Omit credentials from proxy URLs. A GHProxy operator can modify the script and read the token. Use only a trusted service. Hosts without GitHub access can run a transferred copy of the matching script from a trusted device. Verify its digest and keep the installer arguments from the Panel command.
+
+- **Linux:** the download command requires `curl` and `sh`. Omit `sudo` if already running as root. Installation and manual updates check the available tools and BusyBox options, then use the existing APT, DNF, YUM, Zypper, Pacman, APK or opkg to install missing dependencies such as Bash, tar and flock. If a required tool remains unavailable, setup stops before enrollment or stopping the existing service.
+- **macOS:** run it in Terminal. As a normal user it installs a LaunchAgent, which needs a logged-in desktop session. Using `sudo /bin/bash` on the right side of the pipe installs a LaunchDaemon that runs as the hidden `_opscairn_agent` account.
 - **Windows:** run it in an elevated Windows PowerShell 5.1 window on 64-bit Windows.
+
+On Linux and macOS, installation and manual updates try to install or upgrade `smartmontools` to 7.3 or later. On macOS this requires an existing Homebrew installation and a non-root account. On DSM the installer uses an existing Entware installation and leaves the built-in `smartctl` intact. The Linux Agent prefers a system version with standby protection and also checks `/opt/sbin/smartctl` and `/opt/bin/smartctl` when needed. No changes to PATH or the service definition are required.
+
+If SMART tools are unavailable, installation continues with limited disk health data. The host’s **Collect disk health** setting controls sampling. The Agent does not require `smartd`, but some distributions, including Debian, enable that service when installing the package. Uninstalling the Agent leaves packages in place.
 
 The host shows as online within a few seconds.
 
@@ -55,13 +61,13 @@ Allowing remote updates means trusting the Panel to supply executable code. Prot
 - **Update now** can start a queued automatic update early. Once confirmed, it proceeds without waiting and **may interrupt active tasks and connections**. While the update runs, the Agent rejects new tasks and connections. Try again when the update finishes.
 - **The host setting takes precedence.** Clearing **Allow remote updates** adds `--disable-remote-update` to the installer command (`-DisableRemoteUpdate` on Windows). This blocks both automatic and immediate updates. The Panel still shows the host preference but cannot override the local setting. The current installers preserve the restriction across manual reinstalls and downgrades.
 
-To allow remote updates again, edit the manual update or reinstall command on the host. On Linux and macOS, add `--enable-remote-update` to the installer arguments before `; else`. On Windows append `-EnableRemoteUpdate` to the PowerShell command. Remove any disable option first.
+To allow remote updates again, edit the manual update or reinstall command on the host. On Linux and macOS, add `--enable-remote-update` at the end of the release command. On Windows append `-EnableRemoteUpdate` to the PowerShell command. Remove any disable option first.
 
 ### Manual updates and migration
 
 Older Agents need one manual update first. Check the target version and **Allow future remote updates**, choose **View update command**, then run the command on the host. On macOS use the original login account for a LaunchAgent or an administrator shell for a LaunchDaemon. On Windows run PowerShell as administrator. The installer migrates recognized standard service definitions and preserves the identity and endpoint. Maintain custom services through their original deployment procedure. The installer preserves systemd overrides, which prevent remote updates.
 
-If a Linux Agent does not report its installation method, the Panel only offers a manual upgrade to a newer version. The command checks the running systemd service, binary, version, and Agent identity before replacing anything. For other installation methods, use the original deployment procedure.
+If a Linux Agent does not report its installation method, the Panel only offers a manual upgrade to a newer version. All five service managers use the same `--server` and `--update-agent` arguments. The installer detects the architecture, version and service manager locally. It checks the service template, permissions, process and arguments, identity and certificates. Changes to the running process or definition during download abort the update. Forced reinstalls and downgrades still require the expected source version and architecture.
 
 For a standard installation, the tab also offers a reinstall command when the versions match, or a downgrade command showing both versions when the bundled Agent is older. These commands include `--force` (`-Force` on Windows) and preserve the Agent's identity. Development builds do not offer these commands.
 
@@ -72,7 +78,7 @@ When downgrading Linux to a version that lacks the remote update flag, use an in
 - If package verification fails or several hosts fail in succession, the Panel pauses automatic updates for that package. Check the package and recent failures before trying again. **View update command** remains available while an automatic update is queued or paused.
 - The Panel must confirm the new version during a trial run. If the trial fails, the Agent attempts to return to the previous version. Check the cause before retrying manually. Automatic rollback is not guaranteed after replacement. Rolling back the Panel does not downgrade the Agent.
 - If you see **Update outcome unconfirmed**, check the service, running version and logs on the host and allow time for reconnection. Select **Mark unsuccessful** only after confirming the update failed and will not resume. This closes the task on the Panel and cannot undo actions already sent. If the service will not start, preserve the identity folder and any program backups, such as `.opscairn-agent.previous` on Linux, `state/.opscairn-agent.previous` on macOS and `bin\previous.exe` on Windows. Verify the backup version and service arguments before restoring locally.
-- If a **manual Linux update** fails, the installer tries to restore the previous program and service definition together. If interrupted and prompted to recover, use the same verified installer and run `sudo bash install.sh --recover-service-update` with that option alone. This command only recovers interrupted manual updates.
+- If a **manual Linux update** fails, the installer tries to restore the previous program and service definition together. If interrupted and prompted to recover, use the same verified installer and run `sudo sh install.sh --recover-service-update` with that option alone. This command only recovers interrupted manual updates.
 
 ## Retire or replace an Agent
 
@@ -93,8 +99,8 @@ Retire the Agent in the Panel first, so its certificate cannot be used again.
 On Linux, the installer removes the service and the program but leaves the identity folder in place:
 
 ```sh
-curl -fsSL -o install.sh http://<PANEL_IP>:8080/api/agent/install.sh
-sudo bash install.sh --uninstall true
+tag=v0.2.0-rc.2  # Use your exact Panel release tag
+curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/releases/download/$tag/install.sh" | sudo sh -s -- --uninstall
 ```
 
 There is no uninstaller for macOS and Windows yet. Stop and remove the service, then delete the folder listed above:

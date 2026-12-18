@@ -87,3 +87,11 @@ scripts/ci/with-postgres.sh make ci-verify
 - Add before and after screenshots for interface changes.
 - New interface text needs translations for all nine languages in `web/src/i18n/`. `pnpm run test:i18n` checks that none are missing.
 - Update both the English and Chinese docs when behavior changes.
+
+## Publishing Agent scripts
+
+Build the Panel image with the exact Git tag in `RELEASE_VERSION` (for example `v0.2.0-rc.2`) and its full commit in `SOURCE_REVISION`. The packaging step verifies the seven archives against the Panel manifest and renders `install.sh`, `install-macos.sh`, `install.ps1` and `update.ps1` into `dist/agent-scripts/`. The image includes a private copy in `/usr/local/share/opscairn/agent-scripts/`. Deployments that rebuild a release with different package bytes must also distribute matching scripts.
+
+Push the matching linux/amd64 image to GHCR before publishing the GitHub release. The **Agent installer release assets** workflow checks the image labels against the tag and commit, then attaches the scripts from that image without rebuilding or overwriting assets. For immutable releases, create the tag and draft first, dispatch the workflow on that tag, verify the four attachments, then publish the draft. Also dispatch it explicitly if the release is created using a workflow token that suppresses further events. A missing asset breaks the corresponding install and manual update commands. Remote updates still work.
+
+For a local packaging check, run `RELEASE_VERSION=v0.2.0-rc.2 python3 scripts/ci/agent_assets.py` in a clean checkout. Leave `RELEASE_VERSION` unset for development.
