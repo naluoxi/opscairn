@@ -1,14 +1,10 @@
 #!/bin/bash
+# Parse the complete function before a streamed download can change the host.
+install_macos_agent() {
 set -euo pipefail
+# @INSTALL_OUTPUT@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 umask 077
-
-fail() {
-  printf '\n错误：%s\nError: %s\n' "$1" "$2" >&2
-  exit 1
-}
-
-printf '\n%s\n%s\n%s\n' 'OpsCairn Agent | macOS' '----------------------------------------' '检查运行环境 / Checking the host' >&2 || :
 
 server= endpoint= token= ca_sha256= allow_http=false replace_agent=
 update_agent= update_from= update_arch= update_mode= force=false
@@ -314,6 +310,7 @@ apply_policy() {
 cleanup() {
   local status=$?
   trap - EXIT HUP INT TERM
+  finish_step failed
   set +e
   if [ "$success" = false ]; then
     if [ "$update_needs_restart" = true ]; then
@@ -331,14 +328,18 @@ cleanup() {
         : # The original binary and job are still in place.
       elif ! job_read >/dev/null &&
         { [ "$binary_replaced" = false ] || mv -f "$work/previous-agent" "$binary"; }; then
-        load_job || printf '%s\n' '旧二进制已恢复，请核对 launchd 服务' 'The previous binary was restored. Check the launchd service.' >&2
+        if load_job; then
+          message '[回滚] 已恢复原服务' '[Rollback] Previous service restored' >&2
+        else
+          message '旧二进制已恢复，请核对 launchd 服务' 'The previous binary was restored. Check the launchd service.' >&2
+        fi
       else
-        printf '%s\n' '无法确认回滚，旧二进制保留在安装目录下的临时目录，请人工核实' 'Rollback could not be confirmed. Check the previous binary retained in the temporary directory under the installation directory.' >&2
+        message '无法确认回滚，旧二进制保留在安装目录下的临时目录，请人工核实' 'Rollback could not be confirmed. Check the previous binary retained in the temporary directory under the installation directory.' >&2
         work=
       fi
     elif [ "$published_plist" = true ]; then
       if job_matches; then unload_job; fi
-      printf '%s\n' '安装未确认；本地身份和服务配置保留，请先核实 Panel' 'Installation was not confirmed. The local identity and service configuration were retained. Check Panel before retrying.' >&2
+      message '安装未确认；本地身份和服务配置保留，请先核实 Panel' 'Installation was not confirmed. The local identity and service configuration were retained. Check Panel before retrying.' >&2
     fi
   fi
   [ -z "$plist_tmp" ] || rm -f "$plist_tmp"
@@ -373,12 +374,16 @@ if [ -n "$update_agent" ]; then
   fi
   [ "$installed" = "$update_from" ] || fail '本机版本与 Panel 记录不一致' \
       'The installed version does not match the version recorded in Panel.'
-  as_agent "$binary" -state "$state" -check-update-agent "$update_agent"
+  quiet as_agent "$binary" -state "$state" -check-update-agent "$update_agent"
 fi
 
-printf '\n%s\n' '下载并校验安装包 / Downloading and verifying the package' >&2 || :
-curl --disable -fsSL --proto "$protocols" --proto-redir '=https' --tlsv1.2 --output "$work/agent.tar.gz" "${server%/}/api/agent/artifacts/$asset" ||
+manager=LaunchAgent
+if [ "$install_mode" = darwin-launchdaemon ]; then manager=LaunchDaemon; fi
+banner "${update_from:+$update_from -> }$version" "macOS / $package_arch" "$manager"
+download_step
+download_file --disable -fSL --proto "$protocols" --proto-redir '=https' --tlsv1.2 --output "$work/agent.tar.gz" "${server%/}/api/agent/artifacts/$asset" ||
   fail 'Agent 安装包下载失败' 'Could not download the Agent package.'
+verify_step
 matches_sha256 "$expected" "$work/agent.tar.gz" || fail 'Agent 安装包 SHA-256 校验失败' 'The Agent package SHA-256 did not match.'
 tar -tzf "$work/agent.tar.gz" > "$work/entry-list"
 # Older packages contain only the executable. Current packages add two notices.
@@ -398,8 +403,10 @@ fi
 supports_update=false
 if [ "$(as_agent "$work/opscairn-agent" --service-template-version 2>/dev/null || :)" = 2 ]; then supports_update=true; fi
 if [ -n "$update_agent" ]; then
-  as_agent "$work/opscairn-agent" -state "$state" -check-update-agent "$update_agent"
+  step 2 '核对身份并备份当前版本' 'Verify identity and back up current version'
+  quiet as_agent "$work/opscairn-agent" -state "$state" -check-update-agent "$update_agent"
   cp -p "$binary" "$work/previous-agent"
+  step 3 '替换程序并重启服务' 'Replace executable and restart service'
   update_needs_restart=true
   unload_job || fail '无法确认旧服务已停止；未替换二进制' 'Could not confirm the old service stopped. Its binary was not replaced.'
   if [ "$old_support" = true ]; then
@@ -423,26 +430,26 @@ else
         'The Agent CA SHA-256 did not match.'
   fi
 
-  printf '\n%s\n' '校验身份并配置服务 / Checking the Agent identity and configuring the service' >&2 || :
   if [ "$install_mode" = darwin-launchdaemon ]; then chmod 644 "$work/controlplane-ca.pem"; fi
   if [ -n "$replace_agent" ]; then
-    as_agent "$work/opscairn-agent" -state "$state" -token "$token" -check-replacement "$replace_agent"
+    step 2 '重新接入 Panel' 'Re-enroll with Panel'
+    quiet as_agent "$work/opscairn-agent" -state "$state" -token "$token" -check-replacement "$replace_agent"
     if job_read >/dev/null; then unload_job || fail '无法确认旧任务已停止；未注册' \
         'Could not confirm the old job stopped. Enrollment was not attempted.'; fi
-    as_agent "$work/opscairn-agent" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -replace-agent "$replace_agent" -enroll-only ||
+    quiet as_agent "$work/opscairn-agent" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -replace-agent "$replace_agent" -enroll-only ||
       fail '恢复未确认；先核实 Panel 和本地身份，勿重放原命令' \
           'Recovery was not confirmed. Check Panel and the local identity before issuing another command.'
     token=
+    step 3 '启动原服务' 'Start existing service'
     supports_update=$old_support
     apply_policy
     load_job || fail '新身份已保存，原服务未稳定启动；保留材料，请核实 Panel 和原服务' \
         'The new identity was saved but the original service did not stay running. Check Panel and the original service before retrying.'
     success=true
-    printf '\n%s\n' '----------------------------------------' >&2 || :
-    printf '%s\n' 'macOS Agent 已按原服务定义启动，请在 Panel 核对原资产'
-    printf '%s\n' 'The original Agent service was restarted. Verify the original asset in Panel.' >&2 || :
+    install_result '已重新接入，服务已启动' 'Agent re-enrolled and running'
     exit 0
   fi
+  step 2 '注册 Agent' 'Enroll Agent'
   plist_tmp=$(mktemp "$plist_dir/.$label.XXXXXXXX")
   printf '{}\n' > "$plist_tmp"
   plutil -convert xml1 "$plist_tmp"
@@ -473,11 +480,12 @@ else
 
   ln "$work/opscairn-agent" "$binary" || fail '可执行文件已存在；原文件已保留' 'The executable already exists. The original file was retained.'
   touch "$root/registration-attempt"
-  if ! as_agent "$binary" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -enroll-only; then
+  if ! quiet as_agent "$binary" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -enroll-only; then
     fail '注册未确认，令牌可能已消费，请先核实 Panel、本地身份和尝试记录' \
         'Enrollment was not confirmed and the token may have been used. Check Panel, the local identity and the attempt record before retrying.'
   fi
   token=
+  step 3 '配置并启动服务' 'Configure and start service'
   ln "$plist_tmp" "$plist" || fail '服务配置已存在；原文件已保留' 'The service configuration already exists. The original file was retained.'
   rm "$plist_tmp"
   plist_tmp=
@@ -489,6 +497,10 @@ else
 fi
 
 success=true
-printf '\n%s\n' '----------------------------------------' >&2 || :
-printf '%s\n' 'macOS Agent 服务已启动，请在 Panel 核对同一资产的在线状态和版本'
-printf '%s\n' 'Agent service started. Check the online status and version of the same asset in Panel.' >&2 || :
+if [ -n "$update_agent" ]; then
+  install_result "Agent 已更新至 $version，服务已启动" "Agent updated to $version and running"
+else
+  install_result 'Agent 服务已启动' 'Agent service started' 'Agent 安装成功！' 'Agent installed successfully!'
+fi
+}
+install_macos_agent "$@"

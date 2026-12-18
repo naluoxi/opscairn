@@ -105,7 +105,7 @@ func TestStreamedInstallerRequiresCompleteFunction(t *testing.T) {
 		check := exec.Command("bash", "-s")
 		check.Stdin = strings.NewReader(strings.Join(lines[:cut], "\n"))
 		output, _ := check.CombinedOutput()
-		for _, text := range []string{"请以 root", "当前系统未运行", "Agent 服务已启用"} {
+		for _, text := range []string{"请以 root", "当前系统未运行", "Agent 服务已启动", "Run the installation command as root", "[1/3]"} {
 			if strings.Contains(string(output), text) {
 				t.Fatalf("truncated prefix executed at line %d", cut)
 			}

@@ -23,6 +23,9 @@ import (
 //go:embed assets/*.json assets/install.sh assets/linux-services.sh assets/service-migration.sh
 var assets embed.FS
 
+//go:embed assets/installer-output.sh
+var installerOutput string
+
 //go:embed assets/release-update.sh
 var releaseUpdateScript string
 
@@ -181,7 +184,8 @@ func (s *Service) Script() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	content := strings.ReplaceAll(string(template), "# @LINUX_SERVICES@", string(services))
+	content := strings.ReplaceAll(string(template), "# @INSTALL_OUTPUT@", installerOutput)
+	content = strings.ReplaceAll(content, "# @LINUX_SERVICES@", string(services))
 	content = strings.ReplaceAll(content, "# @SERVICE_MIGRATION@", string(migration))
 	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)
 	content = strings.ReplaceAll(content, "# @AGENT_TARGETS@", choices.String())

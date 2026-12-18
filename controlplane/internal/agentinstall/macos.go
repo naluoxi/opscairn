@@ -37,6 +37,7 @@ func (s *Service) MacOSScript(targets []Target) []byte {
 			pattern, shellQuote(target.Filename), shellQuote(target.SHA256), shellQuote(target.Arch))
 	}
 	return []byte(strings.NewReplacer(
+		"# @INSTALL_OUTPUT@", installerOutput,
 		"# @MACOS_DAEMON@", macOSDaemonTemplate,
 		"# @RELEASE_UPDATE@", releaseUpdateScript,
 		"# @AGENT_TARGETS@", cases.String(),

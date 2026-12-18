@@ -224,7 +224,7 @@ func TestSystemdOnlyUpgradeArguments(t *testing.T) {
 			args = append(args, tc.extra)
 		}
 		cmd := exec.Command("bash", args...)
-		cmd.Env = append(os.Environ(), "TEST_INIT="+tc.init)
+		cmd.Env = append(os.Environ(), "LC_ALL=C", "TEST_INIT="+tc.init)
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
 			t.Fatalf("%s %s: %v: %s", tc.init, tc.extra, err, out)
 		}

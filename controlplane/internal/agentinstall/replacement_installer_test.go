@@ -156,6 +156,8 @@ case "$1" in
   --version) printf 'version\n' >> "$TEST_TRACE"; echo "${TEST_VERSION:-v1}"; exit 0 ;;
   --service-template-version) test "${TEST_LEGACY:-0}" != 1 || exit 2; echo 2; exit 0 ;;
   --check-identity|--check-replacement|--check-update-agent)
+    echo "identity probe noise"
+    echo "identity probe stderr" >&2
     printf 'check\n' >> "$TEST_TRACE"
     test "${TEST_CHECK_FAIL:-0}" != 1
     exit $? ;;
@@ -260,7 +262,7 @@ func (f *installerFixture) runArgs(t *testing.T, arguments []string, extra ...st
 	command := exec.CommandContext(ctx, "/bin/bash", arguments...)
 	command.Dir = f.root
 	command.Stdin = strings.NewReader(f.script)
-	command.Env = append(os.Environ(), "PATH="+filepath.Join(f.root, "commands")+":"+os.Getenv("PATH"), "BASH_ENV=", "TMPDIR=", "TEST_ROOT="+f.root, "TEST_STATE="+f.state, "TEST_TRACE="+f.trace)
+	command.Env = append(os.Environ(), "PATH="+filepath.Join(f.root, "commands")+":"+os.Getenv("PATH"), "BASH_ENV=", "TMPDIR=", "LC_ALL=", "LC_MESSAGES=", "LANG=zh_CN.UTF-8", "TEST_ROOT="+f.root, "TEST_STATE="+f.state, "TEST_TRACE="+f.trace)
 	command.Env = append(command.Env, extra...)
 	output, err := command.CombinedOutput()
 	if bytes.Contains(output, []byte("must-not-appear-in-installer-output")) {
@@ -305,8 +307,12 @@ func TestInstallerReplacementAdmissionPrecedesStoppingService(t *testing.T) {
 			if name == "identity-check-failure" {
 				environment = append(environment, "TEST_CHECK_FAIL=1")
 			}
-			if output, err := f.run(t, true, environment...); err == nil {
+			output, err := f.run(t, true, environment...)
+			if err == nil {
 				t.Fatalf("failure injection unexpectedly installed: %s", output)
+			}
+			if name == "identity-check-failure" && (!bytes.Contains(output, []byte("identity probe stderr")) || !bytes.Contains(output, []byte("[错误]"))) {
+				t.Fatalf("missing preflight diagnostic: %s", output)
 			}
 			if events := f.events(t); strings.Contains(events, "stop\n") || strings.Contains(events, "start\n") || strings.Contains(events, "replace-enroll\n") {
 				t.Fatalf("admission failure changed service or identity: %s", events)
@@ -551,7 +557,7 @@ func TestInstallerServiceFailureKeepsNewIdentityForReinstall(t *testing.T) {
 				}
 			}
 			output, err := f.run(t, false, test.failure)
-			if err == nil || !strings.Contains(string(output), test.diagnostic) || !strings.Contains(string(output), "身份已保留") || strings.Contains(string(output), "Agent 服务已启用并启动") {
+			if err == nil || !strings.Contains(string(output), test.diagnostic) || !strings.Contains(string(output), "身份已保留") || strings.Contains(string(output), "Agent 服务已启动") {
 				t.Fatalf("service failure did not report the result accurately: %s (%v)", output, err)
 			}
 			assertInstallerWorkspaceRemoved(t, f)
@@ -565,7 +571,7 @@ func TestInstallerServiceFailureKeepsNewIdentityForReinstall(t *testing.T) {
 					t.Fatalf("service rollback discarded newly enrolled %q (%v)", file, err)
 				}
 			}
-			if output, err := f.run(t, false); err != nil || !strings.Contains(string(output), "Agent 服务已启用并启动") {
+			if output, err := f.run(t, false); err != nil || !strings.Contains(string(output), "Agent 服务已启动") {
 				t.Fatalf("reinstall failed to start with preserved identity: %s (%v)", output, err)
 			}
 			assertInstallerWorkspaceRemoved(t, f)
@@ -647,6 +653,38 @@ func TestInstallerRecognizesBuildrootServiceLoops(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(string(output), want) {
 				t.Fatalf("wanted %q, got %s (%v)", want, output, err)
+			}
+		})
+	}
+}
+
+func TestInstallerOutputLocaleAndRedirection(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		env            []string
+		want, unwanted string
+	}{
+		{"Chinese", []string{"LANG=zh_TW.UTF-8"}, "[完成] Agent 服务已启动", "[OK]"},
+		{"English fallback", []string{"LANG=fr_FR.UTF-8"}, "[OK] Agent service started", "[完成]"},
+		{"messages over lang", []string{"LANG=C", "LC_MESSAGES=zh_CN.UTF-8"}, "[完成] Agent 服务已启动", "[OK]"},
+		{"all over messages", []string{"LC_MESSAGES=zh_CN.UTF-8", "LC_ALL=C"}, "[OK] Agent service started", "[完成]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallerFixture(t, false)
+			output, err := f.run(t, false, tc.env...)
+			text := string(output)
+			if err != nil || !strings.Contains(text, tc.want) || !strings.Contains(text, "Linux / amd64  |  systemd") {
+				t.Fatalf("output: %v: %s", err, text)
+			}
+			for _, unwanted := range []string{tc.unwanted, "identity probe", "\x1b", "/__", "----"} {
+				if strings.Contains(text, unwanted) {
+					t.Fatalf("unexpected %q: %s", unwanted, text)
+				}
+			}
+			for _, stage := range []string{"[1/3]", "[2/3]", "[3/3]"} {
+				if strings.Count(text, stage) != 1 {
+					t.Fatalf("missing or repeated step: %s", text)
+				}
 			}
 		})
 	}

@@ -130,7 +130,7 @@ service_command() {
         *) "$unit" "$1" 9>&- ;;
       esac
       ;;
-    openrc) [ -x "$unit" ] && rc-service opscairn-agent "$1" 9>&- ;;
+    openrc) [ -x "$unit" ] && quiet rc-service opscairn-agent "$1" 9>&- ;;
     *) [ -x "$unit" ] && "$unit" "$1" 9>&- ;;
   esac
 }
@@ -292,9 +292,7 @@ running_service_binary() {
 
 uninstall_linux_service() {
   if [ ! -e "$unit" ]; then
-    printf '\n%s\n' '----------------------------------------' >&2 || :
-    printf '%s\n' 'Agent 服务未安装。身份材料已保留。'
-    printf '%s\n' 'The Agent service is not installed. The identity files were retained.' >&2 || :
+    message '[跳过] 未安装 Agent 服务' '[Skip] Agent service is not installed'
     return
   fi
   local installed_binary
@@ -304,15 +302,13 @@ uninstall_linux_service() {
   if service_active; then
     fail 'Agent 仍在运行，未移除服务文件' 'The Agent is still running. The service files were retained.'
   fi
-  service_disable remove || fail '无法移除 Agent 自启规则' 'Could not remove the Agent startup rules.'
+  quiet service_disable remove || fail '无法移除 Agent 自启规则' 'Could not remove the Agent startup rules.'
   rm -f -- "$unit"
   service_reload
   rm -f -- "$installed_binary"
   rmdir "${installed_binary%/*}" /usr/local/lib/opscairn-agent 2>/dev/null || true
   sync
-  printf '\n%s\n' '----------------------------------------' >&2 || :
-  printf '%s\n' 'Agent 服务已卸载。身份与历史版本目录已保留。'
-  printf '%s\n' 'Agent service uninstalled. Identity files and previous version directories were retained.' >&2 || :
+  message "[完成] Agent 已卸载，身份和历史版本已保留" "[OK] Agent removed. Identity and previous versions retained."
 }
 
 # Render revision 1 exactly for comparison and downgrade. Never evaluate the
@@ -561,7 +557,7 @@ prepare_linux_unit() {
     [ "$revision" = 2 ] || ! grep -Fq -- '--disable-remote-update' "$unit" ||
       fail '旧 Agent 无法使用当前服务参数，请在主机上核实服务配置' \
         'The older Agent does not support the current service arguments. Review the service configuration on the host.'
-    printf '%s\n' '保留 systemd 覆盖配置，仅手动更新程序。' \
+    message '保留 systemd 覆盖配置，仅更新程序。' \
         'Keeping the systemd overrides. Only the Agent binary will be updated.' >&2
     return
   fi

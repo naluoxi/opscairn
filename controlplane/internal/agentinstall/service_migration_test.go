@@ -106,7 +106,7 @@ func TestInstallerMigratesAndPreservesLocalPreference(t *testing.T) {
 		f.checkPreference(t, legacy, true)
 	}
 	args := []string{"-s", "--", "--server", "https://isolated.invalid", "--endpoint", "isolated.invalid:9091", "--enable-remote-update"}
-	if output, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0"); err != nil {
+	if output, err := f.runArgs(t, args, "TEST_VERSION=v1.1.0", "LANG=C"); err != nil {
 		t.Fatalf("local opt-in: %v: %s", err, output)
 	}
 	f.checkPreference(t, false, false)
@@ -114,7 +114,7 @@ func TestInstallerMigratesAndPreservesLocalPreference(t *testing.T) {
 
 func TestInstallerDoesNotMigrateLocalOverrides(t *testing.T) {
 	f := newMigrationFixture(t)
-	if output, err := f.migrate(t, nil, "TEST_DROPINS=/etc/example.conf"); err != nil || !bytes.Contains(output, []byte("systemd overrides")) {
+	if output, err := f.migrate(t, nil, "LANG=C", "TEST_DROPINS=/etc/example.conf"); err != nil || !bytes.Contains(output, []byte("systemd overrides")) {
 		t.Fatalf("manual update: %v: %s", err, output)
 	}
 	if body, err := os.ReadFile(f.unit); err != nil || !bytes.Equal(body, f.previousUnit) {
@@ -123,7 +123,7 @@ func TestInstallerDoesNotMigrateLocalOverrides(t *testing.T) {
 	f = newMigrationFixture(t)
 	f.previousUnit = append(f.previousUnit, []byte("# custom directive\n")...)
 	fixtureWrite(t, f.unit, f.previousUnit, 0644)
-	if output, err := f.migrate(t, nil); err == nil || !bytes.Contains(output, []byte("nonstandard")) {
+	if output, err := f.migrate(t, nil, "LANG=C"); err == nil || !bytes.Contains(output, []byte("nonstandard")) {
 		t.Fatalf("expected refusal for locally edited service: %v: %s", err, output)
 	}
 	f.assertUnchanged(t)

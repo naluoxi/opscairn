@@ -85,6 +85,7 @@ func TestMacOSUpdateRejectsMismatchedExecutionModeBeforeSideEffects(t *testing.T
 	cmd := exec.Command("/bin/bash", "-p", "-s", "--", "--server", "https://panel.invalid",
 		"--update-mode", "darwin-launchdaemon", "--update-agent", "f7627100-850f-47ec-9471-dee621c8b9a1",
 		"--update-from", "v1.2.2", "--update-arch", runtime.GOARCH)
+	cmd.Env = append(os.Environ(), "LC_ALL=", "LC_MESSAGES=", "LANG=zh_CN.UTF-8")
 	cmd.Stdin = bytes.NewReader(s.MacOSScript(targets))
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "更新命令与当前执行权限不匹配") {
