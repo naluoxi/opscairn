@@ -67,6 +67,27 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 		}
 		c.JSON(200, item)
 	})
+	settings.GET("/github-download", func(c *gin.Context) {
+		item, err := s.settings.GitHubDownload(c.Request.Context(), actorFrom(c))
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
+	settings.PUT("/github-download", sameOriginMutation(), func(c *gin.Context) {
+		var in systemsettings.GitHubDownloadInput
+		if c.ShouldBindJSON(&in) != nil {
+			settingError(c, systemsettings.ErrInvalid)
+			return
+		}
+		item, err := s.settings.SaveGitHubDownload(c.Request.Context(), actorFrom(c), in)
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
 	settings.GET("/icon-service", func(c *gin.Context) {
 		item, err := s.settings.IconService(c.Request.Context(), actorFrom(c))
 		if err != nil {
