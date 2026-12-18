@@ -148,6 +148,66 @@ owned_file() {
 
 # @MACOS_DAEMON@
 
+# Homebrew and its formulae are user-managed. Never execute them as root,
+# including a --version probe from a LaunchDaemon installation.
+as_brew_user() (
+  umask 022
+  if [ "$uid" = 0 ]; then
+    set -- /usr/bin/sudo -n -H -u "#$brew_uid" -- "$@"
+  fi
+  "$@" </dev/null
+)
+
+brew_executable() {
+  local info
+  [ -f "$1" ] && [ -x "$1" ] || return 1
+  info=$(stat -L -f '%u:%Lp' "$1") || return 1
+  [ "${info%:*}" = "$brew_uid" ] || [ "${info%:*}" = 0 ] || return 1
+  (( (8#${info##*:} & 0022) == 0 ))
+}
+
+smartctl_current() {
+  local output
+  brew_executable "$1" && output=$(as_brew_user "$1" --version 2>/dev/null) || return 1
+  [[ $output =~ ^smartctl[[:space:]]+([0-9]+)\.([0-9]+) ]] &&
+    (( 10#${BASH_REMATCH[1]} > 7 || (10#${BASH_REMATCH[1]} == 7 && 10#${BASH_REMATCH[2]} >= 3) ))
+}
+
+brew_formula() {
+  # A Rosetta shell cannot install into the Apple Silicon prefix as x86_64.
+  local machine=arm64
+  if [ "$brew" = /usr/local/bin/brew ]; then machine=x86_64; fi
+  as_brew_user /usr/bin/arch "-$machine" /usr/bin/env \
+    HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 "$brew" "$@"
+}
+
+ensure_smartmontools() {
+  local brew_uid=$uid prefix brew= tool= action=install
+  if [ "$uid" = 0 ]; then
+    brew_uid=${SUDO_UID:-}
+    if ! [[ "$brew_uid" =~ ^[1-9][0-9]{0,8}$ ]]; then
+      [ -x /opt/homebrew/bin/smartctl ] || [ -x /usr/local/bin/smartctl ]
+      return
+    fi
+  fi
+  # Match the Agent's search order even on Macs with two Homebrew prefixes.
+  for prefix in /opt/homebrew /usr/local; do
+    if [ -z "$brew" ] && brew_executable "$prefix/bin/brew"; then brew=$prefix/bin/brew; fi
+    if [ -x "$prefix/bin/smartctl" ]; then
+      tool=$prefix/bin/smartctl
+      smartctl_current "$tool" && return 0
+      break
+    fi
+  done
+  [ -n "$brew" ] || return 1
+  if [ -n "$tool" ] && brew_formula list --versions smartmontools >/dev/null 2>&1; then
+    action=upgrade
+  fi
+  message '[Homebrew] 安装或更新 smartmontools' '[Homebrew] Install or update smartmontools' >&2
+  brew_formula "$action" --formula smartmontools || return 1
+  smartctl_current "${brew%/*}/smartctl"
+}
+
 valid_update_argument() {
   if plutil -extract ProgramArguments.5 raw -o - "$plist" >/dev/null 2>&1; then
     [ "$(plutil -extract ProgramArguments.5 raw -o - "$plist")" = --disable-remote-update ] &&
@@ -380,6 +440,8 @@ fi
 manager=LaunchAgent
 if [ "$install_mode" = darwin-launchdaemon ]; then manager=LaunchDaemon; fi
 banner "${update_from:+$update_from -> }$version" "macOS / $package_arch" "$manager"
+ensure_smartmontools || message '[提示] 未确认 smartmontools 7.3+，磁盘健康采集可能受限' \
+  '[Note] Could not confirm smartmontools 7.3+. Disk health monitoring may be limited.' >&2
 download_step
 download_file --disable -fSL --proto "$protocols" --proto-redir '=https' --tlsv1.2 --output "$work/agent.tar.gz" "${server%/}/api/agent/artifacts/$asset" ||
   fail 'Agent 安装包下载失败' 'Could not download the Agent package.'
