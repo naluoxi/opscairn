@@ -89,6 +89,9 @@ func (u *Updates) save(ctx context.Context, tx *sql.Tx, t *UpdateTask, state, re
 	}
 	switch state {
 	case "queued":
+		if reason == "preparing_package" || reason == "package_unavailable" {
+			return nil // Cache retries are part of the existing request.
+		}
 		return u.audit(ctx, tx, t, "requested")
 	case "downloading", "applying", "committing":
 		return u.audit(ctx, tx, t, "dispatched")

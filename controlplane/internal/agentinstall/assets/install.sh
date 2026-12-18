@@ -7,6 +7,7 @@ install_agent() {
   umask 077
 
 # @INSTALL_OUTPUT@
+# @PACKAGE_DOWNLOAD@
 
   [ "$(id -u)" = 0 ] || fail '请以 root 权限运行安装命令' 'Run the installation command as root.'
   [ "$(uname -s)" = Linux ] || fail '仅支持 Linux Agent 安装' 'Run this installer on Linux.'
@@ -82,6 +83,8 @@ install_agent() {
     fi
     [ "$#" -ge 2 ] || fail '安装参数缺少值' 'An installer argument is missing its value.'
     case "$1" in
+      --proxy) package_proxy=$2 ;;
+      --ghproxy) ghproxy=$2 ;;
       --server) panel_url=$2 ;;
       --endpoint) endpoint=$2 ;;
       --ca-base64) ca_base64=$2 ;;
@@ -338,10 +341,7 @@ install_agent() {
   if service_enabled; then
     was_enabled=true
   fi
-  download_step
-  download_file --disable --fail --show-error --location --proto "$download_protocols" --proto-redir '=https' --tlsv1.2 \
-    --output "$work/agent.tar.gz" "${panel_url%/}/api/agent/artifacts/$asset" ||
-    fail 'Agent 安装包下载失败，请检查 Panel 连接' 'Could not download the Agent package. Check the connection to Panel.' "$?"
+  download_package # @AGENT_BASE@
   verify_step
   [ "$(service_digest "$work/agent.tar.gz")" = "$expected" ] || fail 'Agent 安装包校验失败，未执行' \
       'Agent package verification failed. The package was not run.'

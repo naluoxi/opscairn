@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Agent 자동 업데이트 설정 변경",
+    "agent.cache.clear": "Agent 패키지 캐시 지우기",
+    "agent.cache.fill": "모든 Agent 패키지 캐시",
     "agent.enrollment.failed": "Agent 등록 미완료",
     "agent.enrollment_token.consumed": "Agent 등록 토큰 사용",
     "agent.enrollment_token.failed": "Agent 등록 토큰 발급 미완료",

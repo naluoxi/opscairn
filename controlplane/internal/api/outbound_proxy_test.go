@@ -213,9 +213,54 @@ FROM users WHERE username='proxy-admin'`); err != nil {
 	if p := readJDBC(); p.Proxy != nil || p.Repository != jdbcworker.MavenCentral || p.Version != 4 {
 		t.Fatal("failed to restore defaults")
 	}
+	const github = "/api/settings/github-download"
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		request(user, method, github+"/cache", nil, 403)
+	}
+	request(user, "POST", github+"/test", nil, 403)
+	request(admin, "POST", github+"/test", nil, 503)
+	request(admin, "GET", github+"/cache", nil, 200)
+	request(admin, "POST", github+"/cache", nil, 503)
+	request(admin, "DELETE", github+"/cache", nil, 503)
+	request(user, "GET", github, nil, 403)
+	request(user, "PUT", github, map[string]string{"version": "0"}, 403)
+	readGitHub := func() systemsettings.GitHubDownloadView {
+		t.Helper()
+		var cfg systemsettings.GitHubDownloadView
+		if err := json.Unmarshal(request(admin, "GET", github, nil, 200), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if cfg := readGitHub(); cfg.Version != 0 || cfg.Proxy != nil || cfg.GHProxy != "" {
+		t.Fatal("unexpected GitHub download defaults")
+	}
+	const prefix = "https://mirror.invalid/github"
+	ghProxy := map[string]string{"type": "http", "address": "fixture.invalid:1080", "username": "test", "password": proxyPassword}
+	request(admin, "PUT", github, map[string]any{"version": "0", "gh_proxy": prefix + "/", "proxy": ghProxy}, 200)
+	request(admin, "PUT", github, map[string]string{"version": "0", "gh_proxy": ""}, 409)
+	request(admin, "PUT", github, map[string]string{"version": "1", "gh_proxy": "http://mirror.invalid"}, 400)
+	delete(ghProxy, "password")
+	request(admin, "PUT", github, map[string]any{"version": "1", "proxy": ghProxy}, 200)
+	if cfg := readGitHub(); cfg.GHProxy != prefix || cfg.Proxy == nil || !cfg.Proxy.HasPassword || cfg.Version != 2 {
+		t.Fatal("GitHub setting update did not preserve the prefix and saved credential")
+	}
+	if err := db.QueryRowContext(ctx, "SELECT value::text FROM system_settings WHERE key='github.download'").Scan(&stored); err != nil ||
+		bytes.Contains([]byte(stored), []byte(proxyPassword)) {
+		t.Fatal("GitHub proxy persisted a plaintext credential")
+	}
+	ghProxy["password"] = ""
+	request(admin, "PUT", github, map[string]any{"version": "2", "proxy": ghProxy}, 200)
+	if cfg := readGitHub(); cfg.Proxy == nil || cfg.Proxy.HasPassword || !iconConfig("GET", nil).Proxy.HasPassword {
+		t.Fatal("GitHub password clear crossed scopes")
+	}
+	request(admin, "PUT", github, map[string]any{"version": "3", "gh_proxy": "", "proxy": map[string]string{"type": "none"}}, 200)
+	if cfg := readGitHub(); cfg.GHProxy != "" || cfg.Proxy != nil || cfg.Version != 4 {
+		t.Fatal("GitHub defaults not restored")
+	}
 	var count, leaked int
 	if err := db.QueryRow(`SELECT count(*),count(*) FILTER (WHERE to_jsonb(a)::text LIKE '%fixture-proxy-secret-only%' OR to_jsonb(a)::text LIKE '%fixture-model-key-only%' OR to_jsonb(a)::text LIKE '%Proxy-Authorization%')
-FROM audit_logs a WHERE action IN ('ai.model.save','system.setting.update')`).Scan(&count, &leaked); err != nil || count != 9 || leaked != 0 {
+FROM audit_logs a WHERE action IN ('ai.model.save','system.setting.update')`).Scan(&count, &leaked); err != nil || count != 13 || leaked != 0 {
 		t.Fatal("unexpected audit count or secret in audit", count, err)
 	}
 }

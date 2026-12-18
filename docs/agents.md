@@ -12,13 +12,15 @@ An Agent is a small service that runs on each managed host. It connects out to t
 | macOS | amd64, arm64 | A LaunchAgent for the signed-in user, or a LaunchDaemon when installed with `sudo` |
 | Windows | amd64, arm64 | The `OpsCairnAgent` service, running as LocalService |
 
-The Panel image bundles all seven Agent packages. For stable and RC builds, installation, replacement and manual updates fetch scripts from [GitHub Releases](https://github.com/naluoxi/opscairn/releases) at the exact Panel tag. The script downloads the package from the specified Panel and checks its SHA-256. Remote updates, including automatic updates, still use the Panel and require no GitHub access. Development builds serve their own installers.
+Stable and RC builds use the [GitHub Release](https://github.com/naluoxi/opscairn/releases) matching the Panel tag. For installation, replacement, reinstallation and manual updates, the host downloads both the script and its platform package from that release. The script verifies the package SHA-256 before installation. The Panel still provides the public CA and enrollment service. Generate a fresh command after upgrading the Panel. Old Panel package URLs have been removed.
 
 ## Install
 
 Open the host under **Assets**, go to its **Agent** tab, choose the operating system and generate a command. The command contains a one-time enrollment token that stays valid for 24 hours. **Allow remote updates** is selected by default on all three platforms. Clear it before generating the command if you want to update only on the host.
 
-Expand the download proxy options to set a network proxy or an HTTPS GHProxy prefix. Leave them blank to use the host settings. Linux and macOS support separate HTTP and HTTPS proxies. GitHub uses HTTPS. These options apply only to the script download and are never saved to the Agent. Omit credentials from proxy URLs. A GHProxy operator can modify the script and read the token. Use only a trusted service. Hosts without GitHub access can run a transferred copy of the matching script from a trusted device. Verify its digest and keep the installer arguments from the Panel command.
+Expand the download proxy options to set a network proxy and an HTTPS GHProxy prefix. Both settings apply to the GitHub script and package downloads for this command only. They are never saved to the Agent. Linux and macOS support separate HTTP and HTTPS proxies. GitHub uses HTTPS. Omit credentials from proxy URLs. Use only a trusted GHProxy operator, who could modify the script and read the token.
+
+Development builds have no release tag. The Panel serves the script. Copy the matching package from the same build’s `dist/agent-assets` to the managed host and set `OPSCAIRN_AGENT_DIR` to its absolute directory in the installer process. On Linux, replace `sudo sh` on the right side of the pipe with `sudo OPSCAIRN_AGENT_DIR=/opt/packages sh`. On Windows set `$env:OPSCAIRN_AGENT_DIR` before running the command.
 
 - **Linux:** the download command requires `curl` and `sh`. Omit `sudo` if already running as root. Installation and manual updates check the available tools and BusyBox options, then use the existing APT, DNF, YUM, Zypper, Pacman, APK or opkg to install missing dependencies such as Bash, tar and flock. If a required tool remains unavailable, setup stops before enrollment or stopping the existing service.
 - **macOS:** run it in Terminal. As a normal user it installs a LaunchAgent, which needs a logged-in desktop session. Using `sudo /bin/bash` on the right side of the pipe installs a LaunchDaemon that runs as the hidden `_opscairn_agent` account.
@@ -43,11 +45,21 @@ The identity folder holds the Agent's certificate and private key. Keep it when 
 
 ## Update
 
-The Panel uses the Agent bundled in its image, including release candidates. You can skip intermediate versions. As an administrator, edit the host under **Assets** and open **Agent** to see the reported version, target and progress. Refreshing the page restores the current task.
+The Panel uses the Agent version pinned in its build manifest, including release candidates. You can skip intermediate versions. As an administrator, edit the host under **Assets** and open **Agent** to see the reported version, target and progress. Refreshing the page restores the current task.
 
 ### Remote updates
 
-Standard Linux, macOS and Windows installations can update to a newer version for the same operating system and architecture. The Agent downloads and verifies the package over its existing mutual TLS connection. No additional inbound port is needed.
+Standard Linux, macOS and Windows installations can update to a newer version for the same operating system and architecture. The Agent downloads and verifies the package over its existing mutual TLS connection. No additional inbound port is needed. The managed host needs no GitHub access.
+
+The Panel downloads each required archive from GitHub on demand, checks its size and SHA-256 against the embedded manifest and caches it on persistent storage. Concurrent requests for the same package share a download. The host remains usable during preparation. Automatic tasks retry after a download or verification failure. If an immediate update expires or is cancelled, confirm it again to retry.
+
+Administrators can set an HTTPS GHProxy prefix and an HTTP or SOCKS5 proxy under **Settings → GitHub downloads**. Leaving the proxy unconfigured uses the Panel’s environment. Hosts do not receive these settings. For offline remote updates, place the original release archives under `/var/lib/opscairn/cache/agents/<tag>/` inside the Panel container. Keep the original filenames. The Panel verifies cached archives before sending them over mutual TLS.
+
+Select **Test connection** to read the header of a Linux package for the current release using the settings in the form. This leaves the saved settings and cache unchanged. The Panel verifies the complete package when it downloads it.
+
+**Agent package cache** shows the count and total size of verified packages for the current release. Expand **Cache details** to see each platform’s package size, status and any failure reason. Save any changes to the download settings, then select **Cache all** to fetch missing or damaged packages. Downloads continue after you leave the page. **Clear cache** asks for confirmation and removes only current-version packages, keeping active downloads and packages needed by unfinished updates. Before clearing an offline cache, make sure you can restore its contents.
+
+The Panel checks the cache daily and removes older release archives more than 30 days old. It keeps the current release and any version referenced by an unfinished task or a task completed in the last 30 days.
 
 Allowing remote updates means trusting the Panel to supply executable code. Protect the Panel and its image source. The new version runs under the existing service account.
 
@@ -65,11 +77,11 @@ To allow remote updates again, edit the manual update or reinstall command on th
 
 ### Manual updates and migration
 
-Older Agents need one manual update first. Check the target version and **Allow future remote updates**, choose **View update command**, then run the command on the host. On macOS use the original login account for a LaunchAgent or an administrator shell for a LaunchDaemon. On Windows run PowerShell as administrator. The installer migrates recognized standard service definitions and preserves the identity and endpoint. Maintain custom services through their original deployment procedure. The installer preserves systemd overrides, which prevent remote updates.
+Agents without remote update support need one manual update first. Check the target version and **Allow future remote updates**, choose **View update command**, then run the command on the host. On macOS use the original login account for a LaunchAgent or an administrator shell for a LaunchDaemon. On Windows run PowerShell as administrator. The installer migrates recognized standard service definitions and preserves the identity and endpoint. Maintain custom services through their original deployment procedure. The installer preserves systemd overrides, which prevent remote updates.
 
 If a Linux Agent does not report its installation method, the Panel only offers a manual upgrade to a newer version. All five service managers use the same `--server` and `--update-agent` arguments. The installer detects the architecture, version and service manager locally. It checks the service template, permissions, process and arguments, identity and certificates. Changes to the running process or definition during download abort the update. Forced reinstalls and downgrades still require the expected source version and architecture.
 
-For a standard installation, the tab also offers a reinstall command when the versions match, or a downgrade command showing both versions when the bundled Agent is older. These commands include `--force` (`-Force` on Windows) and preserve the Agent's identity. Development builds do not offer these commands.
+For a standard installation, the tab also offers a reinstall command when the versions match, or a downgrade command showing both versions when the target Agent is older. These commands include `--force` (`-Force` on Windows) and preserve the Agent's identity. Development builds do not offer these commands.
 
 When downgrading Linux to a version that lacks the remote update flag, use an installer that supports service template migration. Older installers cannot migrate the new template.
 

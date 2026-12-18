@@ -131,6 +131,21 @@ try {
   const paused = await remote({ ...available, update_task: pausedTask })
   assert.match(paused.taskText, /暂停/)
   assert.equal(paused.canUpgrade, true)
+  const preparingTask = { ...task, status: 'queued', reason: 'preparing_package' }
+  for (const source of ['manual', 'automatic']) {
+    const preparing = await remote({ ...available, update_task: { ...preparingTask, source } })
+    assert.match(preparing.taskText, /准备更新包/)
+    assert.equal(preparing.locked, false, 'Panel download does not lock the Agent')
+    assert.equal(preparing.canUpgrade, source === 'automatic', 'Only automatic preparation can be preempted')
+    assert.equal(preparing.running, source === 'manual')
+  }
+  const missing = { ...preparingTask, reason: 'package_unavailable' }
+  const retry = await remote({ ...available, update_task: missing })
+  assert.match(retry.taskText, /自动重试/)
+  assert.equal(retry.canUpgrade, true)
+  const cancelled = await remote({ ...available, update_task: { ...missing, source: 'manual', status: 'cancelled' } })
+  assert.match(cancelled.taskText, /请稍后重试/)
+  assert.equal(cancelled.canUpgrade, true)
   agentEnrollmentApi.status = async () => ({ ...available, update_task: pausedTask })
   await enrollment.load()
   await enrollment.showUpdateCommand()
@@ -273,30 +288,39 @@ try {
   const { downloadOptions, downloadCommand, releaseTag } = await server.ssrLoadModule('/src/utils/agentDownload.ts')
   assert.equal(releaseTag('v0.0.1-dev-1f94af092821'), false)
   assert.equal(releaseTag('v0.2.0'), true)
-  const url = 'https://github.com/naluoxi/opscairn/releases/download/v0.2.0-rc.1/'
+  const url = 'https://github.com/naluoxi/opscairn/releases/download/v0.2.0-rc.2/'
   const curl = "curl --disable -fsSL --proto '=https' "
   const command = curl + `'${url}install.sh' | sudo sh -s -- --server 'https://panel.example' --token 'unit-fixture'`
   const proxy = 'http://127.0.0.1:7890'
   const options = { ...downloadOptions(), proxy, ghProxy: 'https://mirror.example/github///', trusted: true }
   const mirror = 'https://mirror.example/github/'
-  const proxied = command.replace(curl, curl + `--proxy '${proxy}' `).replace(url, mirror + url)
+  const installerArgs = ` --proxy '${proxy}' --ghproxy '${mirror}'`
+  const proxied = command.replace(curl, curl + `--proxy '${proxy}' `).replace(url, mirror + url) + installerArgs
   assert.equal(downloadCommand(command, options, false).command, proxied)
+  assert.equal(downloadCommand(command, { ...options, proxy: '' }, false).command,
+    command.replace(url, mirror + url) + ` --ghproxy '${mirror}'`)
   assert.match(downloadCommand(command, { ...options, proxy: 'http://proxy.example:80' }, false).command, /proxy.example:80'/)
   const mac = curl + `'${url}install-macos.sh' | sudo /bin/bash -p -s -- --update-agent 'old-agent'`
   const httpProxy = 'http://[::1]:7891'
   assert.equal(downloadCommand(mac, { ...options, separate: true, httpProxy }, false).command,
-    `http_proxy='${httpProxy}' https_proxy='${proxy}' ` + mac.replace(url, mirror + url))
+    `http_proxy='${httpProxy}' https_proxy='${proxy}' ` + mac.replace(url, mirror + url) + installerArgs)
+  assert.equal(downloadCommand(mac, { ...downloadOptions(), separate: true, httpProxy }, false).command,
+    `http_proxy='${httpProxy}' ` + mac, 'HTTP_PROXY does not control HTTPS package downloads')
   const ps = `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((iwr -UseBasicParsing -ErrorAction Stop -Uri '${url}install.ps1').RawContentStream.ToArray()))) -Token 'unit-fixture'`
-  assert.equal(downloadCommand(ps, options, true).command, ps.replace('-Uri', `-Proxy '${proxy}' -Uri`).replace(url, mirror + url))
+  assert.equal(downloadCommand(ps, options, true).command,
+    ps.replace('-Uri', `-Proxy '${proxy}' -Uri`).replace(url, mirror + url) + ` -Proxy '${proxy}' -GHProxy '${mirror}'`)
+  const update = ps.replace('install.ps1', 'update.ps1').replace('-Token', '-ExpectedAgentId')
+  assert.equal(downloadCommand(update, { ...downloadOptions(), proxy }, true).command,
+    update.replace('-Uri', `-Proxy '${proxy}' -Uri`) + ` -Proxy '${proxy}'`)
   assert.equal(downloadCommand(ps, options, false).error, 'unsupported')
   assert.equal(downloadCommand(command, { ...options, ghProxy: proxy }, false).error, 'prefix')
-  for (const unsafe of ["https://example.com/'", 'http://user:password@host', 'https://proxy.example/?q=token',
+  for (const unsafe of ["https://example.com/'", 'https://...', 'http://user:password@host', 'https://proxy.example/?q=token',
     'https://proxy.example/#fragment', 'https://host/../path', "https://proxy.example/’", 'https://host/$(foo)', 'https://host/\nscript']) {
     assert.equal(downloadCommand(command, { ...options, proxy: unsafe }, false).error, 'proxy')
     assert.equal(downloadCommand(ps, { ...options, ghProxy: unsafe }, true).error, 'prefix')
   }
   const preview = await setup(Enrollment, { hostId: 'host-two' })
-  agentEnrollmentApi.status = async () => ({ ...active, version: 'v0.2.0-rc.1', bound: false, agent_id: '' })
+  agentEnrollmentApi.status = async () => ({ ...active, version: 'v0.2.0-rc.2', bound: false, agent_id: '' })
   await preview.load()
   clearTimeout(preview.timer)
   let requests = 0

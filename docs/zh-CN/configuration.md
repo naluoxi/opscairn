@@ -15,14 +15,15 @@ Panel 读取 `/etc/opscairn/config.yaml`，Compose 文件将部署目录中的 `
 
 | 配置项 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `server.addr` | `SERVER_ADDR` | `:8080` | 控制台、API 和安装文件下载的 HTTP 监听地址 |
+| `server.addr` | `SERVER_ADDR` | `:8080` | 控制台、API 和 Agent 公共 CA的 HTTP 监听地址 |
 | `server.trusted_proxies` | | `[]` | 认证限流采纳哪些代理发来的 `X-Forwarded-For`。填写代理 IP 或 CIDR，空列表按 TCP 对端地址计数。 |
 | `agent.tls_listen` | | `:9091` | Agent 双向 TLS 连接的监听地址 |
 | `agent.tls_sans` | | `["localhost", "127.0.0.1"]` | 写入 Panel TLS 证书的 IP 地址和域名，须包含 Agent 连接 Panel 时使用的全部地址 |
 | `agent.listen` | `AGENT_LISTEN` | `:9090` | 本地开发用的明文 Agent 监听地址，生产环境应绑定到回环地址 |
 | `agent.online_threshold_seconds` | | `30` | 超过该时长未收到心跳时，主机显示为离线 |
 | `enrollment.agent_endpoint` | `ENROLLMENT_AGENT_ENDPOINT` | | Agent 连接的 `host:port`，从控制台安装 Agent 时必须设置 |
-| `enrollment.public_url` | `ENROLLMENT_PUBLIC_URL` | 浏览器访问控制台时使用的地址 | 受管主机下载安装文件的地址 |
+| `enrollment.public_url` | `ENROLLMENT_PUBLIC_URL` | 浏览器访问控制台时使用的地址 | 主机获取公共 CA 和开发版脚本的 Panel 地址 |
+| `enrollment.artifacts_dir` | `ENROLLMENT_ARTIFACTS_DIR` | `/var/lib/opscairn/cache/agents` | 远程更新包缓存根目录，默认位于工作区数据目录下，按版本标签分目录存放 |
 | `enrollment.token_ttl_hours` | `ENROLLMENT_TOKEN_TTL_HOURS` | `24` | 安装命令的有效期 |
 | `auth.cookie_secure` | `AUTH_COOKIE_SECURE` | `false` | 控制台启用 HTTPS 后设为 `true` |
 | `auth.session_ttl_hours` | | `72` | 登录会话的有效期 |

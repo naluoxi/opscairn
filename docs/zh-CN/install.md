@@ -12,7 +12,7 @@
 | 受管主机 | Linux、macOS 或 Windows，各平台的要求见 [Agent](agents.md) |
 | 网络 | 浏览器和受管主机可以访问 Panel 的 TCP 8080 端口，受管主机还需要能访问 TCP 9091 端口 |
 
-8080 端口以明文 HTTP 提供控制台、API 和 Agent 安装文件，仅适用于可信的局域网。9091 端口承载 Agent 的双向 TLS 连接。如需通过域名或公网访问控制台，请先按 [HTTPS 与反向代理](reverse-proxy.md) 配置 HTTPS。
+8080 端口以明文 HTTP 提供控制台、API 和 Agent 公共 CA，仅适用于可信的局域网。9091 端口承载 Agent 的双向 TLS 连接。如需通过域名或公网访问控制台，请先按 [HTTPS 与反向代理](reverse-proxy.md) 配置 HTTPS。
 
 ## 1. 下载 Compose 文件
 
@@ -65,7 +65,7 @@ EOF
 `config.yaml` 由 Panel 读取：
 
 - `agent.tls_sans`：写入 Panel TLS 证书的地址。Agent 会校验该证书，因此 Agent 连接 Panel 时使用的每个 IP 地址或域名都必须列出。
-- `enrollment.public_url`：受管主机下载安装文件的地址。`enrollment.agent_endpoint`：Agent 的连接地址。
+- `enrollment.public_url`：受管主机获取公共 CA 的 Panel 地址。`enrollment.agent_endpoint`：Agent 的连接地址。
 - `agent.listen`：开发用的明文 Agent 监听地址，此处限定为容器内的回环地址。
 - `personal_space.enabled` 为每个用户启用 Panel 上的文件空间。已有部署请参阅[启用个人空间](configuration.md#启用个人空间)。
 
@@ -89,7 +89,7 @@ docker compose logs controlplane | grep -A1 admin
 ## 4. 接入第一台主机
 
 1. 打开**资产管理**，添加主机，进入该主机的 **Agent** 页。
-2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。该命令从 8080 端口下载安装文件并校验 SHA-256，然后通过 9091 端口完成注册。
+2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。脚本校验安装包的 SHA-256，然后通过 9091 端口完成注册。从 v0.2.0-rc.2 起，主机从 [GitHub Releases](agents.md#安装) 下载脚本和安装包。
 3. 数秒后主机显示为在线，**仪表盘**中开始显示其指标。
 
 如果安装文件可以下载但主机始终离线，请确认目标主机能够访问 `agent_endpoint`，且该地址已列入 `tls_sans`。在 Linux 上可通过 `sudo journalctl -u opscairn-agent -n 50` 查看 Agent 日志。

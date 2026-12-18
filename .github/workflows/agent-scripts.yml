@@ -1,4 +1,4 @@
-name: Agent installer release assets
+name: Agent release assets
 
 on:
   release:
@@ -17,46 +17,80 @@ jobs:
   attach:
     if: github.ref_type == 'tag' && github.repository == 'naluoxi/opscairn'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     env:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
-      - name: Export installers from the exact published Panel image
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export the release stage for this commit
         shell: bash
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
-          image="ghcr.io/$GH_REPO:$TAG"
-          docker pull --platform linux/amd64 "$image"
-          revision=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")
-          version=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image")
-          [[ "$revision" == "$GITHUB_SHA" && "$version" == "$TAG" ]]
-          container=$(docker create --network none "$image")
-          trap 'docker rm "$container" >/dev/null' EXIT
-          for asset in install.sh install-macos.sh install.ps1 update.ps1; do
-            docker cp "$container:/usr/local/share/opscairn/agent-scripts/$asset" "$asset"
-            [[ -s "$asset" && -f "$asset" && ! -L "$asset" ]]
+          docker buildx build --file deploy/Dockerfile --target agent-release \
+            --build-arg SOURCE_REVISION="$GITHUB_SHA" --build-arg RELEASE_VERSION="$TAG" \
+            --output "type=local,dest=$RUNNER_TEMP/release" .
+      - name: Match all seven packages and four scripts to both published Panel images
+        working-directory: ${{ runner.temp }}/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sha256sum agent-assets/* agent-scripts/* > checksums
+          [[ $(wc -l < checksums) == 12 ]] # Includes the embedded manifest.
+          image="ghcr.io/$GH_REPO"
+          docker buildx imagetools inspect --raw "$image:$TAG" > index.json
+          for arch in amd64 arm64; do
+            digest=$(jq -er --arg arch "$arch" '[.manifests[] |
+              select(.platform.os == "linux" and .platform.architecture == $arch) |
+              .digest] | select(length == 1) | .[0]' index.json)
+            docker pull --platform "linux/$arch" "$image@$digest"
+            revision=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image@$digest")
+            version=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image@$digest")
+            [[ "$revision" == "$GITHUB_SHA" && "$version" == "$TAG" ]]
+            container=$(docker create --platform "linux/$arch" --network none "$image@$digest")
+            trap 'docker rm "$container" >/dev/null' EXIT
+            docker cp "$container:/usr/local/share/opscairn/agent-release.sha256" "checksums-$arch"
+            diff -u "checksums-$arch" checksums
+            docker rm "$container" >/dev/null
+            trap - EXIT
           done
+      - name: Parse shell installers
+        working-directory: ${{ runner.temp }}/release/agent-scripts
+        shell: bash
+        run: |
+          set -euo pipefail
           sh -n install.sh
           sed -n '/^#!\/bin\/bash$/,/^OPSCAIRN_BASH_INSTALLER$/p' install.sh | bash -n
           bash -n install-macos.sh
       - name: Parse PowerShell installers
+        working-directory: ${{ runner.temp }}/release/agent-scripts
         shell: pwsh
         run: |
           foreach ($asset in 'install.ps1','update.ps1') {
             [void][scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path $asset)))
           }
-      - name: Attach scripts without replacing any published bytes
+      - name: Attach packages before scripts and preserve existing release assets
+        working-directory: ${{ runner.temp }}/release
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
           gh release view "$TAG" --json assets --jq '.assets[].name' > existing
-          for asset in install.sh install-macos.sh install.ps1 update.ps1; do
+          missing=()
+          for path in agent-assets/*.tar.gz agent-assets/*.zip agent-scripts/*; do
+            asset=${path##*/}
+            [[ -s "$path" && -f "$path" && ! -L "$path" ]]
             if grep -Fxq "$asset" existing; then
-              gh release download "$TAG" -p "$asset" -O - | cmp - "$asset"
+              gh release download "$TAG" -p "$asset" -O - | cmp - "$path"
             else
-              gh release upload "$TAG" "$asset"
+              missing+=("$path")
             fi
+          done
+          for path in "${missing[@]}"; do
+            gh release upload "$TAG" "$path"
           done

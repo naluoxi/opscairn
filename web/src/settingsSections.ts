@@ -54,6 +54,13 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./components/IconServiceSettings.vue'),
   },
   {
+    name: 'github-download-settings',
+    path: 'github-download',
+    titleKey: 'settings.githubDownload.title',
+    requiresAdmin: true,
+    load: () => import('./components/GitHubDownloadSettings.vue'),
+  },
+  {
     name: 'alert-settings',
     path: 'alerts',
     titleKey: 'navigation.settingsSections.alertSettings',

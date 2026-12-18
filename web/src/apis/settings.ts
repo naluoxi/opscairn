@@ -38,7 +38,38 @@ export interface IconService {
   version: string
 }
 
+export interface GitHubDownload {
+  gh_proxy: string
+  proxy?: ProxyView
+  version: string
+}
+
+export interface AgentPackage {
+  os: 'linux' | 'darwin' | 'windows'
+  arch: string
+  size: number
+  state: 'cached' | 'pending' | 'missing' | 'download' | 'timeout' | 'integrity' | 'storage'
+}
+
+export interface AgentCacheStatus {
+  bytes: number
+  packages: AgentPackage[]
+  version: string
+  total: number
+  cached: number
+  pending: number
+  failed: number
+  retained?: number
+}
+
 export const settingsApi = {
+  agentCache: (method: 'GET' | 'POST' | 'DELETE' = 'GET') =>
+    request<AgentCacheStatus>({ url: '/api/settings/github-download/cache', method }),
+  githubDownload: () => request<GitHubDownload>({ url: '/api/settings/github-download' }),
+  testGitHubDownload: (data: { gh_proxy: string; version: string; proxy: ProxyInput }) =>
+    request<{ ok: boolean }>({ url: '/api/settings/github-download/test', method: 'POST', data, timeout: 15000 }),
+  saveGitHubDownload: (data: { gh_proxy: string; version: string; proxy: ProxyInput }) =>
+    request<GitHubDownload>({ url: '/api/settings/github-download', method: 'PUT', data }),
   iconService: () => request<IconService>({ url: '/api/settings/icon-service' }),
   saveIconService: (data: { version: string; proxy: ProxyInput }) =>
     request<IconService>({ url: '/api/settings/icon-service', method: 'PUT', data }),

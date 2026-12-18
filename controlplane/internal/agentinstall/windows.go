@@ -1,12 +1,10 @@
 package agentinstall
 
 import (
-	"archive/zip"
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 )
 
@@ -14,6 +12,9 @@ const windowsScriptPath = "api/agent/install-windows.ps1"
 
 //go:embed assets/installer-output.ps1
 var windowsOutput string
+
+//go:embed assets/download-package.ps1
+var windowsPackageDownload string
 
 //go:embed assets/install-windows.ps1
 var windowsInstallerTemplate string
@@ -23,28 +24,10 @@ var windowsUpdater string
 
 func WindowsUpdateScript() string { return windowsUpdater }
 
-// WindowsTargets also checks the package layout. Older Windows packages did not
-// include an installer, even when their manifest and executable were valid.
 func (s *Service) WindowsTargets() []Target {
 	var targets []Target
 	for _, target := range s.manifest.Targets {
-		if target.OS != "windows" || !s.Available(target) {
-			continue
-		}
-		archive, err := zip.OpenReader(filepath.Join(s.settings.ArtifactsDir, target.Filename))
-		if err != nil {
-			continue
-		}
-		hasInstaller, hasAgent := false, false
-		for _, entry := range archive.File {
-			if !entry.Mode().IsRegular() {
-				continue
-			}
-			hasInstaller = hasInstaller || entry.Name == "install-agent.ps1"
-			hasAgent = hasAgent || entry.Name == "opscairn-agent.exe"
-		}
-		_ = archive.Close()
-		if hasInstaller && hasAgent {
+		if target.OS == "windows" {
 			targets = append(targets, target)
 		}
 	}
@@ -69,8 +52,10 @@ func renderWindows(template, version string, targets []Target) []byte {
 			arm64 = target
 		}
 	}
+	template = strings.ReplaceAll(template, "# @PACKAGE_DOWNLOAD@", windowsPackageDownload)
 	return []byte(strings.NewReplacer(
 		"# @INSTALL_OUTPUT@", windowsOutput,
+		"'@AGENT_BASE@'", powerShellLiteral(releaseBase(version)),
 		"'@AGENT_VERSION@'", powerShellLiteral(version),
 		"'@AGENT_AMD64@'", powerShellLiteral(amd64.Filename),
 		"'@AGENT_ARM64@'", powerShellLiteral(arm64.Filename),

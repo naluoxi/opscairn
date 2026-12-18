@@ -11,8 +11,7 @@ from web_assets import embedded_web_console
 
 
 def build_release_scripts(version, sha):
-    # The bytes hashed by the release installers must be the exact archives
-    # shipped in this Panel image, not a second build on a different runner.
+    # Verify the exact archives in the manifest before rendering the installers.
     if os.environ.get("RELEASE_VERSION"):
         subprocess.run(["go", "run", "-mod=readonly", "./controlplane/cmd/agent-scripts",
                         "-version", version, "-commit", sha], check=True)

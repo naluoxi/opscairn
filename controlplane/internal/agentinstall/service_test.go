@@ -37,8 +37,8 @@ func TestArtifactIntegrityAndCommandQuoting(t *testing.T) {
 	if err := os.WriteFile(filename, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if s.Ready() {
-		t.Fatal("accepted equal-length tampered archive")
+	if !s.Ready() {
+		t.Fatal("script availability depends on disk contents")
 	}
 	if _, _, err := s.OpenArtifact(target.Filename); err == nil {
 		t.Fatal("served tampered archive")

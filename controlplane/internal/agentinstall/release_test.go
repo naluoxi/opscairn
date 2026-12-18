@@ -62,7 +62,12 @@ func TestReleaseScripts(t *testing.T) {
 	}
 	for name, system := range map[string]string{"install.sh": "linux", "install-macos.sh": "darwin", "install.ps1": "windows", "update.ps1": "windows"} {
 		script := string(scripts[name])
-		if !strings.Contains(script, m.Version) || strings.Contains(script, "@INSTALL_OUTPUT@") || strings.Contains(script, "@AGENT_") || strings.Contains(script, "@SHA_") {
+		base := "https://github.com/naluoxi/opscairn/releases/download/" + m.Version + "/"
+		if !strings.Contains(script, base) || strings.Contains(script, "/api/agent/artifacts/") {
+			t.Errorf("%s: expected only release assets for Agent packages", name)
+		}
+		if strings.Contains(script, "@INSTALL_OUTPUT@") || strings.Contains(script, "@PACKAGE_DOWNLOAD@") ||
+			strings.Contains(script, "@AGENT_") || strings.Contains(script, "@SHA_") {
 			t.Fatalf("incomplete %s", name)
 		}
 		for _, target := range m.Targets {

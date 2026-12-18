@@ -66,7 +66,7 @@ func newMigrationFixture(t *testing.T) *installerFixture {
 	fixtureWrite(t, filepath.Join(proc, "stat"), []byte("123 (opscairn-agent) S "+strings.Repeat("0 ", 18)+"456\n"), 0444)
 	fixtureWrite(t, filepath.Join(proc, "status"), []byte("Uid:\t0\t0\t0\t0\n"), 0444)
 	fixtureWrite(t, filepath.Join(proc, "cmdline"), []byte(f.binary+"\x00--endpoint\x00isolated.invalid:9091\x00--state\x00"+f.state+"/agent-state.json\x00"), 0600)
-	f.script = strings.Replace(f.script, "version='v1'", "version='v1.1.0'", 1)
+	f.script = strings.ReplaceAll(f.script, "v1.0.0", "v1.1.0")
 	return f
 }
 

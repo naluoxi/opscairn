@@ -12,7 +12,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
 )
 
-func TestWindowsTargetRequiresInstallerAndAgent(t *testing.T) {
+func TestWindowsReleaseRequiresInstallerAndAgent(t *testing.T) {
 	for _, hasInstaller := range []bool{false, true} {
 		dir := t.TempDir()
 		target := Target{OS: "windows", Arch: "amd64", Filename: "windows.zip"}
@@ -36,11 +36,10 @@ func TestWindowsTargetRequiresInstallerAndAgent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		ok := validWindowsArchive(file, info.Size())
 		_ = file.Close()
-		target.Size = info.Size()
-		s := Service{settings: config.Enrollment{ArtifactsDir: dir}, manifest: Manifest{Targets: []Target{target}}}
-		if ok := len(s.WindowsTargets()) != 0; ok != hasInstaller {
-			t.Fatalf("installer present=%t, target available=%t", hasInstaller, ok)
+		if ok != hasInstaller {
+			t.Fatalf("installer present=%t, archive valid=%t", hasInstaller, ok)
 		}
 	}
 }
@@ -72,7 +71,8 @@ func TestWindowsCommandPinsPackageAndCA(t *testing.T) {
 		t.Fatal("HTTP must check script bytes before passing them to PowerShell")
 	}
 	if strings.Count(script, "Get-FileHash") != 2 ||
-		strings.Count(script, "-MaximumRedirection 0") != 2 ||
+		strings.Count(script, "-MaximumRedirection 0") != 1 ||
+		!strings.Contains(script, "Get-AgentPackage -Asset $asset -OutFile $archive") ||
 		!strings.Contains(script, "9 { $asset = 'windows.zip'; $expectedPackageSha256 = $PackageSha256 }") ||
 		!strings.Contains(script, "12 { $asset = 'windows-arm64.zip'; $expectedPackageSha256 = $Arm64PackageSha256 }") ||
 		!strings.Contains(script, "-ine $expectedPackageSha256") ||
@@ -123,10 +123,6 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 	content := []byte("windows package fixture")
 	digest := fmt.Sprintf("%x", sha256.Sum256(content))
 	target := Target{OS: "windows", Arch: "amd64", Filename: "new-windows.zip", SHA256: digest, Size: int64(len(content))}
-	path := filepath.Join(dir, target.Filename)
-	if err := os.WriteFile(path, content, 0600); err != nil {
-		t.Fatal(err)
-	}
 	service := Service{
 		settings: config.Enrollment{ArtifactsDir: dir},
 		manifest: Manifest{Version: "v0.83.2-rc.1", Targets: []Target{target}},
@@ -158,11 +154,8 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 	if err != nil || !strings.Contains(command, "-Force") || !strings.Contains(command, "-ExpectedAgentId '"+id+"'") {
 		t.Fatal("forced Windows downgrade omitted its switch or identity", err)
 	}
-	if err := os.WriteFile(path, []byte(strings.Repeat("x", len(content))), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.UpdateCommand("https://panel.example", id, "v0.83.1", "windows", "amd64", "", true); err == nil {
-		t.Fatal("corrupt package was accepted")
+	if targets := service.WindowsTargets(); len(targets) != 1 || targets[0] != target {
+		t.Fatal("missing local package hid a published Windows target")
 	}
 }
 

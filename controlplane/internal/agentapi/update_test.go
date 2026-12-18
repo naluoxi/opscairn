@@ -77,13 +77,21 @@ func TestUpdateAdmission(t *testing.T) {
 }
 
 type testUpdatePackages struct {
-	manifest agentinstall.Manifest
-	opened   agentinstall.Target
+	manifest  agentinstall.Manifest
+	opened    agentinstall.Target
+	preparing bool
+	failure   error
 }
 
 func (p testUpdatePackages) Manifest() agentinstall.Manifest { return p.manifest }
 func (p testUpdatePackages) UpdateTarget(_, _, _ string) (agentinstall.Target, agentinstall.UpdateAction) {
 	return p.manifest.Targets[0], agentinstall.Upgrade
+}
+
+func (p testUpdatePackages) PruneArtifacts(map[string]bool) error { return nil }
+
+func (p testUpdatePackages) PrepareArtifact(context.Context, agentinstall.Target, func()) (bool, error) {
+	return !p.preparing && p.failure == nil, p.failure
 }
 
 func (p testUpdatePackages) OpenArtifact(name string) (*os.File, agentinstall.Target, error) {
@@ -243,6 +251,12 @@ func testUpdateLifecycle(t *testing.T, platform, arch, method string) {
 	}
 	u.discover(ctx)
 	task := status("queued")
+	check(u.pruneArtifacts(ctx))
+	active, err := u.ActivePackages(ctx)
+	check(err)
+	if !active[pkg.SHA256] {
+		t.Fatal("queued package not protected")
+	}
 	if time.Until(task.due) < 14*time.Minute {
 		t.Fatal("missing automatic grace period")
 	}
@@ -250,6 +264,17 @@ func testUpdateLifecycle(t *testing.T, platform, arch, method string) {
 	if status("queued").ID != task.ID {
 		t.Fatal("duplicate discovery")
 	}
+	u.installer = testUpdatePackages{manifest: m, preparing: true}
+	due(task.ID)
+	if status("queued").Reason != "preparing_package" || h.Updating(c.agentID) || len(c.outCh) != 0 {
+		t.Fatal("cold cache interrupted host")
+	}
+	u.installer = testUpdatePackages{manifest: m, failure: agentinstall.ErrUnavailable}
+	due(task.ID)
+	if next := status("queued"); next.Reason != "package_unavailable" || time.Until(next.due) <= 0 || h.Updating(c.agentID) {
+		t.Fatal("missing download backoff")
+	}
+	u.installer = testUpdatePackages{manifest: m}
 	due(task.ID)
 	task = status("downloading")
 	if offer := (<-c.outCh).GetUpdate(); offer.GetOs() != platform || offer.GetArch() != arch {

@@ -35,6 +35,8 @@ func knownAuditResourceType(value string) bool {
 // Writers and exact action queries also accept codes outside this directory.
 var auditActionCodes = []string{
 	"agent.auto_update",
+	"agent.cache.clear",
+	"agent.cache.fill",
 	"agent.enrollment.failed",
 	"agent.enrollment_token.consumed",
 	"agent.enrollment_token.failed",

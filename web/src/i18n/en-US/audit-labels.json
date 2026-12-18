@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Change automatic Agent updates",
+    "agent.cache.clear": "Clear Agent package cache",
+    "agent.cache.fill": "Cache all Agent packages",
     "agent.enrollment.failed": "Agent enrollment not completed",
     "agent.enrollment_token.consumed": "Consume Agent enrollment token",
     "agent.enrollment_token.failed": "Agent enrollment token issuance not completed",

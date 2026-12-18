@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Modifier les mises à jour automatiques de l’Agent",
+    "agent.cache.clear": "Vider le cache des paquets Agent",
+    "agent.cache.fill": "Mettre tous les paquets Agent en cache",
     "agent.enrollment.failed": "Inscription de l’Agent non terminée",
     "agent.enrollment_token.consumed": "Jeton d’inscription de l’Agent utilisé",
     "agent.enrollment_token.failed": "Émission du jeton d’inscription de l’Agent non terminée",

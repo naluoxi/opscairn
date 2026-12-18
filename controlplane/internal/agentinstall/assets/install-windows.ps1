@@ -19,6 +19,9 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')]
     [string]$CaSha256,
 
+    [string]$Proxy,
+    [string]$GHProxy,
+
     [switch]$DisableRemoteUpdate,
     [switch]$EnableRemoteUpdate,
 
@@ -27,6 +30,7 @@ param(
 )
 
 # @INSTALL_OUTPUT@
+# @PACKAGE_DOWNLOAD@
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
@@ -62,7 +66,7 @@ try {
     Stop-InstallStep
     Write-Host (Get-InstallText ' 下载 Agent 安装包' ' Download Agent package')
     if (-not [Console]::IsOutputRedirected) { $ProgressPreference = 'Continue' }
-    Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri "$base/api/agent/artifacts/$asset" -OutFile $archive
+    Get-AgentPackage -Asset $asset -OutFile $archive
     $ProgressPreference = 'SilentlyContinue'
     Start-InstallStep 1 (Get-InstallText '校验安装包' 'Verify package')
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $expectedPackageSha256) {
@@ -77,7 +81,7 @@ try {
     try {
         $installArgs = @{Endpoint = $Endpoint; CAPath = $ca; EnrollmentToken = $token}
         $installer = Join-Path $folder 'install-agent.ps1'
-        # Development Panels can still serve older ZIP installers.
+        # Local development archives can contain older ZIP installers.
         if ($release -or (Get-Command -Name $installer).Parameters.ContainsKey('SkipBanner')) {
             $installArgs.SkipBanner = $true
         }

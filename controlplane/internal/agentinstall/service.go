@@ -1,5 +1,4 @@
-// Package agentinstall serves only version-bound Agent artifacts. It never
-// downloads from a mirror, derives addresses from HTTP headers or stores tokens.
+// Package agentinstall renders version-bound commands and verifies Agent archives.
 package agentinstall
 
 import (
@@ -35,6 +34,9 @@ var linuxDependencies string
 //go:embed assets/installer-output.sh
 var installerOutput string
 
+//go:embed assets/download-package.sh
+var packageDownload string
+
 //go:embed assets/release-update.sh
 var releaseUpdateScript string
 
@@ -65,20 +67,33 @@ type Manifest struct {
 type Service struct {
 	settings config.Enrollment
 	manifest Manifest
+	cache    *artifactCache
 }
 
-func New(settings config.Enrollment) (*Service, error) {
-	if settings.ArtifactsDir == "" || settings.ValidateAgentEndpoint() != nil {
+func New(settings config.Enrollment, fetch AssetFetcher) (*Service, error) {
+	if settings.ValidateAgentEndpoint() != nil {
 		return nil, nil
 	}
 	content, err := assets.ReadFile("assets/release-manifest.json")
 	if os.IsNotExist(err) {
-		content, err = assets.ReadFile("assets/manifest.json")
+		// Plain source builds have no generated release manifest.
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return fromManifest(settings, content, buildCommit)
+	s, err := fromManifest(settings, content, buildCommit)
+	if err != nil {
+		return nil, err
+	}
+	if s.UsesReleaseScripts() {
+		if !filepath.IsAbs(settings.ArtifactsDir) {
+			return nil, ErrUnavailable
+		}
+		s.settings.ArtifactsDir = filepath.Join(settings.ArtifactsDir, s.manifest.Version)
+		s.cache = &artifactCache{fetch: fetch, entries: make(map[string]*cacheEntry)}
+	}
+	return s, nil
 }
 
 func fromManifest(settings config.Enrollment, content []byte, commit string) (*Service, error) {
@@ -87,15 +102,17 @@ func fromManifest(settings config.Enrollment, content []byte, commit string) (*S
 		return nil, errors.New("the Panel build does not have a matching Agent manifest; use artifacts from the same build")
 	}
 	seen := map[string]bool{}
+	names := map[string]bool{}
 	for _, target := range manifest.Targets {
 		platform := target.OS + "-" + target.Arch
-		if seen[platform] || !safeName.MatchString(target.Filename) || !digestPattern.MatchString(target.SHA256) || target.Size <= 0 || target.Size > 128*1024*1024 {
+		if seen[platform] || names[target.Filename] || !safeName.MatchString(target.Filename) || !digestPattern.MatchString(target.SHA256) || target.Size <= 0 || target.Size > 128*1024*1024 {
 			return nil, ErrUnavailable
 		}
 		if !digestPattern.MatchString(target.BinarySHA256) || target.BinarySize <= 0 || target.BinarySize > 128*1024*1024 {
 			return nil, ErrUnavailable
 		}
 		seen[platform] = true
+		names[target.Filename] = true
 		switch platform {
 		case "linux-amd64", "linux-arm64", "linux-armv7", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64":
 		default:
@@ -113,8 +130,15 @@ func (s *Service) UsesReleaseScripts() bool {
 	return s != nil && releasePattern.MatchString(s.manifest.Version)
 }
 
+func releaseBase(version string) string {
+	if !releasePattern.MatchString(version) {
+		return ""
+	}
+	return "https://github.com/naluoxi/opscairn/releases/download/" + version + "/"
+}
+
 func (s *Service) releaseURL(name string) string {
-	return "https://github.com/naluoxi/opscairn/releases/download/" + s.manifest.Version + "/" + name
+	return releaseBase(s.manifest.Version) + name
 }
 
 func (s *Service) shellCommand(name, interpreter, server, args string) string {
@@ -139,21 +163,38 @@ func (s *Service) OpenArtifact(name string) (*os.File, Target, error) {
 	if target.Filename == "" {
 		return nil, target, os.ErrNotExist
 	}
-	file, err := os.Open(filepath.Join(s.settings.ArtifactsDir, name))
+	path := filepath.Join(s.settings.ArtifactsDir, name)
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, target, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, target, ErrUnavailable
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, target, err
 	}
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != target.Size {
+	if err != nil || !os.SameFile(before, info) || !info.Mode().IsRegular() || info.Size() != target.Size {
 		file.Close()
 		return nil, target, ErrUnavailable
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	if _, err := io.Copy(hash, io.LimitReader(file, target.Size+1)); err != nil {
 		file.Close()
 		return nil, target, ErrUnavailable
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != target.SHA256 {
+		// A corrupt file can retain the original timestamp and size. Ensure
+		// the next preparation repairs it even on a coarse-grained filesystem.
+		if c := s.cache; c != nil {
+			c.mu.Lock()
+			if e := c.entries[name]; e != nil && e.verified != nil && os.SameFile(info, e.verified) {
+				delete(c.entries, name)
+			}
+			c.mu.Unlock()
+		}
 		file.Close()
 		return nil, target, ErrUnavailable
 	}
@@ -164,20 +205,9 @@ func (s *Service) OpenArtifact(name string) (*os.File, Target, error) {
 	return file, target, nil
 }
 
-// Available is a cheap status hint. Download and issuance still verify bytes.
-func (s *Service) Available(target Target) bool {
-	info, err := os.Stat(filepath.Join(s.settings.ArtifactsDir, target.Filename))
-	return err == nil && info.Mode().IsRegular() && info.Size() == target.Size
-}
-
 func (s *Service) Ready() bool {
-	for _, target := range s.manifest.Targets {
-		if target.OS != "linux" {
-			continue
-		}
-		file, _, err := s.OpenArtifact(target.Filename)
-		if err == nil {
-			file.Close()
+	for _, t := range s.manifest.Targets {
+		if t.OS == "linux" {
 			return true
 		}
 	}
@@ -216,6 +246,8 @@ func (s *Service) Script() ([]byte, error) {
 		return nil, err
 	}
 	content := strings.ReplaceAll(string(template), "# @INSTALL_OUTPUT@", installerOutput)
+	content = strings.ReplaceAll(content, "# @PACKAGE_DOWNLOAD@", packageDownload)
+	content = strings.ReplaceAll(content, "# @AGENT_BASE@", shellQuote(releaseBase(s.manifest.Version)))
 	content = strings.ReplaceAll(content, "# @LINUX_SERVICES@", string(services))
 	content = strings.ReplaceAll(content, "# @SERVICE_MIGRATION@", string(migration))
 	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)

@@ -1,4 +1,4 @@
-# OpsCairn Panel image with all supported Agent downloads.
+# OpsCairn Panel image. Export Agent downloads with --target agent-release.
 FROM node:22-alpine AS web
 
 WORKDIR /src/web
@@ -19,13 +19,11 @@ COPY controlplane/jdbc-worker controlplane/jdbc-worker
 COPY scripts/ci/build_jdbc_worker.py scripts/ci/build_jdbc_worker.py
 RUN python3 scripts/ci/build_jdbc_worker.py --test --output /out/worker.jar
 
-# 构建 Agent 包并内嵌同一份可信清单。源码导出不依赖 .git。
-FROM golang:1.27.2-trixie AS build
+# All Panel targets and the Release export share one native cross-compilation stage.
+FROM --platform=$BUILDPLATFORM golang:1.27.2-trixie@sha256:47667934874913a449b96faa7ef4777fa285d9ec29126ee80ed61c45b7cccf0e AS agents
 
 WORKDIR /src
-ARG TARGETARCH
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
-RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Unsupported Panel architecture: $TARGETARCH" >&2; exit 1 ;; esac
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 \
  && rm -rf /var/lib/apt/lists/*
@@ -35,19 +33,29 @@ COPY controlplane/ controlplane/
 COPY proto/ proto/
 COPY scripts/ci/ scripts/ci/
 COPY deploy/windows/ deploy/windows/
-COPY --from=web /src/web/dist /src/web/dist
 ARG SOURCE_REVISION
 ARG RELEASE_VERSION
 RUN python3 scripts/ci/agent_assets.py --source-revision "$SOURCE_REVISION" \
- && python3 scripts/ci/go_notices.py --product panel \
+ && mkdir -p dist/agent-scripts \
+ && cd dist \
+ && export LC_ALL=C \
+ && sha256sum agent-assets/* > agent-release.sha256 \
+ && if [ -n "$RELEASE_VERSION" ]; then sha256sum agent-scripts/* >> agent-release.sha256; fi
+
+FROM scratch AS agent-release
+COPY --from=agents /src/dist/agent-assets/ /agent-assets/
+COPY --from=agents /src/dist/agent-scripts/ /agent-scripts/
+
+FROM agents AS build
+ARG TARGETARCH
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Unsupported Panel architecture: $TARGETARCH" >&2; exit 1 ;; esac
+COPY --from=web /src/web/dist /src/web/dist
+RUN python3 scripts/ci/go_notices.py --product panel \
  && python3 scripts/ci/web_assets.py \
  && cp dist/agent-assets/agent-manifest.json controlplane/internal/agentinstall/assets/release-manifest.json \
- && mkdir -p /out/agent-artifacts /out/agent-scripts \
- && if [ -n "$RELEASE_VERSION" ]; then cp dist/agent-scripts/* /out/agent-scripts/; fi \
- && mv dist/agent-assets/*.tar.gz dist/agent-assets/*.zip /out/agent-artifacts/ \
  && panel_version="$(python3 -c 'import json; print(json.load(open("dist/agent-assets/agent-manifest.json"))["version"])')" \
- && go build -mod=readonly -trimpath -buildvcs=false \
-      -ldflags "-X github.com/naluoxi/opscairn/controlplane/internal/agentinstall.buildCommit=$SOURCE_REVISION -X github.com/naluoxi/opscairn/controlplane/internal/agentapi.serverVersion=$panel_version -X github.com/naluoxi/opscairn/controlplane/internal/config.bundledAgentArtifactsDir=/usr/local/share/opscairn/agent-artifacts" \
+ && GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false \
+      -ldflags "-X github.com/naluoxi/opscairn/controlplane/internal/agentinstall.buildCommit=$SOURCE_REVISION -X github.com/naluoxi/opscairn/controlplane/internal/agentapi.serverVersion=$panel_version" \
       -o /out/controlplane ./controlplane/cmd/controlplane
 
 
@@ -103,9 +111,8 @@ COPY --from=jdbc /out/ /usr/local/share/opscairn/jdbc/
 ENV WORKSPACE_JDBC_WORKER_JAR=/usr/local/share/opscairn/jdbc/worker.jar \
     WORKSPACE_DATA_DIR=/var/lib/opscairn
 COPY --from=build /out/controlplane /usr/local/bin/controlplane
-# Private release export for CI. Not in the directory served by the Panel.
-COPY --from=build /out/agent-scripts/ /usr/local/share/opscairn/agent-scripts/
-COPY --from=build /out/agent-artifacts/ /usr/local/share/opscairn/agent-artifacts/
+# CI compares the published image to the Release export before attaching any files.
+COPY --from=agents /src/dist/agent-release.sha256 /usr/local/share/opscairn/
 ARG SOURCE_REVISION
 ARG RELEASE_VERSION
 LABEL org.opencontainers.image.title="OpsCairn Panel" \

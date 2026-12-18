@@ -211,7 +211,8 @@ func run(configPath, dotEnvPath string) error {
 			apiServer.WithPersonalSpace(spaces)
 		}
 	}
-	installer, err := agentinstall.New(cfg.Enrollment)
+	settings := systemsettings.New(db, authSvc).WithVault(vault).WithPersonalSpaceDefault(cfg.PersonalSpace.DefaultCapacityBytes)
+	installer, err := agentinstall.New(cfg.Enrollment, settings.OpenGitHubAsset)
 	if err != nil {
 		return err
 	}
@@ -239,7 +240,6 @@ func run(configPath, dotEnvPath string) error {
 			stopAlerts()
 			alertWorkers.Wait()
 		}()
-		settings := systemsettings.New(db, authSvc).WithVault(vault).WithPersonalSpaceDefault(cfg.PersonalSpace.DefaultCapacityBytes)
 		apiServer.WithSettings(settings)
 		memories := memory.New(db, ids, authSvc).WithEmbeddings(settings)
 		indexCtx, stopIndex := context.WithCancel(retentionCtx)

@@ -66,6 +66,24 @@ class AgentPackageTest(unittest.TestCase):
                 self.assertIn(b"New-Service -Name", archive.read("install-agent.ps1"))
             self.assertEqual(sha256(linux), hashlib.sha256(linux.read_bytes()).hexdigest())
 
+    def test_release_archives_ignore_source_paths_and_timestamps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            hashes = []
+            for build, timestamp in (("local", 1650000000), ("runner", 1750000000)):
+                root = Path(temporary) / build
+                root.mkdir()
+                binary = root / "agent"
+                notice = root / "notice"
+                binary.write_bytes(b"agent")
+                notice.write_text("Agent attribution fixture")
+                for source in (binary, notice):
+                    os.utime(source, (timestamp, timestamp))
+                hashes.append([
+                    sha256(package_agent(binary, "v1.2.3", target, root, notice))
+                    for target in ("linux-amd64", "windows-arm64")
+                ])
+            self.assertEqual(hashes[0], hashes[1])
+
     def test_seven_agent_builds_share_one_attribution_file(self):
         def build_fixture(args, **kwargs):
             Path(args[args.index("-o") + 1]).write_bytes(b"test agent")

@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentinstall"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -61,6 +63,31 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 			return
 		}
 		item, err := s.settings.SaveJDBCDownload(c.Request.Context(), actorFrom(c), in)
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
+	settings.POST("/github-download/test", sameOriginMutation(), s.testGitHubDownload)
+	settings.GET("/github-download/cache", s.agentCache)
+	settings.POST("/github-download/cache", sameOriginMutation(), s.agentCache)
+	settings.DELETE("/github-download/cache", sameOriginMutation(), s.agentCache)
+	settings.GET("/github-download", func(c *gin.Context) {
+		item, err := s.settings.GitHubDownload(c.Request.Context(), actorFrom(c))
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
+	settings.PUT("/github-download", sameOriginMutation(), func(c *gin.Context) {
+		var in systemsettings.GitHubDownloadInput
+		if c.ShouldBindJSON(&in) != nil {
+			settingError(c, systemsettings.ErrInvalid)
+			return
+		}
+		item, err := s.settings.SaveGitHubDownload(c.Request.Context(), actorFrom(c), in)
 		if err != nil {
 			settingError(c, err)
 			return
@@ -193,4 +220,70 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 		}
 		c.JSON(200, item)
 	})
+}
+
+func (s *Server) agentCache(c *gin.Context) {
+	ctx, actor := c.Request.Context(), actorFrom(c)
+	if err := s.settings.CheckGitHubAdmin(ctx, actor); err != nil {
+		settingError(c, err)
+		return
+	}
+	updates := s.hub.Updates()
+	if !s.installer.CacheEnabled() || updates == nil {
+		if c.Request.Method == http.MethodGet {
+			c.JSON(200, agentinstall.CacheStatus{})
+		} else {
+			c.Status(503)
+		}
+		return
+	}
+	retained := 0
+	if method := c.Request.Method; method != http.MethodGet {
+		action := "agent.cache.fill"
+		if method == http.MethodDelete {
+			action = "agent.cache.clear"
+		}
+		detail := auth.AuditDetail{ActorType: "user", ActorID: actor.ID, Outcome: "requested", ResourceType: "system_setting", ResourceName: "Agent cache"}
+		if err := s.auth.AuditEvent(ctx, actor.Username, action, s.installer.Manifest().Version, detail); err != nil {
+			settingError(c, err)
+			return
+		}
+		if method == http.MethodPost {
+			updates.CacheAll()
+		} else {
+			var err error
+			retained, err = s.installer.ClearCache(func() (map[string]bool, error) { return updates.ActivePackages(ctx) })
+			if err != nil {
+				settingError(c, err)
+				return
+			}
+		}
+	}
+	status := s.installer.CacheStatus()
+	status.Retained = retained
+	c.JSON(200, status)
+}
+
+func (s *Server) testGitHubDownload(c *gin.Context) {
+	ctx := c.Request.Context()
+	if err := s.settings.CheckGitHubAdmin(ctx, actorFrom(c)); err != nil {
+		settingError(c, err)
+		return
+	}
+	asset, size := s.installer.ProbeAsset()
+	if asset == "" {
+		c.Status(503)
+		return
+	}
+	var input systemsettings.GitHubDownloadInput
+	if c.ShouldBindJSON(&input) != nil {
+		settingError(c, systemsettings.ErrInvalid)
+		return
+	}
+	ok, err := s.settings.ProbeGitHubAsset(ctx, input, asset, size)
+	if err != nil {
+		settingError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"ok": ok})
 }

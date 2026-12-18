@@ -2,7 +2,7 @@
 
 [Docs](README.md) · [简体中文](zh-CN/reverse-proxy.md)
 
-The console, the API, WebSocket sessions and the Agent installers all go through the Panel's HTTP port. Agent connections use a separate port with mutual TLS, and that traffic has to reach the Panel untouched. The examples below use NGINX. Replace `panel.example.com` and `192.168.1.20` with your domain and the Panel's address.
+The console, the API, WebSocket sessions and the Agent public CA all go through the Panel's HTTP port. Agent connections use a separate port with mutual TLS, and that traffic has to reach the Panel untouched. The examples below use NGINX. Replace `panel.example.com` and `192.168.1.20` with your domain and the Panel's address.
 
 ## Serve the console over HTTPS
 

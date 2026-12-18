@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "更改 Agent 自动升级设置",
+    "agent.cache.clear": "清理 Agent 安装包缓存",
+    "agent.cache.fill": "缓存全部 Agent 安装包",
     "agent.enrollment.failed": "Agent 注册未完成",
     "agent.enrollment_token.consumed": "消费 Agent 注册令牌",
     "agent.enrollment_token.failed": "签发 Agent 注册令牌未完成",

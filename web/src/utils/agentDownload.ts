@@ -18,7 +18,7 @@ function address(value: string, prefix = false): string | undefined {
   if (/\/\.{1,2}(?:\/|$)/.test(raw)) return
   try {
     const url = new URL(raw)
-    if (!url.hostname || url.port === '0') return
+    if (!url.hostname || /^\.+$/.test(url.hostname) || url.port === '0') return
     if (prefix) {
       if (url.protocol !== 'https:') return
       return url.href.replace(/\/+$/, '') + '/'
@@ -30,18 +30,22 @@ function address(value: string, prefix = false): string | undefined {
   }
 }
 
+export function ghProxyPrefix(value: string) {
+  return address(value, true)
+}
+
 export function downloadCommand(command: string, options: DownloadOptions, windows: boolean) {
   const proxy = address(options.proxy)
   const separate = !windows && options.separate
   const http = separate ? address(options.httpProxy) : ''
-  const prefix = address(options.ghProxy, true)
+  const prefix = ghProxyPrefix(options.ghProxy)
   if (proxy === undefined || http === undefined) return { error: 'proxy' } as const
   if (prefix === undefined) return { error: 'prefix' } as const
   if (prefix && !options.trusted) return { error: 'trust' } as const
   if (!command || (!proxy && !http && !prefix)) return { command }
 
-  // Match only the leading download. Leave the original token, Panel address,
-  // and every argument after the download untouched.
+  // Only rewrite the bootstrap URL. Pass package options to the installer
+  // explicitly because curl's environment doesn't cross the pipe or sudo.
   const script = command.match(/'https:\/\/github\.com\/naluoxi\/opscairn\/releases\/download\/v\d+\.\d+\.\d+(?:-rc\.\d+)?\/[\w.-]+\.(?:sh|ps1)'/)
   if (!script || script.index === undefined) return { error: 'unsupported' } as const
   const before = command.slice(0, script.index)
@@ -50,10 +54,12 @@ export function downloadCommand(command: string, options: DownloadOptions, windo
   if (windows) {
     if (before !== '& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((iwr -UseBasicParsing -ErrorAction Stop -Uri ') return { error: 'unsupported' } as const
     const args = proxy ? before.replace(/ -Uri $/, ` -Proxy '${proxy}' -Uri `) : before
-    return { command: args + url + after }
+    const installer = (proxy ? ` -Proxy '${proxy}'` : '') + (prefix ? ` -GHProxy '${prefix}'` : '')
+    return { command: args + url + after + installer }
   }
   if (before !== "curl --disable -fsSL --proto '=https' ") return { error: 'unsupported' } as const
   const env = (http ? `http_proxy='${http}' ` : '') + (separate && proxy ? `https_proxy='${proxy}' ` : '')
   const args = !separate && proxy ? `--proxy '${proxy}' ` : ''
-  return { command: env + before + args + url + after }
+  const installer = (proxy ? ` --proxy '${proxy}'` : '') + (prefix ? ` --ghproxy '${prefix}'` : '')
+  return { command: env + before + args + url + after + installer }
 }

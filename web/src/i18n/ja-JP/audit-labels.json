@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Agent の自動更新設定を変更",
+    "agent.cache.clear": "Agent パッケージのキャッシュを消去",
+    "agent.cache.fill": "すべての Agent パッケージをキャッシュ",
     "agent.enrollment.failed": "Agent 登録未完了",
     "agent.enrollment_token.consumed": "Agent 登録トークン使用",
     "agent.enrollment_token.failed": "Agent 登録トークン発行未完了",

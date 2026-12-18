@@ -3,6 +3,7 @@
 install_macos_agent() {
 set -euo pipefail
 # @INSTALL_OUTPUT@
+# @PACKAGE_DOWNLOAD@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 umask 077
 
@@ -24,6 +25,8 @@ while [ "$#" -gt 0 ]; do
   fi
   [ "$#" -ge 2 ] || fail '安装参数缺少值' 'An installer argument is missing its value.'
   case "$1" in
+    --proxy) package_proxy=$2 ;;
+    --ghproxy) ghproxy=$2 ;;
     --server) server=$2 ;;
     --endpoint) endpoint=$2 ;;
     --token) token=$2 ;;
@@ -442,9 +445,7 @@ if [ "$install_mode" = darwin-launchdaemon ]; then manager=LaunchDaemon; fi
 banner "${update_from:+$update_from -> }$version" "macOS / $package_arch" "$manager"
 ensure_smartmontools || message '[提示] 未确认 smartmontools 7.3+，磁盘健康采集可能受限' \
   '[Note] Could not confirm smartmontools 7.3+. Disk health monitoring may be limited.' >&2
-download_step
-download_file --disable -fSL --proto "$protocols" --proto-redir '=https' --tlsv1.2 --output "$work/agent.tar.gz" "${server%/}/api/agent/artifacts/$asset" ||
-  fail 'Agent 安装包下载失败' 'Could not download the Agent package.'
+download_package # @AGENT_BASE@
 verify_step
 matches_sha256 "$expected" "$work/agent.tar.gz" || fail 'Agent 安装包 SHA-256 校验失败' 'The Agent package SHA-256 did not match.'
 tar -tzf "$work/agent.tar.gz" > "$work/entry-list"

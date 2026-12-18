@@ -2,7 +2,7 @@
 
 [文档](README.md) · [English](../reverse-proxy.md)
 
-控制台、API、WebSocket 会话和 Agent 安装文件均通过 Panel 的 HTTP 端口提供。Agent 连接使用另一个端口上的双向 TLS，这部分流量必须原样转发到 Panel。以下示例使用 NGINX，请将 `panel.example.com` 和 `192.168.1.20` 替换为实际的域名和 Panel 地址。
+控制台、API、WebSocket 会话和 Agent 公共 CA均通过 Panel 的 HTTP 端口提供。Agent 连接使用另一个端口上的双向 TLS，这部分流量必须原样转发到 Panel。以下示例使用 NGINX，请将 `panel.example.com` 和 `192.168.1.20` 替换为实际的域名和 Panel 地址。
 
 ## 为控制台配置 HTTPS
 
