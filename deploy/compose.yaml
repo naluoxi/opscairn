@@ -16,7 +16,6 @@ services:
 
   controlplane:
     image: ${OPSCAIRN_IMAGE:?Set OPSCAIRN_IMAGE in .env}
-    platform: linux/amd64
     restart: unless-stopped
     environment:
       DATABASE_HOST: postgres

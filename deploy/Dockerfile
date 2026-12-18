@@ -1,4 +1,4 @@
-# OpsCairn Panel image for linux/amd64 with all supported Agent downloads.
+# OpsCairn Panel image with all supported Agent downloads.
 FROM node:22-alpine AS web
 
 WORKDIR /src/web
@@ -23,9 +23,9 @@ RUN python3 scripts/ci/build_jdbc_worker.py --test --output /out/worker.jar
 FROM golang:1.27.2-trixie AS build
 
 WORKDIR /src
-ARG TARGETPLATFORM
+ARG TARGETARCH
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
-RUN test "$TARGETPLATFORM" = linux/amd64 || { echo "The Panel image requires --platform linux/amd64" >&2; exit 1; }
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "Unsupported Panel architecture: $TARGETARCH" >&2; exit 1 ;; esac
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 \
  && rm -rf /var/lib/apt/lists/*

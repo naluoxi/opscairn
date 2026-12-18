@@ -17,7 +17,7 @@ from go_notices import write_notices
 
 
 PROJECT = Path(__file__).resolve().parents[2]
-PANEL_TARGETS = (("linux", "amd64", ""),)
+PANEL_TARGETS = (("linux", "amd64", ""), ("linux", "arm64", ""))
 AGENT_TARGETS = (
     ("linux", "amd64", ""),
     ("linux", "arm64", ""),
