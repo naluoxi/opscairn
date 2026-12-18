@@ -30,7 +30,7 @@ export default {
   "assets.agentCertificateSettings.xuLieHao": "{role} · Serial number",
   "assets.agentCertificateSettings.sha256ZhiWen": "SHA-256 fingerprint",
   "assets.agentEnrollment.downloadOptions": "Advanced options · Download proxy",
-  "assets.agentEnrollment.downloadScope": "Only used to download the GitHub script. Leave blank to use the host’s proxy settings. Changes are not saved.",
+  "assets.agentEnrollment.downloadScope": "Applies to the script and Agent package downloaded from GitHub. Leave blank to use the host’s proxy settings. Changes are not saved.",
   "assets.agentEnrollment.separateProxies": "Set HTTP and HTTPS proxies separately",
   "assets.agentEnrollment.networkProxy": "Network proxy",
   "assets.agentEnrollment.githubHTTPS": "GitHub uses HTTPS. HTTP_PROXY alone won’t affect this download.",

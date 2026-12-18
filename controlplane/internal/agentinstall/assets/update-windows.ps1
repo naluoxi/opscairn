@@ -17,6 +17,9 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
     [string]$ServiceName = 'OpsCairnAgent',
 
+    [string]$Proxy,
+    [string]$GHProxy,
+
     [switch]$DisableRemoteUpdate,
     [switch]$EnableRemoteUpdate,
 
@@ -67,6 +70,7 @@ function Test-ReleaseUpdate([string]$Target, [string]$Current, [bool]$AllowForce
 }
 
 # @INSTALL_OUTPUT@
+# @PACKAGE_DOWNLOAD@
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
@@ -89,7 +93,6 @@ if ($Architecture -eq 'amd64') {
     $asset = '@AGENT_ARM64@'
     $PackageSha256 = '@SHA_ARM64@'
 }
-$PackageUri = $Server.TrimEnd('/') + '/api/agent/artifacts/' + $asset
 if ($ExpectedAgentId -eq [Guid]::Empty -or -not (Test-ReleaseUpdate $ToVersion $FromVersion $Force.IsPresent)) {
     throw (Get-InstallText 'Agent ID 或版本与更新命令不符' 'The Agent ID or release does not match this update command.')
 }
@@ -245,7 +248,7 @@ try {
     Stop-InstallStep
     Write-Host (Get-InstallText ' 下载 Agent 安装包' ' Download Agent package')
     if (-not [Console]::IsOutputRedirected) { $ProgressPreference = 'Continue' }
-    $response = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $PackageUri
+    $response = Get-AgentPackage -Asset $asset
     $ProgressPreference = 'SilentlyContinue'
     Start-InstallStep 2 (Get-InstallText '校验安装包' 'Verify package')
     $archiveStream = $response.RawContentStream

@@ -72,7 +72,8 @@ func TestWindowsCommandPinsPackageAndCA(t *testing.T) {
 		t.Fatal("HTTP must check script bytes before passing them to PowerShell")
 	}
 	if strings.Count(script, "Get-FileHash") != 2 ||
-		strings.Count(script, "-MaximumRedirection 0") != 2 ||
+		strings.Count(script, "-MaximumRedirection 0") != 1 ||
+		!strings.Contains(script, "Get-AgentPackage -Asset $asset -OutFile $archive") ||
 		!strings.Contains(script, "9 { $asset = 'windows.zip'; $expectedPackageSha256 = $PackageSha256 }") ||
 		!strings.Contains(script, "12 { $asset = 'windows-arm64.zip'; $expectedPackageSha256 = $Arm64PackageSha256 }") ||
 		!strings.Contains(script, "-ine $expectedPackageSha256") ||

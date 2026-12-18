@@ -49,7 +49,7 @@ export default {
   "assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu": "舊身分將失效，Agent 相關連線會中斷。\n資產、授權、SSH 設定與歷史記錄會保留。",
   "assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy": "可以在指令預覽中選取完整指令並手動複製。",
   "assets.agentEnrollment.downloadOptions": "進階選項 · 下載代理",
-  "assets.agentEnrollment.downloadScope": "僅用於下載 GitHub 指令碼。留空會沿用主機的代理設定，關閉後不儲存。",
+  "assets.agentEnrollment.downloadScope": "用於從 GitHub 下載指令碼和 Agent 安裝套件。留空沿用主機的代理設定，關閉後不儲存。",
   "assets.agentEnrollment.separateProxies": "分別設定 HTTP 與 HTTPS 代理",
   "assets.agentEnrollment.networkProxy": "網路代理",
   "assets.agentEnrollment.githubHTTPS": "GitHub 使用 HTTPS，僅設定 HTTP_PROXY 不會代理這次下載。",

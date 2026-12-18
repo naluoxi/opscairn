@@ -38,6 +38,8 @@ func (s *Service) MacOSScript(targets []Target) []byte {
 	}
 	return []byte(strings.NewReplacer(
 		"# @INSTALL_OUTPUT@", installerOutput,
+		"# @PACKAGE_DOWNLOAD@", packageDownload,
+		"# @AGENT_BASE@", shellQuote(releaseBase(s.manifest.Version)),
 		"# @MACOS_DAEMON@", macOSDaemonTemplate,
 		"# @RELEASE_UPDATE@", releaseUpdateScript,
 		"# @AGENT_TARGETS@", cases.String(),

@@ -35,6 +35,9 @@ var linuxDependencies string
 //go:embed assets/installer-output.sh
 var installerOutput string
 
+//go:embed assets/download-package.sh
+var packageDownload string
+
 //go:embed assets/release-update.sh
 var releaseUpdateScript string
 
@@ -113,8 +116,15 @@ func (s *Service) UsesReleaseScripts() bool {
 	return s != nil && releasePattern.MatchString(s.manifest.Version)
 }
 
+func releaseBase(version string) string {
+	if !releasePattern.MatchString(version) {
+		return ""
+	}
+	return "https://github.com/naluoxi/opscairn/releases/download/" + version + "/"
+}
+
 func (s *Service) releaseURL(name string) string {
-	return "https://github.com/naluoxi/opscairn/releases/download/" + s.manifest.Version + "/" + name
+	return releaseBase(s.manifest.Version) + name
 }
 
 func (s *Service) shellCommand(name, interpreter, server, args string) string {
@@ -216,6 +226,8 @@ func (s *Service) Script() ([]byte, error) {
 		return nil, err
 	}
 	content := strings.ReplaceAll(string(template), "# @INSTALL_OUTPUT@", installerOutput)
+	content = strings.ReplaceAll(content, "# @PACKAGE_DOWNLOAD@", packageDownload)
+	content = strings.ReplaceAll(content, "# @AGENT_BASE@", shellQuote(releaseBase(s.manifest.Version)))
 	content = strings.ReplaceAll(content, "# @LINUX_SERVICES@", string(services))
 	content = strings.ReplaceAll(content, "# @SERVICE_MIGRATION@", string(migration))
 	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)

@@ -30,7 +30,7 @@ export default {
   "assets.agentCertificateSettings.xuLieHao": "{role} · 序列号",
   "assets.agentCertificateSettings.sha256ZhiWen": "SHA-256 指纹",
   "assets.agentEnrollment.downloadOptions": "高级选项 · 下载代理",
-  "assets.agentEnrollment.downloadScope": "仅用于下载 GitHub 脚本。留空沿用主机的代理设置，关闭后不保存。",
+  "assets.agentEnrollment.downloadScope": "用于从 GitHub 下载脚本和 Agent 安装包。留空沿用主机的代理设置，关闭后不保存。",
   "assets.agentEnrollment.separateProxies": "分别设置 HTTP 和 HTTPS 代理",
   "assets.agentEnrollment.networkProxy": "网络代理",
   "assets.agentEnrollment.githubHTTPS": "GitHub 使用 HTTPS，单独设置 HTTP_PROXY 不会代理这次下载。",

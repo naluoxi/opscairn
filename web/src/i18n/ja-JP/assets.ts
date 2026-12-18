@@ -49,7 +49,7 @@ export default {
   "assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu": "旧 ID は無効になり、Agent 関連の接続は切断されます。\nアセット、権限、SSH 設定、履歴は保持されます。",
   "assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy": "コマンドプレビューで完全なコマンドを選択し、手動でコピーできます。",
   "assets.agentEnrollment.downloadOptions": "詳細設定 · ダウンロードプロキシ",
-  "assets.agentEnrollment.downloadScope": "GitHub スクリプトのダウンロードにのみ使用します。空欄の場合はホストのプロキシ設定を使用します。変更は保存されません。",
+  "assets.agentEnrollment.downloadScope": "GitHub からのスクリプトと Agent パッケージのダウンロードに使用します。空欄の場合はホストのプロキシ設定を使用します。変更は保存されません。",
   "assets.agentEnrollment.separateProxies": "HTTP と HTTPS のプロキシを個別に設定する",
   "assets.agentEnrollment.networkProxy": "ネットワークプロキシ",
   "assets.agentEnrollment.githubHTTPS": "GitHub は HTTPS を使用するため、HTTP_PROXY だけではこのダウンロードに適用されません。",

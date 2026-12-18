@@ -49,7 +49,7 @@ export default {
   "assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu": "기존 ID는 더 이상 유효하지 않으며 Agent 관련 연결이 끊어집니다.\n자산, 권한, SSH 구성 및 기록은 유지됩니다.",
   "assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy": "명령 미리보기에서 전체 명령을 선택해 직접 복사할 수 있습니다.",
   "assets.agentEnrollment.downloadOptions": "고급 옵션 · 다운로드 프록시",
-  "assets.agentEnrollment.downloadScope": "GitHub 스크립트를 다운로드할 때만 사용합니다. 비워 두면 호스트의 프록시 설정을 사용합니다. 변경 사항은 저장되지 않습니다.",
+  "assets.agentEnrollment.downloadScope": "GitHub에서 스크립트와 Agent 패키지를 다운로드할 때 사용합니다. 비워 두면 호스트의 프록시 설정을 사용합니다. 변경 사항은 저장되지 않습니다.",
   "assets.agentEnrollment.separateProxies": "HTTP 및 HTTPS 프록시 개별 설정",
   "assets.agentEnrollment.networkProxy": "네트워크 프록시",
   "assets.agentEnrollment.githubHTTPS": "GitHub는 HTTPS를 사용합니다. HTTP_PROXY만 설정하면 이 다운로드에 적용되지 않습니다.",

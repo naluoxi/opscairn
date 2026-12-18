@@ -49,7 +49,7 @@ export default {
   "assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu": "La identidad anterior dejará de ser válida; las conexiones del Agent se interrumpirán.\nSe conservan los activos, los permisos, la configuración de SSH y el historial.",
   "assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy": "Puedes seleccionar el comando completo en la vista previa y copiarlo manualmente.",
   "assets.agentEnrollment.downloadOptions": "Opciones avanzadas · Proxy de descarga",
-  "assets.agentEnrollment.downloadScope": "Solo se aplica a la descarga del script de GitHub. Deja los campos vacíos para usar el proxy del host. Los cambios no se guardan.",
+  "assets.agentEnrollment.downloadScope": "Se aplica a la descarga del script y del paquete del Agent desde GitHub. Deja los campos vacíos para usar el proxy del host. Los cambios no se guardan.",
   "assets.agentEnrollment.separateProxies": "Configurar los proxies HTTP y HTTPS por separado",
   "assets.agentEnrollment.networkProxy": "Proxy de red",
   "assets.agentEnrollment.githubHTTPS": "GitHub usa HTTPS. HTTP_PROXY por sí solo no afecta a esta descarga.",

@@ -62,7 +62,7 @@ func newInstallerFixture(t *testing.T, invalidDigest bool) *installerFixture {
 	t.Helper()
 	root := t.TempDir()
 	f := &installerFixture{
-		root: root, state: filepath.Join(root, "state"), binary: filepath.Join(root, "binary/v1/opscairn-agent"),
+		root: root, state: filepath.Join(root, "state"), binary: filepath.Join(root, "binary/v1.0.0/opscairn-agent"),
 		unit: filepath.Join(root, "systemd/opscairn-agent.service"), trace: filepath.Join(root, "trace"), active: filepath.Join(root, "active"),
 		identity: make(map[string][]byte), previousBinary: []byte("previous-version-binary"),
 	}
@@ -113,7 +113,7 @@ case "$1" in
       DropInPaths) echo "DropInPaths=${TEST_DROPINS:-}" ;;
       MainPID) echo 'MainPID=123' ;;
       FragmentPath) echo "FragmentPath=$TEST_ROOT/systemd/opscairn-agent.service" ;;
-      ExecStart) echo "ExecStart={ path=$TEST_ROOT/binary/v1/opscairn-agent ; }" ;;
+      ExecStart) echo "ExecStart={ path=$TEST_ROOT/binary/v1.0.0/opscairn-agent ; }" ;;
       *) exit 1 ;;
     esac ;;
   is-system-running) printf 'running\n' ;;
@@ -128,7 +128,7 @@ case "$1" in
     test "${TEST_START_FAIL:-0}" != 1 || exit 1
     if [ -d "$TEST_ROOT/proc/123" ]; then
       unit="$TEST_ROOT/systemd/opscairn-agent.service"
-      set -- "$TEST_ROOT/binary/v1/opscairn-agent" --endpoint isolated.invalid:9091 --state "$TEST_STATE/agent-state.json"
+      set -- "$TEST_ROOT/binary/v1.0.0/opscairn-agent" --endpoint isolated.invalid:9091 --state "$TEST_STATE/agent-state.json"
       if grep -Fq -- '--disable-remote-update' "$unit"; then set -- "$@" --disable-remote-update; fi
       printf '%s\0' "$@" > "$TEST_ROOT/proc/123/cmdline"
     fi
@@ -145,6 +145,7 @@ esac
 `), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/curl"), []byte(`#!/bin/bash
 printf 'download\n' >> "$TEST_TRACE"
+printf '%s\n' "$*" >> "$TEST_ROOT/requests"
 printf '%s\n' "$PWD" > "$TEST_ROOT/work-path"
 stat -c '%a' . > "$TEST_ROOT/work-mode"
 test "${TEST_DOWNLOAD_FAIL:-0}" != 1 || exit 22
@@ -154,11 +155,16 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 test -n "$output" || exit 1
-cp "$TEST_ROOT/artifact.tar.gz" "$output"
+if [[ $output == */controlplane-ca.pem ]]; then
+  echo test-ca > "$output"
+  printf 200
+else
+  cp "$TEST_ROOT/artifact.tar.gz" "$output"
+fi
 `), 0755)
 	fakeAgent := []byte(`#!/bin/bash
 case "$1" in
-  --version) printf 'version\n' >> "$TEST_TRACE"; echo "${TEST_VERSION:-v1}"; exit 0 ;;
+  --version) printf 'version\n' >> "$TEST_TRACE"; echo "${TEST_VERSION:-v1.0.0}"; exit 0 ;;
   --service-template-version) test "${TEST_LEGACY:-0}" != 1 || exit 2; echo 2; exit 0 ;;
   --check-identity|--check-replacement|--check-update-agent)
     echo "identity probe noise"
@@ -219,7 +225,7 @@ test "${TEST_ENROLL_FAIL:-0}" != 1
 	if invalidDigest {
 		expected = strings.Repeat("0", 64)
 	}
-	service := &Service{manifest: Manifest{Version: "v1", Targets: []Target{{OS: "linux", Arch: "amd64", Filename: "fixture.tar.gz", SHA256: expected}}}}
+	service := &Service{manifest: Manifest{Version: "v1.0.0", Targets: []Target{{OS: "linux", Arch: "amd64", Filename: "fixture.tar.gz", SHA256: expected}}}}
 	script, err := service.Script()
 	if err != nil {
 		t.Fatal(err)
@@ -692,5 +698,47 @@ func TestInstallerOutputLocaleAndRedirection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInstallerScopesProxiesToReleaseAssets(t *testing.T) {
+	const proxy = "http://127.0.0.1:7890"
+	const prefix = "https://mirror.example/path/"
+	const url = "https://github.com/naluoxi/opscairn/releases/download/v1.0.0/fixture.tar.gz"
+	f := newInstallerFixture(t, false)
+	args := []string{"-s", "--", "--server", "https://isolated.invalid", "--endpoint", "isolated.invalid:9091",
+		"--token", "private-test-token", "--replace-agent", installerOldID, "--ghproxy", prefix, "--proxy", proxy}
+	if out, err := f.runArgs(t, args); err != nil {
+		t.Fatalf("replacement: %v: %s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(f.root, "requests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(requests) != 2 || strings.Contains(string(data), "private-test-token") ||
+		!strings.HasSuffix(requests[0], " https://isolated.invalid/api/agent/ca.pem") ||
+		strings.Contains(requests[0], proxy) || strings.Contains(requests[0], prefix) ||
+		!strings.Contains(requests[1], "--proxy "+proxy+" ") || !strings.Contains(requests[1], " "+prefix+url) ||
+		strings.Contains(requests[1], "isolated.invalid") {
+		t.Fatalf("unexpected CA or package request: %s", data)
+	}
+}
+
+func TestInstallerDevelopmentPackage(t *testing.T) {
+	dir := t.TempDir()
+	asset := "fixture.tar.gz"
+	fixtureWrite(t, filepath.Join(dir, asset), []byte("test package"), 0600)
+	for _, source := range []string{"", "relative", dir} {
+		cmd := exec.Command("bash", "-c", installerOutput+"\n"+packageDownload+"\n"+`
+set -euo pipefail
+curl() { echo unexpected-request; exit 1; }
+download_package ""
+`)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "OPSCAIRN_AGENT_DIR=" + source, "work=" + t.TempDir(), "asset=" + asset}
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != (source == dir) || strings.Contains(string(out), "unexpected-request") {
+			t.Fatalf("local package from %q: %v: %s", source, err, out)
+		}
 	}
 }

@@ -49,7 +49,7 @@ export default {
   "assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu": "Die alte Identität wird ungültig; Agent-Verbindungen werden getrennt.\nAssets, Berechtigungen, SSH-Konfiguration und Verlauf bleiben erhalten.",
   "assets.agentEnrollment.keYiZaiMingLingYuShouDongCopy": "In der Befehlsvorschau kann der vollständige Befehl ausgewählt und manuell kopiert werden.",
   "assets.agentEnrollment.downloadOptions": "Erweiterte Optionen · Download-Proxy",
-  "assets.agentEnrollment.downloadScope": "Gilt nur für den Download des GitHub-Skripts. Leer lassen, um die Proxy-Einstellungen des Hosts zu verwenden. Änderungen werden nicht gespeichert.",
+  "assets.agentEnrollment.downloadScope": "Gilt für den Download des Skripts und des Agent-Pakets von GitHub. Leer lassen, um die Proxy-Einstellungen des Hosts zu verwenden. Änderungen werden nicht gespeichert.",
   "assets.agentEnrollment.separateProxies": "HTTP- und HTTPS-Proxy getrennt festlegen",
   "assets.agentEnrollment.networkProxy": "Netzwerkproxy",
   "assets.agentEnrollment.githubHTTPS": "GitHub verwendet HTTPS. HTTP_PROXY allein wirkt sich nicht auf diesen Download aus.",
