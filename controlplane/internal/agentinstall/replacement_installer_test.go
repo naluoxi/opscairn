@@ -99,6 +99,9 @@ WantedBy=multi-user.target
 	fixtureWrite(t, f.unit, f.previousUnit, 0644)
 	fixtureWrite(t, f.active, []byte("active"), 0600)
 	fixtureWrite(t, filepath.Join(root, "enabled"), []byte("enabled"), 0600)
+	// Shadow the first manager so a missing tool can never trigger a host install.
+	fixtureWrite(t, filepath.Join(root, "commands/apk"), []byte("#!/bin/sh\nexit 1\n"), 0755)
+	fixtureWrite(t, filepath.Join(root, "commands/smartctl"), []byte("#!/bin/sh\necho 'smartctl 7.4'\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/id"), []byte("#!/bin/bash\nprintf '0\\n'\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/uname"), []byte("#!/bin/bash\ncase \"$1\" in -s) printf 'Linux\\n';; -m) printf 'x86_64\\n';; *) exit 1;; esac\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/systemctl"), []byte(`#!/bin/bash

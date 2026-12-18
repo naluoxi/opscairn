@@ -218,7 +218,7 @@ func TestSystemdOnlyUpgradeArguments(t *testing.T) {
 		{"systemd", "--force", "does not support --force"},
 		{"systemd", "", "download URL must use HTTP or HTTPS"},
 	} {
-		args := []string{"-c", "id() { echo 0; }\nuname() { echo Linux; }\n" + body, "install.sh",
+		args := []string{"-c", "id() { echo 0; }\nuname() { echo Linux; }\nexport -f id uname\n" + body, "install.sh",
 			"--update-agent", "test", "--update-from", "v1.0.0", "--update-arch", "amd64", "--update-mode", "linux-systemd"}
 		if tc.extra != "" {
 			args = append(args, tc.extra)

@@ -13,6 +13,8 @@ install_agent() {
 
 # @LINUX_SERVICES@
 # @SERVICE_MIGRATION@
+# @LINUX_PACKAGES@
+# @LINUX_DEPENDENCIES@
   configure_linux_service
 
   preserve_unit=false
@@ -22,7 +24,7 @@ install_agent() {
     command -v flock >/dev/null 2>&1 || fail '缺少 flock，无法独占 Agent 安装操作' \
         'Install flock so the installer can lock the Agent installation.'
     exec 9>"$install_lock"
-    flock --nonblock 9 || fail '已有 Agent 安装或更新操作在运行' 'Another Agent installation or update is in progress.'
+    flock -n 9 || fail '已有 Agent 安装或更新操作在运行' 'Another Agent installation or update is in progress.'
     [ ! -L "$state_dir" ] || fail '身份目录不能是符号链接' 'The identity directory must not be a symbolic link.'
     state=$state_dir/agent-state.json
     migration=$state_dir/.service-update
@@ -148,6 +150,11 @@ install_agent() {
       fail '架构或版本不符合此更新命令' 'The architecture or release does not match this update command.'
   fi
 
+  local manager index_ready=
+  manager=$(package_manager)
+  if [ -n "$manager" ] && [ "$manager" = "${OPSCAIRN_BOOTSTRAP_INDEX:-}" ]; then index_ready=yes; fi
+  unset OPSCAIRN_BOOTSTRAP_INDEX
+  ensure_linux_tools
   lock_installation
   if [ "$preserve_unit" = true ] && { [ -z "$update_agent" ] || [ "$remote_option" = enable ]; }; then
     fail '服务含 systemd 覆盖配置，未改写服务' 'The service has systemd overrides. It was left unchanged.'
@@ -293,6 +300,7 @@ install_agent() {
   "$work/.exec-probe" >/dev/null 2>&1 || fail "无法在安装工作目录执行文件；$work_hint" "Cannot execute files in the installer working directory. $work_hint_en"
 
   banner "${current_version:+$current_version -> }$version" "Linux / $package_arch" "$init_kind"
+  ensure_smartctl
   if [ "$parts" = 0 ] || [ -n "$replace_agent" ]; then
     if [ -n "$ca_base64" ]; then
       printf '%s' "$ca_base64" | base64 -d > "$work/controlplane-ca.pem" || fail '可信 CA 材料无效' 'The supplied CA data is invalid.'
@@ -307,7 +315,7 @@ install_agent() {
       [ -s "$work/controlplane-ca.pem" ] && [ "$(stat -c '%s' "$work/controlplane-ca.pem")" -le 65536 ] || fail 'Agent 公共 CA 文件为空或超出大小限制' \
           'The Agent public CA file is empty or exceeds the size limit.'
       if [ -n "$ca_sha256" ]; then
-        printf '%s  %s\n' "$ca_sha256" "$work/controlplane-ca.pem" | sha256sum --check --status ||
+        [ "$(service_digest "$work/controlplane-ca.pem")" = "$ca_sha256" ] ||
           fail 'Agent 公共 CA SHA-256 校验失败；请核实 Panel 或重新生成安装命令' \
               'The Agent CA SHA-256 did not match. Verify the Panel or generate a new installation command.'
       fi
@@ -335,7 +343,7 @@ install_agent() {
     --output "$work/agent.tar.gz" "${panel_url%/}/api/agent/artifacts/$asset" ||
     fail 'Agent 安装包下载失败，请检查 Panel 连接' 'Could not download the Agent package. Check the connection to Panel.' "$?"
   verify_step
-  printf '%s  %s\n' "$expected" "$work/agent.tar.gz" | sha256sum --check --status || fail 'Agent 安装包校验失败，未执行' \
+  [ "$(service_digest "$work/agent.tar.gz")" = "$expected" ] || fail 'Agent 安装包校验失败，未执行' \
       'Agent package verification failed. The package was not run.'
   tar -xzf "$work/agent.tar.gz" -C "$work" --no-same-owner --no-same-permissions opscairn-agent
   [ -f "$work/opscairn-agent" ] && [ ! -L "$work/opscairn-agent" ] || fail 'Agent 包内容无效' \

@@ -23,6 +23,15 @@ import (
 //go:embed assets/*.json assets/install.sh assets/linux-services.sh assets/service-migration.sh
 var assets embed.FS
 
+//go:embed assets/linux-bootstrap.sh
+var linuxBootstrap string
+
+//go:embed assets/linux-packages.sh
+var linuxPackages string
+
+//go:embed assets/linux-dependencies.sh
+var linuxDependencies string
+
 //go:embed assets/installer-output.sh
 var installerOutput string
 
@@ -190,6 +199,9 @@ func (s *Service) Script() ([]byte, error) {
 	content = strings.ReplaceAll(content, "# @RELEASE_UPDATE@", releaseUpdateScript)
 	content = strings.ReplaceAll(content, "# @AGENT_TARGETS@", choices.String())
 	content = strings.ReplaceAll(content, "# @AGENT_VERSION@", shellQuote(s.manifest.Version))
+	content = strings.ReplaceAll(content, "# @LINUX_DEPENDENCIES@", linuxDependencies)
+	content = strings.ReplaceAll(linuxBootstrap, "# @LINUX_INSTALLER@", content)
+	content = strings.ReplaceAll(content, "# @LINUX_PACKAGES@", linuxPackages)
 	return []byte(content), nil
 }
 
@@ -218,7 +230,7 @@ func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string,
 		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败，未执行 / Agent installer download or SHA-256 verification failed. The installer was not run.")
 	}
 	return "curl --disable -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 " + shellQuote(scriptURL) +
-		" | sudo bash -s -- " + arguments
+		" | sudo sh -s -- " + arguments
 }
 
 // Pin the exact rendered script before executing it as root, including the
@@ -234,7 +246,7 @@ func (s *Service) pinnedScriptCommand(scriptURL, arguments string, allowHTTP boo
 	return `installer=$(mktemp) && (trap 'rm -f -- "$installer"' EXIT; ` +
 		`if curl --disable -fsSL --proto ` + shellQuote(protocols) + ` --proto-redir '=https' --tlsv1.2 --output "$installer" ` + shellQuote(scriptURL) +
 		` && printf '%s  %s\n' ` + shellQuote(digest) + ` "$installer" | sha256sum --check --status; ` +
-		`then sudo bash "$installer" ` + arguments +
+		`then sudo sh "$installer" ` + arguments +
 		`; else printf '%s\n' ` + shellQuote(failure) + ` >&2; exit 1; fi)`
 }
 
