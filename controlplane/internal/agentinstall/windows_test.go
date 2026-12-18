@@ -138,12 +138,10 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"-Uri '" + base + "/api/agent/update-windows.ps1'",
-			"-ScriptSha256 '" + fmt.Sprintf("%x", sha256.Sum256([]byte(WindowsUpdateScript()))) + "'",
-			"-PackageUri '" + base + "/api/agent/artifacts/new-windows.zip'",
-			"-PackageSha256 '" + digest + "'",
+			"-Uri 'https://github.com/naluoxi/opscairn/releases/download/v0.83.2-rc.1/update.ps1'",
+			"-Server '" + base + "'",
 			"-ExpectedAgentId '" + id + "'",
-			"-FromVersion 'v0.83.1' -ToVersion 'v0.83.2-rc.1' -Architecture 'amd64'",
+			"-FromVersion 'v0.83.1' -Architecture 'amd64'",
 		} {
 			if !strings.Contains(command, want) {
 				t.Errorf("missing %q from Windows update command", want)
@@ -169,7 +167,7 @@ func TestWindowsUpdatePinsInstallerAndExactRelease(t *testing.T) {
 }
 
 // The ZIP installer runs standalone, while a migration runs the script
-// embedded in Panel. Both must grant the same narrowly scoped permissions.
+// published with the release. Both must grant the same narrowly scoped permissions.
 func TestWindowsServiceUpdatePermissions(t *testing.T) {
 	install, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "windows", "install-agent.ps1"))
 	if err != nil {

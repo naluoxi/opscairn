@@ -96,10 +96,13 @@ class AgentPackageTest(unittest.TestCase):
         for version in ("v0.1.1", "v0.1.1-rc.1"):
             with self.subTest(version=version), patch.dict(os.environ, {"RELEASE_VERSION": version}, clear=True), \
                     patch("agent_assets.build_agent_packages") as build, \
+                    patch("agent_assets.subprocess.run") as run, \
                     patch("sys.argv", ["agent_assets.py", "--source-revision", sha]):
                 build_agent_assets()
                 self.assertEqual(build_version(sha), version)
                 build.assert_called_once_with(version, sha, Path("dist/agent-assets"), workers=2)
+                run.assert_called_once_with(["go", "run", "-mod=readonly", "./controlplane/cmd/agent-scripts",
+                                             "-version", version, "-commit", sha], check=True)
 
         with patch.dict(os.environ, {"RELEASE_VERSION": ""}, clear=True):
             self.assertEqual(build_version(sha), "v0.0.1-dev-" + sha[:12])

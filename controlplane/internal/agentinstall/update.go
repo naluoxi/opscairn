@@ -2,9 +2,7 @@ package agentinstall
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -88,8 +86,8 @@ func SupportsManualUpdate(target Target, method string, action UpdateAction, for
 	if !action.Allows(force) {
 		return false
 	}
-	// Older Agents on systemd < 232 reported no method. Only offer a
-	// forward update whose installer verifies the running systemd unit.
+	// With no reported method, allow only a forward update. The installer
+	// must independently identify and verify a supported running service.
 	if target.OS == "linux" && method == "" {
 		return action == Upgrade && !force
 	}
@@ -112,27 +110,25 @@ func (s *Service) UpdateCommandWithOptions(publicURL, agentID, current, os, arch
 	}
 	_ = file.Close()
 	if target.OS == "windows" {
-		return windowsUpdateCommand(publicURL, agentID, current, s.manifest.Version, target, force, disableRemoteUpdate)
+		return s.windowsUpdateCommand(publicURL, agentID, current, target, force, disableRemoteUpdate), nil
 	}
-	scriptURL, err := url.JoinPath(publicURL, "api/agent/install.sh")
-	if err != nil {
-		return "", err
+	args := " --update-agent " + shellQuote(agentID)
+	// Exact provenance is required for destructive operations and macOS.
+	if force || target.OS == "darwin" {
+		args += " --update-from " + shellQuote(current) + " --update-arch " + shellQuote(target.Arch)
 	}
-	updateArgs := " --update-agent " + shellQuote(agentID) +
-		" --update-from " + shellQuote(current) + " --update-arch " + shellQuote(target.Arch)
 	if disableRemoteUpdate {
-		updateArgs += " --disable-remote-update"
+		args += " --disable-remote-update"
 	}
 	if force {
-		updateArgs += " --force"
+		args += " --force"
 	}
 	if target.OS == "darwin" {
-		return s.macOSPinnedCommand(publicURL, updateArgs+" --update-mode "+shellQuote(method), s.MacOSTargets()), nil
+		interpreter := "/bin/bash -p"
+		if method == "darwin-launchdaemon" {
+			interpreter = "sudo " + interpreter
+		}
+		return s.shellCommand("install-macos.sh", interpreter, publicURL, args+" --update-mode "+shellQuote(method)), nil
 	}
-	arguments := "--server " + shellQuote(publicURL) + updateArgs
-	if method == "" {
-		arguments += " --update-mode linux-systemd"
-	}
-	httpDownload := strings.HasPrefix(publicURL, "http://")
-	return s.pinnedScriptCommand(scriptURL, arguments, httpDownload, "Agent 更新脚本下载或 SHA-256 校验失败，未执行 / Agent update script download or SHA-256 verification failed. The script was not run."), nil
+	return s.shellCommand("install.sh", "sudo sh", publicURL, args), nil
 }

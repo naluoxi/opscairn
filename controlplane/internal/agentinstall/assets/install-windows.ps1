@@ -11,10 +11,10 @@ param(
     [string]$EnrollmentToken,
 
     [ValidatePattern('^[a-f0-9]{64}$')]
-    [string]$PackageSha256,
+    [string]$PackageSha256 = '@SHA_AMD64@',
 
     [ValidatePattern('^[a-f0-9]{64}$')]
-    [string]$Arm64PackageSha256,
+    [string]$Arm64PackageSha256 = '@SHA_ARM64@',
 
     [ValidatePattern('^[a-f0-9]{64}$')]
     [string]$CaSha256,
@@ -31,7 +31,8 @@ if ($DisableRemoteUpdate -and $EnableRemoteUpdate) {
     throw 'Choose only one remote update policy.'
 }
 
-Write-Host "`nOpsCairn Agent | Windows"
+$release = '@AGENT_VERSION@'
+Write-Host "`nOpsCairn Agent $release | Windows"
 Write-Host '----------------------------------------'
 Write-Host '检查运行环境 / Checking the host'
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion -lt [Version]'5.1' -or -not [Environment]::Is64BitOperatingSystem) {

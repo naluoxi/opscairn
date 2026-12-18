@@ -60,6 +60,9 @@ func (s *Service) MacOSRecoveryCommand(publicURL, token, caSHA256 string, target
 	if caSHA256 != "" {
 		args += " --ca-sha256 " + shellQuote(caSHA256)
 	}
+	if s.UsesReleaseScripts() {
+		return s.shellCommand("install-macos.sh", "/bin/bash -p", publicURL, args)
+	}
 	return s.macOSPinnedCommand(publicURL, args, targets)
 }
 

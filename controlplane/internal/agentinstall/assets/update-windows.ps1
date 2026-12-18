@@ -2,20 +2,13 @@
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^https?://')]
-    [string]$PackageUri,
-
-    [Parameter(Mandatory)]
-    [ValidatePattern('^[0-9a-f]{64}$')]
-    [string]$PackageSha256,
+    [string]$Server,
 
     [Parameter(Mandatory)]
     [Guid]$ExpectedAgentId,
 
     [Parameter(Mandatory)]
     [string]$FromVersion,
-
-    [Parameter(Mandatory)]
-    [string]$ToVersion,
 
     [Parameter(Mandatory)]
     [ValidateSet('amd64', 'arm64')]
@@ -86,6 +79,15 @@ $principal = [Security.Principal.WindowsPrincipal]::new($operatorIdentity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Open an elevated Windows PowerShell window to update the OpsCairn Agent.'
 }
+$ToVersion = '@AGENT_VERSION@'
+if ($Architecture -eq 'amd64') {
+    $asset = '@AGENT_AMD64@'
+    $PackageSha256 = '@SHA_AMD64@'
+} else {
+    $asset = '@AGENT_ARM64@'
+    $PackageSha256 = '@SHA_ARM64@'
+}
+$PackageUri = $Server.TrimEnd('/') + '/api/agent/artifacts/' + $asset
 if ($ExpectedAgentId -eq [Guid]::Empty -or -not (Test-ReleaseUpdate $ToVersion $FromVersion $Force.IsPresent)) {
     throw 'The Agent ID or release does not match this update command.'
 }

@@ -32,6 +32,16 @@ func TestMacOSInstallerPinsScriptAndBothPackageArchitectures(t *testing.T) {
 			t.Errorf("installer lacks %q", want)
 		}
 	}
+	for _, server := range []string{"http://panel.example", "https://panel.example"} {
+		cmd := s.MacOSCommand(server, "fixture-token", anchor, targets)
+		if !strings.Contains(cmd, "/v1.2.3/install-macos.sh' | /bin/bash -p -s -- --server ") ||
+			!strings.Contains(cmd, "--ca-sha256 '"+anchor+"'") ||
+			strings.Contains(cmd, "--allow-http") != strings.HasPrefix(server, "http:") {
+			t.Errorf("unexpected release command: %s", cmd)
+		}
+	}
+	s.manifest.Version = "v0.0.1-dev-fixture"
+	script = string(s.MacOSScript(targets))
 	pin := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
 	command := s.MacOSCommand("http://panel.example/prefix", "fixture-token", anchor, targets)
 	for _, want := range []string{

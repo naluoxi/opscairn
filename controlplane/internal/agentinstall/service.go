@@ -78,8 +78,12 @@ func New(settings config.Enrollment) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fromManifest(settings, content, buildCommit)
+}
+
+func fromManifest(settings config.Enrollment, content []byte, commit string) (*Service, error) {
 	var manifest Manifest
-	if json.Unmarshal(content, &manifest) != nil || manifest.FormatVersion != 1 || !safeName.MatchString(manifest.Version) || buildCommit == "" || manifest.Commit != buildCommit || len(manifest.Targets) == 0 || len(manifest.Targets) > 7 {
+	if json.Unmarshal(content, &manifest) != nil || manifest.FormatVersion != 1 || !safeName.MatchString(manifest.Version) || commit == "" || manifest.Commit != commit || len(manifest.Targets) == 0 || len(manifest.Targets) > 7 {
 		return nil, errors.New("the Panel build does not have a matching Agent manifest; use artifacts from the same build")
 	}
 	seen := map[string]bool{}
@@ -102,6 +106,24 @@ func New(settings config.Enrollment) (*Service, error) {
 }
 
 func (s *Service) Manifest() Manifest { return s.manifest }
+
+// Release builds fetch immutable-by-convention, version-specific scripts.
+// A development build has no GitHub tag and uses the local installer routes.
+func (s *Service) UsesReleaseScripts() bool {
+	return s != nil && releasePattern.MatchString(s.manifest.Version)
+}
+
+func (s *Service) releaseURL(name string) string {
+	return "https://github.com/naluoxi/opscairn/releases/download/" + s.manifest.Version + "/" + name
+}
+
+func (s *Service) shellCommand(name, interpreter, server, args string) string {
+	if strings.HasPrefix(server, "http://") {
+		args += " --allow-http true"
+	}
+	return "curl --disable -fsSL --proto '=https' " + shellQuote(s.releaseURL(name)) +
+		" | " + interpreter + " -s -- --server " + shellQuote(server) + args
+}
 
 func (s *Service) OpenArtifact(name string) (*os.File, Target, error) {
 	if s == nil || !safeName.MatchString(name) || filepath.Base(name) != name {
@@ -214,11 +236,9 @@ func (s *Service) CommandWithOptions(publicURL, token, caSHA256 string, disableR
 }
 
 func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string, disableRemoteUpdate bool) string {
-	scriptURL, _ := url.JoinPath(publicURL, "api/agent/install.sh")
 	// Preparation and installation belong to the downloaded script. All values
 	// remain individually quoted; the registration token is never a URL value.
-	arguments := "--server " + shellQuote(publicURL) +
-		" --endpoint " + shellQuote(s.settings.AgentEndpoint) + " --token " + shellQuote(token)
+	arguments := " --endpoint " + shellQuote(s.settings.AgentEndpoint) + " --token " + shellQuote(token)
 	if caSHA256 != "" {
 		arguments += " --ca-sha256 " + shellQuote(caSHA256)
 	}
@@ -226,6 +246,11 @@ func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string,
 	if disableRemoteUpdate {
 		arguments += " --disable-remote-update"
 	}
+	if s.UsesReleaseScripts() {
+		return s.shellCommand("install.sh", "sudo sh", publicURL, arguments)
+	}
+	scriptURL, _ := url.JoinPath(publicURL, "api/agent/install.sh")
+	arguments = "--server " + shellQuote(publicURL) + arguments
 	if strings.HasPrefix(publicURL, "http://") {
 		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败，未执行 / Agent installer download or SHA-256 verification failed. The installer was not run.")
 	}

@@ -77,9 +77,8 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 	}
 	id := "a39c4786-b81e-466c-8133-3c3a69f8d46d"
 	command, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", false)
-	if err != nil || !strings.Contains(command, "--update-agent '"+id+"' --update-from 'v0.1.0' --update-arch 'amd64'") ||
-		!strings.Contains(command, "sha256sum --check") || strings.Contains(command, "--token") || strings.Contains(command, "--force") {
-		t.Fatal("expected pinned command scoped to the existing identity and platform", err)
+	if err != nil || command != "curl --disable -fsSL --proto '=https' 'https://github.com/naluoxi/opscairn/releases/download/v0.1.1/install.sh' | sudo sh -s -- --server 'https://panel.example' --update-agent '"+id+"'" {
+		t.Fatalf("unexpected manual update: %s (%v)", command, err)
 	}
 	if cmd, err := s.UpdateCommandWithOptions("https://panel.example", id, "v0.1.0", "linux", "amd64", "linux-systemd", false, true); err != nil || !strings.Contains(cmd, " --disable-remote-update") {
 		t.Fatal("update ignored the remote update option", err)
@@ -90,9 +89,9 @@ func TestUpdateCommandBindsPackageAndAgent(t *testing.T) {
 	if _, action := s.UpdateTarget("v0.1.0", "darwin", "amd64"); action != "" {
 		t.Fatal("matched a different OS")
 	}
-	command, err = s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "", false)
-	if err != nil || !strings.Contains(command, "--update-mode linux-systemd") || strings.Contains(command, "--force") {
-		t.Fatal("expected systemd-only manual upgrade", err)
+	unknown, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "", false)
+	if err != nil || unknown != command {
+		t.Fatal("unreported method must use the same local validation", err)
 	}
 	if _, err := s.UpdateCommand("https://panel.example", id, "v0.1.0", "linux", "amd64", "", true); err == nil {
 		t.Fatal("offered scripted update for an unknown installation method")

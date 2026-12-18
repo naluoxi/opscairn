@@ -11,7 +11,6 @@ import (
 )
 
 const windowsScriptPath = "api/agent/install-windows.ps1"
-const windowsUpdateScriptPath = "api/agent/update-windows.ps1"
 
 //go:embed assets/install-windows.ps1
 var windowsInstallerTemplate string
@@ -54,16 +53,33 @@ func powerShellLiteral(value string) string {
 }
 
 func WindowsScript(targets []Target) []byte {
-	var amd64, arm64 string
+	return renderWindows(windowsInstallerTemplate, "", targets)
+}
+
+func renderWindows(template, version string, targets []Target) []byte {
+	var amd64, arm64 Target
 	for _, target := range targets {
 		switch target.Arch {
 		case "amd64":
-			amd64 = target.Filename
+			amd64 = target
 		case "arm64":
-			arm64 = target.Filename
+			arm64 = target
 		}
 	}
-	return []byte(strings.NewReplacer("'@AGENT_AMD64@'", powerShellLiteral(amd64), "'@AGENT_ARM64@'", powerShellLiteral(arm64)).Replace(windowsInstallerTemplate))
+	return []byte(strings.NewReplacer(
+		"'@AGENT_VERSION@'", powerShellLiteral(version),
+		"'@AGENT_AMD64@'", powerShellLiteral(amd64.Filename),
+		"'@AGENT_ARM64@'", powerShellLiteral(arm64.Filename),
+		"'@SHA_AMD64@'", powerShellLiteral(amd64.SHA256),
+		"'@SHA_ARM64@'", powerShellLiteral(arm64.SHA256),
+	).Replace(template))
+}
+
+// Release assets may be application/octet-stream. Decode the full response
+// as UTF-8 rather than relying on PS 5.1 to infer a charset or content type.
+func (s *Service) powerShellCommand(asset, args string) string {
+	return "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString((iwr -UseBasicParsing -ErrorAction Stop -Uri " +
+		powerShellLiteral(s.releaseURL(asset)) + ").RawContentStream.ToArray())))" + args
 }
 
 // WindowsCommand keeps the token and pinned digests in the installer arguments.
@@ -84,6 +100,12 @@ func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targ
 	if oldID != "" {
 		arguments += " -ReplaceAgentId " + powerShellLiteral(oldID)
 	}
+	if s.UsesReleaseScripts() {
+		if caSHA256 != "" {
+			arguments += " -CaSha256 " + powerShellLiteral(caSHA256)
+		}
+		return s.powerShellCommand("install.ps1", arguments)
+	}
 	for _, target := range targets {
 		switch target.Arch {
 		case "amd64":
@@ -99,20 +121,10 @@ func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targ
 	return pinnedPowerShellCommand(scriptURL, arguments, WindowsScript(targets), "Agent installer SHA-256 mismatch. 安装脚本 SHA-256 校验失败，未执行。")
 }
 
-func windowsUpdateCommand(publicURL, id, current, next string, target Target, force, disableRemoteUpdate bool) (string, error) {
-	scriptURL, err := url.JoinPath(publicURL, windowsUpdateScriptPath)
-	if err != nil {
-		return "", err
-	}
-	packageURL, err := url.JoinPath(publicURL, "api/agent/artifacts", target.Filename)
-	if err != nil {
-		return "", err
-	}
-	args := " -PackageUri " + powerShellLiteral(packageURL) +
-		" -PackageSha256 " + powerShellLiteral(target.SHA256) +
+func (s *Service) windowsUpdateCommand(publicURL, id, current string, target Target, force, disableRemoteUpdate bool) string {
+	args := " -Server " + powerShellLiteral(publicURL) +
 		" -ExpectedAgentId " + powerShellLiteral(id) +
 		" -FromVersion " + powerShellLiteral(current) +
-		" -ToVersion " + powerShellLiteral(next) +
 		" -Architecture " + powerShellLiteral(target.Arch)
 	if disableRemoteUpdate {
 		args += " -DisableRemoteUpdate"
@@ -120,7 +132,7 @@ func windowsUpdateCommand(publicURL, id, current, next string, target Target, fo
 	if force {
 		args += " -Force"
 	}
-	return pinnedPowerShellCommand(scriptURL, args, []byte(windowsUpdater), "Agent PowerShell script SHA-256 mismatch."), nil
+	return s.powerShellCommand("update.ps1", args)
 }
 
 func pinnedPowerShellCommand(scriptURL, arguments string, script []byte, mismatch string) string {
