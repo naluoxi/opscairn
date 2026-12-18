@@ -61,7 +61,7 @@ You need Go 1.27 (see [go.work](go.work)), Node.js 22 with pnpm 10.18.3, and Doc
 
    Save the CA certificate that `host add` prints as `controlplane-ca.pem`, then run the printed command with `dist/opscairn-agent`.
 
-Installing Agents from the console's **Agent** tab needs packaged Agent builds, so it works in the Docker image and in `make ci-build` output but not with `make run`.
+The **Agent** tab needs a Panel built with an embedded Agent manifest. For development, `make ci-build` places the matching archives in `dist/agent-assets/`. Copy the target archive to the Agent host and set `OPSCAIRN_AGENT_DIR` to its absolute parent directory for the installer process, including when using sudo. A plain `make run` has no embedded manifest.
 
 ## Checks
 
@@ -88,10 +88,22 @@ scripts/ci/with-postgres.sh make ci-verify
 - New interface text needs translations for all nine languages in `web/src/i18n/`. `pnpm run test:i18n` checks that none are missing.
 - Update both the English and Chinese docs when behavior changes.
 
-## Publishing Agent scripts
+## Publishing Agent packages and installers
 
-Build the Panel image with the exact Git tag in `RELEASE_VERSION` (for example `v0.2.0-rc.2`) and its full commit in `SOURCE_REVISION`. The packaging step verifies the seven archives against the Panel manifest and renders `install.sh`, `install-macos.sh`, `install.ps1` and `update.ps1` into `dist/agent-scripts/`. The image includes a private copy in `/usr/local/share/opscairn/agent-scripts/`. Deployments that rebuild a release with different package bytes must also distribute matching scripts.
+Build from a clean checkout of the release tag. Supply its full commit and exact version when pushing the multi-platform Panel image. For example, with GHCR authentication and a builder configured for both architectures, run
 
-Push the matching linux/amd64 image to GHCR before publishing the GitHub release. The **Agent installer release assets** workflow checks the image labels against the tag and commit, then attaches the scripts from that image without rebuilding or overwriting assets. For immutable releases, create the tag and draft first, dispatch the workflow on that tag, verify the four attachments, then publish the draft. Also dispatch it explicitly if the release is created using a workflow token that suppresses further events. A missing asset breaks the corresponding install and manual update commands. Remote updates still work.
+```sh
+tag=v0.2.0-rc.2
+git switch --detach "$tag"
+docker buildx build --platform linux/amd64,linux/arm64 --push \
+  --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" --build-arg RELEASE_VERSION="$tag" \
+  -f deploy/Dockerfile -t "ghcr.io/naluoxi/opscairn:$tag" .
+```
 
-For a local packaging check, run `RELEASE_VERSION=v0.2.0-rc.2 python3 scripts/ci/agent_assets.py` in a clean checkout. Leave `RELEASE_VERSION` unset for development.
+The Dockerfile packages the seven Agents, renders the four installers, and embeds their package manifest into the Panel. The runtime image contains a small SHA-256 list for release verification. The archives and rendered scripts stay in the build stage.
+
+After the image is available, create a draft release and dispatch **Agent release assets** on that tag. The workflow exports the `agent-release` stage from the tagged commit. It checks the tag, commit and hashes of the manifest, packages and scripts against both published Panel images before uploading any files. A mismatch stops publication. Check the build inputs and toolchain before retrying. Existing assets must match byte for byte.
+
+Verify that the draft has seven archives and `install.sh`, `install-macos.sh`, `install.ps1` and `update.ps1` before publishing. This order also works for immutable releases. The workflow runs on release publication too, unless the triggering token suppresses workflow events. Keep all eleven files available for installation and future cache misses.
+
+To inspect the same export locally, use the same build arguments with `--target agent-release --output type=local,dest=dist/export` and omit `--platform`, `--push` and `-t`. Leave `RELEASE_VERSION` unset for development.

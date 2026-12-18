@@ -12,7 +12,7 @@ This guide runs the Panel and its PostgreSQL database with Docker Compose on one
 | Managed hosts | Linux, macOS or Windows. See [Agents](agents.md) for what each platform needs. |
 | Network | Browsers and managed hosts reach the Panel on TCP 8080. Managed hosts also reach TCP 9091. |
 
-Port 8080 serves the console, the API and the Agent installers over plain HTTP, which is suitable only for a trusted LAN. Port 9091 carries Agent connections over mutual TLS. Before the console is made reachable through a domain or from the internet, put it behind HTTPS as described in [HTTPS and reverse proxies](reverse-proxy.md).
+Port 8080 serves the console, the API and the Agent public CA over plain HTTP, which is suitable only for a trusted LAN. Port 9091 carries Agent connections over mutual TLS. Before the console is made reachable through a domain or from the internet, put it behind HTTPS as described in [HTTPS and reverse proxies](reverse-proxy.md).
 
 ## 1. Download the Compose file
 
@@ -65,7 +65,7 @@ EOF
 `config.yaml` is read by the Panel:
 
 - `agent.tls_sans` lists the addresses in the Panel's TLS certificate. Agents verify that certificate, so it has to include every IP address or DNS name they use to reach the Panel.
-- `enrollment.public_url` is where hosts download the installer. `enrollment.agent_endpoint` is where Agents connect.
+- `enrollment.public_url` is the Panel address hosts use to retrieve the public CA. `enrollment.agent_endpoint` is where Agents connect.
 - `agent.listen` keeps the plaintext Agent listener, which exists for local development, on the container's loopback interface.
 - `personal_space.enabled` gives each user file storage on the Panel. For an existing installation, see [Enable personal space](configuration.md#enable-personal-space).
 
@@ -89,7 +89,7 @@ Open `http://<PANEL_IP>:8080` and sign in as `admin`. Then change the password f
 ## 4. Connect your first host
 
 1. Open **Assets**, add a host and go to its **Agent** tab.
-2. Choose the operating system and generate the install command. Run it on the host, as root or with `sudo` on Linux. The command downloads the installer from port 8080, checks its SHA-256 digest and enrolls the Agent over port 9091.
+2. Choose the operating system and generate the install command. Run it on the host, as root or with `sudo` on Linux. The installer verifies the package digest and enrolls the Agent over port 9091. From v0.2.0-rc.2 onward, the host downloads both the script and package from [GitHub Releases](agents.md#install).
 3. Within a few seconds the host shows as online, and **Dashboard** starts showing its metrics.
 
 If the installer downloads but the host stays offline, check that the host can reach `agent_endpoint` and that this address is listed in `tls_sans`. On Linux, `sudo journalctl -u opscairn-agent -n 50` shows the Agent log.
