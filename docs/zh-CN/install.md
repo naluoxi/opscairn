@@ -108,10 +108,10 @@ docker compose logs controlplane | grep -A1 admin
 
 ## 从源码构建镜像
 
-在仓库根目录执行：
+在 Panel 主机（x86-64 或 ARM64 Linux）上进入仓库根目录构建镜像。部署时使用同一份源码中的 `deploy/compose.yaml`，由 Docker 自动选择主机架构。
 
 ```sh
-docker buildx build --platform linux/amd64 --load \
+docker buildx build --load \
   --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" \
   -f deploy/Dockerfile -t opscairn:local .
 ```

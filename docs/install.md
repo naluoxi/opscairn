@@ -108,10 +108,10 @@ If the installer downloads but the host stays offline, check that the host can r
 
 ## Build the image from source
 
-Run this from the root of a clone of the repository:
+Build on the Panel host (Linux x86-64 or ARM64) from the repository root. Use `deploy/compose.yaml` from the same checkout so Docker selects the host architecture.
 
 ```sh
-docker buildx build --platform linux/amd64 --load \
+docker buildx build --load \
   --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" \
   -f deploy/Dockerfile -t opscairn:local .
 ```

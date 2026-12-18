@@ -21,7 +21,6 @@ services:
       retries: 30
 
   controlplane:
-    platform: linux/amd64
     build:
       context: ..
       dockerfile: deploy/Dockerfile
