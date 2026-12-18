@@ -101,6 +101,8 @@ WantedBy=multi-user.target
 	fixtureWrite(t, filepath.Join(root, "enabled"), []byte("enabled"), 0600)
 	// Shadow the first manager so a missing tool can never trigger a host install.
 	fixtureWrite(t, filepath.Join(root, "commands/apk"), []byte("#!/bin/sh\nexit 1\n"), 0755)
+	// A real sync flushes unrelated runner writes, including concurrent CI builds.
+	fixtureWrite(t, filepath.Join(root, "commands/sync"), []byte("#!/bin/sh\nexit 0\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/smartctl"), []byte("#!/bin/sh\necho 'smartctl 7.4'\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/id"), []byte("#!/bin/bash\nprintf '0\\n'\n"), 0755)
 	fixtureWrite(t, filepath.Join(root, "commands/uname"), []byte("#!/bin/bash\ncase \"$1\" in -s) printf 'Linux\\n';; -m) printf 'x86_64\\n';; *) exit 1;; esac\n"), 0755)
