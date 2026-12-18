@@ -121,6 +121,12 @@ case "$1" in
   start)
     printf 'start\n' >> "$TEST_TRACE"
     test "${TEST_START_FAIL:-0}" != 1 || exit 1
+    if [ -d "$TEST_ROOT/proc/123" ]; then
+      unit="$TEST_ROOT/systemd/opscairn-agent.service"
+      set -- "$TEST_ROOT/binary/v1/opscairn-agent" --endpoint isolated.invalid:9091 --state "$TEST_STATE/agent-state.json"
+      if grep -Fq -- '--disable-remote-update' "$unit"; then set -- "$@" --disable-remote-update; fi
+      printf '%s\0' "$@" > "$TEST_ROOT/proc/123/cmdline"
+    fi
     if [ "${TEST_START_INACTIVE:-0}" != 1 ]; then touch "$TEST_ROOT/active"; fi ;;
   enable)
     test "$#" -eq 2 && test "$2" = opscairn-agent.service || exit 1

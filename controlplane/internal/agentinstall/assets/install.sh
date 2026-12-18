@@ -61,14 +61,14 @@ install_agent() {
     printf '%s\n' '已恢复上次手动升级前的服务。' 'Restored the service prior to the interrupted update.'
     return
   fi
-  if [ "$#" -eq 2 ] && [ "$1" = --uninstall ] && [ "$2" = true ]; then
+  if [[ ${1:-} == --uninstall && ( $# == 1 || ( $# == 2 && $2 == true ) ) ]]; then
     lock_installation
     uninstall_linux_service
     return
   fi
 
   panel_url= endpoint= ca_base64= ca_sha256= token= replace_agent= allow_http=false
-  local update_agent= update_from= update_arch= update_mode=false force=false systemd_only=false
+  local current_version= update_agent= update_from= update_arch= update_mode=false force=false systemd_only=false
   while [ "$#" -gt 0 ]; do
     if [ "$1" = --disable-remote-update ] || [ "$1" = --enable-remote-update ]; then
       [ "$remote_option" = keep ] || fail '远程升级选项重复' 'Specify only one remote update option.'
@@ -112,9 +112,13 @@ install_agent() {
     fail '兼容升级不支持 --force' 'The systemd compatibility upgrade does not support --force.'
   fi
   if [ "$update_mode" = true ]; then
-    [ -n "$update_agent" ] && [ -n "$update_arch" ] && [ -n "$update_from" ] &&
-      [ -z "$endpoint$ca_base64$ca_sha256$token$replace_agent" ] ||
+    [ -n "$update_agent" ] && [ -z "$endpoint$ca_base64$ca_sha256$token$replace_agent" ] ||
       fail '更新参数无效，不能与注册或重新接入参数混用' 'Invalid update arguments. Keep update and enrollment or recovery arguments separate.'
+    # Old commands bind both values. Forced reinstall/downgrade must still do so.
+    if [ "$force" = true ] || [ -n "$update_arch$update_from" ]; then
+      [ -n "$update_arch" ] && [ -n "$update_from" ] ||
+        fail '请同时指定来源版本与架构' 'Supply both --update-from and --update-arch.'
+    fi
   fi
   local download_protocols='=https'
   case "$panel_url" in
@@ -145,7 +149,7 @@ install_agent() {
   esac
   version=# @AGENT_VERSION@
 # @RELEASE_UPDATE@
-  if [ -n "$update_agent" ]; then
+  if [ -n "$update_from" ]; then
     [ "$package_arch" = "$update_arch" ] && allows_release_update "$version" "$update_from" "$force" ||
       fail '架构或版本不符合此更新命令' 'The architecture or release does not match this update command.'
   fi
@@ -172,6 +176,14 @@ install_agent() {
       'The existing identity is incomplete. Restore the original identity. No re-enrollment was attempted.'
   if [ -n "$update_agent" ]; then
     [ "$parts" = 4 ] || fail '更新要求已有完整的 Agent 身份' 'An update requires a complete existing Agent identity.'
+    local update_process
+    [ -f "$unit" ] && update_process=$(verified_service_process) ||
+      fail '无法确认运行中的标准 Agent 服务、身份路径和启动参数，未停止服务' \
+          'Cannot verify the running Agent service, identity path and arguments. The service was not stopped.'
+    current_version=$("$installed_path" --version) &&
+      { [ -z "$update_from" ] || [ "$current_version" = "$update_from" ]; } &&
+      allows_release_update "$version" "$current_version" "$force" ||
+      fail '本机版本不符合升级条件，请刷新 Panel' 'The installed version is not eligible for this update. Refresh Panel.'
   elif [ "$parts" = 0 ]; then
     [ -n "$token" ] || fail '首次接入需要一次性注册 token' 'First-time enrollment requires a one-time enrollment token.'
   fi
@@ -332,17 +344,12 @@ install_agent() {
       'The Agent version does not match the manifest. Installation stopped.'
 
   if [ -n "$update_agent" ]; then
-    local pid
-    [ "$was_active" = true ] && [ -f "$unit" ] ||
-      fail '找不到正在运行的标准 Linux Agent，请使用原安装方式更新' \
-          'No running standard Linux Agent installation was found. Use the original installation method to update it.'
-    binary=$(running_service_binary) ||
-      fail 'Agent 服务路径不属于标准安装，请使用原安装方式更新' \
-          'The Agent service path is nonstandard. Use the original installation method to update it.'
-    [ "$binary" = "$installed_path" ] || fail '当前服务与配置不匹配' 'The active service does not match the unit file.'
+    [ "$(verified_service_process)" = "$update_process" ] ||
+      fail '下载期间 Agent 服务发生变化，未停止服务' 'The Agent service changed during download. The service was not stopped.'
+    binary=$installed_path
     endpoint=$installed_endpoint
     prepare_linux_unit
-    [ "$("$binary" --version)" = "$update_from" ] || fail '已安装版本发生变化，请刷新 Panel 后重新获取命令' \
+    [ "$("$binary" --version)" = "$current_version" ] || fail '已安装版本发生变化，请刷新 Panel 后重新获取命令' \
         'The installed version has changed. Refresh Panel and generate a new command.'
     "$work/opscairn-agent" --check-update-agent "$update_agent" --state "$state" ||
       fail '更新前身份检查未通过；服务和身份保持原状' 'The identity check failed before the update. The service and identity were preserved.'
@@ -362,8 +369,7 @@ install_agent() {
     service_command start || fail '新版本启动失败，正在恢复旧版本' 'The new version failed to start. Restoring the previous version.'
     local tries
     for tries in 1 2 3 4 5; do
-      if pid=$(service_pid) && [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
-        service_active && [ "$binary" -ef "/proc/$pid/exe" ]; then
+      if verified_service_process >/dev/null; then
         [ "$("$binary" --version)" = "$version" ] &&
           "$binary" --check-update-agent "$update_agent" --state "$state" ||
           fail '升级后版本或身份不符，正在恢复旧版本' 'Version or identity mismatch after update. Restoring the previous version.'

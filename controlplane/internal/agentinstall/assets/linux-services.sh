@@ -243,10 +243,44 @@ managed_binary() {
     path=$(sed -n "s/^agent_binary='\([^']*\)'$/\1/p" "$unit") || return 1
   fi
   [[ "$path" =~ ^/usr/local/lib/opscairn-agent/[A-Za-z0-9][A-Za-z0-9_.-]*/opscairn-agent$ ]] &&
-    [ ! -L /usr/local/lib/opscairn-agent ] && [ ! -L "${path%/*}" ] && [ ! -L "$path" ] &&
-    [ -f "$path" ] && [ -O "$path" ] || return 1
+    [ -f "$path" ] && [ -x "$path" ] &&
+    root_managed /usr/local/lib/opscairn-agent "${path%/*}" "$path" || return 1
   printf '%s\n' "$path"
 }
+
+root_managed() {
+  local file mode
+  for file in "$@"; do
+    [ ! -L "$file" ] && [ -O "$file" ] || return 1
+    mode=$(stat -c %a "$file") || return 1
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 022) == 0 )) || return 1
+  done
+}
+
+# The init system and on-disk template must describe the same running
+# process. Compare the full NUL-delimited argv, including any extra flags.
+# This function runs in a subshell to keep the installer's preferences intact.
+verified_service_process() (
+  local pid started path digest
+  inspect_linux_unit && service_active || return 1
+  digest=$(service_digest "$unit") || return 1
+  path=$(managed_binary) && [ "$path" = "$installed_path" ] || return 1
+  case "$init_kind" in
+    openrc) root_managed /run/opscairn-agent.pid || return 1 ;;
+    sysvinit|busybox-init) root_managed /run/opscairn-agent /run/opscairn-agent/agent.pid || return 1 ;;
+  esac
+  pid=$(service_pid) && [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] || return 1
+  started=$(awk '{print $22}' "/proc/$pid/stat") && [[ "$started" =~ ^[0-9]+$ ]] || return 1
+  [ "$path" -ef "/proc/$pid/exe" ] &&
+    grep -Eq '^Uid:[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+0$' "/proc/$pid/status" || return 1
+  set -- "$path" --endpoint "$installed_endpoint" --state "$state"
+  if grep -Fq -- '--disable-remote-update' "$unit"; then
+    set -- "$@" --disable-remote-update
+  fi
+  printf '%s\0' "$@" | cmp -s - "/proc/$pid/cmdline" || return 1
+  [ "$(awk '{print $22}' "/proc/$pid/stat")" = "$started" ] || return 1
+  printf '%s:%s:%s\n' "$pid" "$started" "$digest"
+)
 
 running_service_binary() {
   local path pid
@@ -487,7 +521,7 @@ INIT_BODY
 # about local edits, extra arguments or systemd overrides.
 inspect_linux_unit() {
   local path existing_endpoint revision=1 disabled=false dropins
-  [ -f "$unit" ] && [ -O "$unit" ] && [ ! -L "$unit" ] || return 1
+  [ -f "$unit" ] && root_managed "${unit%/*}" "$unit" || return 1
   if [ "$init_kind" = systemd ]; then
     path=$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$unit") || return 1
     existing_endpoint=$(sed -n 's/^ExecStart=[^ ]* --endpoint \([^ ]*\) .*/\1/p' "$unit") || return 1
