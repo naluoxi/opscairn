@@ -12,6 +12,9 @@ import (
 
 const windowsScriptPath = "api/agent/install-windows.ps1"
 
+//go:embed assets/installer-output.ps1
+var windowsOutput string
+
 //go:embed assets/install-windows.ps1
 var windowsInstallerTemplate string
 
@@ -67,6 +70,7 @@ func renderWindows(template, version string, targets []Target) []byte {
 		}
 	}
 	return []byte(strings.NewReplacer(
+		"# @INSTALL_OUTPUT@", windowsOutput,
 		"'@AGENT_VERSION@'", powerShellLiteral(version),
 		"'@AGENT_AMD64@'", powerShellLiteral(amd64.Filename),
 		"'@AGENT_ARM64@'", powerShellLiteral(arm64.Filename),
