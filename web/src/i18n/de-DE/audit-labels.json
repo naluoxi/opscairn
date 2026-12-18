@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Automatische Agent-Updates ändern",
+    "agent.cache.clear": "Agent-Paketcache leeren",
+    "agent.cache.fill": "Alle Agent-Pakete zwischenspeichern",
     "agent.enrollment.failed": "Agent-Registrierung nicht abgeschlossen",
     "agent.enrollment_token.consumed": "Agent-Registrierungstoken verwendet",
     "agent.enrollment_token.failed": "Ausstellung des Agent-Registrierungstokens nicht abgeschlossen",

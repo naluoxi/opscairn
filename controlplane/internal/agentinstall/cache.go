@@ -22,14 +22,18 @@ type AssetFetcher func(context.Context, string) (io.ReadCloser, error)
 type artifactCache struct {
 	fetch   AssetFetcher
 	mu      sync.Mutex
+	scan    sync.Mutex
+	uses    uint64
 	entries map[string]*cacheEntry
 }
 
 // An entry with neither a verified file nor a retry time is in flight.
 // There is at most one entry per target in the embedded release manifest.
 type cacheEntry struct {
+	used     uint64
 	verified os.FileInfo
 	retry    time.Time
+	failure  string
 }
 
 func (e *cacheEntry) pending() bool {
@@ -45,6 +49,10 @@ func (e *cacheEntry) matches(info os.FileInfo, size int64) bool {
 // scheduler rechecks authorization and host state when wake signals completion.
 // No network calls or archive hashing block the scheduler's SQL transaction.
 func (s *Service) PrepareArtifact(ctx context.Context, target Target, wake func()) (bool, error) {
+	return s.prepareArtifact(ctx, target, wake, false)
+}
+
+func (s *Service) prepareArtifact(ctx context.Context, target Target, wake func(), manual bool) (bool, error) {
 	c := s.cache
 	if c == nil || !slices.Contains(s.manifest.Targets, target) {
 		return false, ErrUnavailable
@@ -56,11 +64,13 @@ func (s *Service) PrepareArtifact(ctx context.Context, target Target, wake func(
 		case e.verified != nil:
 			info, err := os.Lstat(filepath.Join(s.settings.ArtifactsDir, target.Filename))
 			if err == nil && e.matches(info, target.Size) {
+				c.uses++
+				e.used = c.uses
 				return true, nil
 			}
 		case e.pending():
 			return false, nil
-		case time.Now().Before(e.retry):
+		case !manual && time.Now().Before(e.retry):
 			return false, ErrUnavailable
 		}
 	}
@@ -73,6 +83,17 @@ func (s *Service) PrepareArtifact(ctx context.Context, target Target, wake func(
 		c.mu.Lock()
 		if err != nil {
 			e.retry = time.Now().Add(time.Minute)
+			e.failure = "download"
+			var fileErr *os.PathError
+			var linkErr *os.LinkError
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				e.failure = "timeout"
+			case errors.Is(err, errPackageIntegrity):
+				e.failure = "integrity"
+			case errors.Is(err, ErrUnavailable), errors.As(err, &fileErr), errors.As(err, &linkErr):
+				e.failure = "storage"
+			}
 		} else {
 			e.verified = info
 		}

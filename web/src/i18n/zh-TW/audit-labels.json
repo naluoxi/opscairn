@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "變更 Agent 自動升級設定",
+    "agent.cache.clear": "清除 Agent 安裝套件快取",
+    "agent.cache.fill": "快取全部 Agent 安裝套件",
     "agent.enrollment.failed": "Agent 註冊未完成",
     "agent.enrollment_token.consumed": "使用 Agent 註冊權杖",
     "agent.enrollment_token.failed": "簽發 Agent 註冊權杖未完成",

@@ -252,6 +252,11 @@ func testUpdateLifecycle(t *testing.T, platform, arch, method string) {
 	u.discover(ctx)
 	task := status("queued")
 	check(u.pruneArtifacts(ctx))
+	active, err := u.ActivePackages(ctx)
+	check(err)
+	if !active[pkg.SHA256] {
+		t.Fatal("queued package not protected")
+	}
 	if time.Until(task.due) < 14*time.Minute {
 		t.Fatal("missing automatic grace period")
 	}

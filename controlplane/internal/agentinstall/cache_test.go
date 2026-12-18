@@ -140,6 +140,15 @@ func TestCacheDownloadFailures(t *testing.T) {
 			if err := prepareOnce(t, s, target); !errors.Is(err, ErrUnavailable) {
 				t.Fatal("invalid download accepted")
 			}
+			want := "integrity"
+			if body == "timeout" {
+				want = "timeout"
+			} else if body == "offline" {
+				want = "download"
+			}
+			if st := s.CacheStatus(); st.Failed != 1 || st.Bytes != 0 || st.Packages[0].State != want {
+				t.Fatal(st)
+			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 				t.Fatal("left partial file", entries, err)
 			}
@@ -190,5 +199,78 @@ func TestPrunePreservesActiveAndUnrelatedFiles(t *testing.T) {
 		if _, err := os.Stat(other); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestManageReleaseCache(t *testing.T) {
+	dir := t.TempDir()
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	s, target := cacheFixture(t, dir, func(ctx context.Context, _ string) (io.ReadCloser, error) {
+		calls.Add(1)
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return io.NopCloser(strings.NewReader("good")), nil
+	})
+	offline := target
+	offline.Arch = "arm64"
+	offline.Filename = strings.Replace(target.Filename, "amd64", "arm64", 1)
+	offline.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte("file")))
+	s.manifest.Targets = append(s.manifest.Targets, offline)
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(offline.Filename, "file")
+	write("other", "keep")
+	write(target.Filename, "evil")
+	if st := s.CacheStatus(); st.Cached != 1 || st.Total != 2 || st.Bytes != 4 || st.Failed != 1 || st.Packages[1] != (CachedPackage{OS: "linux", Arch: "arm64", Size: 4, State: "cached"}) || calls.Load() != 0 {
+		t.Fatal(st)
+	}
+	done := make(chan struct{}, 2)
+	for range 2 {
+		s.CacheAll(t.Context(), func() { done <- struct{}{} })
+	}
+	if st := s.CacheStatus(); st.Cached != 1 || st.Pending != 1 || st.Packages[0].State != "pending" {
+		t.Fatal(st)
+	}
+	active := func() (map[string]bool, error) { return map[string]bool{offline.SHA256: true}, nil }
+	if n, err := s.ClearCache(active); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	close(gate)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download timeout")
+	}
+	if st := s.CacheStatus(); st.Cached != 2 || st.Bytes != 8 || st.Pending != 0 || calls.Load() != 1 {
+		t.Fatal(st)
+	}
+	if _, err := s.ClearCache(func() (map[string]bool, error) { return nil, errors.New("db unavailable") }); err == nil || s.CacheStatus().Cached != 2 {
+		t.Fatal("failed open")
+	}
+	n, err := s.ClearCache(func() (map[string]bool, error) {
+		if ready, err := s.PrepareArtifact(t.Context(), target, func() {}); !ready || err != nil {
+			t.Fatal("concurrent dispatch", err)
+		}
+		return nil, nil
+	})
+	if err != nil || n != 1 || s.CacheStatus().Cached != 1 {
+		t.Fatal(n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, target.Filename)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearCache(active); err != nil || s.CacheStatus().Cached != 0 {
+		t.Fatal("clear", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "other")); err != nil {
+		t.Fatal(err)
 	}
 }

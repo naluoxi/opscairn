@@ -214,6 +214,14 @@ FROM users WHERE username='proxy-admin'`); err != nil {
 		t.Fatal("failed to restore defaults")
 	}
 	const github = "/api/settings/github-download"
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		request(user, method, github+"/cache", nil, 403)
+	}
+	request(user, "POST", github+"/test", nil, 403)
+	request(admin, "POST", github+"/test", nil, 503)
+	request(admin, "GET", github+"/cache", nil, 200)
+	request(admin, "POST", github+"/cache", nil, 503)
+	request(admin, "DELETE", github+"/cache", nil, 503)
 	request(user, "GET", github, nil, 403)
 	request(user, "PUT", github, map[string]string{"version": "0"}, 403)
 	readGitHub := func() systemsettings.GitHubDownloadView {

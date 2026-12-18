@@ -32,6 +32,7 @@ type Updates struct {
 	auditLog  *auth.Service
 	installer updatePackages
 	signal    chan struct{}
+	cacheAll  func()
 }
 
 func (h *Hub) StartUpdates(ctx context.Context, db *sql.DB, audit *auth.Service, installer *agentinstall.Service) {
@@ -39,7 +40,9 @@ func (h *Hub) StartUpdates(ctx context.Context, db *sql.DB, audit *auth.Service,
 		return
 	}
 	h.updates = &Updates{db: db, hub: h, auditLog: audit, installer: installer, signal: make(chan struct{}, 1)}
-	go h.updates.run(ctx)
+	u := h.updates
+	u.cacheAll = func() { installer.CacheAll(ctx, u.wake) }
+	go u.run(ctx)
 }
 
 func (h *Hub) Updates() *Updates {
@@ -394,4 +397,24 @@ func (u *Updates) denial(ctx context.Context, tx *sql.Tx, t *UpdateTask) (string
 		}
 	}
 	return "superseded", nil
+}
+
+// CacheAll uses the scheduler lifetime so navigating away does not cancel downloads.
+func (u *Updates) CacheAll() { u.cacheAll() }
+
+func (u *Updates) ActivePackages(ctx context.Context) (map[string]bool, error) {
+	rows, err := u.db.QueryContext(ctx, "SELECT DISTINCT sha256 FROM agent_update_tasks WHERE finished_at IS NULL")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keep := make(map[string]bool)
+	for rows.Next() {
+		var digest string
+		if err := rows.Scan(&digest); err != nil {
+			return nil, err
+		}
+		keep[digest] = true
+	}
+	return keep, rows.Err()
 }

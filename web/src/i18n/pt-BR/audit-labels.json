@@ -1,6 +1,8 @@
 {
   "actions": {
     "agent.auto_update": "Alterar atualizações automáticas do Agent",
+    "agent.cache.clear": "Limpar cache de pacotes do Agent",
+    "agent.cache.fill": "Salvar todos os pacotes do Agent em cache",
     "agent.enrollment.failed": "Cadastro do Agent não concluído",
     "agent.enrollment_token.consumed": "Token de cadastro do Agent consumido",
     "agent.enrollment_token.failed": "Emissão do token de cadastro do Agent não concluída",
