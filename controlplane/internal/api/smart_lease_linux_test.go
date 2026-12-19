@@ -174,6 +174,7 @@ func TestSmartLeaseRealAgentPersistence(t *testing.T) {
 		}
 		return handler(srv, stream)
 	}))
+	startFixtureMetrics(t, api.inventory)
 	agentv1.RegisterAgentChannelServer(server, agentapi.NewServer(enroll, api.inventory, api.hub))
 	go server.Serve(listener)
 	defer server.Stop()

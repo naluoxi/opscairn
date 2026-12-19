@@ -10,9 +10,9 @@ services:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "opscairn", "-d", "opscairn"]
-      interval: 2s
+      interval: 60s
       timeout: 5s
-      retries: 30
+      retries: 3
 
   controlplane:
     image: ${OPSCAIRN_IMAGE:?Set OPSCAIRN_IMAGE in .env}
@@ -22,6 +22,7 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
       CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:?Set CREDENTIALS_MASTER_KEY in .env}
     init: true
+    stop_grace_period: 45s
     cap_drop:
       - ALL
     cap_add:
@@ -47,7 +48,7 @@ services:
       - panel-data:/var/lib/opscairn
     depends_on:
       postgres:
-        condition: service_healthy
+        condition: service_started
     logging:
       driver: json-file
       options:

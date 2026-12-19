@@ -14,7 +14,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
-	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -54,7 +53,8 @@ func TestSmartRealAgentFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCertificate}, ClientCAs: ca.CertPool(), ClientAuth: tls.VerifyClientCertIfGiven})), agentapi.StreamAuth(enroll))
-	agentv1.RegisterAgentChannelServer(server, agentapi.NewServer(enroll, inventory.NewStore(f.db, f.ids), api.hub))
+	startFixtureMetrics(t, api.inventory)
+	agentv1.RegisterAgentChannelServer(server, agentapi.NewServer(enroll, api.inventory, api.hub))
 	go server.Serve(listener)
 	defer server.Stop()
 	defer listener.Close()

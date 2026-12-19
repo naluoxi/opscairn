@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
 	"github.com/naluoxi/opscairn/proto/diskhealth"
@@ -31,11 +32,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const (
-	enrollFullMethod = "/opscairn.agent.v1.AgentChannel/Enroll"
-	// HeartbeatTouchInterval 限制 last_seen 写频率：高频心跳合并落库。
-	HeartbeatTouchInterval = 3 * time.Second
-)
+const enrollFullMethod = "/opscairn.agent.v1.AgentChannel/Enroll"
 
 // serverVersion is set by the Panel build; unversioned builds keep the dev value.
 var serverVersion = "0.0.1-dev"
@@ -178,6 +175,14 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 
 	lifetime, cancel := context.WithCancel(stream.Context())
 	defer cancel()
+	if s.metrics != nil {
+		session := s.metrics.MetricSession()
+		if session == nil {
+			return status.Error(codes.Unavailable, "控制端暂不可用")
+		}
+		stop := context.AfterFunc(session, cancel)
+		defer stop()
+	}
 	type received struct {
 		message *agentv1.AgentMessage
 		err     error
@@ -288,6 +293,14 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 	}
 	admitCtx, admitCancel := context.WithTimeout(lifetime, 3*time.Second)
+	hostID := idgen.ID(agent.HostID)
+	if s.metrics != nil {
+		if err := s.metrics.PrepareMetrics(admitCtx, agent.ID, hostID); err != nil {
+			admitCancel()
+			return status.Error(codes.Unavailable, "无法加载监控基线")
+		}
+		defer s.metrics.ReleaseMetrics(agent.ID)
+	}
 	if conn.smartCapable {
 		generation, err := s.metrics.BeginSmartStream(admitCtx, agent.ID)
 		if err != nil {
@@ -334,7 +347,7 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 					checkCtx, stop := context.WithTimeout(lifetime, 3*time.Second)
 					current, err := s.enroll.AuthenticateByID(checkCtx, agent.ID)
 					stop()
-					if err != nil || (conn.smartPolicyCapable && current.HostID != agent.HostID) {
+					if err != nil || current.HostID != agent.HostID {
 						cancel()
 						return
 					}
@@ -401,7 +414,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 	}
 
-	lastTouch := time.Now()
+	// Released Agents sequence heartbeats and samples on the same stream.
+	// Never let a replay renew last_seen or advance a counter a second time.
+	// A legacy unsequenced stream remains valid until it sends a sequence.
+	var lastMonitoringSequence int64
 	for {
 		var msg *agentv1.AgentMessage
 		var err error
@@ -419,6 +435,15 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 			return fmt.Errorf("接收消息失败: %w", err)
 		}
 
+		switch msg.GetPayload().(type) {
+		case *agentv1.AgentMessage_Heartbeat, *agentv1.AgentMessage_Metrics:
+			seq := msg.GetSequence()
+			if seq < 0 || (lastMonitoringSequence > 0 && seq <= lastMonitoringSequence) {
+				sendAck(seq, false, "重复或乱序的监控消息")
+				continue
+			}
+			lastMonitoringSequence = seq
+		}
 		switch payload := msg.GetPayload().(type) {
 		case *agentv1.AgentMessage_Update:
 			if conn.updateInfo == nil || payload.Update == nil {
@@ -429,36 +454,26 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 			}
 		case *agentv1.AgentMessage_Heartbeat:
 			// Heartbeat ACK confirms the authenticated channel, not DB persistence.
-			if time.Since(lastTouch) >= HeartbeatTouchInterval {
-				if persistence.enqueue(func(ctx context.Context) { s.enroll.Touch(ctx, agent.ID) }) {
-					lastTouch = time.Now()
-				}
+			if s.metrics != nil {
+				_ = s.metrics.AcceptHeartbeat(lifetime, agent.ID, hostID, time.Time{})
 			}
 			sendAck(msg.GetSequence(), true, "")
 		case *agentv1.AgentMessage_Metrics:
-			m, sequence := payload.Metrics, msg.GetSequence()
-			if !persistence.enqueue(func(ctx context.Context) {
-				current, ok := s.hub.Conn(agent.ID)
-				if !ok || current != conn {
-					return
-				}
-				accepted, reason := true, ""
-				if err := s.metrics.SaveMetrics(ctx, agent.ID, inventory.Metric{
-					CPUUsage:    m.GetCpuUsage(),
-					MemoryUsage: m.GetMemoryUsage(),
-					DiskUsage:   m.GetDiskUsage(),
-					UptimeSecs:  m.GetUptimeSeconds(),
-					Details:     m.GetDetails(),
-					ReportUnix:  m.GetUnixTime(),
-				}); err != nil {
-					log.Printf("[agent] failed to store metrics agent_id=%s: %v", agent.ID, err)
-					accepted, reason = false, "指标持久化失败"
-				}
-				sendAck(sequence, accepted, reason)
-			}) {
-				sendAck(sequence, false, "指标持久化队列已满，未保存")
+			m := payload.Metrics
+			if m == nil || s.metrics == nil {
+				sendAck(msg.GetSequence(), false, "无效指标")
+				continue
 			}
-
+			err := s.metrics.AcceptMetricContext(lifetime, agent.ID, hostID, inventory.Metric{
+				CPUUsage: m.GetCpuUsage(), MemoryUsage: m.GetMemoryUsage(), DiskUsage: m.GetDiskUsage(),
+				UptimeSecs: m.GetUptimeSeconds(), Details: m.GetDetails(), ReportUnix: m.GetUnixTime(),
+			}, time.Time{})
+			if err != nil {
+				log.Printf("[agent] metric rejected agent_id=%s: %v", agent.ID, err)
+				sendAck(msg.GetSequence(), false, "指标未接收")
+			} else {
+				sendAck(msg.GetSequence(), true, "")
+			}
 		case *agentv1.AgentMessage_SmartLeaseRequest:
 			request := payload.SmartLeaseRequest
 			if id := request.GetRequestId(); id != "" && len(id) <= 64 {

@@ -67,6 +67,25 @@ func terminalTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// Real Agent fixtures can span several minutes. Run the production writer
+// against the same inventory used by the gRPC stream and HTTP handlers.
+func startFixtureMetrics(t *testing.T, inv *inventory.Store) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		inv.RunMetrics(t.Context())
+	}()
+	t.Cleanup(func() {
+		<-done
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := inv.DrainMetrics(ctx); err != nil {
+			t.Errorf("drain fixture metrics: %v", err)
+		}
+	})
+}
+
 type terminalFixture struct {
 	db            *sql.DB
 	server        *httptest.Server
@@ -136,7 +155,11 @@ func newTerminalFixture(t *testing.T, realAgent bool) *terminalFixture {
 		ClientCAs:    ca.CertPool(),
 		MinVersion:   tls.VersionTLS12,
 	})), agentapi.StreamAuth(enroll))
-	agentv1.RegisterAgentChannelServer(gs, agentapi.NewServer(enroll, inventory.NewStore(db, ids), hub))
+	inv := inventory.NewStore(db, ids)
+	if realAgent {
+		startFixtureMetrics(t, inv)
+	}
+	agentv1.RegisterAgentChannelServer(gs, agentapi.NewServer(enroll, inv, hub))
 	go gs.Serve(lis)
 	t.Cleanup(gs.Stop)
 	_, port, err := net.SplitHostPort(lis.Addr().String())
@@ -228,7 +251,7 @@ func newTerminalFixture(t *testing.T, realAgent bool) *terminalFixture {
 		_, ok := hub.Conn(agentID)
 		return ok
 	})
-	f := &terminalFixture{db: db, agentID: agentID, hub: hub, auth: authSvc, inv: inventory.NewStore(db, ids), messages: messages, disconnect: disconnect}
+	f := &terminalFixture{db: db, agentID: agentID, hub: hub, auth: authSvc, inv: inv, messages: messages, disconnect: disconnect}
 	f.dropTransport = tracked.drop
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -453,6 +476,10 @@ func TestTerminalRealAgent(t *testing.T) {
 		var count int
 		_ = f.db.QueryRow("SELECT count(*) FROM audit_logs WHERE action='terminal.close'").Scan(&count)
 		return count == 1
+	})
+	waitTerminal(t, func() bool {
+		hosts, err := f.inv.ListHosts(ctx, time.Minute)
+		return err == nil && len(hosts) == 1 && hosts[0].Online && hosts[0].LatestMetric != nil
 	})
 	t.Log("真实 Agent：mTLS 注册、登录、同源终端、命令实际输出及断线审计通过")
 }
