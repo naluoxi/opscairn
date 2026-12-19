@@ -37,7 +37,7 @@ var ErrTokenInvalid = errors.New("注册令牌无效")
 var ErrCredentialInvalid = errors.New("运行凭据无效")
 
 var ErrAgentBound = errors.New("资产已有未撤销的 Agent，不能覆盖接入")
-var ErrEnrollmentPending = errors.New("已有未使用的安装命令，需要明确废弃后重新生成")
+var ErrEnrollmentPending = errors.New("请先废弃现有安装命令")
 
 // Host 是预创建的逻辑资产。
 type Host struct {

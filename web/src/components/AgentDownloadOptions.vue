@@ -34,7 +34,7 @@ defineProps<{ windows: boolean; error?: ReturnType<typeof downloadCommand>['erro
       </template>
     </div>
   </details>
-  <div v-if="error" class="download-error" role="alert">
+  <div v-if="error" class="download-error" :class="{ 'trust-error': error === 'trust' }" role="alert">
     <template v-if="error === 'proxy'">{{ tr('assets.agentEnrollment.invalidProxy') }}</template>
     <template v-else-if="error === 'prefix'">{{ tr('assets.agentEnrollment.invalidGHProxy') }}</template>
     <template v-else-if="error === 'trust'">{{ tr('assets.agentEnrollment.confirmGHProxy') }}</template>
@@ -56,5 +56,6 @@ summary { cursor: pointer; width: fit-content; }
 .option-fields .el-checkbox { height: auto; line-height: 1.5; white-space: normal; }
 .trust-warning, .download-error { font-size: 13px; line-height: 1.5; }
 .trust-warning { color: var(--oc-secondary); }
+.download-options[open] + .trust-error { display: none; }
 .download-error { margin: -6px 0 12px; color: var(--oc-danger-ink); }
 </style>

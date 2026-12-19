@@ -77,7 +77,7 @@ func (s *Server) handlePasswordChange(c *gin.Context) {
 	case errors.Is(err, authz.ErrInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "新密码须为 12–72 字节", "code": "invalid_password_change"})
 	default:
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "密码修改未确认，请重新登录验证", "code": "password_change_unavailable"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "请重新登录验证密码", "code": "password_change_unavailable"})
 	}
 }
 
@@ -128,7 +128,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, auth.ErrAuditUnavailable) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "登录未确认，审计未持久化", "code": "audit_unavailable"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "登录审计记录写入失败", "code": "audit_unavailable"})
 		return
 	}
 	if errors.Is(err, auth.ErrInvalidCredentials) {
@@ -151,7 +151,7 @@ func (s *Server) handleLogout(c *gin.Context) {
 		if token, err := c.Cookie(sessionCookie); err == nil {
 			if err := s.auth.RevokeSession(c.Request.Context(), token); err != nil {
 				log.Printf("[api] failed to persist logout revocation or audit event")
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "登出未确认，请重试", "code": "logout_unconfirmed"})
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "请再次尝试退出登录", "code": "logout_unconfirmed"})
 				return
 			}
 		}

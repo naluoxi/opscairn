@@ -57,7 +57,7 @@ onMounted(load)
         v-for="item in available"
         :key="key(item)"
         :value="key(item)"
-        :label="tr('common.gatewaySelector.wangGuan', { description: item.ssh_connection_id !== '0' ? 'SSH' : 'Agent', name: item.name, description2: item.available ? '' : tr('common.gatewaySelector.liXianHuoXuYaoUpdateAgent') })"
+        :label="tr('common.gatewaySelector.wangGuan', { description: item.ssh_connection_id !== '0' ? 'SSH' : 'Agent', name: item.name, description2: item.available ? '' : tr('common.gatewaySelector.unavailable') })"
       />
     </ResourceSelect>
     <div v-if="failed" class="oc-state-error" role="alert">

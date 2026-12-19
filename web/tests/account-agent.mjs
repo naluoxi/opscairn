@@ -51,6 +51,7 @@ try {
   authApi.changePassword = async () => { submissions++; throw new Error('connection lost') }
   await password.save()
   assert.equal(password.unknown, true)
+  assert.match(password.error, /重新登录.*密码是否已更改/)
   assert.equal(password.form.password, '')
   await password.save()
   assert.equal(submissions, 1, 'An unknown change outcome cannot be blindly submitted again')
@@ -84,6 +85,12 @@ try {
   const { default: Enrollment } = await server.ssrLoadModule('/src/components/AgentEnrollment.vue')
   const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
   const enrollment = await setup(Enrollment, { hostId: 'host-one', hostName: 'Test Host' })
+  enrollment.status = { platforms: [], windows_available: false, macos_architectures: [] }
+  for (const [platform, label] of [['linux', 'Linux'], ['darwin', 'macOS'], ['windows', 'Windows']]) {
+    enrollment.platform = platform
+    assert.ok(enrollment.platformNotice.includes(label), 'Unavailable packages name the selected platform')
+  }
+  enrollment.platform = 'linux'
   const active = { bound: true, pending: false, configured: true, platforms: ['amd64'], version: 'test', agent_id: 'old-agent', retired_agent_id: '' }
   agentEnrollmentApi.status = async () => ({ ...active })
   await enrollment.load()
@@ -144,7 +151,7 @@ try {
   assert.match(retry.taskText, /自动重试/)
   assert.equal(retry.canUpgrade, true)
   const cancelled = await remote({ ...available, update_task: { ...missing, source: 'manual', status: 'cancelled' } })
-  assert.match(cancelled.taskText, /请稍后重试/)
+  assert.equal(cancelled.taskText, 'Panel 无法下载或校验更新包。')
   assert.equal(cancelled.canUpgrade, true)
   agentEnrollmentApi.status = async () => ({ ...available, update_task: pausedTask })
   await enrollment.load()
@@ -183,6 +190,8 @@ try {
   assert.deepEqual(submitted, [['host-one', active.agent_id, linux.agent_version, target, linux.update.sha256]])
   const uncertain = await remote({ ...available, update_task: { ...task, status: 'reconciling' } })
   assert.equal(uncertain.canUpgrade, false)
+  assert.equal(uncertain.running, false)
+  assert.match(uncertain.taskText, /升级结果未知/)
   let resolved
   agentEnrollmentApi.resolveUpdate = async (...args) => { resolved = args; return { ...task, status: 'failed' } }
   const resolve = uncertain.resolve()
@@ -192,7 +201,56 @@ try {
   await resolve
   assert.deepEqual(resolved, ['host-one', active.agent_id, task.id])
 
-  const { formError } = await server.ssrLoadModule('/src/utils/forms.ts')
+  const { formError, hasFormErrorDetail } = await server.ssrLoadModule('/src/utils/forms.ts')
+  const unconfirmed = { response: { status: 400, data: { code: 'outcome_unknown', error: 'untranslated detail' } } }
+  assert.equal(hasFormErrorDetail(unconfirmed), false)
+  assert.equal(formError(unconfirmed, '查看目标目录'), '查看目标目录')
+  assert.equal(formError(unconfirmed), '操作结果未知')
+  for (const code of ['ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK']) {
+    assert.equal(hasFormErrorDetail({ code }), false)
+    assert.doesNotMatch(formError({ code }), /保存失败/)
+    assert.match(formError({ code }, '查看目标目录'), /查看目标目录$/)
+    assert.equal(formError({ code, config: { method: 'GET' } }, '列表加载失败'), formError({ code }))
+    assert.match(formError({ code, config: { method: 'post' } }, '查看目标目录'), /查看目标目录$/)
+  }
+  const rejected = { response: { status: 400, data: { error: 'Invalid input' } } }
+  assert.equal(hasFormErrorDetail(rejected), true)
+  assert.equal(formError(rejected, '查看目标目录'), 'Invalid input')
+  assert.equal(formError(rejected, ''), 'Invalid input')
+  assert.equal(formError({}, ''), '')
+  assert.equal(formError({}), '请求失败。')
+
+  const { securityApi } = await server.ssrLoadModule('/src/apis/security.ts')
+  const { default: Profile } = await server.ssrLoadModule('/src/components/AccountProfile.vue')
+  const profile = await setup(Profile)
+  profile.open(profile.fields.find(field => field.key === 'nickname'))
+  profile.draft = 'tester'
+  securityApi.updateProfile = async () => { throw rejected }
+  await profile.save()
+  assert.equal(dialogs.activeDialog.value.title, '保存昵称失败')
+  assert.equal(profile.canSave, true)
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  securityApi.updateProfile = async () => { throw new Error('connection lost') }
+  await profile.save()
+  assert.equal(dialogs.activeDialog.value.title, '保存昵称 · 未知')
+  assert.equal(profile.canSave, false)
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+
+  const { credentialApi } = await server.ssrLoadModule('/src/apis/credentials.ts')
+  const { default: Credentials } = await server.ssrLoadModule('/src/views/CredentialsView.vue')
+  const credentials = await setup(Credentials)
+  credentials.formRef = { validate: async () => true }
+  credentials.form.private_key = 'unit-test'
+  credentialApi.create = async () => { throw unconfirmed }
+  await credentials.save()
+  assert.match(credentials.saveError, /凭据是否已创建/)
+  assert.equal(credentials.form.private_key, '')
+  credentialApi.create = async () => { throw rejected }
+  await credentials.save()
+  assert.equal(credentials.saveError, 'Invalid input', 'Validation errors do not ask users to resubmit blindly')
+
   const { fileUndoMessage } = await server.ssrLoadModule('/src/ai/fileUndo.ts')
   const { toolPresentation } = await server.ssrLoadModule('/src/ai/toolPresentation.ts')
   const updating = formError({ response: { data: { code: 'agent_updating' } } })
@@ -258,6 +316,17 @@ try {
   assert.equal(enrollment.installation, undefined, 'A changed retired identity discards the previous replacement command')
   clearTimeout(enrollment.timer)
   agentEnrollmentApi.status = async () => ({ ...retired })
+  await enrollment.load()
+  clearTimeout(enrollment.timer)
+  let interruptedIssues = 0
+  agentEnrollmentApi.issue = async () => {
+    interruptedIssues++
+    throw new Error('connection lost')
+  }
+  await enrollment.issue()
+  await enrollment.issue()
+  assert.match(enrollment.error, /刷新状态.*是否已生成/)
+  assert.equal(interruptedIssues, 1, 'A lost response requires a status refresh before issuing another command')
   await enrollment.load()
   clearTimeout(enrollment.timer)
   let issueCalls = 0

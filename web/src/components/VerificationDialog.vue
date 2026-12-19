@@ -30,7 +30,6 @@ const labels = {
 const hints = {
   passkey: 'account.verification.passkeyHint',
   totp: 'account.verification.totpHint',
-  password: 'account.verification.passwordHint',
 } as const
 const valid = computed(() => method.value === 'totp' ? /^\d{6}$/.test(value.value) : !!value.value)
 
@@ -122,7 +121,7 @@ onBeforeUnmount(abortPasskey)
     <div class="verification-content">
       <AppIcon class="verification-icon" :name="icons[method]" :size="48" />
       <h3>{{ tr(labels[method]) }}</h3>
-      <p class="verification-hint">{{ tr(hints[method]) }}</p>
+      <p v-if="method !== 'password'" class="verification-hint">{{ tr(hints[method]) }}</p>
       <p v-if="error || signError" class="verification-error" role="alert">{{ error || signError }}</p>
       <template v-if="method === 'passkey'">
         <el-button v-if="signError || error" type="primary" :disabled="busy" @click="sign">{{ tr('common.collectionState.retry') }}</el-button>

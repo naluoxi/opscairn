@@ -16,7 +16,7 @@ import (
 
 const updateCapability = "self-update-v1"
 
-var ErrAgentUpdating = errors.New("Agent 正在升级，请稍后重试")
+var ErrAgentUpdating = errors.New("Agent 正在升级")
 
 type updatePackages interface {
 	Manifest() agentinstall.Manifest

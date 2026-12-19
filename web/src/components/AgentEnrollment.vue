@@ -64,12 +64,12 @@ const windowsArchitectures = computed(() => (status.value?.windows_architectures
 const macOSArchitectures = computed(() => (status.value?.macos_architectures ?? []).map(arch => arch === 'arm64' ? 'Apple Silicon' : 'Intel').join(' / '))
 const platformNotice = computed(() => {
   if (platform.value === 'darwin') {
-    return macOSArchitectures.value ? '' : tr('assets.agentEnrollment.notYetTiGongPiPeiAnZhuangBao')
+    return macOSArchitectures.value ? '' : tr('assets.agentEnrollment.noPackage', { platform: 'macOS' })
   }
   if (platform.value === 'windows') {
-    return status.value?.windows_available ? '' : tr('assets.agentEnrollment.notYetTiGongBaoHanAnZhuangBao')
+    return status.value?.windows_available ? '' : tr('assets.agentEnrollment.noPackage', { platform: 'Windows' })
   }
-  return status.value?.platforms.length ? '' : tr('assets.agentEnrollment.notYetTiGongPiPeiAnZhuangBao')
+  return status.value?.platforms.length ? '' : tr('assets.agentEnrollment.noPackage', { platform: 'Linux' })
 })
 const ready = computed(() => allowed.value && !needsRefresh.value && !failed.value && !preview.value.error && status.value?.configured && !status.value.bound && !platformNotice.value)
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -336,11 +336,11 @@ onBeforeUnmount(() => {
         <el-button link type="primary" :loading="loading" :disabled="busy" @click="load()">{{ tr('assets.agentEnrollment.refreshStatus') }}</el-button>
       </header>
       <template v-if="status.bound">
-        <p class="agent-version">
-          <span>
-            {{ tr('assets.agentEnrollment.versionReported', { version: status.agent_version || '—' }) }}
-            <strong v-if="updating && status.update_task"> → {{ status.update_task.to_version }}</strong>
-            <template v-if="status.agent_os && status.agent_arch"> · {{ status.agent_os }}/{{ status.agent_arch }}</template>
+        <p v-if="status.agent_version || (status.agent_os && status.agent_arch) || updating || updateOffer" class="agent-version">
+          <span v-if="status.agent_version || (status.agent_os && status.agent_arch) || updating">
+            <template v-if="status.agent_version">{{ tr('assets.agentEnrollment.versionReported', { version: status.agent_version }) }}</template>
+            <strong v-if="updating && status.update_task">{{ status.agent_version ? ' → ' : '' }}{{ status.update_task.to_version }}</strong>
+            <template v-if="status.agent_os && status.agent_arch">{{ status.agent_version || updating ? ' · ' : '' }}{{ status.agent_os }}/{{ status.agent_arch }}</template>
           </span>
           <strong v-if="!updating && status.update">
             {{ tr('assets.agentEnrollment.updateAvailable', { version: status.update.version }) }}

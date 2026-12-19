@@ -30,7 +30,7 @@ func (s *Server) requireUserAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		manager, ok := s.authz.(*authz.Service)
 		if !ok || s.authDisabled {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "用户管理需要启用真实用户认证"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "用户管理需要登录认证"})
 			return
 		}
 		allowed, err := manager.IsAdmin(c.Request.Context(), actorFrom(c))

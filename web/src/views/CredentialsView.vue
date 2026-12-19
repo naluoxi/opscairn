@@ -85,7 +85,7 @@ async function save() {
     opened.value = false
     await refresh()
   } catch (error) {
-    saveError.value = tr('credentials.credentialsView.qingAgainTianXieRenZhengCaiLiao', { formError: formError(error) })
+    saveError.value = formError(error, tr('credentials.credentialsView.checkCreation'))
   } finally {
     clearSecrets()
     saving.value = false

@@ -118,7 +118,7 @@ func enrollmentError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		c.JSON(503, gin.H{"error": auth.ErrAuditUnavailable.Error()})
 	default:
-		c.JSON(503, gin.H{"error": "操作结果未确认，请刷新状态核实，勿自动重试"})
+		c.JSON(503, gin.H{"error": "请刷新查看 Agent 状态"})
 	}
 }
 

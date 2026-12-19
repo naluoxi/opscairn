@@ -17,7 +17,7 @@ import (
 
 var (
 	ErrLifecycleDenied   = errors.New("无权管理 Agent 证书")
-	ErrLifecycleConflict = errors.New("证书阶段已变化，或仍有 Agent 未确认")
+	ErrLifecycleConflict = errors.New("请刷新查看证书阶段和 Agent 信任状态")
 	ErrRenewalIdentity   = errors.New("客户端证书身份无效或已失效")
 )
 

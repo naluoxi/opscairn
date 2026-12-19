@@ -50,9 +50,7 @@ async function advance() {
   const revision = status.value.revision
   const action = next.value
   try {
-    const remaining = status.value.agents.filter(agent => !agent.certificate_updated).length
-    const message = action.action === 'finalize' ? tr('assets.agentCertificateSettings.currentQingDanRengDaiHuanZhengTai', { message: action.message, remaining }) : action.message
-    await confirmDialog(message, action.label, { confirmButtonText: action.label, type: 'warning', tone: actionTone.value })
+    await confirmDialog(action.message, action.label, { confirmButtonText: action.label, type: 'warning', tone: actionTone.value })
   } catch {
     return
   }

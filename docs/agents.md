@@ -85,11 +85,11 @@ For a standard installation, the tab also offers a reinstall command when the ve
 
 When downgrading Linux to a version that lacks the remote update flag, use an installer that supports service template migration. Older installers cannot migrate the new template.
 
-### Failed or unconfirmed updates
+### Failed updates or missing results
 
 - If package verification fails or several hosts fail in succession, the Panel pauses automatic updates for that package. Check the package and recent failures before trying again. **View update command** remains available while an automatic update is queued or paused.
 - The Panel must confirm the new version during a trial run. If the trial fails, the Agent attempts to return to the previous version. Check the cause before retrying manually. Automatic rollback is not guaranteed after replacement. Rolling back the Panel does not downgrade the Agent.
-- If you see **Update outcome unconfirmed**, check the service, running version and logs on the host and allow time for reconnection. Select **Mark unsuccessful** only after confirming the update failed and will not resume. This closes the task on the Panel and cannot undo actions already sent. If the service will not start, preserve the identity folder and any program backups, such as `.opscairn-agent.previous` on Linux, `state/.opscairn-agent.previous` on macOS and `bin\previous.exe` on Windows. Verify the backup version and service arguments before restoring locally.
+- If you see **Update outcome unknown**, check the service, running version and logs on the host and allow time for reconnection. Select **Mark unsuccessful** only after confirming the update failed and will not resume. This closes the task on the Panel and cannot undo actions already sent. If the service will not start, preserve the identity folder and any program backups, such as `.opscairn-agent.previous` on Linux, `state/.opscairn-agent.previous` on macOS and `bin\previous.exe` on Windows. Verify the backup version and service arguments before restoring locally.
 - If a **manual Linux update** fails, the installer tries to restore the previous program and service definition together. If interrupted and prompted to recover, use the same verified installer and run `sudo sh install.sh --recover-service-update` with that option alone. This command only recovers interrupted manual updates.
 
 ## Retire or replace an Agent
