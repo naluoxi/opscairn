@@ -15,6 +15,7 @@ try {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
     const fixtures = {
+      '/api/gateways': [],
       '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true, locale: 'zh-CN' },
       '/api/account/appearance': { version: '0', media: {} },
       '/api/settings/watermark': { value: { enabled: false } },
@@ -80,6 +81,30 @@ try {
   assert.equal(await details.getByText('new_archive', { exact: true }).isVisible(), true)
   await page.keyboard.press('Escape')
   await details.waitFor({ state: 'hidden' })
+  const driver = { engine: 'postgres', licenses: [], executable: false, can_download: true }
+  await page.route('**/api/database-drivers', route => route.fulfill({ json: [
+    { ...driver, id: 'pg1', version: '1', status: 'missing', can_download: false },
+    { ...driver, id: 'pg2', version: '2', status: 'missing' },
+    { ...driver, id: 'pg3', version: '3', status: 'installed' },
+  ] }))
+  await trigger(renamed).click()
+  await page.getByRole('menuitem', { name: '编辑连接' }).click()
+  const form = page.getByRole('dialog', { name: '编辑数据库连接' })
+  const feedback = form.locator('.driver-feedback')
+  async function chooseDriver(label) {
+    await form.locator('.driver-selection .el-select').click()
+    await page.getByRole('option', { name: label }).click()
+  }
+  await chooseDriver('JDBC 1')
+  assert.deepEqual(await feedback.allTextContents(), ['管理端尚未配置驱动保存目录。'])
+  await chooseDriver('JDBC 2')
+  assert.equal(await feedback.count(), 0)
+  await chooseDriver('JDBC 3')
+  assert.deepEqual(await feedback.allTextContents(), ['此连接暂时无法执行 SQL。'])
+  await chooseDriver('内置驱动')
+  await form.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await form.waitFor({ state: 'hidden' })
+
   const updating = await start(renamed)
   await updating.fulfill({ status: 503, json: { code: 'agent_updating' } })
   await page.getByRole('dialog').getByText(/Agent 正在升级/).waitFor()

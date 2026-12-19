@@ -294,7 +294,7 @@ func (s *Service) watchTransaction(item *transactionSession) {
 			item.cancel()
 			item.op.Lock()
 			if item.live.Load() {
-				s.closeTransaction(item, "unknown", "unknown", "原数据库进程已退出，结果待确认；不会自动重试。")
+				s.closeTransaction(item, "unknown", "unknown", "数据库进程已退出，请核对事务结果。")
 			}
 			item.op.Unlock()
 			return
@@ -493,7 +493,7 @@ func (s *Service) EndTransaction(ctx context.Context, actor *auth.User, token st
 	item.view.ElapsedMS = int(finished.Sub(started).Milliseconds())
 	item.mu.Unlock()
 	if err != nil {
-		s.closeTransaction(item, "unknown", "unknown", "结束事务的结果未知，请核实数据库状态；不会自动重试。")
+		s.closeTransaction(item, "unknown", "unknown", "请在数据库中查看提交或回滚结果。")
 	} else if (isMySQL(item.connection.Engine) || item.connection.Engine == "oracle") && commit {
 		s.closeTransaction(item, "committed", "commit_acknowledged", "数据库已响应提交。")
 	} else if isMySQL(item.connection.Engine) || item.connection.Engine == "oracle" {
@@ -594,7 +594,7 @@ func (s *Service) executeInTransaction(ctx context.Context, actor *auth.User, se
 		unchanged := item.view.Revision == payload.ResultRead.TransactionRevision
 		item.mu.Unlock()
 		if !unchanged {
-			result.Message = "原事务已变化，SQL 未派发；请重新准备并确认。"
+			result.Message = "事务已变化，SQL 未执行，请重新确认。"
 			return "expired"
 		}
 	}
@@ -625,7 +625,7 @@ func (s *Service) executeInTransaction(ctx context.Context, actor *auth.User, se
 	wireState, wireErr := transactionWireState(item.conn)
 	if wireErr != nil || wireState != 'T' && wireState != 'E' {
 		result.TransactionState = "unknown"
-		s.closeTransaction(item, "unknown", "unknown", "Database transaction connection lost; verify the outcome.")
+		s.closeTransaction(item, "unknown", "unknown", "事务连接中断，请核对事务结果。")
 		return "unknown"
 	}
 	item.mu.Lock()

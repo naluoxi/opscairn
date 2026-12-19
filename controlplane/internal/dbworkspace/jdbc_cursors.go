@@ -121,7 +121,7 @@ func (s *Service) FetchCursor(ctx context.Context, actor *auth.User, token strin
 	}
 	if ctx.Err() != nil || runErr != nil && !known || !stateKnown {
 		owned.worker = 0
-		s.closeTransaction(item, "unknown", "unknown", "结果读取未确认，不会重新执行或自动重取。")
+		s.closeTransaction(item, "unknown", "unknown", "读取中断，请核对事务状态。")
 		return Result{}, ErrRemote
 	}
 	if !s.valid(ctx, actor, item.connection.ID, item.connection.Version, item.sessionHash, true) {
@@ -151,7 +151,7 @@ func (s *Service) FetchCursor(ctx context.Context, actor *auth.User, token strin
 		detail.Outcome = "failed"
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, "database.result.fetch", fmt.Sprint(cursor), detail); err != nil {
-		s.closeTransaction(item, "unknown", "unknown", "结果读取审计未确认。")
+		s.closeTransaction(item, "unknown", "unknown", "读取结果时审计记录写入失败。")
 		return Result{}, err
 	}
 	if runErr == nil {
@@ -192,7 +192,7 @@ func (s *Service) CloseCursor(ctx context.Context, actor *auth.User, token strin
 	defer stop()
 	if owned.worker != 0 {
 		if err := item.jdbc.CloseCursor(ctx, owned.worker); err != nil {
-			s.closeTransaction(item, "unknown", "unknown", "结果关闭未确认。")
+			s.closeTransaction(item, "unknown", "unknown", "关闭游标时出错，请核对事务状态。")
 			return ErrRemote
 		}
 		owned.worker = 0

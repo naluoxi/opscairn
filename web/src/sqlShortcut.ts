@@ -20,7 +20,7 @@ export async function loadSQLShortcut() {
       sqlShortcutLoadError.value = ''
       return config
     }).catch((cause) => {
-      sqlShortcutLoadError.value = formError(cause, tr('database.sqlShortcut.kuaiJieJianReadFailedCurrentYiBaoLiu'))
+      sqlShortcutLoadError.value = formError(cause, tr('database.sqlShortcutSettings.cannotReadKuaiJieJianSettings'))
       throw cause
     }).finally(() => { pending = undefined })
   }

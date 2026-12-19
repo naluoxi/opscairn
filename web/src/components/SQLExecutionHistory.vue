@@ -51,7 +51,7 @@ async function fetchPage(older = false) {
   } catch (error) {
     if (open && !denied(error)) {
       listError.value = older ? 'older' : 'refresh'
-      void alertDialog(formError(error, tr('database.sqlExecutionHistory.executeLiShiReadFailed')), tr('database.sqlExecutionHistory.cannotReadExecuteLiShi'))
+      void alertDialog(formError(error), tr('database.sqlExecutionHistory.cannotReadExecuteLiShi'))
     }
   } finally { loading.value = false }
 }
@@ -67,7 +67,7 @@ async function read(id: string) {
   } catch (error) {
     if (open && ticket === detailRequest && !denied(error)) {
       detailError.value = true
-      void alertDialog(formError(error, tr('database.sqlExecutionHistory.sqlQuanWenReadFailed')), tr('database.sqlExecutionHistory.cannotReadSql'))
+      void alertDialog(formError(error), tr('database.sqlExecutionHistory.cannotReadSql'))
     }
   }
 }
@@ -104,7 +104,7 @@ function outcome(item: SQLHistoryEntry) {
   if (item.status === 'running') return tr('database.sqlExecutionHistory.executing')
   if (item.status === 'failed') return tr('database.databaseSession.readChuCuo')
   if (item.status === 'partial') return tr('database.sqlExecutionHistory.buFenExecute')
-  return item.database_error ? tr('database.sqlExecutionHistory.databaseBaoCuo') : tr('database.sqlExecutionHistory.resultDaiHeShi')
+  return item.database_error ? tr('database.sqlExecutionHistory.databaseBaoCuo') : tr('common.status.unknown')
 }
 </script>
 

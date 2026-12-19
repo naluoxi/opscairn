@@ -201,16 +201,16 @@ func (s *Service) executePostgresJDBCInTransaction(ctx context.Context, item *tr
 		readCancelled := native.Known && native.Code == "jdbc_result_read_cancelled" && native.TransactionState == "OPEN"
 		if native.Known && !native.Dispatched && (native.Code == "jdbc_not_dispatched" || native.Code == "jdbc_cancelled_not_dispatched") && item.ctx.Err() == nil {
 			*count = *count - 1
-			result.Message = "请求已在派发前取消，SQL 未执行，原事务未结束。"
+			result.Message = manualStatementNotDispatched(native.Code)
 			return "expired"
 		}
 		if native.Code == "jdbc_busy" && native.Known && !native.Dispatched {
 			*count = *count - 1
-			result.Message = "结果游标已达上限，请先关闭旧结果；SQL 未派发。"
+			result.Message = manualStatementNotDispatched(native.Code)
 			return "expired"
 		}
 		if ctx.Err() != nil && !(known && native.TransactionState == "FAILED" || readCancelled) || runErr != nil && !known && !readCancelled || native.TransactionState != "OPEN" && native.TransactionState != "FAILED" {
-			s.closeTransaction(item, "unknown", "unknown", "原数据库会话结果未知，不会自动重试。")
+			s.closeTransaction(item, "unknown", "unknown", "请核对原会话的执行结果。")
 			return "unknown"
 		}
 		item.mu.Lock()

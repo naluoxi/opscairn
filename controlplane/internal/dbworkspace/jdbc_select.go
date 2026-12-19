@@ -31,6 +31,18 @@ func jdbcSelectSQL(engine, statement string) bool {
 	return false
 }
 
+// Earlier statements in the same transaction may already have run.
+func manualStatementNotDispatched(code string) string {
+	switch code {
+	case "jdbc_cancelled_not_dispatched":
+		return "本条 SQL 已在执行前取消，事务未结束。"
+	case "jdbc_busy":
+		return "数据库正忙，本条 SQL 未执行，事务未结束。"
+	default:
+		return "本条 SQL 未执行，事务未结束。"
+	}
+}
+
 func nativeSelectResult(native jdbcworker.Result, engine, statement string, budget *resultBudget, runErr error) (Result, error) {
 	part, err := collectJDBC(native, budget)
 	if runErr != nil {

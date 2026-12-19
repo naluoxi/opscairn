@@ -64,6 +64,16 @@ try {
   const { prepare, confirm, status } = databaseApi
   try {
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { setItem() {} } })
+    for (const kind of ['commit', 'rollback']) {
+      let snapshot
+      const script = useDatabaseSQLScript('test', '1', {
+        live: { value: false }, transaction: { value: { state: 'unknown' } },
+      }, execution => { snapshot = execution }, async () => assert.fail('Never confirm a lost transaction'))
+      await script.run({ steps: [{ kind, sql: kind.toUpperCase() }, { kind: 'sql', sql: 'SELECT 1' }] })
+      assert.equal(snapshot.result.message, '未发送事务结束指令。请核对原事务。')
+      assert.equal(snapshot.result.statement_count, 0)
+      script.dispose()
+    }
     for (const code of ['agent_updating', 'outcome_unknown']) {
       let snapshot
       let confirmations = 0

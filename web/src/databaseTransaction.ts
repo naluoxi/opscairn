@@ -38,7 +38,7 @@ export function useDatabaseTransaction(connectionId: string, ownerId?: string, m
       rolled_back: transaction.value?.outcome === 'rollback_acknowledged' ? tr('database.databaseTransaction.yiXiangYingHuiGun') : tr('database.databaseTransaction.yiHuiGun'),
       expired: transaction.value?.outcome === 'rolled_back' ? tr('database.databaseTransaction.shiWuYiShiXiaoYiHuiGun')
         : transaction.value?.outcome === 'rollback_acknowledged' ? tr('database.databaseTransaction.shiWuYiShiXiaoYiYingHuiGun') : tr('database.databaseTransaction.shiWuYiShiXiao'),
-      unknown: tr('database.databaseTransaction.shiWuResultUnknown'),
+      unknown: tr('common.status.unknown'),
     }
     return labels[transaction.value?.state ?? ''] ?? ''
   })
@@ -154,7 +154,7 @@ export function useDatabaseTransaction(connectionId: string, ownerId?: string, m
       try {
         await begin()
       } catch (cause) {
-        void alertDialog(formError(cause, tr('database.databaseTransaction.cannotJianLiShiWuConnection')), tr('database.databaseTransaction.shiWuConnectionFailed'))
+        void alertDialog(formError(cause), tr('database.databaseTransaction.shiWuConnectionFailed'))
         return null
       }
     }
@@ -165,6 +165,12 @@ export function useDatabaseTransaction(connectionId: string, ownerId?: string, m
     return transaction.value?.id ?? null
   }
 
+  function commitPrompt(snapshot: DatabaseTransaction) {
+    if (!snapshot.affected_known) return tr('database.databaseTransaction.confirmCommitWithoutCount')
+    const countLabel = excludesReturning ? tr('database.databaseTransaction.yiTongJiYingXiangXingBuHanReturning') : tr('database.databaseTransaction.leiJiDmlYingXiangXingShu')
+    return tr('database.databaseTransaction.confirmSubmitCurrentShiWu', { countLabel, impact: snapshot.updated_rows })
+  }
+
   async function end(commit: boolean, failedCommit = false) {
     if (changing.value || !transaction.value || !connected.value) return false
     changing.value = true
@@ -172,11 +178,9 @@ export function useDatabaseTransaction(connectionId: string, ownerId?: string, m
       await refresh()
       const snapshot = transaction.value
       if (!live.value || (commit && snapshot.state !== 'active')) return false
-      const impact = snapshot.affected_known ? snapshot.updated_rows : tr('database.databaseTransaction.unknown')
-      const countLabel = excludesReturning ? tr('database.databaseTransaction.yiTongJiYingXiangXingBuHanReturning') : tr('database.databaseTransaction.leiJiDmlYingXiangXingShu')
       try {
         await confirmDialog(
-          commit ? tr('database.databaseTransaction.confirmSubmitCurrentShiWu', { countLabel, impact }) : failedCommit
+          commit ? commitPrompt(snapshot) : failedCommit
             ? tr('database.databaseTransaction.ciShiWuYiZhongZhiYiHuiGun')
             : snapshot.native_state ? tr('database.databaseTransaction.confirmExecuteHuiGun')
               : tr('database.databaseTransaction.confirmHuiGunCurrentShiWuSubmitGengGai'),

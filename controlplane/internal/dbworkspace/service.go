@@ -28,8 +28,8 @@ var (
 	ErrInvalid     = errors.New("数据库连接或 SQL 参数无效")
 	ErrConflict    = errors.New("执行已消费、已过期或连接配置已变化，请刷新后重新准备")
 	ErrUnavailable = errors.New("数据库服务不可用或未配置凭据主密钥")
-	ErrRemote      = errors.New("数据库连接或操作失败，请检查地址、TLS 和数据库账号权限")
-	ErrBusy        = errors.New("在役数据库操作过多，请稍后重试")
+	ErrRemote      = errors.New("数据库连接或操作失败")
+	ErrBusy        = errors.New("数据库操作已达并发上限")
 )
 
 const (
