@@ -25,7 +25,7 @@ var (
 	ErrAdminRequired       = errors.New("需要管理员权限")
 	ErrFactor              = errors.New("验证失败或已过期，请重新开始")
 	ErrRateLimited         = errors.New("验证过于频繁，请稍后重试")
-	ErrSecurityUnconfirmed = errors.New("认证提交结果未确认")
+	ErrSecurityUnconfirmed = errors.New("认证提交结果未知")
 	ErrSecurityDenied      = errors.New("不允许重置该账号的验证因素")
 	ErrPasskeysRemain      = errors.New("请先逐个吊销全部 Passkey")
 	ErrSecurityUnavailable = errors.New("认证功能未配置")

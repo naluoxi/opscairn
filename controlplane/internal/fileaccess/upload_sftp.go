@@ -15,7 +15,7 @@ import (
 	"github.com/pkg/sftp"
 )
 
-var ErrConfirmationRequired = errors.New("文件属性变化需要用户确认，未替换原文件")
+var ErrConfirmationRequired = errors.New("请确认文件属性变更")
 
 type FileProperties struct {
 	UID         uint32 `json:"uid"`

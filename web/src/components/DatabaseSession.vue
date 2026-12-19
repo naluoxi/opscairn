@@ -85,7 +85,7 @@ const transactionStateLabels: Record<string, string> = {
   get rolled_back() { return tr('database.databaseSession.yiHuiGun') },
   get commit_acknowledged() { return tr('database.databaseSession.yiXiangYingSubmit') },
   get rollback_acknowledged() { return tr('database.databaseSession.yiXiangYingHuiGun') },
-  get unknown() { return tr('database.databaseSession.shiWuResultUnknown') },
+  get unknown() { return tr('common.status.unknown') },
   get active() { return tr('database.databaseSession.weiSubmit') },
   get idle() { return tr('database.databaseSession.wuHuoDongShiWu') },
   get failed() { return tr('database.databaseSession.shiWuYiZhongZhi') },
@@ -197,7 +197,7 @@ function applyGridRows(updates: Record<number, (string | null)[]>) {
   if (!item) return
   for (const [index, values] of Object.entries(updates)) item.rows[Number(index)] = values
 }
-const formatTime = (value?: string) => value ? new Date(value).toLocaleString(locale.value) : tr('database.databaseSession.weiCaiJi')
+const formatTime = (value?: string) => value ? new Date(value).toLocaleString(locale.value) : '—'
 const statementStats = computed(() => {
   const item = displayedResult.value
   if (!item) return []
@@ -354,6 +354,14 @@ const script = useDatabaseSQLScript(`${storageKey}:script`, id, txn, (item) => {
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 let selectionVersion = 0
+
+const executionNotice = computed(() => {
+  if (execution.value?.status !== 'unknown' || result.value?.error_message) return ''
+  if (readOnlyAccess.value) return tr('database.databaseSession.refreshQueryStatus')
+  // For scripts, transaction_state describes the most recent transaction, not the entire batch.
+  if (!script.state.value && result.value?.transaction_state === 'rolled_back') return ''
+  return tr('database.databaseSession.checkChangesBeforeRerun')
+})
 
 const statusText = computed(() => {
   if (cancelState.value === 'requested' && working.value) return tr('database.databaseSession.yiChanShengDeBianGengDongCheXiao')
@@ -849,7 +857,7 @@ async function fetchNextPage() {
     await txn.refresh()
   } catch (error) {
     item.can_fetch_more = false
-    void alertDialog(formError(error, tr('database.databaseSession.cannotReadXiaYiYeYiLiuCurrentResult')), tr('database.databaseSession.cannotReadXiaYiYe'))
+    void alertDialog(formError(error), tr('database.databaseSession.cannotReadXiaYiYe'))
     await txn.refresh().catch(() => {})
   } finally {
     fetchingCursor.value = ''
@@ -876,7 +884,7 @@ async function prepareResultRead(action: 'next' | 'all') {
     prepared.value = next
     confirmVisible.value = next.requires_confirmation
   } catch (error) {
-    void alertDialog(formError(error, tr('database.databaseSession.cannotZhunBeiReadResultYiLiuCurrentResult')), tr('database.databaseSession.cannotReadResult'))
+    void alertDialog(formError(error), tr('database.databaseSession.cannotReadResult'))
     return
   } finally {
     busy.value = false
@@ -891,7 +899,7 @@ const resultReadDisabled = computed(() => busy.value || working.value || confirm
 
 <template>
   <Teleport v-if="metadataAvailable" to="#workspace-schema-panels">
-    <button v-if="active && compact && schemaOpen" class="schema-backdrop" :aria-label="tr('database.databaseSession.guanBiDatabaseJieGouZheZhao')" tabindex="-1" @click="closeSchema" @touchmove.prevent />
+    <button v-if="active && compact && schemaOpen" class="schema-backdrop" :aria-label="tr('database.databaseSession.guanBiDatabaseJieGou')" tabindex="-1" @click="closeSchema" @touchmove.prevent />
     <aside
       v-show="active && (!compact || schemaOpen)"
       ref="schemaPanel"
@@ -1153,8 +1161,8 @@ const resultReadDisabled = computed(() => busy.value || working.value || confirm
         </div>
         <div v-if="script.state.value?.stopped" class="script-stopped" role="alert">{{ script.state.value.stopped }}</div>
         <el-alert
-          v-if="execution?.status === 'unknown' && !result?.error_message"
-          :title="tr('database.databaseSession.executeResultUnknownQingXianHeConfirmHuiGun')"
+          v-if="executionNotice"
+          :title="executionNotice"
           type="warning"
           :closable="false"
         />

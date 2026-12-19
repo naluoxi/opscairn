@@ -22,9 +22,10 @@ async function paste() {
     const message = [
       tr('files.fileClipboardActions.yuan', { label: label(clip.source) }), clip.source.path, tr('files.fileClipboardActions.selectedXiang', { count: clip.files.length }),
       tr('files.fileClipboardActions.muBiao', { label: label(target) }), target.path,
-      clip.mode === 'cut' ? tr('files.fileClipboardActions.yiDongSuccessHouYuanWeiExecuteYiDong') : tr('files.fileClipboardActions.directoryDiGuiCopyTiaoGuoTeShuFile'),
+      clip.mode === 'cut' ? tr('files.fileClipboardActions.yiDongSuccessHouYuanWeiExecuteYiDong')
+        : clip.files.some(file => file.directory) ? tr('files.fileClipboardActions.directoryDiGuiCopyTiaoGuoTeShuFile') : '',
       tr('files.fileClipboardActions.tongMingTiaoMuJuJueFuGai'),
-    ].join('\n')
+    ].filter(Boolean).join('\n')
     const confirmed = await confirmDialog(message, clip.mode === 'cut' ? tr('files.fileClipboardActions.confirmYiDong') : tr('files.fileClipboardActions.confirmZhanTie'), {
       confirmButtonText: clip.mode === 'cut' ? tr('files.fileClipboardActions.yiDong') : tr('files.fileClipboardActions.zhanTie'),
     }).then(() => true, () => false)
@@ -44,7 +45,6 @@ async function paste() {
       <el-button size="small" :disabled="!endpoint || clipboardBusy" @click="endpoint && captureFiles('copy', endpoint, files)">{{ tr('files.fileClipboardActions.copy') }}</el-button>
       <span :tabindex="moveSupported ? undefined : 0" :title="moveSupported ? tr('files.fileClipboardActions.jinZaiZhanTieShiYiDong') : tr('files.fileClipboardActions.ciTongDaoUnsupportedAnQuanDeLinuxAgent')">
         <el-button size="small" :disabled="!endpoint || !moveSupported || clipboardBusy" @click="endpoint && captureFiles('cut', endpoint, files)">{{ tr('files.fileClipboardActions.jianQie') }}</el-button>
-        <small v-if="!moveSupported" class="clipboard-note">{{ tr('files.fileClipboardActions.ciChuJinZhiChiCopy') }}</small>
       </span>
     </template>
     <span v-if="fileClipboard" :title="problem || tr('files.fileClipboardActions.xiang', { mode: fileClipboard?.mode === 'cut' ? tr('files.fileClipboardActions.daiYiDong') : tr('files.fileClipboardActions.daiCopy'), count: fileClipboard?.files.length, path: fileClipboard?.source.path })">
@@ -64,10 +64,6 @@ async function paste() {
 .file-clipboard-actions :deep(.el-button) {
   height: var(--oc-file-control-size, 32px);
   margin-left: 0;
-}
-.clipboard-note {
-  color: var(--oc-secondary);
-  font-size: 12px;
 }
 .clipboard-warning {
   color: var(--el-color-warning);

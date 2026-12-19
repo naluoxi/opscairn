@@ -190,7 +190,7 @@ func (s *Server) handleRDPWS(c *gin.Context) {
 	actor := actorFrom(c)
 	manager, real := s.authz.(*authz.Service)
 	if !real || s.authDisabled || actor == nil || actor.ID <= 0 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "RDP 需要真实登录"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "RDP 需要登录认证"})
 		return
 	}
 	host, ok := resourceID(c, "host_id")

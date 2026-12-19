@@ -231,7 +231,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, acto
 	if err := s.resource(ctx, actor, token, sealed.Binding); err != nil {
 		return outcome, true, err
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "execution.output.read", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return outcome, true, err
 	}
 	var result []byte
@@ -309,7 +309,7 @@ WHERE id=$1 AND status IN ('running','unknown') AND action IN ('read_file','edit
 	if err != nil || count != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(id), "retained_management_result"); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_management_result")); err != nil {
 		return err
 	}
 	return tx.Commit()

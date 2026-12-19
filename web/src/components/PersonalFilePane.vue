@@ -274,7 +274,6 @@ onUnmounted(() => {
 <template>
   <div class="personal-file-pane" :class="{ 'split-pane': split }">
     <section class="oc-collection" :aria-label="tr('files.personalFilePane.geRenSpaceFile')">
-      <p v-if="statusError" role="alert">{{ statusError }}</p>
       <div v-if="status?.enabled" class="space-toolbar file-toolbar">
         <form class="space-path file-navigation" @submit.prevent="load(inputPath)">
           <FileIconButton class="nav-back" :label="tr('files.personalFilePane.houTui')" icon="arrowLeft" :disabled="!history.previous.value || !!controller || operationBusy || loading" @click="load(history.previous.value!.path, history.previous.value!.index)" />
@@ -301,7 +300,15 @@ onUnmounted(() => {
         </div>
         <input ref="picker" type="file" class="file-picker" :aria-label="tr('files.personalFilePane.chooseShangChuanFile')" @change="upload" />
       </div>
-      <CollectionState class="space-list" :loading="loading" :error="loadError" :count="tableEntries.length" :unavailable="!status?.enabled && !statusLoading ? tr('files.personalFilePane.geRenSpaceWeiEnable') : ''" :empty-text="tr('files.personalFilePane.directoryWeiKong')" @retry="load()">
+      <CollectionState
+        class="space-list"
+        :loading="loading || statusLoading"
+        :error="statusError || loadError"
+        :count="tableEntries.length"
+        :unavailable="status && !status.enabled ? tr('files.personalFilePane.geRenSpaceWeiEnable') : ''"
+        :empty-text="tr('files.personalFilePane.directoryWeiKong')"
+        @retry="statusError ? refresh() : load()"
+      >
         <el-table
           v-responsive-table
           ref="personalTable"

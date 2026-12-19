@@ -37,7 +37,7 @@ func (s *Server) CopyPersonalFile(ctx context.Context, actor *auth.User, token s
 		unknown := errors.Is(err, fileaccess.ErrResultAudit) || errors.Is(err, fileaccess.ErrUnconfirmed)
 		switch {
 		case unknown:
-			code, message = "outcome_unknown", "结果未知，请核实目标文件"
+			code, message = "outcome_unknown", "重新复制前请检查目标文件"
 		case errors.Is(err, sshaccess.ErrTargetChanged):
 			code, message = "connection_changed", sshaccess.ErrTargetChanged.Error()
 		case errors.Is(err, fileaccess.ErrNameExists):

@@ -469,9 +469,13 @@ func (s *Service) execute(ctx context.Context, actor *auth.User, sessionHash str
 			}
 		}
 		if status == "unknown" {
-			result.Message = "结果待确认：取消、超时或通信异常不代表操作已回滚，请核实后再决定是否重新执行。"
-			if result.TransactionState == "rolled_back" {
-				result.Message = "执行出错；数据库已确认回滚，后续语句未执行。"
+			switch {
+			case payload.GuardedQuery:
+				result.Message = "请刷新状态查看查询结果。"
+			case result.TransactionState == "rolled_back":
+				result.Message = "执行出错，事务已回滚，后续语句未执行。"
+			default:
+				result.Message = "更改可能已生效。重新执行前请核对数据。"
 			}
 		}
 		s.finish(actor, c, execution, status, result)

@@ -21,7 +21,7 @@ const phaseLabels = {
   get confirming() { return tr('files.useFileTransferProgress.dengDaiConfirm') },
   get completed() { return tr('files.useFileTransferProgress.completed') },
   get cancelled() { return tr('files.useFileTransferProgress.cancelled') },
-  get unconfirmed() { return tr('files.useFileTransferProgress.unconfirmed') },
+  get unconfirmed() { return tr('common.status.unknown') },
 }
 
 export function useFileTransferProgress(transfer: Ref<FileUploadProgress | undefined>, controller: Ref<AbortController | undefined>, pending: () => boolean = () => false) {
@@ -47,6 +47,7 @@ export function useFileTransferProgress(transfer: Ref<FileUploadProgress | undef
     if (!task.active) {
       const tone = progress.phase === 'cancelled' ? 'cancelled'
         : progress.phase === 'unconfirmed' ? 'warning' : undefined
+      if (progress.phase === 'unconfirmed') task.details = [progress.state]
       finishFileTransfer(task, task.state, progress.phase !== 'completed', tone)
     }
   }, { deep: true })

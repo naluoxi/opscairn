@@ -31,7 +31,7 @@ create_system_account() {
   local new_uid guid record
   record="/Users/$daemon_account"
   if id "$daemon_account" >/dev/null 2>&1 || dscl . -read "$record" >/dev/null 2>&1; then
-    fail '专用服务账号已存在，请先人工核实' 'The dedicated service account already exists. Inspect it before continuing.'
+    fail '专用服务账号已存在' 'The dedicated service account already exists.'
   fi
   for ((new_uid=499; new_uid>=400; new_uid--)); do
     if ! id -un "$new_uid" >/dev/null 2>&1; then break; fi
@@ -47,7 +47,7 @@ create_system_account() {
   dscl . -create "$record" Password '*'
   dscl . -create "$record" IsHidden 1
   dscl . -create "$record" RealName 'OpsCairn Agent'
-  system_account || fail '无法核实新建专用账号' 'Could not verify the new service account.'
+  system_account || fail '新建服务账号校验失败' 'Could not verify the new service account.'
   install -d -o "$runtime_uid" -g "$runtime_gid" -m 700 "$state_dir"
   install -o "$runtime_uid" -g "$runtime_gid" -m 600 /dev/null "$log_path"
 }

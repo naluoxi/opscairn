@@ -17,7 +17,7 @@ import (
 var appearanceUploadSlots = make(chan struct{}, 2)
 
 func (s *Server) appearanceError(c *gin.Context, err error) {
-	status, message, code := 503, "外观保存结果未确认，请刷新后核实", "appearance_unavailable"
+	status, message, code := 503, "请刷新查看外观设置", "appearance_unavailable"
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
@@ -203,7 +203,7 @@ func readAppearanceForm(c *gin.Context) (auth.AppearanceUpdate, map[string][]byt
 func (s *Server) registerAppearanceRoutes(group *gin.RouterGroup) {
 	appearance := group.Group("/account/appearance", func(c *gin.Context) {
 		if s.auth == nil || s.authDisabled {
-			c.AbortWithStatusJSON(403, gin.H{"error": "个人外观需要真实用户认证", "code": "access_denied"})
+			c.AbortWithStatusJSON(403, gin.H{"error": "个人外观需要登录认证", "code": "access_denied"})
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")

@@ -8,7 +8,7 @@ import { alertsApi, readAlertEvent, type AlertEvent, type AlertState } from '@/a
 import { hostApi } from '@/apis/hosts'
 import type { Host } from '@/apis/types'
 import { useAuth } from '@/stores/auth'
-import { alertKinds, alertIncidentState, alertKindLabel, alertPhase, alertReason, alertTime, alertEventValue, alertValue } from '@/alertPresentation'
+import { alertBinary, alertGrowth, alertKinds, alertIncidentState, alertRecovery, alertKindLabel, alertPhase, alertReason, alertTime, alertEventValue, alertValue } from '@/alertPresentation'
 import { formError } from '@/utils/forms'
 import AppIcon from '@/components/AppIcon.vue'
 import { useMediaQuery } from '@/utils/viewport'
@@ -17,6 +17,16 @@ import ResourceSelect from '@/components/ResourceSelect.vue'
 import HostAlertSettings from '@/components/HostAlertSettings.vue'
 
 const compact = useMediaQuery('(max-width: 760px)')
+function summary(...parts: string[]) {
+  return parts.filter(part => part !== '—').join(' · ') || '—'
+}
+
+function eventSummary(event: AlertEvent) {
+  if (event.reason === 'threshold_exceeded' && event.phase === 'firing') return alertPhase(event)
+  if (event.reason === 'recovered' && event.phase === 'recovered' && !alertGrowth(event.kind)) return alertReason(event.reason, event.kind)
+  return summary(alertPhase(event), alertReason(event.reason, event.kind))
+}
+
 function monitoringLink(event: AlertEvent) {
   return { path: `/monitoring/${event.host_id}`, query: event.device_id ? { device: event.device_id } : {} }
 }
@@ -169,10 +179,10 @@ onBeforeUnmount(() => {
           <div class="incident-heading">
             <RouterLink :to="monitoringLink(event)" class="oc-text-link">{{ event.host_name }}</RouterLink>
             <span :class="['alert-state', event.incident_state]">
-              {{ alertIncidentState(event.incident_state) }}{{ event.incident_state === 'closed' ? ' · ' + alertReason(event.reason, event.kind) : '' }}
+              {{ event.incident_state === 'closed' ? summary(alertIncidentState(event.incident_state), alertReason(event.reason, event.kind)) : alertIncidentState(event.incident_state) }}
             </span>
           </div>
-          <strong>{{ alertKindLabel(event.kind) }} · {{ alertEventValue(event) }}</strong>
+          <strong>{{ summary(alertKindLabel(event.kind), alertEventValue(event)) }}</strong>
           <span class="oc-muted">{{ tr('alerts.alertsView.chuFaYuZhi', { alertValue: alertValue(event.kind, event.threshold) }) }}</span>
           <div class="oc-muted">{{ alertTime(event.occurred_at) }}{{ event.notification_suppressed ? tr('alerts.alertsView.notificationYiJingMo') : '' }}</div>
           <div class="alert-actions">
@@ -240,17 +250,21 @@ onBeforeUnmount(() => {
           <dt>{{ tr('alerts.alertsView.notificationStatus') }}</dt><dd>{{ tr('alerts.alertsView.notificationYiJingMo2') }}</dd>
         </template>
         <dt>{{ tr('alerts.alertsView.shiJian') }}</dt>
-        <dd>{{ alertPhase(selected) }} · {{ alertReason(selected.reason, selected.kind) }}</dd>
+        <dd>{{ eventSummary(selected) }}</dd>
         <dt>{{ tr('alerts.alertsView.faShengTime') }}</dt>
         <dd>{{ alertTime(selected.occurred_at) }}</dd>
-        <dt>{{ tr('alerts.alertsView.caiYangTime') }}</dt>
-        <dd>{{ alertTime(selected.sampled_at) }}</dd>
-        <dt>{{ tr('alerts.alertsView.guanCeZhi') }}</dt>
-        <dd>{{ alertEventValue(selected) }}</dd>
-        <dt>{{ tr('alerts.alertsView.chuFaYuZhi2') }}</dt>
+        <template v-if="selected.sampled_at">
+          <dt>{{ tr('alerts.alertsView.caiYangTime') }}</dt>
+          <dd>{{ alertTime(selected.sampled_at) }}</dd>
+        </template>
+        <template v-if="selected.exact_value != null || selected.value != null">
+          <dt>{{ tr('alerts.alertsView.guanCeZhi') }}</dt>
+          <dd>{{ alertEventValue(selected) }}</dd>
+        </template>
+        <dt>{{ alertBinary(selected.kind) ? tr('alerts.alertRulesSettings.chuFaTiaoJian') : tr('alerts.alertsView.chuFaYuZhi2') }}</dt>
         <dd>{{ alertValue(selected.kind, selected.threshold) }}</dd>
-        <dt>{{ tr('alerts.alertsView.restoreYuZhi') }}</dt>
-        <dd>{{ alertValue(selected.kind, selected.recovery_threshold) }}</dd>
+        <dt>{{ alertBinary(selected.kind) || alertGrowth(selected.kind) ? tr('alerts.alertRulesSettings.restoreTiaoJian') : tr('alerts.alertsView.restoreYuZhi') }}</dt>
+        <dd>{{ alertRecovery(selected) }}</dd>
         <dt>{{ tr('alerts.alertsView.chiXuTime') }}</dt>
         <dd>{{ tr('alerts.alertsView.miao', { holdSeconds: selected.hold_seconds }) }}</dd>
       </dl>
@@ -317,6 +331,7 @@ onBeforeUnmount(() => {
 
 .alert-details dt {
   color: var(--oc-secondary);
+  overflow-wrap: anywhere;
 }
 
 .alert-details dd {

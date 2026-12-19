@@ -336,7 +336,7 @@ func (s *Service) saveGrid(ctx context.Context, c Connection, item *transactionS
 	}
 	marker := fmt.Sprintf("oc_grid_%d", s.ids.NewID())
 	if _, err := g.exec(ctx, "SAVEPOINT "+marker); err != nil {
-		s.closeTransaction(item, "unknown", "unknown", "无法确认原事务状态，本次修改未派发。")
+		s.closeTransaction(item, "unknown", "unknown", "本次修改未发送，请核对原事务。")
 		return nil, ErrGridUnknown
 	}
 	rows, err := g.apply(ctx, page, changes, checkAccess)
@@ -354,13 +354,13 @@ func (s *Service) saveGrid(ctx context.Context, c Connection, item *transactionS
 					return nil, ErrGridTxnRolledBack
 				}
 			}
-			s.closeTransaction(item, "unknown", "unknown", "保存未确认，原事务已失效。")
+			s.closeTransaction(item, "unknown", "unknown", "原事务已失效，请重新查询并核对修改。")
 			return nil, ErrGridUnknown
 		}
 		if c.Engine != "oracle" {
 			_, errRelease := g.exec(cleanup, "RELEASE SAVEPOINT "+marker)
 			if errRelease != nil {
-				s.closeTransaction(item, "unknown", "unknown", "事务状态未确认。")
+				s.closeTransaction(item, "unknown", "unknown", "请核对事务状态。")
 				return nil, ErrGridUnknown
 			}
 		}
@@ -371,7 +371,7 @@ func (s *Service) saveGrid(ctx context.Context, c Connection, item *transactionS
 	}
 	if c.Engine != "oracle" {
 		if _, err := g.exec(ctx, "RELEASE SAVEPOINT "+marker); err != nil {
-			s.closeTransaction(item, "unknown", "unknown", "保存未确认，原事务已失效。")
+			s.closeTransaction(item, "unknown", "unknown", "原事务已失效，请重新查询并核对修改。")
 			return nil, ErrGridUnknown
 		}
 	}

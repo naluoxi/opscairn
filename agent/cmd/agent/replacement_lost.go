@@ -81,7 +81,7 @@ func preflightReplacement(statePath, expectedOldID, token string) error {
 	files := certPathsFor(statePath)
 	for _, path := range []string{statePath, files.Cert, files.Key, files.CA} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			return errors.New("recovery requires all four identity files to be absent; existing or unverifiable files were retained")
+			return errors.New("recovery requires all four identity files to be absent")
 		}
 	}
 	for _, aux := range []string{trustReceiptPath(statePath), statePath + ".lock"} {
@@ -129,7 +129,7 @@ func beginReplacement(statePath, expectedOldID, token string) (string, error) {
 func finishReplacement(statePath, expectedOldID string) error {
 	state, err := loadState(statePath)
 	if err != nil || !recoveryAgentID(state.AgentID) || state.AgentID == expectedOldID {
-		return errors.New("new identity not confirmed; check the local identity files and Panel")
+		return errors.New("new Agent ID validation failed; check the local identity files and Panel")
 	}
 	attempt, err := readLostIdentityAttempt(statePath)
 	if err != nil || attempt == nil || attempt.OldAgentID != expectedOldID {

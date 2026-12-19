@@ -80,7 +80,7 @@ func (item *transactionSession) endMySQLTransaction(ctx context.Context, commit 
 
 func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transactionSession, execution idgen.ID, payload preparedSQL, result *Result, count *int) string {
 	if item.jdbc != nil && item.hasJDBCCursor() {
-		result.Message = "请先关闭原结果游标；SQL 未派发，原事务未结束。"
+		result.Message = "请先关闭原结果游标。本条 SQL 未执行，事务未结束。"
 		return "expired"
 	}
 	parts, err := mysqlStatements(payload.SQL)
@@ -113,7 +113,7 @@ func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transacti
 			part, native, runErr = mysqlJDBCWindow(ctx, item.jdbc, item.connection.Engine, item.connection.Database, node, offset, limit, &budget)
 			if native.Known && !native.Dispatched && (native.Code == "jdbc_not_dispatched" || native.Code == "jdbc_cancelled_not_dispatched" || native.Code == "jdbc_busy") {
 				*count = *count - 1
-				result.Message = "请求未派发，原事务未结束；请重新准备。"
+				result.Message = manualStatementNotDispatched(native.Code)
 				return "expired"
 			}
 			part.StatementSQL, part.StatementLabel, part.StatementCount, part.Affected = node.OriginalText(), "SELECT", 1, 0
@@ -136,13 +136,13 @@ func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transacti
 		} else if item.jdbc != nil && mysqlSelect(node) {
 			if ctx.Err() != nil {
 				*count = *count - 1
-				result.Message = "请求已在派发前取消，原事务未结束。"
+				result.Message = manualStatementNotDispatched("jdbc_cancelled_not_dispatched")
 				return "expired"
 			}
 			state, stateErr = item.mysqlSettings(ctx)
 			if stateErr != nil || state.Automatic {
 				*count = *count - 1
-				s.closeTransaction(item, "unknown", "unknown", "原数据库会话状态未确认，SQL 未派发。")
+				s.closeTransaction(item, "unknown", "unknown", "SQL 未发送，请核对原会话状态。")
 				return "unknown"
 			}
 			limits := jdbcworker.Limits{Rows: min(100, budget.rows), CellBytes: MaxCellBytes, ResultBytes: max(1024, budget.bytes)}
@@ -156,13 +156,13 @@ func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transacti
 				*count = *count - 1
 				var failure *jdbcworker.Failure
 				if errors.As(lookupErr, &failure) && failure.Result.Known && !failure.Result.Dispatched {
-					result.Message = "请求未派发，原事务未结束；请重新准备。"
+					result.Message = manualStatementNotDispatched(failure.Result.Code)
 					return "expired"
 				}
 				runErr = lookupErr
 				mysqlError(&part, runErr)
 				part.StatementSQL, part.StatementLabel = node.OriginalText(), "SELECT"
-				part.Message = "字段描述读取失败，SQL 未派发。"
+				part.Message = "字段描述读取失败，本条 SQL 未执行。"
 			} else {
 				var err error
 				native, err = item.jdbc.ExecutePaged(ctx, node.OriginalText(), nil, limits)
@@ -176,7 +176,7 @@ func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transacti
 			part.StatementIndex, part.CursorPage = index+1, idgen.Long(native.CursorPage)
 			if native.Known && !native.Dispatched && (native.Code == "jdbc_busy" || native.Code == "jdbc_cancelled_not_dispatched" || native.Code == "jdbc_not_dispatched") {
 				*count = *count - 1
-				result.Message = "结果游标不可用或请求已取消；SQL 未派发，原事务未结束。"
+				result.Message = manualStatementNotDispatched(native.Code)
 				return "expired"
 			}
 			if runErr == nil && native.Cursor != 0 {
@@ -209,7 +209,7 @@ func (s *Service) executeMySQLInTransaction(ctx context.Context, item *transacti
 			sets = append(sets, part)
 			*result = part
 			result.ResultSets = sets
-			s.closeTransaction(item, "unknown", "unknown", "原数据库会话状态未知，后续语句未执行；不会自动重试。")
+			s.closeTransaction(item, "unknown", "unknown", "后续语句未执行，请核对原会话状态。")
 			return "unknown"
 		}
 		part.TransactionState = state.NativeState

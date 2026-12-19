@@ -64,7 +64,7 @@ func (s *Service) UpdateConversation(ctx context.Context, actor *auth.User, conv
 	if _, err := tx.ExecContext(ctx, "UPDATE ai_conversations SET title=$2,archived=$3,title_generated=title_generated OR $4,updated_at=now() WHERE id=$1", conversation, title, archived, in.Title != nil); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.conversation.update", fmt.Sprint(conversation), fmt.Sprintf("renamed=%t archived=%t", in.Title != nil, archived)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.conversation.update", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("renamed=%t archived=%t", in.Title != nil, archived))); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -9,15 +9,28 @@ const outcomes: Record<AuditDetail['outcome'], string> = {
   get succeeded() { return tr('audit.auditPresentation.success') },
   get failed() { return tr('audit.auditPresentation.failed') },
   get denied() { return tr('audit.auditPresentation.yiJuJue') },
-  get unknown() { return tr('audit.auditPresentation.outcomeUnknown') },
+  get unknown() { return tr('common.status.unknown') },
 }
 
 // Historical backend audit contexts are raw persisted values, independent of UI labels.
 const legacyAssetContext = '所属资产'
 const legacyUserGrantContext = '用户授权'
 
-export function auditOutcome(value: string) {
-  return outcomes[value as AuditDetail['outcome']] ?? tr('audit.auditPresentation.outcomeUnknown')
+// Older writers supplied only an action and optional context. Keep that
+// action intact without inventing an outcome from the text or phase.
+function missingOutcome(action: string, detail: AuditDetail) {
+  if (detail.outcome !== 'unknown' || detail.reason_code || detail.transaction_outcome) return false
+  if (action.endsWith('.unknown') || action.endsWith('.outcome_unknown')) return false
+  if (action.startsWith('docker.')) return action.endsWith('.completed') || action.endsWith('.requested')
+  // These events describe session teardown, with no remote result receipt.
+  if (['terminal.open', 'terminal.close', 'ssh.terminal.close', 'gateway.close'].includes(action)) return true
+  return !detail.actor_type && !detail.resource_type
+}
+
+export function auditOutcome(action: string, detail: AuditDetail) {
+  if (detail.change_kind === 'cancelled') return tr('common.security.cancelled')
+  if (missingOutcome(action, detail)) return ''
+  return Object.prototype.hasOwnProperty.call(outcomes, detail.outcome) ? outcomes[detail.outcome] : ''
 }
 
 export function auditActor(item: AuditLog) {
@@ -25,8 +38,26 @@ export function auditActor(item: AuditLog) {
   if (item.detail.actor_type === 'system') return tr('audit.auditPresentation.system')
   if (item.detail.actor_type === 'agent') return item.detail.agent_name ? tr('audit.auditPresentation.shangDeAgent', { agentName: item.detail.agent_name }) : 'Agent'
   if (item.detail.actor_type === 'unknown') return item.actor ? tr('audit.auditPresentation.weiRenZheng', { actor: item.actor }) : tr('audit.auditPresentation.weiRenZhengFangWen')
-  return item.actor || tr('audit.auditPresentation.weiJiLuActionZhe')
+  return item.actor || '—'
 }
+
+// Reuse neutral action names when a phase has a different code from the operation.
+const permissionActions = new Map([
+  ['asset_removal', 'asset.remove'],
+  ['user_removal', 'user.remove'],
+  ['password_reset', 'user.password.reset'],
+  ['agent_retirement', 'agent.retired'],
+])
+
+const operationActions = new Map([
+  ['agent.enrollment_token', 'agent.enrollment_token.issued'],
+  ['agent.enrollment_token.issue', 'agent.enrollment_token.issued'],
+  ['agent.retirement', 'agent.retired'],
+  ['database.transaction.commit', 'database.transaction.committed'],
+  ['database.transaction.rollback', 'database.transaction.rolled_back'],
+  ['pki.client_certificate', 'pki.client_certificate.issued'],
+  ['pki.client_certificate.renewal_failed', 'pki.client_certificate.renewed'],
+])
 
 export function auditAction(code: string, detail?: AuditDetail) {
   if (code === 'agent.auto_update') {
@@ -38,24 +69,38 @@ export function auditAction(code: string, detail?: AuditDetail) {
     if (detail?.change_kind === 'manual') return auditMessage('manualAgentUpdate')
     if (detail?.change_kind === 'resolved') return auditMessage('resolveAgentUpdate')
   }
+  const label = auditLabel('actions', code)
+  if (!label) return auditMessage('unidentifiedAction')
+  // The filter needs distinct phases. Rows already have a result column.
+  if (!detail || missingOutcome(code, detail)) return label
   if (code === 'authz.denied') {
-    switch (detail?.change_kind) {
-      case 'credential_management': return auditMessage('deniedCredentialManagement')
-      case 'database_management': return auditMessage('deniedDatabaseManagement')
-      case 'password_reset': return auditMessage('deniedPasswordReset')
-      case 'user_removal': return auditMessage('deniedUserRemoval')
+    // A failed permission lookup also uses this code. Only the outcome says whether access was denied.
+    if (detail.change_kind === 'database_management' && detail.resource_type === 'user') {
+      return auditLabel('actions', 'database.grants.replace') ?? label
     }
+    const action = permissionActions.get(detail.change_kind ?? '')
+    return (action ? auditLabel('actions', action) : auditLabel('operations', 'authz.' + detail.change_kind)) ?? label
   }
-  return auditLabel('actions', code) ?? auditMessage('unidentifiedAction')
+  const operation = code.replace(/(?:\.(?:requested|dispatched|completed|succeeded|failed|failed_or_interrupted|denied|unknown|outcome_unknown|cancelled)|_requested)$/, '')
+  const base = auditLabel('operations', operation)
+  if (base) return base
+  if (operation === 'pki.ca') return auditLabel('operations', 'authz.ca_management') ?? label
+  const action = operationActions.get(operation)
+  if (action) return auditLabel('actions', action) ?? label
+  if (operation !== code) {
+    return auditLabel('actions', operation) ?? auditLabel('actions', operation + '.result')
+      ?? auditLabel('actions', operation + '.completed') ?? label
+  }
+  return label
 }
 
 export function auditResourceType(code?: string) {
-  return auditLabel('resources', code ?? '') ?? tr('audit.auditPresentation.weiShiBieZiYuan')
+  return auditLabel('resources', code ?? '') ?? ''
 }
 
 export function auditResourceName(detail: AuditDetail) {
   const name = detail.resource_name
-  if (!name) return auditMessage('unnamedResource')
+  if (!name) return ''
   return detail.resource_context
     ? auditMessage('resourceWithContext', { name, context: detail.resource_context })
     : name
@@ -63,7 +108,7 @@ export function auditResourceName(detail: AuditDetail) {
 
 export function auditSummary(detail: AuditDetail) {
   const reason = auditLabel('reasons', detail.reason_code ?? '')
-  if (reason) return reason
+  if (reason && detail.reason_code !== 'operation_failed') return reason
   if (detail.change_kind === 'credential_replaced') {
     return detail.previous_credential_name && detail.credential_name
       ? auditMessage('nameChanged', { previous: detail.previous_credential_name, current: detail.credential_name })
@@ -84,12 +129,12 @@ export function auditBusinessDetails(item: AuditLog) {
   const detail = item.detail
   const rows: Array<{ label: string; value: string; key?: string }> = [
     { label: tr('audit.auditPresentation.actions'), value: auditAction(item.action, detail) },
-    { label: tr('audit.auditPresentation.ziYuanType'), value: auditResourceType(detail.resource_type) },
-    { label: detail.resource_type === 'agent' ? tr('audit.auditPresentation.agentSuoShuAsset') : tr('audit.auditPresentation.ziYuanName'), value: detail.resource_name || tr('audit.auditPresentation.weiJiLuName') },
   ]
   const add = (label: string, value?: string) => {
     if (value) rows.push({ label, value })
   }
+  if (detail.resource_type !== 'unknown') add(tr('audit.auditPresentation.ziYuanType'), auditResourceType(detail.resource_type))
+  add(detail.resource_type === 'agent' ? tr('audit.auditPresentation.agentSuoShuAsset') : tr('audit.auditPresentation.ziYuanName'), detail.resource_name)
   if (detail.resource_context !== detail.host_name && detail.resource_context !== detail.connection_name
     && detail.resource_context !== detail.authentication_username && detail.resource_context !== legacyAssetContext) {
     const contextLabel = item.action === 'monitor.host_rule.update' ? tr('audit.auditPresentation.alertType') : detail.resource_context === legacyUserGrantContext ? tr('audit.auditPresentation.actionFanWei') : detail.resource_type === 'database_connection' ? tr('audit.auditPresentation.connectionShangXiaWen')
@@ -98,7 +143,7 @@ export function auditBusinessDetails(item: AuditLog) {
   }
   if (item.action.startsWith('monitor.maintenance.')) add(tr('audit.auditPresentation.weiHuYuanYin'), detail.context)
   add(tr('audit.auditPresentation.yuanZiYuanName'), detail.previous_resource_name)
-  const unnamedCredential = detail.authentication_type === 'database_password' ? tr('audit.auditPresentation.databaseMiMaWeiDanDuMingMing') : tr('audit.auditPresentation.weiJiLuName')
+  const unnamedCredential = detail.authentication_type === 'database_password' ? tr('audit.auditPresentation.databaseMiMa') : ''
   if (detail.previous_credential_id || detail.previous_credential_name) {
     add(tr('audit.auditPresentation.yuanPingJu'), detail.previous_credential_name || unnamedCredential)
   }
@@ -108,20 +153,16 @@ export function auditBusinessDetails(item: AuditLog) {
   if (detail.connection_id && !['ssh_connection', 'database_connection'].includes(detail.resource_type ?? '')) {
     const connectionType = detail.authentication_type?.startsWith('ssh_') ? tr('audit.auditPresentation.guanLianSshConnection')
       : detail.authentication_type === 'database_password' ? tr('audit.auditPresentation.guanLianDatabaseConnection') : tr('audit.auditPresentation.guanLianConnection')
-    add(connectionType, detail.connection_name || tr('audit.auditPresentation.weiJiLuName'))
+    add(connectionType, detail.connection_name)
   }
   if ((detail.agent_id || detail.agent_name) && detail.resource_type !== 'agent') {
     add(tr('audit.auditPresentation.agentSuoShuAsset'), detail.agent_name || detail.host_name
-      || (detail.resource_type === 'asset' ? detail.resource_name : '') || tr('audit.auditPresentation.weiJiLuName'))
+      || (detail.resource_type === 'asset' ? detail.resource_name : ''))
   } else if (detail.host_id && !['asset', 'agent'].includes(detail.resource_type ?? '')) {
-    add(tr('audit.auditPresentation.suoShuAsset'), detail.host_name || tr('audit.auditPresentation.weiJiLuName'))
+    add(tr('audit.auditPresentation.suoShuAsset'), detail.host_name)
   }
   if (detail.user_name && detail.resource_type !== 'user') add(tr('audit.auditPresentation.guanLianUser'), detail.user_name)
-  if (detail.execution_id) {
-    const unnamedExecution = detail.authentication_type === 'database_password' || detail.resource_type === 'database_connection'
-      ? tr('audit.auditPresentation.databaseSqlExecuteWeiJiLuName') : tr('audit.auditPresentation.executeActionWeiJiLuName')
-    add(tr('audit.auditPresentation.guanLianExecute'), detail.execution_label || unnamedExecution)
-  }
+  add(tr('audit.auditPresentation.guanLianExecute'), detail.execution_label)
   detail.related_resources?.forEach((resource, index) => {
     const permissionLabels: Record<string, string> = {
       visible: resource.resource_type === 'asset' ? tr('audit.auditPresentation.viewAsset')
@@ -147,10 +188,10 @@ export function auditBusinessDetails(item: AuditLog) {
         : resource.resource_type === 'ssh_connection' ? tr('audit.auditPresentation.guanLianSshConnection')
         : resource.resource_type === 'rdp_connection' ? tr('audit.auditPresentation.rdpZhuoMian')
           : resource.resource_type === 'vnc_connection' ? tr('audit.auditPresentation.vncZhuoMian') : tr('audit.auditPresentation.guanLianUser'),
-      value: `${resource.resource_name || tr('audit.auditPresentation.weiJiLuName')}\n${change}`,
+      value: [resource.resource_name, change].filter(Boolean).join('\n'),
     })
   })
-  add(tr('audit.auditPresentation.result'), auditOutcome(detail.outcome))
+  add(tr('audit.auditPresentation.result'), auditOutcome(item.action, detail))
   add(tr('audit.auditPresentation.description'), auditSummary(detail))
   add(tr('audit.auditPresentation.fileLuJing'), detail.path)
   add(tr('audit.auditPresentation.xinLuJing'), detail.destination_path)
@@ -169,13 +210,13 @@ export function auditBusinessDetails(item: AuditLog) {
   }
   add(tr('audit.auditPresentation.renZhengFangShi'), authTypes[detail.authentication_type ?? ''])
   add(tr('audit.auditPresentation.muBiaoZhangHao'), detail.authentication_username)
-  if (detail.updated_rows !== undefined) add(tr('audit.auditPresentation.yingXiangXingShu'), detail.affected_known === false ? tr('audit.auditPresentation.unknown') : detail.updated_rows)
+  if (detail.affected_known !== false) add(tr('audit.auditPresentation.yingXiangXingShu'), detail.updated_rows)
   const transactionOutcomes: Record<string, string> = {
     committed: tr('audit.auditPresentation.yiSubmit'),
     rolled_back: tr('audit.auditPresentation.yiHuiGun'),
     commit_acknowledged: tr('audit.auditPresentation.yiXiangYingSubmit'),
     rollback_acknowledged: tr('audit.auditPresentation.yiXiangYingHuiGun'),
-    unknown: tr('audit.auditPresentation.outcomeUnknown'),
+    unknown: tr('common.status.unknown'),
   }
   add(tr('audit.auditPresentation.shiWuResult'), transactionOutcomes[detail.transaction_outcome ?? ''])
   const certKinds: Record<string, string> = { client: tr('audit.auditPresentation.keHuDuanZhengShu'), server: tr('audit.auditPresentation.kongZhiDuanZhengShu'), ca: tr('audit.auditPresentation.caZhengShu') }

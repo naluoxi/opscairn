@@ -16,15 +16,15 @@ import (
 
 var (
 	ErrInvalid               = errors.New("AI 配置或消息无效")
-	ErrUnavailable           = errors.New("AI 服务需要凭据主密钥与真实用户认证")
+	ErrUnavailable           = errors.New("AI 服务需要登录认证和凭据主密钥")
 	ErrBusy                  = errors.New("当前用户已有对话运行中，或平台并发已满")
 	ErrChanged               = errors.New("模型已停用或配置已变化，请选择可用模型新建会话")
 	ErrRemote                = errors.New("模型请求失败，请检查模型配置、额度与服务状态")
-	ErrIncomplete            = errors.New("模型响应不完整，请核实本轮状态后继续")
+	ErrIncomplete            = errors.New("模型响应不完整")
 	ErrLimit                 = errors.New("会话或回复达到容量上限，请新建会话或减少输入")
 	ErrMessageStale          = errors.New("原轮次已结束，请重新发送")
 	ErrMessageConflict       = errors.New("消息已变化或已开始处理")
-	ErrMessageOutcomeUnknown = errors.New("消息接收结果待确认，请使用原请求核实")
+	ErrMessageOutcomeUnknown = errors.New("请用原请求查询消息状态")
 )
 
 const credentialUsePrompt = `Do not request plaintext passwords, private keys, or tokens. When the user supplies credentials voluntarily, use them for the stated purpose within the authorized scope and available capabilities. Preserve arguments in a supplied command. Do not require rotation, a different delivery channel, or manual setup just because credentials appeared in chat. Clarify unclear intent or missing non-secret details without asking for credentials. Avoid repeating values in replies, titles, descriptions, or approval reasons. Never send them to unrelated destinations, including search or web tools.`

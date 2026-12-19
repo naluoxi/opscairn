@@ -49,8 +49,8 @@ begin_service_update() {
   if ! cmp -s "$unit" "$dir/previous.service" ||
     [ "$(verified_service_process)" != "$update_process" ]; then
     remove_service_backup
-    fail '更新期间 Agent 进程或配置发生变化，未停止服务' \
-        'The Agent process or configuration changed during the update. The service was not stopped.'
+    fail '更新期间 Agent 进程或配置发生变化' \
+        'The Agent process or configuration changed during the update.'
   fi
   mv "$dir" "$migration"
   sync

@@ -93,7 +93,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "UPDATE ai_tool_calls SET status='interrupted',finished_at=now() WHERE status='running'"); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE ai_turns SET status='interrupted',finished_at=now(),error='控制端重启，本轮已中断，未自动重试' WHERE status='running'`)
+	_, err := s.db.ExecContext(ctx, `UPDATE ai_turns SET status='interrupted',finished_at=now(),error='控制端重启，本轮已中断' WHERE status='running'`)
 	return err
 }
 
@@ -347,7 +347,7 @@ max_output_tokens=$7,reasoning=$8,thinking_budget=$9,cache_mode=$10,enabled=$11,
 	if err != nil {
 		return 0, err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.model.save", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.model.save", fmt.Sprint(id), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
@@ -735,7 +735,7 @@ OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND
 	if _, err := tx.ExecContext(ctx, "DELETE FROM ai_conversations WHERE id=$1 AND user_id=$2", conversation, actor.ID); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.conversation.delete", fmt.Sprint(conversation), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.conversation.delete", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -952,7 +952,7 @@ VALUES ($1,$2,$3,$4,'running',$5,$6,$7,NULLIF($8::bigint,0),NULLIF($9,''),NULLIF
 	if _, err := tx.ExecContext(ctx, "UPDATE ai_conversations SET updated_at=now() WHERE id=$1", conversation); err != nil {
 		return nil, err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.chat.start", fmt.Sprint(conversation), fmt.Sprintf("turn=%d model=%d", turn.ID, model.ID)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.chat.start", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "dispatched", fmt.Sprintf("turn=%d model=%d", turn.ID, model.ID))); err != nil {
 		return nil, err
 	}
 	// The HTTP request owns admission and observation, not the admitted run.
@@ -1147,7 +1147,7 @@ func (r *Run) execute(emit func(Event) error) {
 	}
 	if r.ctx.Err() != nil {
 		r.turn.Status = "cancelled"
-		r.turn.Error = "本轮已停止，未自动重试"
+		r.turn.Error = turnStopped
 	}
 	r.turn.restoreSummaryState()
 	var encrypted []byte
@@ -1190,13 +1190,13 @@ func (r *Run) execute(emit func(Event) error) {
 	if saveErr != nil {
 		// Do not report a durable completion when storage failed. Startup marks
 		// the remaining running row interrupted; no implicit replay is possible.
-		r.turn.Status, r.turn.Error = "interrupted", "本轮保存失败，请刷新核实记录，未自动重试"
+		r.turn.Status, r.turn.Error = "interrupted", turnSaveFailed
 		r.turn.FinishedAt = nil
 	}
 	// Ending audit is best effort after preserving the factual result. Audit
 	// failure cannot roll an actual provider response back into running state.
 	auditCtx, stopAudit := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = s.audit.Audit(auditCtx, r.actor.Username, "ai.chat.finish", fmt.Sprint(r.conversation), fmt.Sprintf("turn=%d status=%s", r.turn.ID, r.turn.Status))
+	_ = s.audit.AuditEvent(auditCtx, r.actor.Username, "ai.chat.finish", fmt.Sprint(r.conversation), auth.CompletionAudit(r.actor.ID, r.turn.Status, fmt.Sprintf("turn=%d status=%s", r.turn.ID, r.turn.Status)))
 	stopAudit()
 	viewCtx, stopViews := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stopViews()
@@ -1288,7 +1288,7 @@ ON CONFLICT(execution_id) DO UPDATE SET status='cancelled'
 WHERE ai_execution_notifications.status IN ('waiting','pending')`, conversation, actor.ID); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.chat.stop", fmt.Sprint(conversation), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.chat.stop", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return err
 	}
 	var turnID, throughTurn idgen.ID

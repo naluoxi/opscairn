@@ -41,6 +41,12 @@ func (app *executionApp) request(t *testing.T, method, path string, data any, ex
 // and approval boundaries. This is not a vendor-model planning/review test.
 func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 	app := newExecutionApp(t, false)
+	var modelSaved bool
+	if err := app.fixture.db.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM audit_logs WHERE action='ai.model.save' AND target=$1 AND detail->>'outcome'='succeeded'
+	)`, fmt.Sprint(app.model)).Scan(&modelSaved); err != nil || !modelSaved {
+		t.Fatalf("missing successful model save audit: %v", err)
+	}
 	for _, scenario := range []struct {
 		name, prompt string
 		mode         operation.Mode
@@ -304,7 +310,10 @@ func checkShellReasonFlow(t *testing.T, app *executionApp, scenario string, conv
       AND u.username=$5 AND o.action='execute_shell' AND o.started_at IS NOT NULL AND o.finished_at IS NOT NULL
       AND o.encrypted_result IS NOT NULL AND o.requires_approval=$6 AND o.status=$7
       AND (SELECT count(DISTINCT a.action) FROM audit_logs a WHERE a.actor=u.username AND a.target=o.id::text
-           AND a.action IN ('execution.dispatched','execution.' || $7::text))=2
+           AND a.detail->>'actor_id'=u.id::text
+           AND ((a.action='execution.dispatched' AND a.detail->>'outcome'='dispatched')
+                OR (a.action='execution.' || $7::text AND a.detail->>'outcome'=
+                    CASE WHEN $7::text='completed' THEN 'succeeded' ELSE 'failed' END)))=2
 )`, view.ID, tool.ID, conversation, app.host, app.username, wantApproved > 0, wantStatus).Scan(&audited)
 	if err != nil || !audited {
 		t.Fatalf("missing bound execution ledger or dispatch/result audit: %v", err)

@@ -83,11 +83,12 @@ export async function pasteFiles(destination: FileEndpoint, moveSupported: boole
         const failure = error as { message?: string; response?: { status?: number; data?: { code?: string } } } | undefined
         failures++
         const code = failure?.response?.data?.code
-        const detail = code === 'agent_updating' ? tr('common.forms.agentUpdating') : failure?.message ?? tr('files.fileClipboard.resultWeiConfirm')
+        const status = failure?.response?.status
+        unknown = error instanceof FileCopyError ? error.unknown : moving && code !== 'agent_updating' && (!status || status === 408 || status >= 500 || code === 'outcome_unknown')
+        const detail = unknown ? tr('files.fileClipboard.resultWeiConfirm')
+          : code === 'agent_updating' ? tr('common.forms.agentUpdating') : failure?.message ?? tr('files.fileClipboard.partlyFailed')
         task.details.push(`${file.path}${punctuation.value.colon}${detail}`)
         if (error instanceof FileCopyError) for (const name of error.skipped) task.details.push(tr('files.fileClipboard.yiTiaoGuoLianJieHuoTeShuFile', { name }))
-        const status = failure?.response?.status
-        unknown = error instanceof FileCopyError ? error.unknown : moving && code !== 'agent_updating' && (!status || status >= 500 || code === 'outcome_unknown')
         if (unknown || status === 401 || status === 403) break
       }
       task.percentage = (task.completed + failures) / queue.length * 100
@@ -97,7 +98,7 @@ export async function pasteFiles(destination: FileEndpoint, moveSupported: boole
     if (!clip.files.length) fileClipboard.value = undefined
     const cancelled = !unknown && !failures && controller.signal.aborted && task.completed < queue.length
     const warning = unknown || failures > 0 || task.details.length > 0
-    const state = unknown ? tr('files.fileClipboard.unconfirmed')
+    const state = unknown ? tr('common.status.unknown')
       : failures ? tr('files.fileClipboard.partlyFailed')
         : cancelled ? tr('files.fileClipboard.cancelled')
           : task.details.length ? tr('files.fileClipboard.partlySkipped') : tr('files.fileClipboard.completed')

@@ -22,7 +22,7 @@ const messages: Record<string, MessageKey> = {
   context_revoked: 'ai.fileUndo.yiWuQuanFangWenCiZiYuan',
   access_denied: 'navigation.router.forbidden',
   not_found: 'ai.turnError.notFound',
-  outcome_unknown: 'ai.activity.outcomeUnknown',
+  outcome_unknown: 'common.status.unknown',
   execution_mode_changed: 'ai.aiChatView.shenPiFangShiYiBianAgainFaSong',
   panel_restarted: 'ai.turnError.restarted',
   turn_save_failed: 'ai.turnError.saveFailed',

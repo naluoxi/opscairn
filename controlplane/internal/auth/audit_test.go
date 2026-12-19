@@ -20,6 +20,9 @@ func TestAuditDetailContract(t *testing.T) {
 		{AuthenticationType: "password-content"}, {CredentialID: -1}, {ChangeKind: "arbitrary text"},
 		{TransactionOutcome: "possibly_committed"}, {UpdatedRows: "1e9"}, {ChangedFields: []string{"secret value"}},
 	} {
+		if detail.Outcome == "" {
+			detail.Outcome = "succeeded"
+		}
 		if _, err := encodeAuditDetail(detail); err == nil {
 			t.Errorf("invalid detail accepted: %+v", detail)
 		}
@@ -29,6 +32,26 @@ func TestAuditDetailContract(t *testing.T) {
 		var detail map[string]any
 		if err != nil || json.Unmarshal(encoded, &detail) != nil || detail["transaction_outcome"] != outcome {
 			t.Fatal("native transaction acknowledgment lost its distinct audit meaning")
+		}
+	}
+}
+
+func TestAuditRequiresExplicitOutcome(t *testing.T) {
+	if _, err := encodeAuditDetail(AuditDetail{Context: "status=completed"}); err != ErrAuditInvalid {
+		t.Fatalf("missing outcome accepted: %v", err)
+	}
+	for _, tc := range []struct{ status, outcome, change string }{
+		{"completed", "succeeded", ""},
+		{"failed", "failed", ""},
+		{"interrupted", "failed", ""},
+		{"unknown", "unknown", ""},
+		{"cancelled", "unknown", "cancelled"},
+		{"future", "unknown", ""},
+	} {
+		detail := CompletionAudit(22, tc.status, "opaque")
+		if _, err := encodeAuditDetail(detail); err != nil || detail.Outcome != tc.outcome || detail.ChangeKind != tc.change ||
+			detail.ActorType != "user" || detail.ActorID != 22 || detail.Context != "opaque" {
+			t.Errorf("status %q: %+v, %v", tc.status, detail, err)
 		}
 	}
 }

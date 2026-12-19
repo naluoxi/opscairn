@@ -241,7 +241,7 @@ try {
             throw (Get-InstallText '当前 Agent 版本或摘要已变化' 'The active Agent version or digest changed.')
         }
         if (Test-Path -LiteralPath (Join-Path $bin 'update-state.json')) {
-            throw (Get-InstallText '远程更新尚未完成，请先核实更新状态' 'A remote update is pending. Verify it before continuing.')
+            throw (Get-InstallText '远程更新尚未完成' 'A remote update is pending.')
         }
     }
 
@@ -360,12 +360,12 @@ try {
                 }
             }
             if ((Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ne $oldHash) {
-                throw (Get-InstallText '无法确认旧版程序' 'The old executable could not be confirmed.')
+                throw (Get-InstallText '旧版程序 SHA-256 校验失败' 'The previous executable failed SHA-256 verification.')
             }
             Start-CheckedService
             Write-Host (Get-InstallText '[回滚] 已恢复原服务' '[Rollback] Previous service restored')
         } catch {
-            throw (Get-InstallText "更新失败，无法确认回滚，请检查服务和目录 $directory" "Agent update failed and rollback could not be confirmed. Inspect the service and protected directory: $directory.")
+            throw (Get-InstallText "回滚未完成，请检查服务和安装目录 $directory" "Rollback incomplete. Check the service and installation directory $directory.")
         }
     }
     throw

@@ -21,7 +21,7 @@ func (s *Server) WithMemory(service *memory.Service) *Server {
 }
 
 func memoryError(c *gin.Context, err error) {
-	status, message, code := http.StatusServiceUnavailable, "记忆操作未完成，请刷新核实结果", "unavailable"
+	status, message, code := http.StatusServiceUnavailable, "记忆服务暂不可用", "unavailable"
 	switch {
 	case errors.Is(err, memory.ErrInvalid):
 		status, message, code = http.StatusBadRequest, "记忆参数无效", "invalid"
@@ -34,7 +34,7 @@ func memoryError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		message, code = "记忆变更未完成审计", "audit_unavailable"
 	case errors.Is(err, memory.ErrOutcomeUnknown):
-		message, code = "记忆变更结果待核实，请刷新查看", "outcome_unknown"
+		message, code = "请刷新查看最新记忆", "outcome_unknown"
 	case errors.Is(err, memory.ErrEmbeddingDisabled):
 		status, message, code = http.StatusConflict, err.Error(), "embedding_disabled"
 	}

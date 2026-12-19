@@ -165,7 +165,7 @@ export async function passkeyStepUp(scope: StepUpScope, signal: AbortSignal): Pr
 
 export function passkeyError(error: unknown): string {
   if (error instanceof DOMException && ['AbortError', 'NotAllowedError'].includes(error.name))
-    return tr('common.security.verifyYiCancelHuoTimeoutKeZhongShi')
+    return tr('common.security.cancelledOrTimedOut')
   if (error instanceof DOMException && error.name === 'InvalidStateError')
     return tr('common.security.ciDeviceSavedGaiPasskeyQingQiTaDevice')
   if (error instanceof DOMException && error.name === 'SecurityError')

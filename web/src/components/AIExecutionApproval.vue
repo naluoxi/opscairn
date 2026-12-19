@@ -133,7 +133,7 @@ const reviewHeading = computed(() => {
 })
 const riskLabel = computed(() => {
   if (props.operation.risk === 'high') return tr('ai.aiExecutionApproval.jiaoGaoPingTaiPanDing')
-  const labels = { low: tr('ai.aiExecutionApproval.jiaoDi'), medium: tr('ai.aiExecutionApproval.zhongDeng'), high: tr('ai.aiExecutionApproval.jiaoGao'), unknown: tr('ai.aiExecutionApproval.weiQueDing') }
+  const labels = { low: tr('ai.aiExecutionApproval.jiaoDi'), medium: tr('ai.aiExecutionApproval.zhongDeng'), high: tr('ai.aiExecutionApproval.jiaoGao'), unknown: tr('common.status.unknown') }
   return review.value?.risk ? labels[review.value.risk] : ''
 })
 const recommendation = computed(() => {
@@ -150,7 +150,7 @@ const recommendation = computed(() => {
       review_request_failed: tr('ai.aiExecutionApproval.duLiShenChaRequestFailedYouNiConfirm'),
       review_response_incomplete: tr('ai.aiExecutionApproval.duLiShenChaHuiFuYouNiConfirm'),
       review_output_limit: tr('ai.aiExecutionApproval.duLiShenChaHuiFuYouNiConfirm2'),
-      review_response_invalid: tr('ai.aiExecutionApproval.duLiShenChaWeiReturnYouNiConfirm'),
+      review_response_invalid: tr('ai.aiExecutionApproval.weiHuoDeYouXiaoShenChaYiJian'),
     }
     return reasons[review.value?.error_code || ''] || tr('ai.aiExecutionApproval.weiHuoDeYouXiaoShenChaYiJian')
   }
@@ -190,7 +190,7 @@ function brief(value?: string) {
   return !expanded.value && text.length > 160 ? `${text.slice(0, 160)}…` : text
 }
 const state = computed(() => {
-  if (props.operation.status === 'unknown') return tr('ai.aiExecutionApproval.outcomeUnknown')
+  if (props.operation.status === 'unknown') return tr('common.status.unknown')
   if (props.operation.decision === 'denied') return tr('ai.aiExecutionApproval.yiJuJue')
   if (props.operation.decision === 'expired') return tr('ai.aiExecutionApproval.piZhunRequestYiExpired')
   if (props.operation.decision === 'cancelled' || props.operation.status === 'cancelled') return tr('ai.aiExecutionApproval.cancelled')

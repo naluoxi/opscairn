@@ -165,7 +165,7 @@ func (s *ExecutionService) listCopyDirectory(ctx context.Context, actor *auth.Us
 		return out, err
 	}
 	if d.Scope == "personal" {
-		if err := s.audit.Audit(ctx, actor.Username, "personal_space.ai.directory_list", fmt.Sprint(conversation), d.Path); err != nil {
+		if err := s.audit.AuditEvent(ctx, actor.Username, "personal_space.ai.directory_list", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "requested", d.Path)); err != nil {
 			return out, err
 		}
 		return s.listGranted(ctx, actor, conversation, d)

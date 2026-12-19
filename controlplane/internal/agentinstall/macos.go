@@ -80,5 +80,5 @@ func (s *Service) macOSPinnedCommand(publicURL, args string, targets []Target) s
 		`if /usr/bin/curl --disable -fsSL --proto ` + shellQuote(protocols) + ` --proto-redir '=https' --tlsv1.2 --output "$installer" ` + shellQuote(scriptURL) +
 		` && printf '%s  %s\n' ` + shellQuote(digest) + ` "$installer" | /usr/bin/shasum -a 256 -c --status; ` +
 		`then /bin/bash -p "$installer" --server ` + shellQuote(publicURL) + args +
-		`; else printf '%s\n' 'macOS Agent 安装脚本下载或 SHA-256 校验失败，未执行' 'macOS Agent installer download or SHA-256 verification failed. The installer was not run.' >&2; exit 1; fi)`
+		`; else printf '%s\n' 'macOS Agent 安装脚本下载或 SHA-256 校验失败' 'macOS Agent installer download or SHA-256 verification failed.' >&2; exit 1; fi)`
 }

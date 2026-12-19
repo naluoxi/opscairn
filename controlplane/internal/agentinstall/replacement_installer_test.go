@@ -308,12 +308,15 @@ func (f *installerFixture) assertUnchanged(t *testing.T) {
 }
 
 func TestInstallerReplacementAdmissionPrecedesStoppingService(t *testing.T) {
-	for _, name := range []string{"download-failure", "hash-failure", "identity-check-failure"} {
+	for _, name := range []string{"download-failure", "hash-failure", "version-mismatch", "identity-check-failure"} {
 		t.Run(name, func(t *testing.T) {
 			f := newInstallerFixture(t, name == "hash-failure")
 			var environment []string
 			if name == "download-failure" {
 				environment = append(environment, "TEST_DOWNLOAD_FAIL=1")
+			}
+			if name == "version-mismatch" {
+				environment = append(environment, "TEST_VERSION=v0.9.0")
 			}
 			if name == "identity-check-failure" {
 				environment = append(environment, "TEST_CHECK_FAIL=1")
@@ -321,6 +324,12 @@ func TestInstallerReplacementAdmissionPrecedesStoppingService(t *testing.T) {
 			output, err := f.run(t, true, environment...)
 			if err == nil {
 				t.Fatalf("failure injection unexpectedly installed: %s", output)
+			}
+			if name == "version-mismatch" {
+				// Reading the version already ran the new binary.
+				if !strings.Contains(f.events(t), "version\n") || !bytes.Contains(output, []byte("版本")) || bytes.Contains(output, []byte("未执行")) {
+					t.Fatalf("misleading version diagnostic: %s", output)
+				}
 			}
 			if name == "identity-check-failure" && (!bytes.Contains(output, []byte("identity probe stderr")) || !bytes.Contains(output, []byte("[错误]"))) {
 				t.Fatalf("missing preflight diagnostic: %s", output)
@@ -601,8 +610,8 @@ func TestInstallerRejectsUnavailableManagersAndUnknownBootBeforeChanges(t *testi
 		{"openrc through busybox", "/bin/busybox", "::sysinit:/sbin/openrc sysinit\n", "使用 OpenRC"},
 		{"openrc pid1", "/sbin/openrc-init", "", "使用 OpenRC"},
 		{"procd unavailable", "/sbin/procd", "", "procd 服务管理器不可用"},
-		{"unrecognized busybox layout", "/bin/busybox", "::sysinit:/etc/rc.d/start\n", "rcS/rcK 启动规则无法确认"},
-		{"unrecognized init", "/sbin/runit", "", "无法确认受支持的 Linux 服务管理器"},
+		{"unrecognized busybox layout", "/bin/busybox", "::sysinit:/etc/rc.d/start\n", "不支持此 BusyBox init 的 rcS/rcK 启动规则"},
+		{"unrecognized init", "/sbin/runit", "", "不支持当前 Linux 服务管理器"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallerFixture(t, false)
@@ -657,7 +666,7 @@ func TestInstallerRecognizesBuildrootServiceLoops(t *testing.T) {
 			fixtureWrite(t, filepath.Join(initDir, "rcK"), []byte("for i in $(ls -r "+initDir+"/"+tc.stopGlob+")"+tc.separator+"\n"), 0755)
 
 			output, err := f.run(t, false)
-			want := "BusyBox init 的 rcS/rcK 启动规则无法确认"
+			want := "不支持此 BusyBox init 的 rcS/rcK 启动规则"
 			if tc.recognized {
 				// An invalid fixture package stops installation after init detection.
 				want = "Agent 安装包校验失败"

@@ -37,6 +37,12 @@ try {
         assert.equal(auditLabel(group, code), label, `${locale}: ${group}.${code}`)
       }
     }
+    for (const [phase, outcome] of [['requested', 'requested'], ['completed', 'succeeded'], ['failed', 'failed'], ['outcome_unknown', 'unknown']]) {
+      const action = 'docker.restart.' + phase
+      assert.equal(auditAction(action), pack.actions[action], locale)
+      assert.equal(auditAction(action, { outcome }), pack.operations['docker.restart'], locale)
+      assert.ok(auditOutcome(action, { outcome }), locale)
+    }
     assert.equal(auditAction('fixture.future.operation'), pack.messages.unidentifiedAction, locale)
     assert.equal(auditAction('terminal.open'), pack.actions['terminal.open'], locale)
     assert.equal(auditAction('agent.update', { change_kind: 'automatic' }), pack.messages.automaticAgentUpdate, locale)
@@ -44,7 +50,23 @@ try {
     assert.equal(auditAction('agent.update', { change_kind: 'resolved' }), pack.messages.resolveAgentUpdate, locale)
     assert.equal(auditAction('agent.auto_update', { change_kind: 'enabled' }), pack.messages.enableAgentUpdates, locale)
     assert.equal(auditAction('agent.auto_update', { change_kind: 'disabled' }), pack.messages.disableAgentUpdates, locale)
-    assert.equal(auditAction('authz.denied', { change_kind: 'password_reset' }), pack.messages.deniedPasswordReset, locale)
+    assert.equal(auditAction('authz.denied', { change_kind: 'password_reset' }), pack.actions['user.password.reset'], locale)
+    for (const change_kind of ['credential_management', 'database_management', 'database_driver', 'web_enrollment', 'rdp_target', 'vnc_target', 'ca_management']) {
+      const detail = { change_kind, outcome: 'unknown', reason_code: 'storage_error' }
+      assert.equal(auditAction('authz.denied', detail), pack.operations['authz.' + change_kind], locale)
+      assert.equal(auditAction('authz.denied', { change_kind, outcome: 'denied' }), pack.operations['authz.' + change_kind], locale)
+    }
+    assert.equal(auditAction('authz.denied', { change_kind: 'database_management', resource_type: 'user' }), pack.actions['database.grants.replace'], locale)
+    assert.notEqual(pack.actions['database.sql.cleanup'], pack.actions['database.transaction.cleanup'], locale)
+    for (const [request, neutral] of [
+      ['personal_space.mount.requested', 'personal_space.mount.result'],
+      ['alert.webhook.test.requested', 'alert.webhook.test.result'],
+      ['ssh.status.requested', 'ssh.status.completed'],
+      ['database.transaction.commit_requested', 'database.transaction.committed'],
+    ]) {
+      assert.equal(auditAction(request), pack.actions[request], locale)
+      assert.equal(auditAction(request, { outcome: 'requested' }), pack.actions[neutral], locale)
+    }
   }
   applyAccountLocale('zh-CN')
   const item = {
@@ -73,21 +95,21 @@ try {
     assert.equal(readable.includes(technical), false, technical)
   }
   const missing = auditBusinessDetails({ ...item, detail: { version: 1, outcome: 'unknown', credential_id: 'secret-identifier' } })
-  assert.equal(missing.find((row) => row.label === '资源名称')?.value, '未记录名称')
-  assert.equal(missing.find((row) => row.label === '使用凭据')?.value, '未记录名称')
+  assert.equal(missing.find((row) => row.label === '资源名称')?.value, undefined)
+  assert.equal(missing.find((row) => row.label === '使用凭据')?.value, undefined)
   assert.equal(JSON.stringify(missing).includes('secret-identifier'), false)
   assert.equal(auditActor({ ...item, actor: 'local-cli', detail: { ...item.detail, actor_type: 'cli' } }), '本机命令行')
   assert.equal(auditActor({ ...item, actor: 'claimed-user', detail: { ...item.detail, actor_type: 'unknown' } }), 'claimed-user（未认证）')
   const database = auditBusinessDetails({ ...item, detail: { version: 1, outcome: 'succeeded', resource_type: 'database_connection', resource_name: '账务主库', credential_id: '6002', previous_credential_id: '6001', authentication_type: 'database_password', authentication_username: 'report_user', connection_id: '7001', connection_name: '账务主库' } })
-  assert.equal(database.find((row) => row.label === '原凭据')?.value, '数据库密码（未单独命名）')
-  assert.equal(database.find((row) => row.label === '新凭据')?.value, '数据库密码（未单独命名）')
+  assert.equal(database.find((row) => row.label === '原凭据')?.value, '数据库密码')
+  assert.equal(database.find((row) => row.label === '新凭据')?.value, '数据库密码')
   assert.equal(database.find((row) => row.label === '目标账号')?.value, 'report_user')
   assert.equal(database.find((row) => row.label === '资源名称')?.value, '账务主库')
   const agent = auditBusinessDetails({ ...item, detail: { version: 1, outcome: 'succeeded', agent_id: 'agent-opaque-id' } })
-  assert.equal(agent.find((row) => row.label === 'Agent 所属资产')?.value, '未记录名称')
+  assert.equal(agent.find((row) => row.label === 'Agent 所属资产')?.value, undefined)
   assert.equal(JSON.stringify(agent).includes('agent-opaque-id'), false)
   const execution = auditBusinessDetails({ ...item, detail: { version: 1, outcome: 'succeeded', resource_type: 'database_connection', execution_id: 'execution-opaque-id' } })
-  assert.equal(execution.find((row) => row.label === '关联执行')?.value, '数据库 SQL 执行（未记录名称）')
+  assert.equal(execution.find((row) => row.label === '关联执行')?.value, undefined)
   assert.equal(JSON.stringify(execution).includes('execution-opaque-id'), false)
   const grants = auditBusinessDetails({ ...item, detail: {
     version: 1, outcome: 'succeeded', resource_context: 'maintenance', authentication_username: 'maintenance',
@@ -113,29 +135,48 @@ try {
   assert.equal(fileProperties.find(row => row.label === '原所有者 UID')?.value, '0')
   assert.equal(fileProperties.find(row => row.label === '实际所有者 UID')?.value, '1000')
   assert.equal(fileProperties.find(row => row.label === '属性处理')?.value, '用户确认按临时文件实测属性替换')
-  assert.equal(auditOutcome('unknown'), '结果未知')
+  const legacy = { version: 1, outcome: 'unknown' }
+  for (const action of ['ai.model.save', 'execution.completed', 'execution.failed', 'docker.restart.completed', 'terminal.open']) {
+    assert.equal(auditOutcome(action, legacy), '')
+    assert.equal(auditAction(action, legacy), auditAction(action))
+    assert.equal(auditBusinessDetails({ ...item, action, detail: legacy }).some(row => row.label === '结果'), false)
+  }
+  assert.equal(auditOutcome('execution.cancelled', { ...legacy, change_kind: 'cancelled' }), '已取消')
+  assert.equal(auditSummary({ outcome: 'failed', reason_code: 'operation_failed' }), '')
+  assert.equal(auditOutcome('execution.unknown', legacy), '未知')
+  assert.equal(auditOutcome('auth.login.failed', { ...legacy, reason_code: 'storage_error' }), '未知')
+  assert.equal(auditOutcome('docker.restart.outcome_unknown', legacy), '未知')
+  assert.equal(auditAction('execution.completed', { outcome: 'succeeded' }), '执行操作')
+  assert.equal(auditAction('execution.failed', { outcome: 'failed' }), '执行操作')
+  assert.equal(auditAction('terminal.open.requested', { outcome: 'requested' }), '打开 Agent 终端')
+  assert.equal(auditBusinessDetails({ ...item, detail: { ...item.detail, updated_rows: '0', affected_known: true } }).find(row => row.label === '影响行数')?.value, '0')
   for (const [outcome, label] of [['commit_acknowledged', '已响应提交'], ['rollback_acknowledged', '已响应回滚']]) {
     const nativeTransaction = auditBusinessDetails({ ...item, detail: {
       version: 1, outcome: 'succeeded', updated_rows: '2', affected_known: false, transaction_outcome: outcome,
     } })
-    assert.equal(nativeTransaction.find(row => row.label === '影响行数')?.value, '未知')
+    assert.equal(nativeTransaction.find(row => row.label === '影响行数')?.value, undefined)
     assert.equal(nativeTransaction.find(row => row.label === '事务结果')?.value, label)
   }
   assert.equal(field('操作'), '修改 SSH 连接')
   assert.equal(field('说明'), '权限不足')
   assert.equal(auditResourceName(item.detail), '运维 SSH（生产服务器）')
   assert.equal(auditResourceType('unknown'), '未记录类型')
-  assert.equal(auditResourceType('future_resource'), '未识别资源')
+  assert.equal(auditResourceType('future_resource'), '')
   assert.equal(auditAction('user.preferences.update'), '保存用户偏好')
-  assert.equal(auditAction('docker.logs.outcome_unknown'), '读取 Docker 容器日志结果未知')
+  assert.equal(auditAction('docker.logs.outcome_unknown'), '读取 Docker 容器日志（未知）')
   assert.equal(auditAction('rdp.space.detach'), '停止 RDP 个人空间重定向')
   assert.equal(auditAction('terminal.open'), '打开 Agent 终端（历史）')
-  assert.equal(auditAction('files.remove.outcome_unknown'), '删除结果未确认')
+  assert.equal(auditAction('files.remove.outcome_unknown'), '删除文件或目录（未知）')
   for (const action of ['future.internal.operation', 'constructor', '__proto__']) {
-    assert.equal(auditAction(action), '未识别操作')
+    assert.equal(auditAction(action), '其他操作')
   }
-  assert.equal(auditAction('authz.denied'), '拒绝敏感操作')
-  assert.equal(auditAction('authz.denied', { ...item.detail, change_kind: 'credential_management' }), '拒绝管理凭据')
+  assert.equal(auditAction('authz.denied'), '敏感操作权限检查')
+  const permissionError = { outcome: 'unknown', change_kind: 'credential_management', reason_code: 'storage_error' }
+  assert.equal(auditAction('authz.denied', permissionError), '管理凭据')
+  assert.equal(auditOutcome('authz.denied', permissionError), '未知')
+  assert.equal(auditSummary({ outcome: 'unknown', reason_code: 'cleanup_pending' }), '')
+  assert.equal(auditAction('auth.factor.failed', { outcome: 'failed' }), '二次验证')
+  assert.equal(auditAction('authz.denied', { ...item.detail, change_kind: 'credential_management' }), '管理凭据')
   assert.equal(auditSummary({ ...item.detail, reason_code: 'agent_updating' }), 'Agent 正在升级')
   assert.equal(auditSummary({ ...item.detail, reason_code: undefined, previous_resource_name: '旧名称' }), '旧名称 → 运维 SSH')
   assert.equal(auditSummary({ ...item.detail, reason_code: undefined, change_kind: 'credential_replaced' }), '旧运维密钥 → 新运维密钥')

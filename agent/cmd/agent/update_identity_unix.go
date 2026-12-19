@@ -23,7 +23,7 @@ func privateIdentityFile(path string, allowEmpty bool) (os.FileInfo, error) {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 || (!allowEmpty && info.Size() == 0) || info.Size() > 1024*1024 {
-		return nil, errors.New("invalid identity file type, owner or permissions; files were retained")
+		return nil, errors.New("invalid identity file type, owner or permissions")
 	}
 	return info, nil
 }
@@ -37,7 +37,7 @@ func privateIdentityDirectory(path string) error {
 	absolute, absoluteErr := filepath.Abs(path)
 	resolved, resolveErr := filepath.EvalSymlinks(absolute)
 	if !ok || !info.IsDir() || info.Mode().Perm() != 0700 || stat.Uid != uint32(os.Geteuid()) || resolveErr != nil || absoluteErr != nil || resolved != absolute {
-		return errors.New("invalid identity directory type, owner or permissions; files were retained")
+		return errors.New("invalid identity directory type, owner or permissions")
 	}
 	return nil
 }
@@ -65,14 +65,14 @@ func inspectLocalIdentity(statePath string) (int, *agentState, error) {
 		return 0, nil, err
 	}
 	if parts != 0 && parts != 4 {
-		return 0, nil, errors.New("existing identity is incomplete; no files were moved and enrollment was not attempted. Verify and restore all four files from the same identity")
+		return 0, nil, errors.New("incomplete identity; restore all four files from the same identity")
 	}
 	if parts == 0 {
 		return 0, nil, nil
 	}
 	state, err := loadState(statePath)
 	if err != nil {
-		return 0, nil, errors.New("existing identity state is corrupt; files were retained without re-enrollment")
+		return 0, nil, errors.New("existing identity state is corrupt")
 	}
 	files := certPathsFor(statePath)
 	certificate, certErr := os.ReadFile(files.Cert)
@@ -82,11 +82,11 @@ func inspectLocalIdentity(statePath string) (int, *agentState, error) {
 	pair, pairErr := tls.X509KeyPair(certificate, key)
 	pool := x509.NewCertPool()
 	if certErr != nil || keyErr != nil || caErr != nil || pairErr != nil || !pool.AppendCertsFromPEM(bundle) {
-		return 0, nil, errors.New("existing certificate data is corrupt; files were retained without re-enrollment")
+		return 0, nil, errors.New("existing certificate data is corrupt")
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil || leaf.Subject.CommonName != state.AgentID {
-		return 0, nil, errors.New("existing certificate does not match the local Agent ID; files were retained")
+		return 0, nil, errors.New("existing certificate does not match the local Agent ID")
 	}
 	return parts, state, nil
 }

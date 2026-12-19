@@ -58,9 +58,20 @@ try {
   }
   const unknown = await runFileCopyBatch(source, destination, files, new AbortController().signal, () => {})
   assert.equal(calls, 1, 'an unknown result stops the batch without retrying or dispatching the next file')
-  assert.equal(unknown.state, '结果待确认')
+  assert.equal(unknown.state, '未知')
   assert.equal(fileTransferTone(unknown), 'warning')
   assert.equal(unknown.completed, 0)
+  assert.deepEqual(unknown.details, ['/first.txt：刷新目标目录，检查复制结果'])
+
+  calls = 0
+  globalThis.fetch = async () => {
+    calls++
+    return Response.json({ code: 'outcome_unknown', error: 'internal message' }, { status: 400 })
+  }
+  const uncertain = await runFileCopyBatch(source, destination, files, new AbortController().signal, () => {})
+  assert.equal(calls, 1)
+  assert.equal(fileTransferTone(uncertain), 'warning')
+  assert.deepEqual(uncertain.details, unknown.details)
 
   calls = 0
   globalThis.fetch = async () => {
@@ -86,8 +97,9 @@ try {
   }
   const pending = await runFileCopyBatch(source, destination, files, inFlightController.signal, () => {})
   assert.equal(calls, 3, 'cancelling an in-flight request must not send another file')
-  assert.equal(pending.state, '结果待确认', 'browser cancellation cannot establish the remote publish outcome')
+  assert.equal(pending.state, '未知', 'browser cancellation cannot establish the remote publish outcome')
   assert.equal(fileTransferTone(pending), 'warning')
+  assert.deepEqual(pending.details, ['刷新目标目录，检查复制结果'])
   const failed = startFileTransfer('上传文件')
   failed.percentage = 45
   finishFileTransfer(failed, '上传失败', true)

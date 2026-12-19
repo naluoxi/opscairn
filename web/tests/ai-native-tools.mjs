@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assertNoElements } from './html-assertions.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -63,8 +64,8 @@ try {
   assert.deepEqual(credentialArtifact(waiting, progress), { id: 'artifact-1', label: '凭据' })
   assert.deepEqual(turnCredentialArtifacts({ tools: [waiting] }, { 'internal-execution': progress }), [{ id: 'artifact-1', label: '凭据' }])
   const uncertain = toolPresentation({ ...privateShell, result: { status: 'unknown', result: { outcome_known: false } } }, names)
-  assert.equal(uncertain.state, '结果未知')
-  assert.ok(uncertain.messages.includes('执行结果未知，请核对原任务。'))
+  assert.equal(uncertain.state, '未知')
+  assert.deepEqual(uncertain.messages, [])
 
   const fileDiff = { path: read.arguments.path, before: `${read.result.content}<script>before</script>\n${'before-line\n'.repeat(100)}before-end`, after: `${edit.arguments.content}${'after-line\n'.repeat(100)}after-end`, replace_all: true, replacements: 3 }
   const operation = {
@@ -76,7 +77,8 @@ try {
   assert.doesNotMatch(approval, /上一处|下一处/, 'Navigation appears after Monaco identifies multiple changes')
   assert.match(approval, /class="diff-editor"/)
   assert.match(approval, /aria-pressed="false"/)
-  assert.doesNotMatch(approval, /<script>|internal-baseline|internal-instance|snapshot_id|&quot;path&quot;|before-end|after-end/)
+  assertNoElements(approval, 'script')
+  assert.doesNotMatch(approval, /internal-baseline|internal-instance|snapshot_id|&quot;path&quot;|before-end|after-end/)
   const toolGroup = { type: 'tool', tools: [read, edit, privateShell] }
   const renderActivity = (opened, toolApprovals, segment = toolGroup, active = false, pendingToolIds = [], phase) => renderToString(createSSRApp({
     ...Activity,
@@ -189,7 +191,7 @@ try {
   assert.doesNotMatch(await renderChanges({ ...changesTurn, file_changes: [] }), /文件修改/)
   const interruptedChange = { ...change, net_known: false }
   const interrupted = await renderChanges({ ...changesTurn, file_changes: [interruptedChange] })
-  assert.ok(interrupted.includes('版本链中断'))
+  assert.ok(interrupted.includes('修改记录不连续'))
   assert.doesNotMatch(interrupted, /class="added"|class="removed"|净行数变化/, 'Broken chains must not expose unverifiable net counts')
   const otherAsset = { ...change, operation_id: 'operation-2', asset_id: 'host-2' }
   assert.equal(fileChangeAssetLabel(change, [change]), change.asset_name)
@@ -201,7 +203,7 @@ try {
   assert.ok(isolated.includes('测试主机 · host-2'))
   const escaped = await renderChanges({ ...changesTurn, file_changes: [{ ...change, path: '/tmp/<img src=x onerror=alert(1)>' }] })
   assert.ok(escaped.includes('&lt;img src=x onerror=alert(1)&gt;'))
-  assert.doesNotMatch(escaped, /<img|<script>/)
+  assertNoElements(escaped, 'img', 'script')
   console.log('AI file and private Shell presentation passed: sealed diff controls, END-only net file projections, asset isolation and owner-bound credential downloads.')
 } finally {
   await server.close()

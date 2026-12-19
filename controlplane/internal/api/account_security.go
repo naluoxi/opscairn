@@ -122,7 +122,7 @@ func (s *Server) registerSecurityRoutes(r *gin.RouterGroup) {
 	secured := r.Group("/auth/security", s.RequireAuth(), sameOriginMutation(), s.authRate())
 	secured.Use(func(c *gin.Context) {
 		if s.authDisabled || actorFrom(c) == nil || actorFrom(c).ID <= 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "需要真实用户认证"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "需要登录认证"})
 			return
 		}
 		c.Header("Cache-Control", "no-store")
@@ -410,7 +410,7 @@ func (s *Server) securityError(c *gin.Context, err error, action string) {
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		status = http.StatusServiceUnavailable
 		code = "audit_unavailable"
-		message = "审计未持久化，请重新核实登录状态"
+		message = "审计记录写入失败，请检查登录状态"
 	case errors.Is(err, auth.ErrSecurityDenied):
 		status = http.StatusForbidden
 		code = "mfa_reset_denied"
@@ -437,7 +437,7 @@ func (s *Server) securityError(c *gin.Context, err error, action string) {
 	case !errors.Is(err, auth.ErrFactor):
 		status = http.StatusInternalServerError
 		code = "authentication_unconfirmed"
-		message = "结果未确认，请重新登录核实"
+		message = "请重新登录查看安全设置"
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, gin.H{"error": message, "code": code})

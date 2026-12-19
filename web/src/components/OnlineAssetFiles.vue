@@ -74,7 +74,7 @@ defineExpose({
     <p v-if="choices.loadError.value" class="asset-files-notice" role="alert">{{ tr('files.onlineAssetFiles.cannotReadAssetListQingAgainTanCe') }}</p>
     <PersonalFilePane v-if="isPersonal" ref="personal" selection-enabled :initial-path="personalDirectory" />
     <template v-else-if="selectedAsset">
-      <p v-if="!online" class="asset-files-notice" role="status">{{ tr('files.onlineAssetFiles.currentConnectionUnavailableChooseQiTaAgainTanCe') }}</p>
+      <p v-if="!online && !choices.loading.value && !choices.loadError.value" class="asset-files-notice" role="status">{{ tr('files.onlineAssetFiles.currentConnectionUnavailableChooseQiTaAgainTanCe') }}</p>
       <WorkspaceFiles
         :key="selectedAsset.id"
         ref="files"

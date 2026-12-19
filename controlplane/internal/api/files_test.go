@@ -296,7 +296,7 @@ CREATE TRIGGER reject_remove_result BEFORE INSERT ON audit_logs FOR EACH ROW EXE
 		t.Fatal(err)
 	}
 	body = request("POST", "/api/files/delete", deletePayload(host, uncertain), server.URL, 400)
-	if !bytes.Contains(body, []byte("结果审计失败")) {
+	if !bytes.Contains(body, []byte(`"code":"outcome_unknown"`)) || !bytes.Contains(body, []byte(fileaccess.ErrResultAudit.Error())) {
 		t.Fatal("lost delete audit uncertainty", string(body))
 	}
 	if _, err := os.Lstat(uncertain); !os.IsNotExist(err) {

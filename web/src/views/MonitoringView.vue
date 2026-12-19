@@ -29,13 +29,15 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let stopped = false
 const details = computed(() => host.value?.latest_metric?.details)
 const system = computed(() => details.value?.system)
+const virtualization = computed(() => [system.value?.virtualization_system, system.value?.virtualization_role]
+  .filter(item => item && item.toLowerCase() !== 'unknown').join(' '))
 const totals = computed(() => details.value?.network_uplinks)
 const showNetworkDetails = ref(false)
 const interfaces = computed(() => details.value?.networks ?? [])
 const diagnosticsCount = computed(() => interfaces.value.filter(network => !isPrimaryNetwork(network)).length)
 const networkRows = computed(() => {
   const rows = showNetworkDetails.value ? interfaces.value : interfaces.value.filter(isPrimaryNetwork)
-  return rows.map(network => ({ ...network, rates: formatNetworkRates(network) }))
+  return rows.map(network => ({ ...network, roleLabel: networkRoleLabel(network), rates: formatNetworkRates(network) }))
 })
 const uplinkRates = computed(() => formatNetworkRates(totals.value))
 const networkChart = computed(() => networkTrafficChart(points.value, start.value, end.value))
@@ -151,10 +153,10 @@ onUnmounted(() => {
             <dd>{{ system?.architecture || '—' }}</dd>
             <dt>{{ tr('monitoring.monitoringView.hostMing') }}</dt>
             <dd>{{ system?.hostname || '—' }}</dd>
-            <dt>{{ tr('monitoring.monitoringView.xuNiHua') }}</dt>
-            <dd>
-              {{ system?.virtualization_system || tr('monitoring.monitoringView.weiShiBie') }} {{ system?.virtualization_role }}
-            </dd>
+            <template v-if="virtualization">
+              <dt>{{ tr('monitoring.monitoringView.xuNiHua') }}</dt>
+              <dd>{{ virtualization }}</dd>
+            </template>
             <dt>{{ tr('monitoring.monitoringView.cpuXingHao') }}</dt>
             <dd>{{ system?.cpu_model || '—' }}</dd>
             <dt>{{ tr('monitoring.monitoringView.cpuHeShu') }}</dt>
@@ -297,7 +299,7 @@ onUnmounted(() => {
           <el-table-column :label="tr('monitoring.monitoringView.jieKou')" min-width="160">
             <template #default="{ row }">
               <div>{{ row.name }}</div>
-              <div class="oc-muted">{{ networkRoleLabel(row) }}<span v-if="row.master"> {{ tr('monitoring.monitoringView.chengYuan', { master: row.master }) }}</span></div>
+              <div v-if="row.roleLabel" class="oc-muted">{{ row.roleLabel }}</div>
             </template>
           </el-table-column>
           <el-table-column class-name="oc-mobile-full" :label="tr('monitoring.monitoringView.address')" min-width="230">

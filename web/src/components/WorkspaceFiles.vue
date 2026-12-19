@@ -545,7 +545,6 @@ onUnmounted(() => {
       :show-header="tableEntries.length > 0"
       class="file-table file-manager-table"
       :class="{ 'split-file-table': embedded }"
-      :empty-text="tr('files.workspaceFiles.directoryWeiKong')"
       @row-dblclick="
         (entry: FileEntry) => {
           if (!loading && !operationBusy && !controller && !unavailable && entry.name !== '..' && (entry.directory || entry.symlink))
@@ -553,6 +552,9 @@ onUnmounted(() => {
         }
       "
     >
+      <template #empty>
+        <span>{{ !loading && !loadError && !search ? tr('files.workspaceFiles.directoryWeiKong') : '' }}</span>
+      </template>
       <el-table-column type="selection" width="40" :selectable="selectable" />
       <el-table-column class-name="oc-mobile-primary" :label="tr('files.workspaceFiles.name')" :min-width="embedded ? 120 : 180">
         <template #default="{ row }">
@@ -664,7 +666,14 @@ onUnmounted(() => {
       :busy="operationBusy"
     >
       <div v-if="textFile" class="manual-editor">
-        <el-alert v-if="unavailable || editorError" :title="unavailable ? tr('files.workspaceFiles.connectionYiDuanKaiCaoGaoReconnectHouAction') : editorError" type="warning" :closable="false" />
+        <el-alert
+          v-if="unavailable || editorError"
+          :title="unavailable
+            ? dirty ? tr('files.workspaceFiles.connectionYiDuanKaiCaoGaoReconnectHouAction') : tr('files.workspaceFiles.connectionYiDuanKaiQingReconnectHouAction')
+            : editorError"
+          type="warning"
+          :closable="false"
+        />
         <FileTextEditor v-model="draft" :path="textFile.path" :saving="operationBusy" @save="saveText" />
       </div>
       <template #footer="{ close }">

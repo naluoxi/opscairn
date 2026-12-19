@@ -28,7 +28,7 @@ Oracle has no read-only level because a read-only transaction cannot stop autono
 ## Run SQL
 
 - **Auto-commit.** On MySQL, MariaDB and Oracle each statement commits on its own, so a later error does not undo earlier statements, and DDL commits implicitly.
-- **Manual commit.** The session keeps one connection open until you commit or roll back. If the connection drops before a commit is confirmed, the workspace marks the result as unknown. Check the database before you retry.
+- **Manual commit.** The session keeps one connection open until you commit or roll back. If the connection drops before the database confirms a commit, the workspace shows **Transaction outcome unknown**. Check the database before you retry.
 - **Results** appear as a table or as text. Export them as CSV, or as INSERT statements when they come from a single table. Only the rows already loaded are exported.
 
 ## The assistant and SQL

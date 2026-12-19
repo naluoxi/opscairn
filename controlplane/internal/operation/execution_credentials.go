@@ -48,7 +48,7 @@ AND c.user_id=$2 AND NOT c.archived AND o.status IN ('completed','failed','unkno
 		return nil, ErrExecution
 	}
 	defer data.Credential.clear()
-	if err := s.audit.Audit(ctx, actor.Username, "execution.credential.download", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.credential.download", fmt.Sprint(id), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return nil, err
 	}
 	if len(data.Credential.Content) != 0 {

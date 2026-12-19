@@ -266,7 +266,7 @@ try {
   const preparing = await render(operation('prepared'))
   assert.match(preparing, /撤销中/)
   const unknown = await render(operation('unknown'))
-  assert.match(unknown, /结果待确认/)
+  assert.match(unknown, /未知/)
   assert.match(unknown, /查询/)
   assert.doesNotMatch(unknown, /撤销本轮对/)
   assert.equal(timers.size, 0, 'SSR must not start polling')

@@ -12,6 +12,14 @@ try {
   const { toolSummary } = await server.ssrLoadModule('/src/ai/activity.ts')
   const { default: MemoryChanges } = await server.ssrLoadModule('/src/components/AIMemoryChanges.vue')
   const entry = { id: '2111318984589451264', kind: 'personal', summary: '优先报告当前结果', body: '随后说明剩余事项。', fact_type: 'fact', related_host_ids: [], version: '1' }
+  const { default: EntryContent } = await server.ssrLoadModule('/src/components/MemoryEntryContent.vue')
+  const renderEntry = source => renderToString(createSSRApp(EntryContent, {
+    entry: { ...entry, source, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T10:00:00Z' },
+    hostNames: {},
+  }))
+  assert.doesNotMatch(await renderEntry(undefined), /人工维护|AI 维护/)
+  assert.match(await renderEntry({ kind: 'manual' }), /人工维护/)
+  assert.match(await renderEntry({ kind: 'ai' }), /AI 维护/)
   const created = { id: entry.id, kind: entry.kind, summary: entry.summary, action: 'created', version: '1', after: entry }
   const saved = Object.freeze([created])
   assert.deepEqual(turnMemoryChanges({ status: 'running', memory_changes: saved }), [])
@@ -66,8 +74,8 @@ try {
   const noChange = toolPresentation({ name: 'memory_save', arguments: {}, result: { changed: false, entry } }, {})
   assert.ok(noChange.fields.some(field => field.value === '内容未变化'))
   const unknown = toolPresentation({ name: 'memory_save', arguments: {}, result: { error: { code: 'tool_error', reason_code: 'memory_outcome_unknown', message: 'internal English diagnostic' } } }, {})
-  assert.equal(unknown.state, '结果未知')
-  assert.ok(unknown.messages.includes('记忆修改结果尚未确认'))
+  assert.equal(unknown.state, '未知')
+  assert.deepEqual(unknown.messages, ['请先查看记忆记录。'])
   assert.ok(!unknown.messages.includes('internal English diagnostic'))
   assert.equal(toolSummary({ name: 'memory_list', arguments: { kind: 'environment', query: '应用链路' } }, {}), '环境记忆 · 应用链路')
 

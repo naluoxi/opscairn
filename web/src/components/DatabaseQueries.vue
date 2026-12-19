@@ -211,7 +211,7 @@ async function add(statement = '') {
   if (!await mayLeaveQuery() || disposed || !props.active || !hasAccess.value || user.value?.id !== owner) return
   if (statement && !historyVisible.value) return
   if (doc.value.tabs.length >= 32) {
-    void alertDialog(tr('database.databaseQueries.saved32GeQueryDeleteYiJianBiaoQian'), tr('database.databaseQueries.queryShuLiangYiDaShangXian'))
+    void alertDialog(tr('database.databaseQueries.saved32GeQueryDeleteYiJianBiaoQian'), tr('database.databaseQueries.yiDaDao32GeSavedQueryShangXian'))
     return
   }
   if (statement) {
@@ -233,7 +233,7 @@ async function add(statement = '') {
 }
 function closeHistory(reason?: string) {
   historyVisible.value = false
-  if (reason) void alertDialog(reason, tr('database.databaseQueries.cannotReadExecuteLiShi'))
+  if (reason) void alertDialog(reason, tr('database.sqlExecutionHistory.executeLiShi'))
 }
 async function rename(tab: QueryDraft) {
   try {

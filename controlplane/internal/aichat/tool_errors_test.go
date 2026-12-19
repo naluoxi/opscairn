@@ -13,6 +13,26 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
+func TestToolAuditStatusPreservesUnknownExecutionOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		stopped bool
+		err     error
+		want    string
+	}{
+		{"failed", true, nil, "unknown"},
+		{"completed", true, nil, "unknown"},
+		{"failed", false, fmt.Errorf("execution: %w", operation.ErrOutcomeUnknown), "unknown"},
+		{"failed", false, operation.ErrExecution, "failed"},
+		{"failed", false, nil, "failed"},
+		{"completed", false, nil, "completed"},
+	} {
+		if got := toolAuditStatus(tc.status, tc.stopped, tc.err); got != tc.want {
+			t.Errorf("status=%s stopped=%t err=%v: got %s, want %s", tc.status, tc.stopped, tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestToolErrorsAddSpecificCodesWithoutBreakingEnvelope(t *testing.T) {
 	for _, item := range []struct {
 		err          error

@@ -142,5 +142,5 @@ func (s *Server) rejectRDPCertificate(c *gin.Context, host idgen.ID, cause error
 		writeAgentUpdating(c)
 		return
 	}
-	c.JSON(http.StatusConflict, gin.H{"error": "服务器身份已变化或核对已失效，请重新核对"})
+	c.JSON(http.StatusConflict, gin.H{"error": "请重新核对服务器身份"})
 }

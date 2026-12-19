@@ -55,7 +55,7 @@ install_agent() {
   if [ "$#" -eq 1 ] && [ "$1" = --recover-service-update ]; then
     lock_installation recover
     [ -f "$unit" ] && recover_service_update ||
-      fail '无法确认原安装或恢复服务，请核实本机文件和服务状态' 'Cannot confirm or restore the previous installation. Check local files and service status.'
+      fail '恢复原服务失败，请检查安装文件和服务状态' 'Could not restore the previous service. Check the installation files and service status.'
     message '[完成] 已恢复原服务' '[OK] Previous service restored'
     return
   fi
@@ -104,7 +104,7 @@ install_agent() {
           fail '该更新命令仅适用于标准 systemd 服务' 'This update requires a standard systemd service.'
         ;;
       --allow-http) [ "$2" = true ] || fail '无效的 HTTP 下载选项' 'Invalid HTTP download option.'; allow_http=true ;;
-      *) fail '未知安装参数' 'Unknown installer argument.' ;;
+      *) fail '不支持此安装参数' 'Unsupported installer argument.' ;;
     esac
     shift 2
   done
@@ -160,7 +160,7 @@ install_agent() {
   ensure_linux_tools
   lock_installation
   if [ "$preserve_unit" = true ] && { [ -z "$update_agent" ] || [ "$remote_option" = enable ]; }; then
-    fail '服务含 systemd 覆盖配置，未改写服务' 'The service has systemd overrides. It was left unchanged.'
+    fail '该安装方式不支持 systemd 覆盖配置' 'This installation mode does not support systemd overrides.'
   fi
   previous_disabled=$remote_disabled
   case "$remote_option" in
@@ -169,21 +169,21 @@ install_agent() {
   esac
   parts=0
   for file in "$state" "$state_dir/agent-state-client-cert.pem" "$state_dir/agent-state-client-key.pem" "$state_dir/agent-state-ca.pem"; do
-    [ ! -L "$file" ] || fail '身份文件不能是符号链接，请人工检查' 'An identity file is a symbolic link. Inspect it before continuing.'
+    [ ! -L "$file" ] || fail '身份文件不能是符号链接' 'Identity files cannot be symbolic links.'
     if [ -e "$file" ]; then
-      [ -s "$file" ] || fail '已有身份文件为空；未覆盖或重新注册' \
-          'An existing identity file is empty. No identity was overwritten or re-enrolled.'
+      [ -s "$file" ] || fail '已有身份文件为空，请恢复原身份' \
+          'An identity file is empty. Restore the original identity.'
       parts=$((parts + 1))
     fi
   done
-  [ "$parts" = 0 ] || [ "$parts" = 4 ] || fail '已有身份不完整，请恢复原身份；未重新注册' \
-      'The existing identity is incomplete. Restore the original identity. No re-enrollment was attempted.'
+  [ "$parts" = 0 ] || [ "$parts" = 4 ] || fail '已有身份不完整，请恢复原身份' \
+      'The existing identity is incomplete. Restore the original identity.'
   if [ -n "$update_agent" ]; then
     [ "$parts" = 4 ] || fail '更新要求已有完整的 Agent 身份' 'An update requires a complete existing Agent identity.'
     local update_process
     [ -f "$unit" ] && update_process=$(verified_service_process) ||
-      fail '无法确认运行中的标准 Agent 服务、身份路径和启动参数，未停止服务' \
-          'Cannot verify the running Agent service, identity path and arguments. The service was not stopped.'
+      fail '请检查 Agent 服务是否在运行、身份路径和启动参数是否匹配' \
+          'Check that the Agent service is running with the expected identity path and arguments.'
     current_version=$("$installed_path" --version) &&
       { [ -z "$update_from" ] || [ "$current_version" = "$update_from" ]; } &&
       allows_release_update "$version" "$current_version" "$force" ||
@@ -198,14 +198,14 @@ install_agent() {
   # The EXIT trap can run after install_agent returns.
   work= work_path=
   local work_identity
-  local work_hint='请切换到可写且允许执行的目录，或传入指向此类目录的 TMPDIR，再运行原命令。'
-  local work_hint_en='Use a writable directory that permits execution, or set TMPDIR to one, then rerun the command.'
+  local work_hint='请切换到可写且允许执行的目录，或将 TMPDIR 设为此类目录。'
+  local work_hint_en='Use a writable directory that permits execution, or set TMPDIR to one.'
   command -v stat >/dev/null 2>&1 || fail '缺少 stat，无法校验安装工作目录' 'Install stat so the installer can verify its working directory.'
   if ! CDPATH= cd -P -- "${TMPDIR:-.}" 2>/dev/null; then
-    fail "无法进入安装工作目录；$work_hint" "Cannot enter the installer working directory. $work_hint_en"
+    fail "无法进入安装工作目录。$work_hint" "Cannot enter the installer working directory. $work_hint_en"
   fi
   work_path=$(mktemp -d -- "${PWD%/}/.opscairn-agent.XXXXXXXX" 2>/dev/null) ||
-    fail "无法在安装工作目录创建临时目录；$work_hint" "Cannot create a temporary directory in the installer working directory. $work_hint_en"
+    fail "无法在安装工作目录创建临时目录。$work_hint" "Cannot create a temporary directory in the installer working directory. $work_hint_en"
   committed=false
   binary_installed=false
   unit_installed=false
@@ -253,16 +253,16 @@ install_agent() {
       if [ "$binary_installed" = true ]; then
         if [ -f "$work/previous-agent" ]; then
           restore_managed_file "$work/previous-agent" "$binary" ||
-            message '恢复旧 Agent 二进制失败，请核实服务状态' 'Could not restore the previous Agent binary. Check the service status.' >&2
+            message '恢复旧版 Agent 程序失败' 'Could not restore the previous Agent binary.' >&2
         else
           rm -f "$binary"
         fi
       fi
       if [ "$service_stopped" = true ] && [ -z "$replace_agent" ] && [ "$was_active" = true ]; then
-        service_command start || message '恢复旧服务失败，请核实服务状态；身份未删除' 'Could not restart the previous service. Check its status. The identity was retained.' >&2
+        service_command start || message '恢复旧服务失败，身份已保留' 'Could not restart the previous service. The identity was retained.' >&2
       fi
       if [ "$service_stopped" = true ] && [ -n "$replace_agent" ]; then
-        message '重新接入未完成，服务保持停止。旧身份已退役，不会恢复为有效身份；请先核实 Panel、新身份及私密备份/尝试记录。' 'Recovery did not complete. The service remains stopped and the old identity is retired. Check Panel, the new identity, the private backup and the attempt record.' >&2
+        message '服务保持停止，旧身份已退役。请检查 Panel、新身份、私密备份和尝试记录。' 'The service remains stopped and the old identity is retired. Check Panel, the new identity, the private backup and the attempt record.' >&2
       fi
     fi
     [ -z "$unit_tmp" ] || rm -f "$unit_tmp"
@@ -284,23 +284,23 @@ install_agent() {
 
   # Pin the private directory as cwd. A writable parent can rename its entry;
   # subsequent downloads, execution and file cleanup must stay in this inode.
-  work_identity=$(stat -c '%d:%i:%a' -- "$work_path") || fail "无法校验安装临时目录；$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
+  work_identity=$(stat -c '%d:%i:%a' -- "$work_path") || fail "无法校验安装临时目录。$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
   if [[ ! -L "$work_path" && ( $work_identity == *:700 || $work_identity == *:2700 ) ]] &&
     cd -- "$work_path" && [[ -O . && $(stat -c '%d:%i:%a' .) == "$work_identity" ]]; then
     work=.
   else
-    fail "无法校验安装临时目录；$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
+    fail "无法校验安装临时目录。$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
   fi
   if [[ $work_identity == *:2700 ]]; then
     # A setgid parent can make mktemp inherit setgid even with umask 077.
     chmod g-s . && [ "$(stat -c '%d:%i:%a' .)" = "${work_identity%:*}:700" ] ||
-      fail "无法校验安装临时目录；$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
+      fail "无法校验安装临时目录。$work_hint" "Cannot verify the temporary installation directory. $work_hint_en"
     work_identity=${work_identity%:*}:700
   fi
   if ! printf '#!/bin/sh\nexit 0\n' > "$work/.exec-probe" || ! chmod 700 "$work/.exec-probe"; then
-    fail "无法写入安装工作目录；$work_hint" "Cannot write to the installer working directory. $work_hint_en"
+    fail "无法写入安装工作目录。$work_hint" "Cannot write to the installer working directory. $work_hint_en"
   fi
-  "$work/.exec-probe" >/dev/null 2>&1 || fail "无法在安装工作目录执行文件；$work_hint" "Cannot execute files in the installer working directory. $work_hint_en"
+  "$work/.exec-probe" >/dev/null 2>&1 || fail "无法在安装工作目录执行文件。$work_hint" "Cannot execute files in the installer working directory. $work_hint_en"
 
   banner "${current_version:+$current_version -> }$version" "Linux / $package_arch" "$init_kind"
   ensure_smartctl
@@ -319,7 +319,7 @@ install_agent() {
           'The Agent public CA file is empty or exceeds the size limit.'
       if [ -n "$ca_sha256" ]; then
         [ "$(service_digest "$work/controlplane-ca.pem")" = "$ca_sha256" ] ||
-          fail 'Agent 公共 CA SHA-256 校验失败；请核实 Panel 或重新生成安装命令' \
+          fail 'Agent 公共 CA SHA-256 校验失败，请检查 Panel 或重新生成安装命令' \
               'The Agent CA SHA-256 did not match. Verify the Panel or generate a new installation command.'
       fi
     fi
@@ -343,33 +343,33 @@ install_agent() {
   fi
   download_package # @AGENT_BASE@
   verify_step
-  [ "$(service_digest "$work/agent.tar.gz")" = "$expected" ] || fail 'Agent 安装包校验失败，未执行' \
-      'Agent package verification failed. The package was not run.'
+  [ "$(service_digest "$work/agent.tar.gz")" = "$expected" ] || fail 'Agent 安装包校验失败' \
+      'Agent package verification failed.'
   tar -xzf "$work/agent.tar.gz" -C "$work" --no-same-owner --no-same-permissions opscairn-agent
   [ -f "$work/opscairn-agent" ] && [ ! -L "$work/opscairn-agent" ] || fail 'Agent 包内容无效' \
       'The Agent package contents are invalid.'
   chmod 700 "$work/opscairn-agent"
-  [ "$("$work/opscairn-agent" --version)" = "$version" ] || fail 'Agent 版本不匹配，未执行' \
-      'The Agent version does not match the manifest. Installation stopped.'
+  [ "$("$work/opscairn-agent" --version)" = "$version" ] || fail 'Agent 版本与安装清单不符' \
+      'The Agent version does not match the manifest.'
 
   if [ -n "$update_agent" ]; then
     step 2 '核对身份并备份当前版本' 'Verify identity and back up current version'
     [ "$(verified_service_process)" = "$update_process" ] ||
-      fail '下载期间 Agent 服务发生变化，未停止服务' 'The Agent service changed during download. The service was not stopped.'
+      fail '下载期间 Agent 服务发生变化' 'The Agent service changed during download.'
     binary=$installed_path
     endpoint=$installed_endpoint
     prepare_linux_unit
     [ "$("$binary" --version)" = "$current_version" ] || fail '已安装版本发生变化，请刷新 Panel 后重新获取命令' \
         'The installed version has changed. Refresh Panel and generate a new command.'
     quiet "$work/opscairn-agent" --check-update-agent "$update_agent" --state "$state" ||
-      fail '更新前身份检查未通过；服务和身份保持原状' 'The identity check failed before the update. The service and identity were preserved.'
+      fail '更新前身份检查未通过' 'The identity check failed before the update.'
 
     binary_tmp=$(mktemp "${binary%/*}/.opscairn-agent.XXXXXXXX")
     install -m 755 "$work/opscairn-agent" "$binary_tmp"
     begin_service_update
     step 3 '替换程序并重启服务' 'Replace executable and restart service'
     service_command stop
-    service_active && fail '旧服务仍在运行，未替换二进制' 'The old service is still running. Its binary was not replaced.'
+    service_active && fail '旧服务仍在运行' 'The old service is still running.'
     if [ -f "$state_dir/update-state.json" ]; then
       mv "$state_dir/update-state.json" "$migration/update-state.json"
     fi
@@ -402,11 +402,11 @@ install_agent() {
     step 2 '验证已有身份' 'Verify existing identity'
   fi
   if [ -n "$replace_agent" ]; then
-    quiet "$work/opscairn-agent" --check-replacement "$replace_agent" --token "$token" --state "$state" || fail '重新接入本地检查未通过；未停止服务或修改身份' \
-        'The local recovery check failed. The service and identity were left in place.'
+    quiet "$work/opscairn-agent" --check-replacement "$replace_agent" --token "$token" --state "$state" || fail '重新接入本地检查未通过' \
+        'The local recovery check failed.'
   else
-    quiet "$work/opscairn-agent" --check-identity --state "$state" || fail '本地身份检查未通过；未停止服务或修改身份' \
-        'The local identity check failed. The service and identity were left in place.'
+    quiet "$work/opscairn-agent" --check-identity --state "$state" || fail '本地身份检查未通过' \
+        'The local identity check failed.'
   fi
 
   prepare_linux_unit
@@ -416,7 +416,7 @@ install_agent() {
   if [ "$was_active" = true ] || [ -f "$work/previous.service" ]; then
     service_command stop
   fi
-  service_active && fail '旧服务仍在运行，未移动或替换身份' 'The old service is still running. Its identity was not moved or replaced.'
+  service_active && fail '旧服务仍在运行' 'The old service is still running.'
   if [ -f "$state_dir/update-state.json" ]; then
     mv "$state_dir/update-state.json" "$work/update-state.json"
   fi
@@ -428,29 +428,29 @@ install_agent() {
   if [ "$parts" = 0 ] || [ -n "$replace_agent" ]; then
     if [ -n "$replace_agent" ]; then
       if ! quiet "$binary" --enroll-only --replace-agent "$replace_agent" --endpoint "$endpoint" --state "$state" --ca "$work/controlplane-ca.pem" --token "$token"; then
-        fail '重新接入未完成，令牌可能已使用。请先核对本地身份、备份和尝试记录' \
-            'Recovery did not complete. The token may have been used. Check the retained identity, private backup and attempt record before issuing a new command.'
+        fail '重新接入未完成，令牌可能已使用' \
+            'Recovery did not complete. The token may have been used.'
       fi
     elif ! quiet "$binary" --enroll-only --endpoint "$endpoint" --state "$state" --ca "$work/controlplane-ca.pem" --token "$token"; then
       fail '注册未完成，令牌可能已使用。请先核对 Panel 和本地身份' \
           'Enrollment did not complete. The token may have been used. Check Panel and the retained identity files before trying again.'
     fi
   else
-    quiet "$binary" --enroll-only --endpoint "$endpoint" --state "$state" || fail '已有身份校验失败；未覆盖或重新注册' \
-        'The existing identity failed validation. It was not overwritten or re-enrolled.'
+    quiet "$binary" --enroll-only --endpoint "$endpoint" --state "$state" || fail '已有身份校验失败' \
+        'The existing identity failed validation.'
   fi
   unset token
 
   step 3 '配置并启动服务' 'Configure and start service'
   apply_linux_unit
   enable_attempted=true
-  quiet service_enable || fail '无法启用 Agent 服务；身份已保留，请检查本机服务状态后再安装' \
-      'Could not enable the Agent service. The identity was retained. Check the local service before reinstalling.'
+  quiet service_enable || fail '无法启用 Agent 服务，身份已保留' \
+      'Could not enable the Agent service. The identity was retained.'
   sync
-  service_command start || fail '无法启动 Agent 服务；身份已保留，请检查本机服务状态后再安装' \
-      'Could not start the Agent service. The identity was retained. Check the local service before reinstalling.'
-  service_wait_active || fail 'Agent 服务未运行；身份已保留，请检查服务状态后再安装' \
-      'The Agent service is not running. The identity was retained. Check the service before reinstalling.'
+  service_command start || fail '无法启动 Agent 服务，身份已保留' \
+      'Could not start the Agent service. The identity was retained.'
+  service_wait_active || fail 'Agent 服务未运行，身份已保留' \
+      'The Agent service is not running. The identity was retained.'
   committed=true
   if [ -n "$replace_agent" ]; then
     install_result '已重新接入，服务已启动' 'Agent re-enrolled and running'

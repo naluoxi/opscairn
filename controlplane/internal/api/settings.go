@@ -174,7 +174,7 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 			if errors.Is(err, outboundproxy.ErrRoute) {
 				c.JSON(http.StatusBadGateway, gin.H{"error": outboundproxy.ErrRoute.Error(), "code": "embedding_proxy_failed"})
 			} else {
-				c.JSON(http.StatusBadGateway, gin.H{"error": "嵌入连接测试失败，请检查地址、模型、维数和密钥", "code": "embedding_test_failed"})
+				c.JSON(http.StatusBadGateway, gin.H{"error": "嵌入连接测试失败", "code": "embedding_test_failed"})
 			}
 			return
 		}

@@ -12,7 +12,7 @@ import (
 )
 
 func preferencesError(c *gin.Context, err error) {
-	status, message, code := http.StatusServiceUnavailable, "个人偏好操作未确认，请刷新后重试", "preferences_unavailable"
+	status, message, code := http.StatusServiceUnavailable, "请刷新查看个人偏好设置", "preferences_unavailable"
 	switch {
 	case errors.Is(err, auth.ErrPreferencesDenied):
 		status, message, code = http.StatusForbidden, "无权访问个人偏好", "access_denied"
@@ -29,7 +29,7 @@ func preferencesError(c *gin.Context, err error) {
 func (s *Server) registerPreferenceRoutes(group *gin.RouterGroup) {
 	preferences := group.Group("/account/preferences", func(c *gin.Context) {
 		if s.auth == nil || s.authDisabled {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "个人偏好需要真实用户认证", "code": "access_denied"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "个人偏好需要登录认证", "code": "access_denied"})
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")

@@ -111,7 +111,7 @@ defineExpose({ reload: load })
             <template #default="{ row }">{{ row.http_status || '—' }}</template>
           </el-table-column>
           <el-table-column class-name="oc-mobile-full" :label="tr('alerts.alertDeliveries.result')" min-width="180">
-            <template #default="{ row }">{{ row.code && !['delivered', 'pending'].includes(row.code) ? deliveryCode(row.code) : '—' }}</template>
+            <template #default="{ row }">{{ deliveryCode(row.code, '—') }}</template>
           </el-table-column>
           <el-table-column :label="tr('alerts.alertDeliveries.xiaCiChangShi')" min-width="180">
             <template #default="{ row }">{{ alertTime(row.next_attempt_at) }}</template>

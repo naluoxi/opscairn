@@ -32,7 +32,8 @@ export async function runFileCopyBatch(source: FileEndpoint, destination: FileEn
         if (signal.aborted) throw error
         inFlight = false
         failures++
-        task.details.push(`${file.path}${punctuation.value.colon}${error instanceof Error ? error.message : tr('files.fileCopyBatch.copyResultWeiConfirmQingRefreshHeShi')}`)
+        const detail = error instanceof FileCopyError ? error.message : tr('files.fileCopyBatch.copyResultWeiConfirmQingRefreshHeShi')
+        task.details.push(`${file.path}${punctuation.value.colon}${detail}`)
         if (error instanceof FileCopyError) {
           for (const filename of error.skipped) task.details.push(tr('files.fileCopyBatch.yiTiaoGuoLianJieHuoTeShuFile', { filename }))
         }
@@ -47,11 +48,12 @@ export async function runFileCopyBatch(source: FileEndpoint, destination: FileEn
       task.percentage = processed / queue.length * 100
     }
     task.completed = completed
-    const state = interrupted ? tr('files.fileCopyBatch.unconfirmed') : failures ? tr('files.fileCopyBatch.partlyFailed') : task.details.length ? tr('files.fileCopyBatch.partlySkipped') : tr('files.fileCopyBatch.completed')
+    const state = interrupted ? tr('common.status.unknown') : failures ? tr('files.fileCopyBatch.partlyFailed') : task.details.length ? tr('files.fileCopyBatch.partlySkipped') : tr('files.fileCopyBatch.completed')
     finishFileTransfer(task, state, failures > 0 || interrupted, interrupted || failures > 0 || task.details.length ? 'warning' : undefined)
   } catch {
     const cancelled = signal.aborted && !inFlight
-    finishFileTransfer(task, cancelled ? tr('files.fileCopyBatch.cancelled') : tr('files.fileCopyBatch.unconfirmed'),
+    if (!cancelled) task.details.push(tr('files.fileCopyBatch.copyResultWeiConfirmQingRefreshHeShi'))
+    finishFileTransfer(task, cancelled ? tr('files.fileCopyBatch.cancelled') : tr('common.status.unknown'),
       true, cancelled ? 'cancelled' : 'warning')
   }
   return task

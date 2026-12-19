@@ -39,7 +39,7 @@ func (s *Service) DatabaseMetadataForSession(ctx context.Context, actor *auth.Us
 	if kind != "schemas" && kind != "tables" && kind != "columns" {
 		return dbworkspace.Result{}, dbworkspace.ErrInvalid
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "operation.database.metadata.read", fmt.Sprint(id), "kind="+kind); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "operation.database.metadata.read", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "kind="+kind)); err != nil {
 		return dbworkspace.Result{}, err
 	}
 	// Database Workspace owns credentials, gateways, fixed statements,

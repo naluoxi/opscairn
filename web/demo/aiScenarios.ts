@@ -366,8 +366,8 @@ async function diagnoseWorker(actions: ScenarioActions, restart: boolean) {
     ))
   } else {
     await actions.say(copy(
-      'The restart ran, but the follow-up checks do not confirm healthy operation. Check the current container state and latest log before taking another action.',
-      '重启已经执行，但复查未确认容器恢复健康。请查看当前容器状态和最新日志，再决定下一步操作。',
+      'The restart ran. Check the container state and latest logs to see whether the service recovered.',
+      '已执行重启。请检查容器状态和最新日志，确认服务是否恢复。',
     ))
   }
 }

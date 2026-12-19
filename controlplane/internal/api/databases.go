@@ -57,11 +57,11 @@ func databaseError(c *gin.Context, err error) {
 	case errors.Is(err, outboundproxy.ErrRoute):
 		c.JSON(502, gin.H{"error": outboundproxy.ErrRoute.Error(), "code": "jdbc_proxy_failed"})
 	case errors.Is(err, jdbcworker.ErrDriverDownload):
-		c.JSON(502, gin.H{"error": "驱动下载失败，请检查仓库地址和文件可用性", "code": "jdbc_driver_download"})
+		c.JSON(502, gin.H{"error": "数据库驱动下载失败", "code": "jdbc_driver_download"})
 	case errors.Is(err, dbworkspace.ErrReadOnlySQL):
-		c.JSON(400, gin.H{"error": "当前连接仅有只读权限。只能运行受支持的查询，写入、手动事务和会话设置均不可用。", "code": "sql_read_only_required"})
+		c.JSON(400, gin.H{"error": "此连接仅支持只读查询", "code": "sql_read_only_required"})
 	case errors.Is(err, dbworkspace.ErrQueryCapability):
-		c.JSON(400, gin.H{"error": "当前数据库尚不支持此 SQL 形态", "code": "sql_capability_unavailable"})
+		c.JSON(400, gin.H{"error": "此数据库不支持该 SQL 语句", "code": "sql_capability_unavailable"})
 	case errors.Is(err, dbworkspace.ErrDDLUnavailable):
 		c.JSON(422, gin.H{"error": "当前对象定义不可用", "code": "database_ddl_unavailable"})
 	case errors.Is(err, dbworkspace.ErrDDLTooLarge):
@@ -71,7 +71,7 @@ func databaseError(c *gin.Context, err error) {
 	case errors.Is(err, authz.ErrGrantConflict):
 		grantConflict(c)
 	case errors.Is(err, dbworkspace.ErrReadOnlyEngineChange):
-		c.JSON(409, gin.H{"error": "请先在授权中移除只读授权，再切换数据库引擎", "code": "database_engine_read_only_grants"})
+		c.JSON(409, gin.H{"error": "请先移除只读授权，再切换数据库引擎", "code": "database_engine_read_only_grants"})
 	case errors.Is(err, dbworkspace.ErrConflict):
 		c.JSON(409, gin.H{"error": err.Error()})
 	case errors.Is(err, dbworkspace.ErrBusy):
@@ -91,7 +91,7 @@ func databaseError(c *gin.Context, err error) {
 func (s *Server) registerDatabaseRoutes(group *gin.RouterGroup) {
 	db := group.Group("", func(c *gin.Context) {
 		if s.database == nil || !s.database.Enabled() || s.authDisabled {
-			c.AbortWithStatusJSON(503, gin.H{"error": "数据库服务需要真实用户认证及凭据主密钥"})
+			c.AbortWithStatusJSON(503, gin.H{"error": "数据库服务需要登录认证和凭据主密钥"})
 		}
 	})
 	s.registerDatabaseTransactions(db)
@@ -283,7 +283,7 @@ func (s *Server) registerDatabaseRoutes(group *gin.RouterGroup) {
 }
 
 func grantConflict(c *gin.Context) {
-	c.JSON(409, gin.H{"error": "授权已被更改，请关闭后重新打开授权并核对。", "code": "grant_conflict"})
+	c.JSON(409, gin.H{"error": "授权已更改，请重新打开授权设置。", "code": "grant_conflict"})
 }
 
 func (s *Server) patchDatabaseGrants(scope string) gin.HandlerFunc {

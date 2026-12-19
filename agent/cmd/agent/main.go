@@ -75,18 +75,18 @@ func main() {
 
 func runAgent(lifetime context.Context) {
 	endpoint := flag.String("endpoint", "", "控制端 Agent 接入地址，如 127.0.0.1:9091（mTLS）")
-	token := flag.String("token", "", "注册令牌（仅首次注册需要）")
+	token := flag.String("token", "", "一次性令牌，用于首次注册或重新接入")
 	statePath := flag.String("state", "", "运行凭据保存路径（默认：可执行文件同目录的 agent-state.json）")
 	caPath := flag.String("ca", "", "可信渠道预置的控制端 CA PEM 路径（首次 TLS 注册必需）")
 	plaintext := flag.Bool("plaintext", false, "强制明文传输（仅本地开发，配 :9090 明文监听）")
 	showVersion := flag.Bool("version", false, "输出 Agent 版本后退出")
-	enrollOnly := flag.Bool("enroll-only", false, "仅完成首次身份保存或验证已有身份，不启动长期会话")
+	enrollOnly := flag.Bool("enroll-only", false, "保存或验证 Agent 身份后退出")
 	showBuildCommit := flag.Bool("build-commit", false, "输出 Agent 构建源码提交后退出")
 	checkUpdate := flag.String("check-update-agent", "", "仅检查本地身份是否匹配待更新的 Agent ID")
-	checkIdentity := flag.Bool("check-identity", false, "仅检查 Linux 本地身份材料，不注册或连接")
-	checkReplacement := flag.String("check-replacement", "", "仅核对本地材料和待恢复的精确旧 Agent ID")
-	replaceAgent := flag.String("replace-agent", "", "使用显式重新接入令牌保存新 TLS 身份（enroll-only）")
-	flag.StringVar(&dockerManager.Host, "docker-socket", "unix:///var/run/docker.sock", "人工Docker管理Unix Socket；挂载Socket具有高度宿主权限")
+	checkIdentity := flag.Bool("check-identity", false, "检查 Linux 本地身份文件")
+	checkReplacement := flag.String("check-replacement", "", "检查本地身份文件和待恢复的 Agent ID")
+	replaceAgent := flag.String("replace-agent", "", "使用重新接入令牌更新 TLS 身份，需配合 -enroll-only")
+	flag.StringVar(&dockerManager.Host, "docker-socket", "unix:///var/run/docker.sock", "Docker 管理套接字路径。挂载该套接字将授予主机高权限")
 	smartConfigPath := flag.String("smart-sampling-config", "", "可选 SMART 采样 JSON 配置文件")
 	disableRemoteUpdate := flag.Bool("disable-remote-update", false, "禁止由 Panel 发起的一键升级和自动升级")
 	templateVersion := flag.Bool("service-template-version", false, "输出支持的服务模板修订后退出")
@@ -135,8 +135,8 @@ func runAgent(lifetime context.Context) {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("本地身份材料检查通过；未注册或连接")
-		fmt.Fprintln(os.Stderr, "Local identity check passed. No enrollment or connection was attempted.")
+		fmt.Println("本地身份检查通过")
+		fmt.Fprintln(os.Stderr, "Local identity check passed.")
 		return
 	}
 	if *endpoint == "" {
@@ -208,7 +208,7 @@ func openAgentConnectionForAttempt(ctx context.Context, endpoint, statePath, tok
 	if stateErr == nil {
 		state, err := loadState(statePath)
 		if err != nil {
-			return nil, errors.New("existing Agent identity is invalid; restore the original identity. Automatic re-enrollment is disabled")
+			return nil, errors.New("existing Agent identity is invalid; restore the original identity")
 		}
 		if plaintext {
 			for _, filename := range []string{cf.Cert, cf.Key, cf.CA} {
@@ -221,7 +221,7 @@ func openAgentConnectionForAttempt(ctx context.Context, endpoint, statePath, tok
 			certificate, certErr := os.ReadFile(cf.Cert)
 			bundle, caErr := os.ReadFile(cf.CA)
 			if certErr != nil || caErr != nil || validateRenewedCertificate(cf, state.AgentID, certificate, bundle) != nil {
-				return nil, errors.New("existing certificate identity is invalid or expired; restore the original identity. Automatic re-enrollment is disabled")
+				return nil, errors.New("existing certificate identity is invalid or expired; restore the original identity")
 			}
 			transport, err = mtlsCredentials(cf)
 			if err != nil {
@@ -235,7 +235,7 @@ func openAgentConnectionForAttempt(ctx context.Context, endpoint, statePath, tok
 			}
 		}
 		if plaintext {
-			return nil, errors.New("first-time enrollment requires a trusted CA and a TLS endpoint; plaintext enrollment is disabled")
+			return nil, errors.New("first-time enrollment requires a TLS endpoint and a trusted CA")
 		}
 		if token == "" {
 			return nil, errors.New("first-time enrollment requires -token and a trusted -ca")
@@ -434,7 +434,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 	}
 
 	if resp.GetAgentId() == "" || resp.GetRuntimeCredential() == "" || resp.GetCaCertPem() == "" {
-		return nil, errors.New("enrollment response is missing identity or TLS certificates; refusing to downgrade transport")
+		return nil, errors.New("enrollment response is missing identity or TLS certificates")
 	}
 	pair, err := tls.X509KeyPair([]byte(resp.GetClientCertPem()), []byte(resp.GetClientKeyPem()))
 	if err != nil {

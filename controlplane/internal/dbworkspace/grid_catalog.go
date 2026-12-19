@@ -17,8 +17,8 @@ import (
 var (
 	ErrGridReadonly = errors.New("此结果无法可靠定位可编辑的基表行")
 	ErrGridConflict = errors.New("数据或事务已变化，本次修改未保存。请重新查询后核对")
-	ErrGridStale    = errors.New("结果页版本已变化，请核实数据后重新查询")
-	ErrGridUnknown  = errors.New("保存结果未确认，请核实数据库状态；不会自动重试")
+	ErrGridStale    = errors.New("结果已变化，请重新查询")
+	ErrGridUnknown  = errors.New("请重新查询，核对修改是否生效")
 	ErrGridRejected = errors.New("数据库拒绝本次修改，本批已撤销。请检查字段类型和约束")
 )
 

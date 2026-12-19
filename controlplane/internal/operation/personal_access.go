@@ -174,7 +174,7 @@ func (s *ExecutionService) DecidePersonalAccess(ctx context.Context, actor *auth
 			return err
 		}
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.personal_access."+decision, fmt.Sprint(tool), fmt.Sprint(len(items))); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.personal_access."+decision, fmt.Sprint(tool), auth.UserAudit(actor.ID, decisionOutcome(decision), fmt.Sprint(len(items)))); err != nil {
 		return err
 	}
 	return tx.Commit()

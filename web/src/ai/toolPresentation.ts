@@ -1,5 +1,5 @@
 import { punctuation, tr } from '@/i18n'
-import { formatNetworkRates } from '@/networkRates'
+import { formatNetworkRates, isNetworkRate } from '@/networkRates'
 
 import type { AIExecutionProgress, AIToolCall, AIWebSource } from '@/apis/ai'
 import { canonicalToolName } from './activity'
@@ -31,7 +31,7 @@ function cell(value: unknown): string | null {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return tr('ai.toolPresentation.cannotXianShiCiZhi')
+  return '—'
 }
 
 const metricLabels: Record<string, string> = {
@@ -46,13 +46,12 @@ const transactionLabels: Record<string, string> = {
   get failed() { return tr('ai.toolPresentation.shiWuFailedXuHuiGun') },
   get committed() { return tr('ai.toolPresentation.yiSubmit') },
   get rolled_back() { return tr('ai.toolPresentation.yiHuiGun') },
-  get unknown() { return tr('ai.toolPresentation.unknown') },
   get active() { return tr('ai.toolPresentation.sessionYiJianLi') },
   get closed() { return tr('ai.toolPresentation.sessionYiGuanBi') },
 }
 
 const outcomeLabels = {
-  get unknown() { return tr('ai.toolPresentation.outcomeUnknown') },
+  get unknown() { return tr('common.status.unknown') },
   get userDenied() { return tr('ai.toolPresentation.yiJuJue') },
   get credentialCheckFailed() { return tr('ai.toolPresentation.pingJuJianChaWeiTongGuo') },
   get refused() { return tr('ai.toolPresentation.executeShouZu') },
@@ -62,10 +61,12 @@ export function toolOutcomeLabel(code: keyof typeof outcomeLabels) {
   return outcomeLabels[code]
 }
 
+const shellTools = ['execute_shell', 'get_execution_output', 'get_execution_status', 'cancel_execution']
+
 export function toolOutcomeCode(tool: AIToolCall, progress?: AIExecutionProgress) {
   const data = record(progress?.result ?? tool.result)
   const error = record(data.error)
-  if (data.code === 'outcome_unknown' || data.status === 'unknown' || progress?.status === 'unknown' || error.reason_code === 'memory_outcome_unknown')
+  if (error.code === 'outcome_unknown' || data.code === 'outcome_unknown' || data.status === 'unknown' || progress?.status === 'unknown' || error.reason_code === 'memory_outcome_unknown')
     return 'unknown' as const
   if (data.code === 'user_denied' || error.reason_code === 'user_denied')
     return 'userDenied' as const
@@ -73,6 +74,10 @@ export function toolOutcomeCode(tool: AIToolCall, progress?: AIExecutionProgress
     return 'credentialCheckFailed' as const
   if (data.denied === true || data.code === 'execution_refused' || error.code === 'execution_refused')
     return 'refused' as const
+  const status = progress?.status ?? data.status ?? tool.status
+  if (status === 'completed' && data.running !== true && record(data.result).outcome_known === false &&
+    shellTools.includes(canonicalToolName(tool.name)))
+    return 'unknown' as const
 }
 
 // Select user-facing fields without changing the original tool or wire data.
@@ -101,7 +106,6 @@ export function toolPresentation(
   const memoryErrors: Record<string, string> = {
     memory_invalid: tr('ai.toolPresentation.memoryCanShuWuXiao'),
     memory_version_conflict: tr('ai.toolPresentation.memoryYiUpdateQingAgainReadHouEdit'),
-    memory_outcome_unknown: tr('ai.toolPresentation.memoryEditResultNotYetConfirm'),
   }
   const memoryError = name?.startsWith('memory_') && typeof error.reason_code === 'string'
     ? memoryErrors[error.reason_code]
@@ -127,21 +131,22 @@ export function toolPresentation(
   field(tr('ai.toolPresentation.biao'), args.table)
   if (typeof args.minutes === 'number') field(tr('ai.toolPresentation.queryFanWei'), tr('ai.toolPresentation.jinFenZhong', { minutes: args.minutes }))
 
-  if ([data.code, data.reason_code, error.code, error.reason_code, result.code].includes('agent_updating')) {
+  const outcome = toolOutcomeCode(tool, progress)
+  if (outcome) view.state = toolOutcomeLabel(outcome)
+  if (outcome === 'unknown') {
+    if (name.startsWith('memory_')) message(tr('ai.toolPresentation.checkMemory'))
+    if (name === 'personal_copy_file' || name === 'edit_file') message(tr('ai.toolPresentation.checkFile'))
+  } else if ([data.code, data.reason_code, error.code, error.reason_code, result.code].includes('agent_updating')) {
     message(tr('common.forms.agentUpdating'))
   } else {
     message(data.error)
-    if (args.private_output === true && error.reason_code === 'secret_channel_required')
+    if (args.private_output === true && outcome === 'credentialCheckFailed')
       message(tr('ai.toolPresentation.selectedZeSiMiJiaoFuLingWeiExecute'))
     else
       message(memoryError ?? error.message)
     message(data.message)
     message(result.error)
   }
-  const outcome = toolOutcomeCode(tool, progress)
-  if (outcome) view.state = toolOutcomeLabel(outcome)
-  if (outcome === 'unknown' && !memoryError)
-    message(name?.startsWith('memory_') ? tr('ai.toolPresentation.memoryEditResultNotYetConfirmReadHeShi') : tr('ai.toolPresentation.executeResultUnknownQingHeDuiYuanRenWu'))
 
   if (name === 'web_search') {
     field(tr('ai.toolPresentation.searchCi'), args.query)
@@ -156,15 +161,9 @@ export function toolPresentation(
     }
   }
 
-  if (['execute_shell', 'get_execution_output', 'get_execution_status', 'cancel_execution'].includes(name)) {
-    if (result.outcome_known === true && typeof result.exit_code === 'number')
+  if (shellTools.includes(name)) {
+    if (outcome !== 'unknown' && result.outcome_known === true && typeof result.exit_code === 'number')
       field(tr('ai.toolPresentation.tuiChuMa'), result.exit_code)
-    if (
-      result.outcome_known === false && data.running !== true &&
-      data.status !== 'running' && data.status !== 'unknown' && data.code !== 'outcome_unknown'
-    )
-      message(tr('ai.toolPresentation.executeResultNotYetConfirm'))
-    if (data.cancel_requested === true) message(tr('ai.toolPresentation.yiRequestTingZhiOngoingDengDaiExecuteResult'))
   }
 
   if (name === 'personal_copy_list') {
@@ -177,7 +176,7 @@ export function toolPresentation(
       if (data.next_offset !== undefined || data.truncated === true) message(tr('ai.toolPresentation.jinXianShiBuFenDirectoryXiang'))
     }
   }
-  if (name === 'personal_copy_file') {
+  if (name === 'personal_copy_file' && outcome !== 'unknown') {
     if (typeof data.bytes === 'number' && !data.code) field(tr('ai.toolPresentation.copied'), tr('ai.toolPresentation.ziJie', { bytes: data.bytes }))
     message(result.message)
   }
@@ -190,7 +189,7 @@ export function toolPresentation(
         if (data.content) view.code = { label: tr('ai.toolPresentation.fileContent'), text: data.content }
         else message(tr('ai.toolPresentation.fileWeiKong'))
       }
-    } else {
+    } else if (outcome !== 'unknown') {
       if (typeof data.bytes === 'number') field(tr('ai.toolPresentation.fileDaXiao'), tr('ai.toolPresentation.ziJie', { bytes: data.bytes }))
       if (args.replace_all === true && typeof data.replacements === 'number')
         field(tr('ai.toolPresentation.tiHuanCiShu'), tr('ai.toolPresentation.chu', { replacements: data.replacements }))
@@ -204,7 +203,8 @@ export function toolPresentation(
     const facts: Record<string, string> = { fact: tr('ai.toolPresentation.shiShi'), historical: tr('ai.toolPresentation.liShiJieLun'), hypothesis: tr('ai.toolPresentation.daiVerifyTuiCe') }
     const entry = name === 'memory_read' ? data : record(data.entry)
     const kind = typeof entry.kind === 'string' ? entry.kind : args.kind
-    if (typeof kind === 'string') field(tr('ai.toolPresentation.memoryType'), kinds[kind])
+    if (typeof kind === 'string' && (kind !== args.kind || String(args.description ?? '').trim()))
+      field(tr('ai.toolPresentation.memoryType'), kinds[kind])
     if (name === 'memory_list') {
       field(tr('ai.toolPresentation.search'), args.query)
       if (Array.isArray(data.items)) {
@@ -228,8 +228,8 @@ export function toolPresentation(
         field(tr('ai.toolPresentation.summary'), entry.summary)
         message(entry.body)
       }
-      if (data.changed === false) field(tr('ai.toolPresentation.editResult'), tr('ai.toolPresentation.contentWeiBianHua'))
-      else if (data.changed === true) field(tr('ai.toolPresentation.editResult'), name === 'memory_delete' ? tr('ai.toolPresentation.deleted') : tr('ai.toolPresentation.saved'))
+      if (outcome !== 'unknown' && data.changed === false) field(tr('ai.toolPresentation.editResult'), tr('ai.toolPresentation.contentWeiBianHua'))
+      else if (outcome !== 'unknown' && data.changed === true) field(tr('ai.toolPresentation.editResult'), name === 'memory_delete' ? tr('ai.toolPresentation.deleted') : tr('ai.toolPresentation.saved'))
     }
   }
 
@@ -260,13 +260,23 @@ export function toolPresentation(
     }
   }
 
+  // Keep NULL and empty strings distinct in SQL results. Only status tables
+  // collapse absent columns and use a dash for individual missing values.
+  function statusTable(columns: string[], rows: (string | null)[][]): ToolTable {
+    const visible = columns.map((_, index) => index === 0 || rows.some(row => row[index] != null))
+    return {
+      columns: columns.filter((_, index) => visible[index]),
+      rows: rows.map(row => row.filter((_, index) => visible[index]).map(value => value || '—')),
+    }
+  }
+
   if ((name === 'list_assets' || name === 'list_databases') && Array.isArray(data.items)) {
     const items = data.items.map(record)
     view.tables.push(name === 'list_assets'
-      ? {
-          columns: [tr('ai.toolPresentation.asset'), tr('ai.toolPresentation.agentStatus')],
-          rows: items.map(item => [cell(item.name), item.agent_online === true ? tr('ai.toolPresentation.online') : item.agent_online === false ? tr('ai.toolPresentation.offline') : tr('ai.toolPresentation.unknown')]),
-        }
+      ? statusTable(
+          [tr('ai.toolPresentation.asset'), tr('ai.toolPresentation.agentStatus')],
+          items.map(item => [cell(item.name), item.agent_online === true ? tr('ai.toolPresentation.online') : item.agent_online === false ? tr('ai.toolPresentation.offline') : null]),
+        )
       : {
           columns: [tr('ai.toolPresentation.name'), tr('ai.toolPresentation.type'), tr('ai.toolPresentation.database')],
           rows: items.map(item => [cell(item.name), cell(item.engine), cell(item.database)]),
@@ -281,8 +291,8 @@ export function toolPresentation(
     for (const [key, label] of Object.entries(metricLabels)) field(label, metrics[key])
     if (metrics.network_send_bps != null || metrics.network_receive_bps != null) {
       const rates = formatNetworkRates({ send_rate: metrics.network_send_bps, recv_rate: metrics.network_receive_bps })
-      field(tr('monitoring.workspaceStatus.send'), rates.send)
-      field(tr('monitoring.workspaceStatus.receive'), rates.receive)
+      if (isNetworkRate(metrics.network_send_bps)) field(tr('monitoring.workspaceStatus.send'), rates.send)
+      if (isNetworkRate(metrics.network_receive_bps)) field(tr('monitoring.workspaceStatus.receive'), rates.receive)
     }
     field(tr('ai.toolPresentation.connectionShu'), metrics.connection_count)
     field(tr('ai.toolPresentation.jinChengShu'), metrics.process_count)
@@ -297,15 +307,15 @@ export function toolPresentation(
     field(tr('ai.toolPresentation.shuJuShiXiao'), data.stale === true ? tr('ai.toolPresentation.yiExpiredHuoUnavailable') : data.stale === false ? tr('ai.toolPresentation.youXiao') : undefined)
     field(tr('ai.toolPresentation.yiQueryContainerShu'), data.known_count)
     const states: Record<string, string> = { running: tr('ai.toolPresentation.yunXingZhong'), exited: tr('ai.toolPresentation.yiTuiChu'), paused: tr('ai.toolPresentation.yiZanTing'), restarting: tr('ai.toolPresentation.zhongQiZhong'), created: tr('ai.toolPresentation.yiChuangJian'), dead: tr('ai.toolPresentation.yiTingZhi'), removing: tr('ai.toolPresentation.deleteZhong') }
-    const health: Record<string, string> = { healthy: tr('ai.toolPresentation.zhengChang'), unhealthy: tr('ai.toolPresentation.yiChang'), starting: tr('ai.toolPresentation.jianChaZhong'), not_configured: tr('ai.toolPresentation.weiConfig'), unknown: tr('ai.toolPresentation.unknown') }
+    const health: Record<string, string> = { healthy: tr('ai.toolPresentation.zhengChang'), unhealthy: tr('ai.toolPresentation.yiChang'), starting: tr('ai.toolPresentation.jianChaZhong'), not_configured: tr('ai.toolPresentation.weiConfig') }
     if (Array.isArray(data.containers) && data.containers.length) {
-      view.tables.push({
-        columns: [tr('ai.toolPresentation.container'), tr('ai.toolPresentation.status'), tr('ai.toolPresentation.jianKangJianCha')],
-        rows: data.containers.map(value => {
+      view.tables.push(statusTable(
+        [tr('ai.toolPresentation.container'), tr('ai.toolPresentation.status'), tr('ai.toolPresentation.jianKangJianCha')],
+        data.containers.map(value => {
           const item = record(value)
-          return [cell(item.name), states[String(item.state)] ?? tr('ai.toolPresentation.unknown'), health[String(item.health)] ?? tr('ai.toolPresentation.unknown')]
+          return [cell(item.name), states[String(item.state)] ?? null, health[String(item.health)] ?? null]
         }),
-      })
+      ))
     }
     const reasons: Record<string, string> = { agent_offline: tr('ai.toolPresentation.agentLiXian'), unsupported: tr('ai.toolPresentation.agentUnsupportedCiQueryQingShengJi'), socket_missing: tr('ai.toolPresentation.dockerSocketUnavailable'), permission_denied: tr('ai.toolPresentation.dockerSocketPermissionBuZu'), not_found: tr('ai.toolPresentation.weiZhaoDaoGaiContainer'), timeout: tr('ai.toolPresentation.queryTimeout'), busy: tr('ai.toolPresentation.queryBingFaYiMan'), unavailable: tr('ai.toolPresentation.dockerQueryUnavailable'), invalid_response: tr('ai.toolPresentation.dockerXiangYingWuXiao') }
     message(reasons[String(data.code)])
@@ -316,13 +326,13 @@ export function toolPresentation(
     field('Agent', data.agent_online === true ? tr('ai.toolPresentation.online') : data.agent_online === false ? tr('ai.toolPresentation.offline') : undefined)
     if (Array.isArray(data.items)) {
       field(tr('ai.toolPresentation.jiLuShu'), data.items.length)
-      view.tables.push({
-        columns: [tr('ai.toolPresentation.caiYangTime'), tr('ai.toolPresentation.shuJuShiXiao')],
-        rows: data.items.map(value => {
+      view.tables.push(statusTable(
+        [tr('ai.toolPresentation.caiYangTime'), tr('ai.toolPresentation.shuJuShiXiao')],
+        data.items.map(value => {
           const item = record(value)
-          return [cell(item.sampled_at), item.stale === true ? tr('ai.toolPresentation.yiExpired') : item.stale === false ? tr('ai.toolPresentation.youXiao') : tr('ai.toolPresentation.unknown')]
+          return [cell(item.sampled_at), item.stale === true ? tr('ai.toolPresentation.yiExpired') : item.stale === false ? tr('ai.toolPresentation.youXiao') : null]
         }),
-      })
+      ))
     }
     if (data.code === 'device_not_found') message(tr('ai.toolPresentation.weiZhaoDaoGaiCiPanHuanCun'))
   }
@@ -362,7 +372,7 @@ export function toolPresentation(
   }
 
   if (typeof data.transaction_state === 'string')
-    field(tr('ai.toolPresentation.shiWuStatus'), transactionLabels[data.transaction_state] || tr('ai.toolPresentation.unknown'))
+    field(tr('ai.toolPresentation.shiWuStatus'), transactionLabels[data.transaction_state])
   if (typeof data.isolation_level === 'string') {
     const isolation: Record<string, string> = {
       'read uncommitted': tr('ai.toolPresentation.duWeiSubmit'), 'read committed': tr('ai.toolPresentation.duYiSubmit'),
@@ -375,7 +385,7 @@ export function toolPresentation(
   if (data.isolated === true) field(tr('ai.toolPresentation.queryConnection'), tr('ai.toolPresentation.duLiConnection'))
   if (typeof session.state === 'string' && data.transaction_state === undefined) {
     const states: Record<string, string> = { opening: tr('ai.toolPresentation.ongoingJianLi'), active: tr('ai.toolPresentation.yiJianLi'), closed: tr('ai.toolPresentation.yiGuanBi'), lost: tr('ai.toolPresentation.connectionYiDuanKai') }
-    field(tr('ai.toolPresentation.sessionStatus'), states[session.state] || tr('ai.toolPresentation.unknown'))
+    field(tr('ai.toolPresentation.sessionStatus'), states[session.state])
   }
   if (typeof raw === 'string') message(raw)
   return view

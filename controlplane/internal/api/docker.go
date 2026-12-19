@@ -25,10 +25,23 @@ func (s *Server) registerDockerRoutes(group *gin.RouterGroup) {
 	group.POST("/hosts/:host_id/docker/containers/:container_id/actions/:action", sameOriginMutation(), s.handleDocker)
 }
 
+// The action suffix and the stored result must agree, including when the
+// connection drops after dispatch but before an acknowledgement arrives.
+func dockerAuditResult(code string) (phase, outcome string) {
+	switch code {
+	case "":
+		return "completed", "succeeded"
+	case "outcome_unknown":
+		return "outcome_unknown", "unknown"
+	default:
+		return "failed", "failed"
+	}
+}
+
 func (s *Server) handleDocker(c *gin.Context) {
 	actor := actorFrom(c)
 	if s.authDisabled || actor == nil || actor.ID <= 0 {
-		c.JSON(403, gin.H{"error": "Docker管理需要真实登录"})
+		c.JSON(403, gin.H{"error": "Docker 管理需要登录认证"})
 		return
 	}
 	host, ok := resourceID(c, "host_id")
@@ -106,16 +119,20 @@ func (s *Server) handleDocker(c *gin.Context) {
 		userError(c, authz.ErrNotFound)
 		return
 	}
-	record := func(phase, code string) error {
+	record := func(phase, outcome, code string) error {
 		// Do not include log text, Engine errors, inspect payloads, env or secrets.
 		detail, _ := json.Marshal(map[string]string{"container_id": request.ID, "code": code})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		audit := auth.AuditDetail{ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)}
+		audit := auth.AuditDetail{Outcome: outcome, ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)}
 		if code == "agent_updating" {
-			audit.Outcome, audit.ReasonCode = "failed", code
+			audit.ReasonCode = code
 		}
 		return s.auth.AuditEvent(ctx, actor.Username, "docker."+request.Operation+"."+phase, strconv.FormatInt(int64(host), 10), audit)
+	}
+	recordResult := func(code string) error {
+		phase, outcome := dockerAuditResult(code)
+		return record(phase, outcome, code)
 	}
 	timeout := 30 * time.Second
 	if request.Operation == "logs" {
@@ -126,7 +143,7 @@ func (s *Server) handleDocker(c *gin.Context) {
 	var connection net.Conn
 	dispatched := false
 	lease, release, err := s.beginTerminal(ctx, c, host, action, func(lease context.Context) error {
-		if e := record("requested", ""); e != nil {
+		if e := record("requested", "requested", ""); e != nil {
 			return auth.ErrAuditUnavailable
 		}
 		var e error
@@ -148,7 +165,7 @@ func (s *Server) handleDocker(c *gin.Context) {
 			return
 		}
 		if !dispatched && errors.Is(err, agentapi.ErrAgentUpdating) {
-			_ = record("failed", "agent_updating")
+			_ = recordResult("agent_updating")
 			fileError(c, err)
 			return
 		}
@@ -156,8 +173,8 @@ func (s *Server) handleDocker(c *gin.Context) {
 		if dispatched && mutation {
 			code = "outcome_unknown"
 		}
-		_ = record("failed", code)
-		c.JSON(502, gin.H{"code": code, "error": "Docker请求未完成，请刷新核实"})
+		_ = recordResult(code)
+		c.JSON(502, gin.H{"code": code, "error": "请刷新查看 Docker 状态"})
 		return
 	}
 	defer release()
@@ -194,14 +211,7 @@ func (s *Server) handleDocker(c *gin.Context) {
 		if result.Done {
 			_ = connection.SetWriteDeadline(time.Now().Add(time.Second))
 			_, _ = connection.Write([]byte{1})
-			phase := "completed"
-			if result.Code != "" {
-				phase = "failed"
-			}
-			if result.Code == "outcome_unknown" {
-				phase = "outcome_unknown"
-			}
-			if record(phase, result.Code) != nil {
+			if recordResult(result.Code) != nil {
 				result.Code = "audit_unavailable"
 				if mutation {
 					result.Code = "outcome_unknown"

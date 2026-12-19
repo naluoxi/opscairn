@@ -18,7 +18,7 @@ var (
 	ErrDenied            = authz.ErrDenied
 	ErrNotFound          = errors.New("记忆不存在或不可访问")
 	ErrConflict          = errors.New("记忆版本或请求内容已变更")
-	ErrOutcomeUnknown    = errors.New("记忆提交结果未知，请核对原请求")
+	ErrOutcomeUnknown    = errors.New("请用原请求查询记忆保存结果")
 	ErrEmbeddingDisabled = errors.New("记忆向量索引未启用")
 )
 

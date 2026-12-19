@@ -16,7 +16,7 @@ try {
   assert.equal(diagnosticEvent(prompt + ' 请进一步分析。'), undefined)
   assert.equal(diagnosticEvent('请对告警事件 435 进行只读排障。'), undefined)
 
-  const { alertKinds, alertEventValue, alertRuleError, alertIncidentState, alertPhase, alertReason, alertValue, deliveryCode } = await server.ssrLoadModule('/src/alertPresentation.ts')
+  const { alertKinds, alertKindLabel, alertEventValue, alertRuleError, alertIncidentState, alertPhase, alertReason, alertRecovery, alertValue, deliveryCode, deliveryState } = await server.ssrLoadModule('/src/alertPresentation.ts')
   const rule = { kind: 'cpu', version: '1', enabled: true, threshold: 90, recovery_threshold: 80, hold_seconds: 60 }
   assert.equal(alertRuleError(rule), '')
   assert.notEqual(alertRuleError({ ...rule, threshold: 0 }), '')
@@ -38,9 +38,20 @@ try {
   assert.equal(alertEventValue({ kind: 'smart_media_errors', exact_value: '18446744073709551616' }), '18446744073709551616 次')
   assert.equal(alertValue('cpu', null), '—')
   assert.equal(alertValue('agent_data_timeout', 60), '60 秒')
+  assert.equal(alertKindLabel('future_kind'), '—')
+  assert.equal(alertValue('future_kind', 80), '80')
+  assert.equal(alertIncidentState('future_state'), '—')
+  assert.equal(alertPhase({ phase: 'future_phase' }), '—')
+  assert.equal(alertReason('future_reason'), '—')
+  assert.equal(deliveryState('future_status'), '—')
+  assert.equal(deliveryState('failed'), '发送失败')
+  assert.equal(deliveryCode('future_reason', '—'), '—')
+  assert.equal(deliveryCode('timeout', '—'), '请求超时')
   assert.equal(alertIncidentState('closed'), '已关闭')
   assert.equal(alertPhase({ phase: 'closed' }), '关闭')
   assert.equal(alertReason('policy_changed'), '规则已更改')
+  assert.equal(alertReason('threshold_exceeded', 'smart_life'), '达到触发条件')
+  assert.equal(alertRecovery({ kind: 'smart_media_errors', recovery_threshold: 0 }), '连续两次无增长')
   assert.notEqual(alertIncidentState('closed'), alertIncidentState('recovered'))
   assert.equal(deliveryCode('unexpected internal secret diagnostic'), '发送失败')
 
@@ -98,9 +109,13 @@ try {
     }
     await state.test()
     assert.equal(tests, 1)
+    alertsApi.testWebhook = async () => { tests++; throw { code: 'ERR_NETWORK' } }
+    await state.test()
+    assert.match(state.error, /操作审计/)
+    assert.doesNotMatch(state.error, /通知记录/)
     state.form.url = 'https://receiver.example/unsaved'
     await state.test()
-    assert.equal(tests, 1, 'Unsaved configuration cannot cause a test send')
+    assert.equal(tests, 2, 'Unsaved configuration cannot cause a test send')
     state.form.secret = 'unit-only-not-sent'
     state.invalidate({ response: { status: 403 } })
     assert.equal(state.config, undefined)
@@ -131,6 +146,7 @@ try {
     let saves = 0
     alertsApi.saveHostRule = async () => { saves++; throw new Error('connection lost') }
     await state.save(editor)
+    assert.equal(editor.error, '未知')
     assert.equal(editor.conflict, true, 'An unknown mutation result requires explicit reload before another save')
     await state.save(editor)
     assert.equal(saves, 1, 'Unknown saves cannot be sent a second time')

@@ -6,7 +6,6 @@ import { onBeforeRouteLeave } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { Host } from '@/apis/types'
 import { memoryApi, type MemoryEntry, type MemoryInput, type MemoryKind } from '@/apis/memory'
-import { useAlertDialog } from '@/utils/dialogs'
 import { canDiscard, formError, requiredText, useDraft, validateAndFocus } from '@/utils/forms'
 import FormDialog from './FormDialog.vue'
 import ResourceSelect from './ResourceSelect.vue'
@@ -25,7 +24,6 @@ const emit = defineEmits<{
   invalidated: []
 }>()
 const saving = ref(false)
-const alertDialog = useAlertDialog()
 const saveError = ref('')
 const conflict = ref(false)
 const formRef = ref<FormInstance>()
@@ -127,7 +125,6 @@ async function save() {
     conflict.value = status === 409
     unknownResult.value = !status || status >= 500
     if (unknownResult.value) {
-      void alertDialog(tr('memory.memoryEditor.qingDianJiHeShiSaveBenCiEdit'), tr('memory.memoryEditor.memorySaveResultUnknown'))
       emit('uncertain')
     } else {
       pending.value = undefined
@@ -150,7 +147,8 @@ async function save() {
     @update:model-value="emit('update:modelValue', $event)"
     @closed="load()"
   >
-    <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" class="oc-form-error" />
+    <el-alert v-if="unknownResult && !saving" :title="tr('memory.memoryEditor.memorySaveResultUnknown')" type="warning" :closable="false" class="oc-form-error" />
+    <el-alert v-else-if="saveError" :title="saveError" type="error" :closable="false" class="oc-form-error" />
     <el-form
       ref="formRef"
       :model="form"

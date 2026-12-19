@@ -172,11 +172,15 @@ const toolTitle = computed(() => {
     const action = current.stateCode === 'executing' && canonicalToolName(current.tool.name) === 'execute_shell'
       ? tr('ai.aiActivity.ongoingYunXingMingLing') : current.label
     const label = current.detail ? `${action} · ${current.detail}` : action
-    return current.pending ? tr('ai.aiActivity.dengDaiPiZhunLabel', { label }) : label
+    if (current.pending) return tr('ai.aiActivity.dengDaiPiZhunLabel', { label })
+    if (!expanded.value && current.stateCode === 'unknown')
+      return punctuation.value.withParentheses(label, current.state)
+    return label
   }
   const counts = new Map<string, number>()
   for (const { label, state, stateCode, tool } of rows.value) {
-    const title = tool.status !== 'running' && stateCode !== 'completed' ? punctuation.value.withParentheses(label, state) : label
+    const showState = !expanded.value && tool.status !== 'running' && stateCode !== 'completed'
+    const title = showState ? punctuation.value.withParentheses(label, state) : label
     counts.set(title, (counts.get(title) ?? 0) + 1)
   }
   return Array.from(counts, ([label, count]) => count > 1 ? tr('ai.aiActivity.ci', { label, count }) : label).join(punctuation.value.list)
@@ -311,7 +315,6 @@ const hasDetails = computed(() => !!(publicThinking.value || summaryDetails.valu
                 :href="credentialDownloadURL(conversationId, artifacts[tool.id]!.id)"
                 download
               >{{ tr('ai.aiActivity.xiaZai', { artifacts: artifacts[tool.id]!.label }) }}</a>
-              <p v-if="tool.result === undefined && tool.status !== 'running' && !progressForTool(tool, executionProgress)">{{ tr('ai.aiActivity.meiYouReturnContent') }}</p>
             </div>
           </component>
         </li>

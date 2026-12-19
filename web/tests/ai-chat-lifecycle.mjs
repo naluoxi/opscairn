@@ -702,7 +702,18 @@ try {
     showAIOutputDetails.value = true
     const detailed = await renderChat(embedded, false, turns)
     assert.match(detailed, /用时 12 秒/)
-    assert.match(detailed, /用量未返回/)
+    assert.doesNotMatch(detailed, /用量未返回|tok\/s|缓存读取|缓存写入/)
+    const usage = {
+      reported: true, input_tokens: 110, output_tokens: 10, model_duration_ms: 2000,
+      cache_read_reported: true, cache_read_tokens: 0, cache_write_reported: false,
+    }
+    const metered = await renderChat(embedded, false, [{ ...turns[0], usage }])
+    assert.match(metered, /缓存读取 0/)
+    assert.match(metered, /5.0 tok\/s/)
+    assert.doesNotMatch(metered, /缓存写入/)
+    const partial = await renderChat(embedded, false, [{ ...turns[0], usage: { ...usage, reported_requests: 1, model_requests: 2 } }])
+    assert.match(partial, /仅含已上报用量/)
+    assert.doesNotMatch(partial, /tok\/s/)
     showAIOutputDetails.value = false
   }
 
@@ -1181,7 +1192,7 @@ try {
     const waiting = await renderToString(createSSRApp(pending, {
       messages: [inputMessage('steer-pending', 'steer', 'pending')],
     }))
-    assert.match(waiting, /class="user-message steer-bubble"[^>]*>[\s\S]*class="user-text"[^>]*>补充要求<\/div>[\s\S]*<\/article>[\s\S]*引导 · 等待纳入本轮/)
+    assert.match(waiting, /class="user-message steer-bubble"[^>]*>[\s\S]*class="user-text"[^>]*>补充要求<\/div>[\s\S]*<\/article>[\s\S]*引导 · 等待发送/)
     assert.match(waiting, /aria-label="取消引导消息"/)
     const html = await renderToString(createSSRApp(pending, {
       messages: [inputMessage('cancelled', 'queue', 'cancelled')], readOnly: true,
@@ -1501,7 +1512,7 @@ try {
   }
 
   for (const [response, expected] of [
-    [new Response(': connected\n\n'), '连接已中断，请查看本轮保存状态。'],
+    [new Response(': connected\n\n'), '连接已中断。'],
     [new Response('private upstream detail', { status: 502 }), '请求失败（502）'],
   ]) {
     const state = await fixture()
@@ -1545,7 +1556,7 @@ try {
     assert.notEqual(state.turns.value[0].segments?.[0].summary_state, 'streaming')
     stopped.reject(new Error('stop disconnected'))
     await attempt
-    acknowledgeAlert(/停止结果未确认/)
+    acknowledgeAlert(/停止结果未知/)
     let snapshots = 0
     aiApi.turns = async () => {
       snapshots++
@@ -1785,7 +1796,7 @@ try {
       throw new Error('restore rejected')
     }
     await state.conversationAction('restore', archived)
-    acknowledgeAlert(/核实/)
+    acknowledgeAlert(/请求失败/)
     assert.equal(state.current.value.archived, true)
     assert.equal(state.conversations.value.length, 1)
     const updates = []

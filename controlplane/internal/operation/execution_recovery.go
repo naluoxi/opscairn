@@ -69,7 +69,7 @@ ORDER BY id DESC LIMIT 1 FOR UPDATE`, binding.ID, actor.ID).Scan(&id, &ciphertex
 	if _, err := tx.ExecContext(ctx, "UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now() WHERE id=$1 AND status='unknown'", id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), encoded)); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), "retained_agent_result"); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_agent_result")); err != nil {
 		return err
 	}
 	return tx.Commit()

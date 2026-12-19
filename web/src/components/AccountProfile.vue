@@ -67,10 +67,14 @@ async function save() {
   } catch (cause) {
     if (disposed) return
     const response = (cause as { response?: { status: number; data?: { code?: string } } }).response
-    unconfirmed.value = !response || (response.status >= 500 && response.data?.code !== 'audit_unavailable')
-    feedback.value = 'failure'
-    message.value = unconfirmed.value ? tr('account.accountProfile.saveResultWeiConfirmQingRefreshMianHeShi') : formError(cause, tr('account.accountProfile.qingJianChaInputHouZhongShi'))
-    void showAlert(message.value, tr('account.accountProfile.saveFieldFailed', { field: field.label }))
+    unconfirmed.value = !response || response.data?.code === 'outcome_unknown' || (response.status >= 500 && response.data?.code !== 'audit_unavailable')
+    feedback.value = unconfirmed.value ? 'idle' : 'failure'
+    const detail = unconfirmed.value ? tr('account.accountProfile.saveResultWeiConfirmQingRefreshMianHeShi') : formError(cause, '')
+    const title = unconfirmed.value
+      ? `${tr('account.accountProfile.saveField', { field: field.label })} · ${tr('common.status.unknown')}`
+      : tr('account.accountProfile.saveFieldFailed', { field: field.label })
+    message.value = detail || title
+    void showAlert(detail, title)
   }
 }
 

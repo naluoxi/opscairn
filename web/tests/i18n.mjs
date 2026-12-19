@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { parse as parseHTML } from '@vue/compiler-dom'
 import { parse } from 'vue/compiler-sfc'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 
@@ -171,7 +172,7 @@ for (const file of [...files(src), join(web, 'index.html')]) {
     if (descriptor.template?.ast) checkTemplate(file, descriptor.template.ast)
     for (const style of descriptor.styles) checkCss(file, style.content)
   } else if (file.endsWith('.css')) checkCss(file, source)
-  else if (file.endsWith('.html')) untranslated(file, source.replace(/<!--[\s\S]*?-->/g, ''))
+  else if (file.endsWith('.html')) checkTemplate(file, parseHTML(source, { comments: false }))
   else checkScript(file, source)
 }
 for (const [file, allowed] of legacy) {
@@ -183,7 +184,7 @@ assert.equal(findings.length, 0, findings.join('\n'))
 const server = await createSSRTestServer()
 try {
   const { applyAccountLocale, languageOptions, locale, punctuation, tr } = await server.ssrLoadModule('/src/i18n/index.ts')
-  const { formatSmartValue } = await server.ssrLoadModule('/src/utils/smartValue.ts')
+  const { formatSmartValue, smartHealth, smartIdentity, smartSelfTest } = await server.ssrLoadModule('/src/utils/smartValue.ts')
   assert.deepEqual(languageOptions.map(item => item.value), ['zh-CN', ...locales])
   assert.equal(locale.value, 'zh-CN')
   for (const value of ['zh-CN', ...locales]) {
@@ -194,6 +195,12 @@ try {
     assert.deepEqual([list, comma, colon, semicolon, withParentheses('A', 'B')], ['zh-CN', 'zh-TW'].includes(value)
       ? ['、', '，', '：', '；', 'A（B）']
       : [', ', ', ', ': ', '; ', 'A (B)'], value)
+    assert.equal(smartHealth('unknown'), '')
+    assert.equal(smartHealth('critical'), tr('monitoring.diskHealth.yiChang'))
+    assert.equal(smartSelfTest(undefined), '')
+    assert.equal(smartSelfTest('failed'), tr('monitoring.smartHistory.failed'))
+    assert.equal(smartIdentity('/dev/sda', 'unknown', ''), '/dev/sda')
+    assert.equal(smartIdentity(undefined, 'NVMe', 'S1'), 'NVMe · S1')
     const count = { value: '9007199254740993', unit: 'count' }
     const withUnit = count.value + ' ' + tr('monitoring.smartValue.ci')
     assert.equal(formatSmartValue(count, 'error_log_entries'), value === 'en-US' ? count.value : withUnit)

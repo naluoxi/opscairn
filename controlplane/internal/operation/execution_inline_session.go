@@ -107,7 +107,7 @@ func (s *ExecutionService) openFirstSession(ctx context.Context, actor *auth.Use
 	if err := s.insertSession(ctx, tx, actor, token, conversation, item.binding); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.session.opening", fmt.Sprint(item.binding.ID), fmt.Sprint(tool)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.session.opening", fmt.Sprint(item.binding.ID), auth.UserAudit(actor.ID, "requested", fmt.Sprint(tool))); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

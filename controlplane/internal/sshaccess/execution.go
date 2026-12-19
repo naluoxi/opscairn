@@ -97,9 +97,9 @@ func runIndependentSSHObserved(ctx context.Context, c Connection, secret secretD
 		return result, nil
 	}
 	if ctx.Err() != nil {
-		return result, errors.New("SSH 执行中断，结果未知；不会自动重试")
+		return result, errors.New("SSH 会话中断，未收到命令退出状态")
 	}
-	return result, errors.New("SSH 执行结果未知；不会自动重试")
+	return result, errors.New("未收到 SSH 命令的退出状态")
 }
 
 type executionOutput struct {

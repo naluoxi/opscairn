@@ -16,7 +16,7 @@ import (
 
 const MaxTextSize int64 = 1 << 20
 
-var ErrText = errors.New("仅支持不超过 1 MiB 的 UTF-8 文本，不支持二进制或自动转码")
+var ErrText = errors.New("仅支持 1 MiB 以内的 UTF-8 文本")
 var ErrChanged = errors.New("文件已变化，请重新打开后再操作")
 
 type TextFile struct {

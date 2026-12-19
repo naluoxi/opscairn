@@ -19,7 +19,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 )
 
-var ErrOutcomeUnknown = errors.New("执行结果未知")
+var ErrOutcomeUnknown = errors.New("未取得执行结果")
 
 var ErrExecution = errors.New("执行会话、批准或参数已失效")
 var ErrPending = errors.New("执行未获得批准")

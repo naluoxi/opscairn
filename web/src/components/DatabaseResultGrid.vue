@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SegmentedControl from './SegmentedControl.vue'
-import { locale, tr } from '@/i18n'
+import { locale, tr, type MessageKey } from '@/i18n'
 import { resultWidths } from '@/utils/resultWidths'
 import { formatResultText } from '@/utils/resultText'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -105,7 +105,8 @@ const selected = ref(new Set<number>())
 const anchor = ref(-1)
 const editing = ref(false)
 const saving = ref(false)
-const stopReason = ref('')
+const stoppedSave = ref<{ detail: string; label: MessageKey }>()
+const stopReason = computed(() => stoppedSave.value?.detail)
 const saveReceipt = ref('')
 const { state: copyState, copy: writeCopy, reset: resetCopy } = useCopyFeedback({ selectionFirst: true })
 const manualCopyOpen = ref(false)
@@ -128,7 +129,7 @@ watch(() => props.result.grid?.id ?? props.result, async (_, __, onCleanup) => {
   selected.value = new Set()
   anchor.value = -1
   editing.value = false
-  stopReason.value = ''
+  stoppedSave.value = undefined
   saveReceipt.value = ''
   active.value = undefined
   drafts.value = {}
@@ -246,6 +247,10 @@ async function leave() {
   active.value = undefined
   return true
 }
+function stopSaving(detail: string, label: MessageKey = 'database.databaseResultGrid.unsaved') {
+  stoppedSave.value = { detail, label }
+  void alertDialog(detail, tr('database.databaseResultGrid.saveEdit'))
+}
 async function save() {
   const page = props.result.grid
   if (!editing.value || !page || !capability.value || !changed.value || props.blocked || saving.value || stopReason.value) return
@@ -266,22 +271,26 @@ async function save() {
     } else if (code === 'grid_rejected') {
       try {
         capability.value = await databaseApi.inspectGrid(page)
-        if (!capability.value.writable?.length) stopReason.value = tr('database.databaseResultGrid.resultYeYiShiXiaoQingAgainQuery')
+        if (!capability.value.writable?.length) stopSaving(tr('database.databaseResultGrid.resultYeYiShiXiaoQingAgainQuery'))
         else void alertDialog(formError(error, tr('database.databaseResultGrid.editWeiSaveQingJianChaHouZaiSave')), tr('database.databaseResultGrid.editWeiSave'))
       } catch {
-        stopReason.value = tr('database.databaseResultGrid.connectionUnavailableQingHeShiShuHouAgainQuery')
+        stopSaving(tr('database.databaseResultGrid.connectionUnavailableQingHeShiShuHouAgainQuery'))
       }
     } else if (isAxiosError(error) && error.response?.status === 429) {
       void alertDialog(tr('database.databaseResultGrid.currentRequestFanMangEditNotZaiCiSave'), tr('database.databaseResultGrid.editWeiSave'))
+    } else if (code === 'grid_conflict') {
+      stopSaving(tr('database.databaseResultGrid.shuJuHuoShiWuYiHouHeDui'))
+    } else if (code === 'grid_tx_rolled_back') {
+      stopSaving(tr('database.databaseResultGrid.bingFaChongTuYiShiSubmitDeEdit'), 'database.databaseSession.yiHuiGun')
+    } else if (code === 'grid_stale') {
+      stopSaving(tr('database.databaseResultGrid.resultYeVersionYiBianHuaHouAgainQuery'))
+    } else if (code === 'grid_readonly') {
+      stopSaving(tr('database.databaseResultGrid.ciYeYiCannotKeKaoEditDeXing'))
+    } else if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+      stopSaving(tr('database.databaseResultGrid.yuanSessionHuoDatabasePermissionYiShiXiao'), 'common.status.unknown')
     } else {
-      stopReason.value = code === 'grid_conflict' ? tr('database.databaseResultGrid.shuJuHuoShiWuYiHouHeDui')
-        : code === 'grid_tx_rolled_back' ? tr('database.databaseResultGrid.bingFaChongTuYiShiSubmitDeEdit')
-        : code === 'grid_stale' ? tr('database.databaseResultGrid.resultYeVersionYiBianHuaHouAgainQuery')
-        : code === 'grid_readonly' ? tr('database.databaseResultGrid.ciYeYiCannotKeKaoEditDeXing')
-        : isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0) ? tr('database.databaseResultGrid.yuanSessionHuoDatabasePermissionYiShiXiao')
-        : tr('database.databaseResultGrid.saveResultWeiConfirmQingHeHouAgainQuery')
+      stopSaving(tr('database.databaseResultGrid.saveResultWeiConfirmQingHeHouAgainQuery'), 'common.status.unknown')
     }
-    if (stopReason.value) void alertDialog(stopReason.value, tr('database.databaseResultGrid.cannotConfirmEdit'))
   } finally {
     saving.value = false
     if (page.transaction) emit('transactionChanged')
@@ -343,7 +352,7 @@ defineExpose({ leave })
             <template v-if="saving">{{ tr('database.databaseResultGrid.saveZhong') }}</template>
             <template v-else>
               <AppIcon :name="stopReason ? 'warning' : 'check'" :size="15" />
-              {{ stopReason ? tr('database.databaseResultGrid.weiConfirm') : saveReceipt ? (result.grid?.transaction ? tr('database.databaseResultGrid.daiSubmit') : tr('database.databaseResultGrid.yiSubmit')) : tr('database.databaseResultGrid.save') }}
+              {{ stoppedSave ? tr(stoppedSave.label) : saveReceipt ? (result.grid?.transaction ? tr('database.databaseResultGrid.daiSubmit') : tr('database.databaseResultGrid.yiSubmit')) : tr('database.databaseResultGrid.save') }}
             </template>
           </button>
           <button class="grid-action" type="button" :aria-label="tr('database.databaseResultGrid.tuiChuEdit')" :title="tr('database.databaseResultGrid.tuiChuEdit')" :disabled="saving" @click="leave"><AppIcon name="close" :size="15" /></button>

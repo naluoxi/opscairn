@@ -162,7 +162,7 @@ async function toggle(model: AIModel, enabled: boolean) {
     await aiApi.setEnabled(model.id, enabled)
     await load()
   } catch (error) {
-    void showAlert(formError(error, tr('ai.aiModelsView.enableStatusWeiConfirmQingRefreshListHeShi')), tr('ai.aiModelsView.gengGaiEnableStatus', { name: model.name }))
+    void showAlert(formError(error), tr('ai.aiModelsView.gengGaiEnableStatus', { name: model.name }))
   } finally {
     saving.value = false
   }
@@ -174,7 +174,7 @@ async function toggleVision(model: AIModel, supports_images: boolean) {
     await aiApi.saveModel(model.id, { ...model, proxy: undefined, supports_images })
     await load()
   } catch (error) {
-    void showAlert(formError(error, tr('ai.aiModelsView.shiJueSettingsWeiConfirmQingListHeShi')), tr('ai.aiModelsView.gengGaiShiJueSettings', { name: model.name }))
+    void showAlert(formError(error), tr('ai.aiModelsView.gengGaiShiJueSettings', { name: model.name }))
   } finally {
     saving.value = false
   }

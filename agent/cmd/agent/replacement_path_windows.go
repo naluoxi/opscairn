@@ -17,7 +17,7 @@ func recoveryAuxiliaryFile(name string, allowEmpty bool) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 1024*1024 || (!allowEmpty && info.Size() == 0) {
-		return errors.New("an unsafe identity support file was found and retained")
+		return errors.New("unsafe identity support file")
 	}
 	return nil
 }

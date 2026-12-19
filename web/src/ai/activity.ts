@@ -46,7 +46,7 @@ const toolStates: Record<string, string> = {
   get failed() { return tr('ai.activity.failed') },
   get interrupted() { return tr('ai.activity.yiZhongDuan') },
   get cancelled() { return tr('ai.activity.cancelled') },
-  get unknown() { return tr('ai.activity.outcomeUnknown') },
+  get unknown() { return tr('common.status.unknown') },
   get denied() { return tr('ai.activity.yiJuJue') },
   get stopping() { return tr('ai.activity.stopping') },
   get stillRunning() { return tr('ai.activity.stillRunning') },
@@ -199,7 +199,7 @@ export function tokenRate(turn: AITurn): string {
     !(Number(usage.model_duration_ms) > 0) ||
     (usage.reported_requests ?? 1) < (usage.model_requests ?? 1)
   )
-    return '—'
+    return ''
   return (
     (usage.output_tokens * 1000) /
     Number(usage.model_duration_ms)
@@ -265,11 +265,11 @@ export function toolSummary(
     parts.push(names[`session:${args.session_id}`])
   if (args.execution_id && names[`execution:${args.execution_id}`])
     parts.push(names[`execution:${args.execution_id}`])
-  if (args.host_id || args.asset_id) {
-    parts.push(names[`host:${args.host_id ?? args.asset_id}`] || tr('ai.activity.asset'))
-  }
-  if (args.database_id)
-    parts.push(names[`database:${args.database_id}`] || tr('ai.activity.database'))
+  const hostId = args.host_id ?? args.asset_id
+  if (hostId && names[`host:${hostId}`])
+    parts.push(names[`host:${hostId}`])
+  if (args.database_id && names[`database:${args.database_id}`])
+    parts.push(names[`database:${args.database_id}`])
   const minutes = args.minutes ?? args.last_minutes
   if (typeof minutes === 'number') parts.push(tr('ai.activity.jinFenZhong', { minutes }))
   for (const key of ['schema', 'table']) {

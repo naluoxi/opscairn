@@ -13,19 +13,21 @@ const unknownCode = 'fixture.future.operation'
 const records = [
   ['docker.restart.outcome_unknown', 'unknown', 'asset', 'node-01', undefined],
   ['database.result.fetch_requested', 'requested', 'database_connection', 'inventory-db', undefined],
-  ['execution.facts.failed', 'failed', undefined, undefined, 'operation_failed'],
+  ['execution.facts.failed', 'failed', undefined, undefined, 'connection_failed'],
   ['user.preferences.update', 'succeeded', 'user', actor.username, undefined],
   ['rdp.space.detach', 'succeeded', 'asset', 'desktop-01', undefined],
   ['terminal.open', 'unknown', 'asset', 'legacy-node', undefined],
   [unknownCode, 'unknown', undefined, undefined, undefined],
   ['docker.restart.completed', 'succeeded', 'asset', 'node-02', undefined],
-].map(([action, outcome, resource_type, resource_name, reason_code], i) => ({
+  ['database.sql.cleanup', 'unknown', 'database_connection', 'reports-db', 'cleanup_pending'],
+  ['authz.denied', 'unknown', 'credential', undefined, 'storage_error', 'credential_management'],
+].map(([action, outcome, resource_type, resource_name, reason_code, change_kind], i) => ({
   id: String(801 + i),
   actor: actor.username,
   action,
   target: `fixture-target-${i}`,
   created_at: `2026-11-28T02:${27 - i}:00Z`,
-  detail: { version: 1, outcome, resource_type, resource_name, reason_code },
+  detail: { version: 1, outcome, resource_type, resource_name, reason_code, change_kind },
 }))
 
 async function checkAuditPage(browser, viewport, locale, pack, tr) {
@@ -79,13 +81,23 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
     await page.waitForFunction(value => document.documentElement.lang === value, locale)
     const table = page.locator('.el-table__body')
     const rowWith = name => table.getByRole('row').filter({ hasText: name })
-    for (const { action } of records) {
-      const label = action === unknownCode ? pack.messages.unidentifiedAction : pack.actions[action]
+    const restart = pack.operations['docker.restart']
+    const fetch = pack.actions['database.result.fetch']
+    for (const label of [fetch, pack.operations['execution.facts'], pack.actions['user.preferences.update'],
+      pack.actions['rdp.space.detach'], pack.actions['terminal.open'], pack.messages.unidentifiedAction]) {
       await table.getByText(label, { exact: true }).waitFor()
     }
+    for (const [host, key] of [['node-01', 'common.status.unknown'], ['node-02', 'audit.auditPresentation.success']]) {
+      const row = rowWith(host)
+      await row.getByText(restart, { exact: true }).waitFor()
+      await row.getByText(tr(key), { exact: true }).waitFor()
+    }
+    await rowWith('reports-db').getByText(pack.actions['database.sql.cleanup'], { exact: true }).waitFor()
+    await rowWith(pack.operations['authz.credential_management']).getByText(tr('common.status.unknown'), { exact: true }).waitFor()
+    assert.equal(await rowWith('legacy-node').locator('.audit-outcome').innerText(), '—')
     assert.equal(await table.getByText(unknownCode, { exact: true }).count(), 0)
     assert.equal(await table.getByText('保存终端设置', { exact: true }).count(), 0)
-    await rowWith(pack.actions['execution.facts.failed']).getByText(pack.reasons.operation_failed, { exact: true }).waitFor()
+    await rowWith(pack.operations['execution.facts']).getByText(pack.reasons.connection_failed, { exact: true }).waitFor()
     const splitResultWords = await table.locator('.audit-outcome').evaluateAll(states => states.flatMap(state => {
       const range = document.createRange()
       return [...state.textContent.matchAll(/\p{Script=Latin}+/gu)].filter(word => {
@@ -131,7 +143,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
     const params = new URL((await resourceRequest).url()).searchParams
     assert.equal(params.get('action'), 'docker.restart.outcome_unknown')
     assert.equal(params.get('resource_type'), 'asset')
-    await table.getByText(restartUnknown, { exact: true }).waitFor()
+    await table.getByText(restart, { exact: true }).waitFor()
     await table.getByText(pack.messages.unidentifiedAction, { exact: true }).waitFor({ state: 'detached' })
     assert.equal(filters.at(-1).get('resource_type'), 'asset')
     const options = page.getByTestId('language-trigger')
@@ -141,8 +153,8 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       const traditional = await auditLabelPack('zh-TW')
       await page.getByRole('menuitemradio', { name: '繁體中文', exact: true }).click()
       await page.waitForFunction(() => document.documentElement.lang === 'zh-TW')
-      await table.getByText(traditional.actions['docker.restart.outcome_unknown'], { exact: true }).waitFor()
-      await table.getByText(restartUnknown, { exact: true }).waitFor({ state: 'detached' })
+      await table.getByText(traditional.operations['docker.restart'], { exact: true }).waitFor()
+      await table.getByText(restart, { exact: true }).waitFor({ state: 'detached' })
     } else {
       await page.keyboard.press('Escape')
     }
@@ -156,7 +168,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       const slow = actorRequest('slow')
       await input.fill('slow')
       await slow
-      await table.getByText(restartUnknown, { exact: true }).waitFor()
+      await table.getByText(restart, { exact: true }).waitFor()
       assert.equal(await page.locator('.audit-table .el-loading-mask').count(), 0)
       await capture('pending-filters')
 
@@ -165,7 +177,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       await input.fill('typed')
       await input.press('Enter')
       await fast
-      await table.getByText(restartUnknown, { exact: true }).waitFor()
+      await table.getByText(restart, { exact: true }).waitFor()
       releaseSlow()
       await page.waitForTimeout(350)
       assert.equal(filters.filter(params => params.get('actor') === 'typed').length, 1)
@@ -174,7 +186,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       assert.equal(await table.getByText(pack.messages.unidentifiedAction, { exact: true }).count(), 0)
 
       await page.getByRole('button', { name: ui('xiaYiYe'), exact: true }).click()
-      const secondRow = pack.actions['database.result.fetch_requested']
+      const secondRow = fetch
       await table.getByText(secondRow, { exact: true }).waitFor()
       await page.reload()
       await table.getByText(secondRow, { exact: true }).waitFor()

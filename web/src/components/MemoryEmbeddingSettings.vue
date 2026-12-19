@@ -232,7 +232,7 @@ async function save() {
     apply(updated)
     showSuccess(saveFeedback, tr('memory.memoryEmbeddingSettings.memoryXiangLiangModelSettingsSaved'))
   } catch (cause) {
-    const message = formError(cause, tr('memory.memoryEmbeddingSettings.qingJianChaConfigBingZhongShi'))
+    const message = formError(cause)
     saveFeedback.value = { kind: 'failure', message }
     void alertDialog(message, tr('memory.memoryEmbeddingSettings.memoryXiangLiangModelSettingsSaveFailed'))
   }
@@ -245,7 +245,7 @@ async function testConnection() {
     await request({ url: `${endpoint}/test`, method: 'POST', data: draftInput(current.value) })
     if (!disposed) showSuccess(testFeedback, tr('memory.memoryEmbeddingSettings.connectionCeShiSuccess'))
   } catch (cause) {
-    const message = formError(cause, tr('memory.memoryEmbeddingSettings.qingJianChaConfigBingZhongShi'))
+    const message = formError(cause)
     testFeedback.value = { kind: 'failure', message }
     void alertDialog(message, tr('memory.memoryEmbeddingSettings.connectionTestFailed'))
   }
@@ -313,10 +313,10 @@ async function submitRebuild(target?: MemoryEmbeddingRebuildFailure) {
       readyBeforeWork = priorReady
     }
   } catch (cause) {
-    const message = formError(cause, tr('memory.memoryEmbeddingSettings.qingHeShiCurrentIndexStatusHouZhongShi'))
+    const message = formError(cause)
     queueError.value = message
     rebuildFeedback.value = { kind: 'failure', message }
-    void alertDialog(message, tr('memory.memoryEmbeddingSettings.weiNengConfirmRebuildRequest'))
+    void alertDialog(message, tr('memory.memoryEmbeddingSettings.rebuildTitle'))
   } finally {
     queueing.value = false
     refreshStatus()
@@ -340,7 +340,7 @@ onScopeDispose(() => {
     <el-form v-if="current" label-position="top" :disabled="busy" @submit.prevent="save">
       <el-form-item :label="tr('memory.memoryEmbeddingSettings.yuYiJianSuo')">
         <el-switch v-model="enabled" :aria-label="tr('memory.memoryEmbeddingSettings.enableYuYiJianSuo')" :disabled="clearKey" />
-        <span class="oc-muted status-label">{{ current.pgvector ? tr('memory.memoryEmbeddingSettings.pgvectorAvailable') : tr('memory.memoryEmbeddingSettings.weiAnZhuangPgvectorShiYongCiJianSuo') }}</span>
+        <span v-if="!current.pgvector" class="oc-muted status-label">{{ tr('memory.memoryEmbeddingSettings.weiAnZhuangPgvectorShiYongCiJianSuo') }}</span>
       </el-form-item>
       <el-form-item label="API Base URL">
         <el-input v-model="baseURL" :placeholder="officialBaseURL" maxlength="2048" />

@@ -264,7 +264,7 @@ async function test(item: DatabaseConnection) {
     const anchor = actionAnchor(item.id)
     if (anchor) testDetails.value = { item, anchor, serverVersion: result?.server_version?.trim() }
   } catch (cause) {
-    if (current()) void showAlert(formError(cause, tr('database.databasesView.qingJianChaConnectionConfigHouZhongShi')), tr('database.databasesView.connectionTestFailed', { name: item.name }))
+    if (current()) void showAlert(formError(cause, ''), tr('database.databasesView.connectionTestFailed', { name: item.name }))
   } finally {
     if (testing.get(item.id) === revision) testing.delete(item.id)
   }
@@ -511,7 +511,7 @@ onBeforeUnmount(() => {
               <span>{{ driversError }}</span><el-button link type="primary" @click="loadDrivers">{{ tr('database.databasesView.retry') }}</el-button>
             </div>
             <div v-else-if="selectedDriver && !selectedDriver.can_download" class="driver-feedback">{{ tr('database.databasesView.manageDuanNotYetConfigQuDongSaveDirectory') }}</div>
-            <div v-if="selectedDriver && !selectedDriver.executable" class="driver-feedback">{{ tr('database.databasesView.keXiaZaiBingSaveQuBuKeExecute') }}</div>
+            <div v-else-if="selectedDriver?.status === 'installed' && !selectedDriver.executable" class="driver-feedback">{{ tr('database.databasesView.keXiaZaiBingSaveQuBuKeExecute') }}</div>
           </el-form-item>
           <el-form-item v-if="form.engine === 'oracle'" :label="tr('database.databasesView.oracleConnectionFangShi')">
             <span>{{ tr('database.databasesView.thinWuXuBenDeKeHuDuan') }}</span>

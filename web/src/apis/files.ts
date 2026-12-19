@@ -240,7 +240,10 @@ async function readCopyResponse(response: Response, progress: (event: FileCopyEv
   if (!response.ok) {
     const result = await response.json().catch(() => undefined)
     if (result?.code === 'agent_updating') throw new FileCopyError(tr('common.forms.agentUpdating'), false)
-    throw new FileCopyError(result?.error || tr('files.files.copyRequestFailedHttp', { status: response.status }), response.status >= 500 || response.status === 408 || result?.code === 'outcome_unknown')
+    if (result?.code === 'outcome_unknown') {
+      throw new FileCopyError(tr('files.files.copyResultWeiConfirmQingRefreshDirectoryHeShi'), true)
+    }
+    throw new FileCopyError(result?.error || tr('files.files.copyRequestFailedHttp', { status: response.status }), response.status >= 500 || response.status === 408)
   }
   if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
     throw new FileCopyError(tr('files.files.copyResultWeiConfirmQingRefreshDirectoryHeShi'), true)
@@ -262,10 +265,13 @@ async function readCopyResponse(response: Response, progress: (event: FileCopyEv
         }
         if (event.state === 'failed' || event.state === 'unknown') {
           progress(event)
-          if (event.state === 'failed' && event.code === 'agent_updating') {
+          if (event.state === 'unknown' || event.code === 'outcome_unknown') {
+            throw new FileCopyError(tr('files.files.copyResultWeiConfirmQingRefreshDirectoryHeShi'), true, event.skipped)
+          }
+          if (event.code === 'agent_updating') {
             throw new FileCopyError(tr('common.forms.agentUpdating'), false, event.skipped)
           }
-          throw new FileCopyError(event.error || tr('files.files.copyResultWeiConfirmQingRefreshDirectoryHeShi'), event.state === 'unknown', event.skipped ?? [])
+          throw new FileCopyError(event.error || tr('files.files.copyResultWeiConfirmQingRefreshDirectoryHeShi'), false, event.skipped)
         }
         progress(event)
         newline = pending.indexOf('\n')

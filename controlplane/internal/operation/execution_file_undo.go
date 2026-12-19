@@ -312,7 +312,7 @@ VALUES($1,$2,$3,$4,$5,'edit_file',$6,$7,$8,$9,$10,false,false,'manual_file_undo'
 	if err != nil {
 		return view, err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.file_undo.requested", fmt.Sprint(view.ID), "source="+fmt.Sprint(view.SourceOperationID)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.file_undo.requested", fmt.Sprint(view.ID), auth.UserAudit(actor.ID, "requested", "source="+fmt.Sprint(view.SourceOperationID))); err != nil {
 		return view, err
 	}
 	return view, tx.Commit()
@@ -413,7 +413,7 @@ WHERE e.id=execution_operations.execution_session_id AND e.user_id=$2 AND e.sess
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.file_undo.dispatched", fmt.Sprint(id), "manual_file_undo"); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.file_undo.dispatched", fmt.Sprint(id), auth.UserAudit(actor.ID, "dispatched", "manual_file_undo")); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -435,7 +435,7 @@ func (s *ExecutionService) failPreparedFileUndo(actor *auth.User, id idgen.ID, c
 	if n, err := changed.RowsAffected(); err != nil || n != 1 {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.file_undo.failed", fmt.Sprint(id), code); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.file_undo.failed", fmt.Sprint(id), auth.UserAudit(actor.ID, "failed", code)); err != nil {
 		return err
 	}
 	return tx.Commit()

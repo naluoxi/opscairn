@@ -48,7 +48,7 @@ export async function canDiscard(dirty: boolean, busy = false): Promise<boolean>
 }
 
 function formFailure(error: unknown) {
-  return error as { code?: string; response?: { data?: { error?: unknown; code?: string } } } | undefined
+  return error as { code?: string; config?: { method?: string }; response?: { data?: { error?: unknown; code?: string } } } | undefined
 }
 
 export function isAgentUpdating(error: unknown): boolean {
@@ -57,19 +57,23 @@ export function isAgentUpdating(error: unknown): boolean {
 
 export function hasFormErrorDetail(error: unknown): boolean {
   const failure = formFailure(error)
+  if (failure?.response?.data?.code === 'outcome_unknown') return false
   const detail = failure?.response?.data?.error
-  return isAgentUpdating(error) ||
-    (typeof detail === 'string' && !!detail.trim()) ||
-    ['ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK'].includes(failure?.code ?? '')
+  return isAgentUpdating(error) || (typeof detail === 'string' && !!detail.trim())
 }
 
-export function formError(error: unknown, fallback = tr('common.forms.saveFailedQingZhongShi')): string {
+// Pass an empty fallback when the dialog title already describes the failure.
+export function formError(error: unknown, fallback?: string): string {
   const failure = formFailure(error)
   if (isAgentUpdating(error)) return tr('common.forms.agentUpdating')
+  if (failure?.response?.data?.code === 'outcome_unknown') return fallback || tr('common.forms.unknownOutcome')
   if (failure?.response?.data?.code === 'grant_conflict') return tr('account.usersView.grantConflict')
   const detail = failure?.response?.data?.error
   if (typeof detail === 'string' && detail.trim()) return detail
-  if (failure?.code === 'ETIMEDOUT' || failure?.code === 'ECONNABORTED') return tr('common.forms.requestTimeout', { fallback })
-  if (failure?.code === 'ERR_NETWORK') return tr('common.forms.wangLuoConnectionFailed', { fallback })
-  return fallback
+  // Read errors already describe the failure. Writes may need a specific recovery step.
+  const method = failure?.config?.method?.toLowerCase()
+  const hint = method === 'get' || method === 'head' ? '' : fallback ?? ''
+  if (failure?.code === 'ETIMEDOUT' || failure?.code === 'ECONNABORTED') return tr('common.forms.requestTimeout', { fallback: hint }).trimEnd()
+  if (failure?.code === 'ERR_NETWORK') return tr('common.forms.wangLuoConnectionFailed', { fallback: hint }).trimEnd()
+  return fallback ?? tr('common.forms.requestFailed')
 }

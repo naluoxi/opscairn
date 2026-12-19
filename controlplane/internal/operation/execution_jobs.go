@@ -524,7 +524,7 @@ func (s *ExecutionService) CancelBackgroundShell(ctx context.Context, actor *aut
 	if err := s.resource(ctx, actor, token, job.binding); err != nil {
 		return err
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "execution.cancel.requested", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.cancel.requested", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return err
 	}
 	return s.requestShellStop(ctx, job, shellStopUser)
@@ -622,7 +622,7 @@ WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
-	if err := s.audit.Audit(ctx, actor.Username, map[bool]string{true: "execution.cancel.requested", false: "execution.output.read"}[cancel], fmt.Sprint(request.ExecutionID), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, map[bool]string{true: "execution.cancel.requested", false: "execution.output.read"}[cancel], fmt.Sprint(request.ExecutionID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	s.mu.Lock()

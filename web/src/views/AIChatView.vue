@@ -557,8 +557,11 @@ const conversationCache = computed(() => {
   return undefined
 })
 
+const turnCacheRate = computed(() => cacheRate(latestTurnCache.value))
+const totalCacheRate = computed(() => cacheRate(conversationCache.value))
+
 function cacheRate(stats?: AICacheStats) {
-  if (!stats?.reported_requests || Number(stats.input_tokens) <= 0) return '—'
+  if (!stats?.reported_requests || !(Number(stats.input_tokens) > 0)) return ''
   const percent = 100 * Number(stats.read_tokens) / Number(stats.input_tokens)
   const label = percent > 0 && percent < 0.1
     ? '<0.1%'
@@ -824,7 +827,7 @@ async function saveInputDefault() {
     inputError.value = ''
   } catch (cause) {
     if (disposed || actor !== user.value?.id || request !== preferenceRequest || isCancel(cause)) return
-    void alertDialog(formError(cause, tr('ai.aiChatView.weiNengSaveDefaultFaSongFangShi')), tr('ai.aiChatView.saveFaSongFangShiFailed'))
+    void alertDialog(formError(cause), tr('ai.aiChatView.saveFaSongFangShiFailed'))
     if ((cause as { response?: { status?: number } }).response?.status === 409) await loadInputPreferences()
   } finally {
     if (actor === user.value?.id) inputPreferenceSaving.value = false
@@ -1496,7 +1499,7 @@ function updateCompactionFeedback(previous?: AITurn, currentTurn?: AITurn) {
     old?.error_code === state?.error_code && submittedCommandDraft === undefined) return
   if (old?.status === 'failed' && error.value === tr(compactionErrors[old.error_code ?? ''] ?? 'ai.command.failed'))
     error.value = ''
-  if (state && error.value === tr('ai.toolPresentation.executeResultNotYetConfirm')) error.value = ''
+  if (state && error.value === tr('ai.command.compactionUnconfirmed')) error.value = ''
   commandNotice.value = ''
   if (state?.status === 'running') return
   if (state?.status === 'completed') {
@@ -1544,7 +1547,7 @@ async function compactConversation() {
     const status = (cause as { response?: { status?: number } }).response?.status
     error.value = status && status >= 400 && status < 500
       ? formError(cause, tr('ai.command.failed'))
-      : tr('ai.toolPresentation.executeResultNotYetConfirm')
+      : tr('ai.command.compactionUnconfirmed')
   } finally {
     if (isCurrent()) {
       await reloadTurns(true)
@@ -1818,7 +1821,7 @@ async function stop() {
     needsSnapshot = false
   } catch (cause) {
     if (!disposed && request === selection && !clearUnreadableConversation(cause, id, scope)) {
-      void alertDialog(formError(cause, tr('ai.aiChatView.tingZhiResultWeiConfirmOngoingBenLunStatus')), tr('ai.aiChatView.tingZhiHuiFu'))
+      void alertDialog(formError(cause, tr('ai.backgroundTasks.unconfirmed')), tr('ai.aiChatView.tingZhiHuiFu'))
     }
   } finally {
     stopping.value = false
@@ -1865,7 +1868,7 @@ async function conversationAction(command: string, item: AIConversation) {
       }
     } catch (cause) {
       if (!disposed && actor === user.value?.id) {
-        void alertDialog(formError(cause, tr('ai.aiChatView.zhongMingMingResultWeiConfirmShiSessionName')), tr('ai.aiChatView.zhongMingMingSession'))
+        void alertDialog(formError(cause), tr('ai.aiChatView.zhongMingMingSession'))
       }
     } finally {
       mutating.value = false
@@ -1901,7 +1904,7 @@ async function conversationAction(command: string, item: AIConversation) {
   } catch (cause) {
     if (!disposed && actor === user.value?.id) {
       const title = command === 'archive' ? tr('ai.aiChatView.guiDangSession') : command === 'restore' ? tr('ai.aiChatView.restoreSession') : tr('ai.aiChatView.deleteSession')
-      void alertDialog(formError(cause, tr('ai.aiChatView.actionResultWeiConfirmQingRefreshShiSessionList')), title)
+      void alertDialog(formError(cause), title)
     }
   } finally {
     mutating.value = false
@@ -2401,23 +2404,16 @@ onBeforeUnmount(() => {
                       <span>
                         {{ tr('ai.aiChatView.output', { date: turn.usage.output_tokens.toLocaleString(locale) }) }}
                       </span>
-                      <span>
-                        {{ tr('ai.aiChatView.huanCunRead', { date: turn.usage.cache_read_reported
-                            ? turn.usage.cache_read_tokens.toLocaleString(locale)
-                            : '—' }) }}
+                      <span v-if="turn.usage.cache_read_reported">
+                        {{ tr('ai.aiChatView.huanCunRead', { date: turn.usage.cache_read_tokens.toLocaleString(locale) }) }}
                       </span>
-                      <span>
-                        {{ tr('ai.aiChatView.huanCunXieRu', { date: turn.usage.cache_write_reported
-                            ? turn.usage.cache_write_tokens.toLocaleString(locale)
-                            : '—' }) }}
+                      <span v-if="turn.usage.cache_write_reported">
+                        {{ tr('ai.aiChatView.huanCunXieRu', { date: turn.usage.cache_write_tokens.toLocaleString(locale) }) }}
+                      </span>
+                      <span v-if="tokenRate(turn)" :title="tr('ai.aiChatView.outputTokenModelRequestZongHaoBuJiSuan')">
+                        {{ tokenRate(turn) }} tok/s
                       </span>
                     </template>
-                    <span v-else>{{ tr('ai.aiChatView.yongLiangWeiReturn') }}</span>
-                    <span
-                      :title="tr('ai.aiChatView.outputTokenModelRequestZongHaoBuJiSuan')"
-                    >
-                      {{ tokenRate(turn) }} tok/s
-                    </span>
                     <span
                       v-if="
                         turn.usage.reported &&
@@ -2702,9 +2698,9 @@ onBeforeUnmount(() => {
                   <span>{{ tr('ai.aiChatView.yiYongTokens', { date: contextTokens.toLocaleString(locale), date2: contextMaximum.toLocaleString(locale) }) }}</span>
                 </template>
                 <span v-else>{{ tr('ai.aiChatView.weiConfigZuiDaShangXiaWen') }}</span>
-                <div class="context-cache">
-                  <span>{{ tr('ai.aiChatView.benLunHuanCunReadBiLi') }} <strong>{{ cacheRate(latestTurnCache) }}</strong></span>
-                  <span>{{ tr('ai.aiChatView.sessionLeiJiHuanCunReadBiLi') }} <strong>{{ cacheRate(conversationCache) }}</strong></span>
+                <div v-if="turnCacheRate || totalCacheRate" class="context-cache">
+                  <span v-if="turnCacheRate">{{ tr('ai.aiChatView.benLunHuanCunReadBiLi') }} <strong>{{ turnCacheRate }}</strong></span>
+                  <span v-if="totalCacheRate">{{ tr('ai.aiChatView.sessionLeiJiHuanCunReadBiLi') }} <strong>{{ totalCacheRate }}</strong></span>
                 </div>
               </div>
             </div>

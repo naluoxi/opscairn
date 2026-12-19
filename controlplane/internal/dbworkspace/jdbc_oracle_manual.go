@@ -66,7 +66,7 @@ func (s *Service) executeOracleJDBCInTransaction(ctx context.Context, item *tran
 			}
 			if native.Known && !native.Dispatched && (native.Code == "jdbc_busy" || native.Code == "jdbc_cancelled_not_dispatched" || native.Code == "jdbc_not_dispatched") {
 				*count = *count - 1
-				result.Message = "结果游标不可用或请求已取消；SQL 未派发，原事务未结束。"
+				result.Message = manualStatementNotDispatched(native.Code)
 				return "expired"
 			}
 		} else {
@@ -81,7 +81,7 @@ func (s *Service) executeOracleJDBCInTransaction(ctx context.Context, item *tran
 		var native *jdbcworker.Failure
 		knownSQL := errors.As(runErr, &native) && native.Result.Known && native.Result.Code == "jdbc_sql_error" && native.Result.VendorCode > 0
 		if ctx.Err() != nil || runErr != nil && !knownSQL {
-			s.closeTransaction(item, "unknown", "unknown", "原数据库会话结果未知，后续语句未执行；不会自动重试。")
+			s.closeTransaction(item, "unknown", "unknown", "后续语句未执行，请核对原会话状态。")
 			return "unknown"
 		}
 		item.mu.Lock()

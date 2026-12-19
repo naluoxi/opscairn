@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	ErrAuditUnavailable = errors.New("审计未持久化")
+	ErrAuditUnavailable = errors.New("审计记录写入失败")
 	ErrAuditInvalid     = errors.New("审计事件无效")
 )
 
@@ -98,9 +98,6 @@ func encodeAuditDetail(detail AuditDetail) ([]byte, error) {
 		}
 	}
 	detail.Version = 1
-	if detail.Outcome == "" {
-		detail.Outcome = "unknown"
-	}
 	switch detail.Outcome {
 	case "requested", "dispatched", "succeeded", "failed", "denied", "unknown":
 	default:
@@ -188,14 +185,25 @@ func encodeAuditDetail(detail AuditDetail) ([]byte, error) {
 	return encoded, nil
 }
 
-// Audit retains existing explicit string callers without interpreting their
-// contents or guessing outcomes. New lifecycle writers use AuditEvent.
-func (s *Service) Audit(ctx context.Context, actor, action, target, detail string) error {
-	return s.AuditEvent(ctx, actor, action, target, AuditDetail{Context: detail})
+// UserAudit records an explicit outcome at the point where the event occurs.
+// Context is opaque and must never be used to deduce an outcome.
+func UserAudit(userID idgen.ID, outcome, context string) AuditDetail {
+	return AuditDetail{ActorID: userID, ActorType: "user", Outcome: outcome, Context: context}
 }
 
-func (s *Service) AuditInTx(ctx context.Context, tx *sql.Tx, actor, action, target, detail string) error {
-	return s.AuditEventInTx(ctx, tx, actor, action, target, AuditDetail{Context: detail})
+// CompletionAudit translates the terminal states shared by operations and AI
+// turns. Cancellation is a known event, but says nothing about side effects.
+func CompletionAudit(userID idgen.ID, status, context string) AuditDetail {
+	detail := UserAudit(userID, "unknown", context)
+	switch status {
+	case "completed":
+		detail.Outcome = "succeeded"
+	case "failed", "interrupted":
+		detail.Outcome = "failed"
+	case "cancelled":
+		detail.ChangeKind = "cancelled"
+	}
+	return detail
 }
 
 func (s *Service) AuditEvent(ctx context.Context, actor, action, target string, detail AuditDetail) error {

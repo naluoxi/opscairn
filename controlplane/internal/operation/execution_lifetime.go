@@ -95,10 +95,15 @@ func (s *ExecutionService) retire(item *managedExecution, reason string) {
 		}
 	}
 	item.binding.Revision++
+	retirementOutcome := "succeeded"
+	if item.binding.State == "lost" {
+		retirementOutcome = "unknown"
+	}
 	if err := s.saveSession(ctx, item); err != nil {
+		retirementOutcome = "unknown"
 		log.Printf("Failed to save execution session retirement state session=%d", item.binding.ID)
 	}
-	if err := s.audit.Audit(ctx, fmt.Sprint(item.owner), "execution.session.retired", fmt.Sprint(item.binding.ID), reason); err != nil {
+	if err := s.audit.AuditEvent(ctx, fmt.Sprint(item.owner), "execution.session.retired", fmt.Sprint(item.binding.ID), auth.UserAudit(item.owner, retirementOutcome, reason)); err != nil {
 		log.Printf("Failed to record execution session retirement audit event session=%d", item.binding.ID)
 	}
 	s.removeSession(item)

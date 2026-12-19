@@ -154,7 +154,7 @@ func safeToolError(err error) aitools.Outcome {
 	stop := false
 	switch {
 	case errors.Is(err, memory.ErrOutcomeUnknown):
-		code, message, reasonCode = "outcome_unknown", "记忆写入结果未确认，请核实本轮记忆记录，勿重复提交", "memory_outcome_unknown"
+		code, message, reasonCode = "outcome_unknown", "请先检查本轮记忆记录，避免重复提交", "memory_outcome_unknown"
 		stop = true
 	case errors.Is(err, memory.ErrConflict):
 		code, message, reasonCode = "conflict", "记忆版本或原请求已变化，请重新读取并核对后再修改", "memory_version_conflict"
@@ -252,7 +252,7 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		return aitools.Outcome{}, err
 	}
 	// Parameters/results are intentionally excluded from the ordinary audit.
-	if err := s.audit.AuditInTx(r.ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), fmt.Sprintf("tool=%d", view.ID)); err != nil {
+	if err := s.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), auth.UserAudit(r.actor.ID, "dispatched", fmt.Sprintf("tool=%d", view.ID))); err != nil {
 		return aitools.Outcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -339,11 +339,22 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		}
 	}
 	view.Result = outcome.Data
-	if err := s.audit.Audit(r.ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), fmt.Sprintf("tool=%d status=%s", view.ID, view.Status)); err != nil {
+	status := toolAuditStatus(view.Status, outcome.Stop, toolErr)
+	detail := auth.CompletionAudit(r.actor.ID, status, fmt.Sprintf("tool=%d status=%s", view.ID, status))
+	if err := s.audit.AuditEvent(r.ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), detail); err != nil {
 		log.Printf("[ai] tool finish audit failed tool_id=%d turn_id=%d", view.ID, r.turn.ID)
 	}
 	finished := view
 	return outcome, emit(Event{Type: "tool", Tool: &finished})
+}
+
+func toolAuditStatus(status string, stopped bool, toolErr error) string {
+	// Memory and execution tools stop the batch when a mutation's outcome is
+	// unknown. Even a successful status query can report that uncertainty.
+	if stopped || errors.Is(toolErr, operation.ErrOutcomeUnknown) {
+		return "unknown"
+	}
+	return status
 }
 
 func (r *Run) authorized(ctx context.Context) error {

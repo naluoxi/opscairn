@@ -240,22 +240,26 @@ onBeforeUnmount(() => {
         <el-table-column :label="tr('audit.auditLogView.actionZhe')" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ auditActor(row) }}</template>
         </el-table-column>
-        <el-table-column class-name="oc-mobile-primary" :label="tr('audit.auditLogView.actions')" min-width="160" show-overflow-tooltip>
+        <el-table-column class-name="oc-mobile-primary" :label="tr('audit.auditLogView.actions')" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ auditAction(row.action, row.detail) }}</template>
         </el-table-column>
         <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.ziYuan')" min-width="210" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="audit-resource-type">{{ auditResourceType(row.detail.resource_type) }}</span>
-            <span>{{ auditResourceName(row.detail) }}</span>
+            <span v-if="row.detail.resource_type !== 'unknown' && auditResourceType(row.detail.resource_type)" class="audit-resource-type">{{ auditResourceType(row.detail.resource_type) }}</span>
+            <span v-else-if="!row.detail.resource_name" class="audit-empty">—</span>
+            <span v-if="row.detail.resource_name">{{ auditResourceName(row.detail) }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="tr('audit.auditLogView.result')" width="132">
           <template #default="{ row }">
-            <span class="audit-outcome" :class="`outcome-${row.detail.outcome}`">{{ auditOutcome(row.detail.outcome) }}</span>
+            <span class="audit-outcome" :class="`outcome-${row.detail.outcome}`">{{ auditOutcome(row.action, row.detail) || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.description')" min-width="240" show-overflow-tooltip>
-          <template #default="{ row }">{{ auditSummary(row.detail) }}</template>
+        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.description')" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="auditSummary(row.detail)">{{ auditSummary(row.detail) }}</span>
+            <span v-else class="audit-empty">—</span>
+          </template>
         </el-table-column>
         <el-table-column label="" width="72" fixed="right" class-name="oc-action-cell oc-mobile-actions">
           <template #default="{ row }">
@@ -415,6 +419,12 @@ onBeforeUnmount(() => {
   }
   .audit-filter-actions {
     grid-column: span 2;
+  }
+}
+
+@media (max-width: 1024px) {
+  .audit-table :deep(td:has(.audit-empty)) {
+    display: none;
   }
 }
 

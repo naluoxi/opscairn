@@ -39,11 +39,11 @@ func aiErrorDetails(err error) (int, string, string) {
 	case errors.Is(err, agentapi.ErrAgentUpdating):
 		return http.StatusServiceUnavailable, agentapi.ErrAgentUpdating.Error(), "agent_updating"
 	case errors.Is(err, aichat.ErrMessageStale):
-		status, message, code = 409, "本轮已结束，消息尚未发送，请确认后继续", "input_target_finished"
+		status, message, code = 409, "本轮已结束，消息未发送", "input_target_finished"
 	case errors.Is(err, aichat.ErrMessageConflict):
-		status, message, code = 409, "消息请求或处理状态已变化，请刷新核实", "input_conflict"
+		status, message, code = 409, "消息状态已变化，请刷新对话", "input_conflict"
 	case errors.Is(err, aichat.ErrMessageOutcomeUnknown):
-		status, message, code = 503, "消息接收结果待核实，请保留原请求", "input_outcome_unknown"
+		status, message, code = 503, "请用原请求查询消息状态", "input_outcome_unknown"
 	case errors.Is(err, aitools.ErrContextRevoked):
 		status, message = 403, aitools.ErrContextRevoked.Error()
 		code = "context_revoked"
@@ -86,7 +86,7 @@ func aiErrorDetails(err error) (int, string, string) {
 func (s *Server) registerAIRoutes(group *gin.RouterGroup) {
 	ai := group.Group("/ai", func(c *gin.Context) {
 		if s.ai == nil || !s.ai.Enabled() || s.authDisabled {
-			c.AbortWithStatusJSON(503, gin.H{"error": "AI 服务需要真实用户认证及凭据主密钥"})
+			c.AbortWithStatusJSON(503, gin.H{"error": "AI 服务需要登录认证和凭据主密钥"})
 			return
 		}
 		limit := int64(128 * 1024)
