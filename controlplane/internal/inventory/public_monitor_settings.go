@@ -121,6 +121,7 @@ func (s *Store) SaveMonitorSettings(ctx context.Context, actor *auth.User, input
 	// the same order. Readers keep serving the last complete publication.
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()
+	recent := s.recentMetrics()
 	tx, err := s.adminTx(ctx, actor)
 	if err != nil {
 		return MonitorSettings{}, err
@@ -193,6 +194,8 @@ func (s *Store) SaveMonitorSettings(ctx context.Context, actor *auth.User, input
 		return MonitorSettings{}, err
 	}
 	s.live.install(next)
+	s.live.overlay(recent)
+	s.live.publish()
 	return out, nil
 }
 

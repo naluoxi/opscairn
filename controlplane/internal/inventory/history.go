@@ -43,7 +43,7 @@ type aggregate struct {
 // History uses a bounded number of UTC-aligned buckets. A missing bucket is
 // omitted, never synthesized as a zero. Callers must authorize the host first.
 func (s *Store) History(ctx context.Context, host idgen.ID, start, end time.Time) ([]HistoryPoint, error) {
-	return queryHistory(ctx, s.db, host, "", start, end, false)
+	return s.queryHistory(ctx, s.db, host, "", start, end, false)
 }
 
 // EventHistory excludes other Agent identities and rollups crossing the exact
@@ -52,14 +52,22 @@ func (s *Store) EventHistory(ctx context.Context, host idgen.ID, agent string, s
 	if agent == "" {
 		return nil, ErrInvalid
 	}
-	return queryHistory(ctx, s.db, host, agent, start, end, false)
+	return s.queryHistory(ctx, s.db, host, agent, start, end, false)
 }
 
 type historyReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func queryHistory(ctx context.Context, db historyReader, host idgen.ID, agent string, start, end time.Time, public bool) ([]HistoryPoint, error) {
+func pendingJSON(samples []PendingSample) ([]byte, error) {
+	if len(samples) == 0 {
+		// jsonb_array_elements needs an array, not JSON null.
+		return []byte("[]"), nil
+	}
+	return json.Marshal(samples)
+}
+
+func (s *Store) queryHistory(ctx context.Context, db historyReader, host idgen.ID, agent string, start, end time.Time, public bool) ([]HistoryPoint, error) {
 	if !end.After(start) || end.Sub(start) > MaxHistory || start.Before(time.Now().Add(-MaxHistory-time.Minute)) || end.After(time.Now().Add(time.Minute)) {
 		return nil, ErrInvalid
 	}
@@ -86,7 +94,11 @@ func queryHistory(ctx context.Context, db historyReader, host idgen.ID, agent st
 	if public {
 		query = publicHistorySQL
 	}
-	rows, err := db.QueryContext(ctx, query, host, start, end, seconds, agent)
+	pending, err := pendingJSON(s.PendingSamples([]idgen.ID{host}, start, end))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, query, host, start, end, seconds, agent, pending)
 	if err != nil {
 		return nil, err
 	}

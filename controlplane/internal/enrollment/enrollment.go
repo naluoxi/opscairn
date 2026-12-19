@@ -66,6 +66,7 @@ type EnrollReported struct {
 // Service 承载注册流所需的存储操作。
 type MonitorObserver interface {
 	MonitorInventoryChanged()
+	RetireMetrics(agent string)
 	MonitorSeen(agent string, at time.Time)
 }
 
@@ -409,7 +410,7 @@ UPDATE agents
        agent_os = CASE WHEN $7 THEN $3 ELSE agent_os END,
        agent_arch = CASE WHEN $7 THEN $4 ELSE agent_arch END,
        agent_install_method = $5, agent_hello_at = $6,
-       last_seen_at = now(), updated_at = now()
+       last_seen_at = greatest(last_seen_at,$6), updated_at = now()
  WHERE id = $1 AND revoked_at IS NULL AND (agent_hello_at IS NULL OR agent_hello_at <= $6)`,
 		agentID, version, os, arch, method, receivedAt, reportedPlatform)
 	if err == nil && s.monitor != nil {

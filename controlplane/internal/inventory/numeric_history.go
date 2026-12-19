@@ -22,6 +22,8 @@ var historyMetrics = []historyMetric{
 	{"load5", "load5", "load5", ""},
 	{"load15", "load15", "load15", ""},
 	{"connections", "connections", "connections", ""},
+	{"tcp_connections", "tcp_connections", "tcp_connections", ""},
+	{"udp_connections", "udp_connections", "udp_connections", ""},
 	{"processes", "processes", "processes", ""},
 	{"net_uplink_send", "net_uplink_send", "net_uplink_send", "net_uplink_send"},
 	{"net_uplink_recv", "net_uplink_recv", "net_uplink_recv", "net_uplink_recv"},
@@ -77,6 +79,24 @@ func aggregateNetworkBytes(fromRollups, bounded bool) string {
 		" AS net_received_bytes, " + count + " AS net_observation_count, min(" + start + ")" + filter + " AS net_interval_start"
 }
 
+// Snapshot the pending rows before the SQL statement acquires its snapshot.
+// If a flush commits between the two snapshots, prefer the stored row. This
+// keeps the same bucket, missing-value and traffic rules for both sources.
+func rawHistorySQL(parameter string) string {
+	// Decode the pending slice once even when the dashboard's query plan
+	// loops over the requested hosts.
+	return `pending AS MATERIALIZED (
+ SELECT p.* FROM jsonb_array_elements(` + parameter + `::jsonb) item
+ CROSS JOIN LATERAL jsonb_populate_record(NULL::agent_metric_samples, item) p
+ JOIN agents a ON a.id=p.agent_id AND a.host_id=(item->>'host_id')::bigint AND a.revoked_at IS NULL
+ WHERE NOT EXISTS (SELECT 1 FROM agent_metric_samples m WHERE m.id=p.id)
+), raw_samples AS (
+ SELECT * FROM agent_metric_samples
+ UNION ALL
+ SELECT * FROM pending
+)`
+}
+
 func buildHistorySQL(public bool) string {
 	var metrics []historyMetric
 	var series []string
@@ -100,9 +120,9 @@ func buildHistorySQL(public bool) string {
 		limit = " LIMIT 600"
 	}
 	const width = "($4::integer * interval '1 second')"
-	return `WITH buckets AS (
+	return `WITH ` + rawHistorySQL("$6") + `, buckets AS (
  SELECT date_bin(` + width + `,m.sampled_at,'1970-01-01'::timestamptz) AS bucket,` + aggregateMetrics(metrics, false) + "," + aggregateNetworkBytes(false, true) + `
- FROM agent_metric_samples m JOIN agents a ON a.id=m.agent_id
+ FROM raw_samples m JOIN agents a ON a.id=m.agent_id
  WHERE a.host_id=$1 AND m.sampled_at >= $2 AND m.sampled_at < $3 AND ($5='' OR m.agent_id=$5)
  GROUP BY 1
  UNION ALL
