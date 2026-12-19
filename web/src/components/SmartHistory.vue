@@ -8,7 +8,7 @@ import MetricChart from './MetricChart.vue'
 import CollectionState from './CollectionState.vue'
 import ResourceSelect from './ResourceSelect.vue'
 import AppIcon from './AppIcon.vue'
-import { formatSmartValue } from '@/utils/smartValue'
+import { formatSmartValue, smartHealth, smartIdentity, smartSelfTest } from '@/utils/smartValue'
 
 interface Metric {
   value: string | null
@@ -116,7 +116,6 @@ function collectionTime(at?: string | null): string {
   const collected = new Date(at)
   return Number.isFinite(collected.getTime()) ? collected.toLocaleString(locale.value, { hour12: false }) : '—'
 }
-function health(value: string) { return ({ healthy: tr('monitoring.smartHistory.zhengChang'), warning: tr('monitoring.smartHistory.jingGao'), critical: tr('monitoring.smartHistory.yiChang') } as Record<string, string>)[value] ?? tr('monitoring.smartHistory.unknown') }
 async function load() {
   controller?.abort()
   const active = new AbortController()
@@ -214,7 +213,7 @@ onBeforeUnmount(() => controller?.abort())
     <Teleport :to="toolbarTarget">
       <div class="history-toolbar">
         <ResourceSelect v-model="selected" :aria-label="tr('monitoring.smartHistory.liShiCiPan')" @change="load()">
-          <el-option v-for="device in devices" :key="device.id" :value="device.id" :label="`${device.protocol} · ${device.id.slice(0, 8)}`" />
+          <el-option v-for="device in devices" :key="device.id" :value="device.id" :label="smartIdentity(device.protocol, device.id.slice(0, 8))" />
         </ResourceSelect>
         <ResourceSelect v-model="hours" :aria-label="tr('monitoring.smartHistory.liShiTimeFanWei')" @change="load()">
           <el-option v-for="[value, label] in [[1, tr('monitoring.smartHistory.zuiJinYiXiaoShi')], [24, tr('monitoring.smartHistory.zuiJinYiTian')], [168, tr('monitoring.smartHistory.zuiJinQiTian')], [720, tr('monitoring.smartHistory.zuiJinSanShiTian')]]" :key="value" :value="value" :label="label" />
@@ -228,7 +227,6 @@ onBeforeUnmount(() => controller?.abort())
       </div>
     </Teleport>
     <p v-if="devices.find(device => device.id === selected)?.identity_quality === 'path'" class="oc-muted">{{ tr('monitoring.smartHistory.jinAnLuJingShiBieXuBianHua') }}</p>
-    <p v-if="points.some(point => !point.sampling_version)" class="oc-muted">{{ tr('monitoring.smartHistory.jiuBanAgentDeQingCaiShengJiAgent') }}</p>
     <CollectionState :loading="findingDevices" :error="deviceError" :count="!findingDevices && selected ? 1 : 0" :empty-text="tr('monitoring.smartHistory.zanWuCiPanLiShi')" @retry="load()">
       <CollectionState :loading="temperatureLoading" :error="temperatureError" :count="chart.length" :empty-text="tr('monitoring.smartHistory.ciTimeDuanZanWuWenDuCaiYang')" @retry="loadTemperature">
         <div class="oc-panel smart-temperature">
@@ -244,7 +242,7 @@ onBeforeUnmount(() => controller?.abort())
               </template>
             </el-table-column>
             <el-table-column :label="tr('monitoring.smartHistory.jianKang')" width="85">
-              <template #default="{ row }">{{ health(row.health) }}</template>
+              <template #default="{ row }">{{ smartHealth(row.health) || '—' }}</template>
             </el-table-column>
             <el-table-column v-for="[key, name] in metrics" :key="key" :label="name" :min-width="metricMinWidths[key] ?? 135">
               <template #default="{ row, $index }">
@@ -257,7 +255,7 @@ onBeforeUnmount(() => controller?.abort())
               </template>
             </el-table-column>
             <el-table-column :label="tr('monitoring.smartHistory.ziJian')" width="90">
-              <template #default="{ row }">{{ row.self_test.outcome === 'passed' ? tr('monitoring.smartHistory.tongGuo') : row.self_test.outcome === 'failed' ? tr('monitoring.smartHistory.failed') : tr('monitoring.smartHistory.unknown') }}</template>
+              <template #default="{ row }">{{ smartSelfTest(row.self_test.outcome) || '—' }}</template>
             </el-table-column>
             <template #append>
               <div v-if="next" ref="historyEnd" class="history-end" aria-hidden="true" />

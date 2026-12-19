@@ -20,7 +20,7 @@
 </head>
 <body>
 <h1>OpsCairn · 主机总览</h1>
-<p class="hint">开发版 dashboard：数据来自 GET /api/hosts，每 5 秒刷新。用户体系与认证在 Phase 2 落地。</p>
+<p class="hint">每 5 秒刷新</p>
 <table>
   <thead>
     <tr><th>资产</th><th>状态</th><th>Agent 版本</th><th>CPU</th><th>内存</th><th>磁盘</th><th>运行时长</th><th>最近心跳</th></tr>
@@ -38,8 +38,8 @@ function fmtAgo(iso) {
   if (!iso) return "—";
   const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
   if (sec < 60) return sec + " 秒前";
-  if (sec < 3600) return Math.floor(sec / 60) + " 分前";
-  return Math.floor(sec / 3600) + " 时前";
+  if (sec < 3600) return Math.floor(sec / 60) + " 分钟前";
+  return Math.floor(sec / 3600) + " 小时前";
 }
 async function refresh() {
   let hosts;
@@ -48,7 +48,7 @@ async function refresh() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     hosts = await res.json();
   } catch (e) {
-    document.getElementById("rows").innerHTML = '<tr><td colspan="8">拉取失败：' + e.message + "</td></tr>";
+    document.getElementById("rows").innerHTML = '<tr><td colspan="8">主机列表加载失败：' + e.message + "</td></tr>";
     return;
   }
   document.getElementById("rows").innerHTML = hosts.map(h => {

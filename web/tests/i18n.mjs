@@ -183,7 +183,7 @@ assert.equal(findings.length, 0, findings.join('\n'))
 const server = await createSSRTestServer()
 try {
   const { applyAccountLocale, languageOptions, locale, punctuation, tr } = await server.ssrLoadModule('/src/i18n/index.ts')
-  const { formatSmartValue } = await server.ssrLoadModule('/src/utils/smartValue.ts')
+  const { formatSmartValue, smartHealth, smartIdentity, smartSelfTest } = await server.ssrLoadModule('/src/utils/smartValue.ts')
   assert.deepEqual(languageOptions.map(item => item.value), ['zh-CN', ...locales])
   assert.equal(locale.value, 'zh-CN')
   for (const value of ['zh-CN', ...locales]) {
@@ -194,6 +194,12 @@ try {
     assert.deepEqual([list, comma, colon, semicolon, withParentheses('A', 'B')], ['zh-CN', 'zh-TW'].includes(value)
       ? ['、', '，', '：', '；', 'A（B）']
       : [', ', ', ', ': ', '; ', 'A (B)'], value)
+    assert.equal(smartHealth('unknown'), '')
+    assert.equal(smartHealth('critical'), tr('monitoring.diskHealth.yiChang'))
+    assert.equal(smartSelfTest(undefined), '')
+    assert.equal(smartSelfTest('failed'), tr('monitoring.smartHistory.failed'))
+    assert.equal(smartIdentity('/dev/sda', 'unknown', ''), '/dev/sda')
+    assert.equal(smartIdentity(undefined, 'NVMe', 'S1'), 'NVMe · S1')
     const count = { value: '9007199254740993', unit: 'count' }
     const withUnit = count.value + ' ' + tr('monitoring.smartValue.ci')
     assert.equal(formatSmartValue(count, 'error_log_entries'), value === 'en-US' ? count.value : withUnit)

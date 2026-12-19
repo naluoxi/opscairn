@@ -95,7 +95,7 @@ async function save() {
   } catch (cause) {
     if (disposed) return
     conflict.value = (cause as { response?: { status?: number } }).response?.status === 409
-    const message = conflict.value ? tr('alerts.alertWebhookSettings.configYiGengGaiQingAgainZaiHouSave') : formError(cause)
+    const message = conflict.value ? tr('alerts.alertWebhookSettings.configChanged') : formError(cause)
     error.value = message
     secretCleared.value = !!input.secret
     invalidate(cause)
@@ -119,7 +119,7 @@ async function test() {
   } catch (cause) {
     if (disposed) return
     conflict.value = (cause as { response?: { status?: number } }).response?.status === 409
-    error.value = conflict.value ? tr('alerts.alertWebhookSettings.configYiGengGaiQingAgainJiaZai') : formError(cause, tr('alerts.alertWebhookSettings.ceShiResultWeiConfirmQingNotificationJiLu'))
+    error.value = conflict.value ? tr('alerts.alertWebhookSettings.configChanged') : formError(cause, tr('alerts.alertWebhookSettings.checkTestAudit'))
     invalidate(cause)
   } finally {
     testing.value = false
@@ -173,7 +173,7 @@ defineExpose({ dirty, writing: computed(() => saving.value || testing.value) })
           <span>{{ error || loadError }}</span>
           <el-button v-if="conflict || loadError" link type="primary" :loading="loading" @click="load(true)">{{ tr('alerts.alertWebhookSettings.reload') }}</el-button>
         </div>
-        <p v-if="reloaded && dirty && config" class="saved-config" role="status">{{ tr('alerts.alertWebhookSettings.currentSave', { description: config.enabled ? tr('alerts.alertWebhookSettings.enabled') : tr('alerts.alertWebhookSettings.yiTingYong'), config: config.url || tr('alerts.alertWebhookSettings.weiConfigUrl') }) }}</p>
+        <p v-if="reloaded && dirty && config" class="saved-config" role="status">{{ tr('alerts.alertWebhookSettings.currentSave', { description: config.enabled ? tr('alerts.alertWebhookSettings.enabled') : tr('alerts.alertWebhookSettings.yiTingYong') }) }}<template v-if="config.url"> · {{ config.url }}</template></p>
         <div class="webhook-actions">
           <el-button native-type="submit" type="primary" class="oc-save-feedback" :loading="saving" :aria-busy="saving" :disabled="!dirty || conflict || busy">{{ saveConfirmed && !dirty ? tr('alerts.alertWebhookSettings.saved') : tr('alerts.alertWebhookSettings.save') }}</el-button>
           <span class="oc-visually-hidden" role="status">{{ saveConfirmed && !dirty ? tr('alerts.alertWebhookSettings.webhookConfigSaved') : '' }}</span>

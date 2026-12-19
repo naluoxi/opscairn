@@ -20,7 +20,7 @@ const networkTableId = useId()
 const networks = computed(() => details.value?.networks ?? [])
 const primaryNetworks = computed(() => networks.value.filter(isPrimaryNetwork))
 const networkRows = computed(() => (showDiagnosticNetworks.value ? networks.value : primaryNetworks.value)
-  .map(network => ({ network, rates: formatNetworkRates(network) })))
+  .map(network => ({ network, roleLabel: networkRoleLabel(network), rates: formatNetworkRates(network) })))
 const system = computed(() => details.value?.system)
 const stale = computed(
   () =>
@@ -38,6 +38,8 @@ const emptyState = computed(() => {
     return { icon: 'refresh', message: tr('monitoring.workspaceStatus.ongoingReadStatus') }
   if (!props.connectionId && !host.value?.agent_id)
     return { icon: 'chart', message: tr('monitoring.workspaceStatus.ciAssetWeiJieRuAgentMonitoringShuJu') }
+  if (!metric.value)
+    return { icon: 'chart', message: host.value?.online ? tr('monitoring.workspaceStatus.dengDaiXinDeMonitoringCaiYang') : tr('monitoring.monitoringView.agentLiXianZanWuCaiYang') }
   return undefined
 })
 const statusHint = computed(() => {
@@ -48,13 +50,11 @@ const statusHint = computed(() => {
         ? tr('monitoring.workspaceStatus.sshStatusYiExpiredQingAgainCaiJi')
         : host.value?.online
           ? tr('monitoring.workspaceStatus.dengDaiXinDeMonitoringCaiYang')
-          : tr('monitoring.workspaceStatus.agentLiXianYiXiaWeiCiCaiYang'),
+          : tr('monitoring.monitoringView.agentLiXianXianShiZuiCiCaiYang'),
     )
   }
-  if (details.value?.unavailable?.length)
-    messages.push(
-      tr('monitoring.workspaceStatus.buFenZhiBiaoUnavailableHuoXiaoChaZhi', { items: details.value.unavailable.map(unavailableLabel).join(punctuation.value.list) }),
-    )
+  const items = details.value?.unavailable?.map(unavailableLabel).filter(Boolean).join(punctuation.value.list)
+  if (items) messages.push(tr('monitoring.workspaceStatus.buFenZhiBiaoUnavailableHuoXiaoChaZhi', { items }))
   return messages.join(punctuation.value.semicolon)
 })
 const memory = computed(() => {
@@ -89,10 +89,12 @@ function unavailableLabel(field: string) {
   const labels: Record<string, string> = {
     cpu: 'CPU', cpu_rate: tr('monitoring.workspaceStatus.cpuShiYongLu'), cpu_core_usage: tr('monitoring.workspaceStatus.meiHeXinShiYongLu'),
     uptime: tr('monitoring.workspaceStatus.yunXingTime'), memory: tr('monitoring.workspaceStatus.neiCun'), load: tr('monitoring.workspaceStatus.systemFuZai'), networks: tr('monitoring.workspaceStatus.wangLuo'), disks: tr('monitoring.workspaceStatus.ciPan'),
+    system: tr('monitoring.workspaceStatus.system'), memory_cached: tr('monitoring.workspaceStatus.huanCun'), swap: 'Swap',
+    process_count: tr('monitoring.monitoringView.jinChengShu'), connection_count: tr('monitoring.monitoringView.connectionShu'),
     network_limit: tr('monitoring.workspaceStatus.wangKaListChaoChu128Xiang'), disk_limit: tr('monitoring.workspaceStatus.ciPanListChaoChu64Xiang'),
   }
   if (field.startsWith('network_rate:')) return tr('monitoring.workspaceStatus.wangLuoSuLu', { count: field.slice('network_rate:'.length) })
-  return labels[field] ?? field
+  return Object.prototype.hasOwnProperty.call(labels, field) ? labels[field] : ''
 }
 
 function stop() {
@@ -314,13 +316,13 @@ onUnmounted(() => {
             <span>{{ tr('monitoring.workspaceStatus.wangKa') }}</span><span>{{ tr('monitoring.workspaceStatus.send') }}</span><span>{{ tr('monitoring.workspaceStatus.receive') }}</span>
           </div>
           <div
-            v-for="{ network, rates } in networkRows"
+            v-for="{ network, roleLabel, rates } in networkRows"
             :key="network.name"
             class="network-row"
           >
             <span class="network-name" :title="network.addresses?.join(punctuation.list)">
               {{ network.name }}
-              <small class="network-addresses">{{ networkRoleLabel(network) }}<template v-if="network.master"> {{ tr('monitoring.workspaceStatus.chengYuan', { master: network.master }) }}</template></small>
+              <small v-if="roleLabel" class="network-addresses">{{ roleLabel }}</small>
               <small v-if="network.addresses?.length" class="network-addresses">{{ network.addresses.join(punctuation.list) }}</small>
             </span>
             <span class="network-rate" :data-label="tr('monitoring.workspaceStatus.send')">{{ rates.send }}</span>

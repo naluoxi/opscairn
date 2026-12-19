@@ -78,7 +78,16 @@ const filtered = computed(() =>
     )
     .filter(host => !statusFilter.value || assetStates.value.byHost.get(host.host_id) === statusFilter.value)
     .sort((a, b) => rank(a) - rank(b))
-    .map(host => ({ host, rates: formatNetworkRates(host.latest_metric?.details?.network_uplinks) })),
+    .map(host => {
+      const system = host.latest_metric?.details?.system
+      return {
+        host,
+        address: host.address || system?.hostname,
+        platform: [system?.platform || system?.os, system?.platform_version].filter(Boolean).join(' '),
+        architecture: system?.architecture,
+        rates: formatNetworkRates(host.latest_metric?.details?.network_uplinks),
+      }
+    }),
 )
 function rank(host: Host) {
   const connectionRank = host.online ? 0 : 2
@@ -245,7 +254,7 @@ onUnmounted(() => {
           <AppIcon v-if="alertItems && !alertsFailed" name="shield" :size="20" class="dashboard-alert-empty-icon" />
           <span>{{
             tr(alertsFailed ? 'monitoring.dashboardView.zanUnavailable'
-              : alertItems ? 'monitoring.dashboardView.noActiveAlerts' : 'common.collectionState.loading')
+              : alertItems ? 'alerts.alertsView.zanWuJinXingZhongDeAlert' : 'common.collectionState.loading')
           }}</span>
         </p>
       </section>
@@ -277,7 +286,7 @@ onUnmounted(() => {
       >
         <div v-loading="loading" class="monitor-grid">
           <RouterLink
-            v-for="{ host, rates } in filtered"
+            v-for="{ host, rates, address, platform, architecture } in filtered"
             :key="host.host_id"
             :to="`/monitoring/${host.host_id}`"
             :aria-label="tr('monitoring.dashboardView.chaKanMonitoringXiangQing', { name: host.name, description: tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') })"
@@ -288,9 +297,7 @@ onUnmounted(() => {
               <HostIcon :icon-key="host.icon_key" framed />
               <div>
                 <span class="monitor-name">{{ host.name }}</span>
-                <span class="oc-cell-secondary">
-                  {{ host.address || host.latest_metric?.details?.system?.hostname || tr('monitoring.dashboardView.weiSettingsAddress') }}
-                </span>
+                <span v-if="address" class="oc-cell-secondary">{{ address }}</span>
               </div>
               <span class="monitor-card-status">
                 <span v-if="alertHosts?.has(host.host_id)" class="monitor-alert">{{ tr('monitoring.dashboardView.alertZhong') }}</span>
@@ -301,14 +308,9 @@ onUnmounted(() => {
             </div>
             <template v-if="host.latest_metric">
               <span v-if="!host.online && host.last_seen_at" class="oc-cell-secondary">{{ tr('monitoring.dashboardView.zuiHouZaiXian', { date: new Date(host.last_seen_at).toLocaleString(locale) }) }}</span>
-              <div class="monitor-platform">
-                {{
-                  host.latest_metric.details?.system?.platform ||
-                  host.latest_metric.details?.system?.os ||
-                  tr('monitoring.dashboardView.systemInformationDaiCaiJi')
-                }}
-                {{ host.latest_metric.details?.system?.platform_version }}
-                <span>{{ host.latest_metric.details?.system?.architecture }}</span>
+              <div v-if="platform || architecture" class="monitor-platform">
+                {{ platform }}
+                <span v-if="architecture">{{ architecture }}</span>
               </div>
               <div class="resource-list">
                 <div

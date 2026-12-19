@@ -144,7 +144,7 @@ async function changeMaintenance(end: boolean) {
     conflicted.value = !response || response.status === 409
     if (response?.status === 401 || response?.status === 403) maintenance.value = undefined
     error.value = !response
-      ? tr('alerts.hostAlertSettings.saveResultCannotConfirm')
+      ? tr('common.status.unknown')
       : conflicted.value
         ? tr('alerts.hostAlertSettings.weiHuStatusYiBianGengAgainJiaZai')
         : formError(cause)

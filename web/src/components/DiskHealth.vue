@@ -8,7 +8,7 @@ import AppIcon from './AppIcon.vue'
 import FormDialog from './FormDialog.vue'
 import CollectionState from './CollectionState.vue'
 import SmartHistory from './SmartHistory.vue'
-import { formatSmartValue as value } from '@/utils/smartValue'
+import { formatSmartValue as value, smartHealth, smartIdentity, smartSelfTest } from '@/utils/smartValue'
 
 interface Value {
   value: string | null
@@ -36,7 +36,7 @@ interface Disk {
   capacity: Value
   metrics: Record<string, Value>
   sensors?: Value[]
-  self_test: { status: string; result?: string; hours?: string }
+  self_test: { status: string; result?: string; outcome?: string; hours?: string }
 }
 interface Current {
   enabled: boolean
@@ -76,26 +76,31 @@ watch([() => props.deviceId, () => current.value?.snapshot.disks], ([id, disks])
 })
 const statusLabels: Record<string, string> = {
   get protocol_unsupported() { return tr('monitoring.diskHealth.ciDeviceXieYiZanUnsupportedQuanCaiJi') },
-  get stopped() { return tr('monitoring.diskHealth.caiJiYiTingZhi') }, get pending() { return tr('monitoring.diskHealth.ceLueDaiConfirm') }, get unconfirmed() { return tr('monitoring.diskHealth.agentWeiConfirmCaiJiCeLue') },
+  get stopped() { return tr('monitoring.diskHealth.caiJiYiTingZhi') }, get pending() { return tr('monitoring.diskHealth.syncingSettings') }, get unconfirmed() { return current.value?.received_at && !props.online ? '' : tr('monitoring.diskHealth.agentOffline') },
   get collecting() { return tr('monitoring.diskHealth.caiJiYiEnable') }, get policy_unsupported() { return tr('monitoring.diskHealth.agentUnsupportedTingCaiConfirmQingShengJi') },
   get power_guard_unsupported() { return tr('monitoring.diskHealth.smartctlXuShengJiZhi7HuoUpdateVersion') }, get raw_unsupported() { return tr('monitoring.diskHealth.houDuanWeiTiGongYuanShiText') },
-  get healthy() { return tr('monitoring.diskHealth.zhengChang') }, get warning() { return tr('monitoring.diskHealth.jingGao') }, get critical() { return tr('monitoring.diskHealth.yiChang') }, get unknown() { return tr('monitoring.diskHealth.unknown') }, get ok() { return tr('monitoring.diskHealth.yiCaiJi') },
+  get ok() { return tr('monitoring.diskHealth.yiCaiJi') },
   get sleeping() { return tr('monitoring.diskHealth.xiuMianWeiCaiJi') }, get partial() { return tr('monitoring.diskHealth.buFenShuJuUnavailable') }, get unsupported() { return tr('monitoring.diskHealth.unsupported') }, get error() { return tr('monitoring.diskHealth.caiJiFailed') },
   get not_collected() { return tr('monitoring.diskHealth.notYetCaiJi') }, get unavailable() { return tr('monitoring.diskHealth.caiJiUnavailable') }, get backend_missing() { return tr('monitoring.diskHealth.weiAnZhuangSmartctl') },
   get json_unsupported() { return tr('monitoring.diskHealth.smartctlUnsupportedJson') }, get discovery_failed() { return tr('monitoring.diskHealth.deviceFaXianFailed') }, get standby() { return tr('monitoring.diskHealth.deviceXiuMianWeiRead') },
-  get device_unavailable() { return tr('monitoring.diskHealth.deviceYiBianHuaHuoUnavailable') }, get collection_failed() { return tr('monitoring.diskHealth.readFailed') }, get power_state_unavailable() { return tr('monitoring.diskHealth.cannotAnQuanConfirmDianYuanYiTiaoGuo') }, get not_run() { return tr('monitoring.diskHealth.shangWuZiJianJiLu') },
+  get platform_unsupported() { return tr('monitoring.diskHealth.platformUnsupported') },
+  get cancelled() { return tr('monitoring.diskHealth.cancelled') },
+  get timeout() { return tr('monitoring.diskHealth.timeout') },
+  get invalid_output() { return tr('monitoring.diskHealth.invalidOutput') },
+  get invalid_device() { return tr('monitoring.diskHealth.deviceYiBianHuaHuoUnavailable') },
+  get device_unavailable() { return tr('monitoring.diskHealth.deviceYiBianHuaHuoUnavailable') }, get collection_failed() { return tr('monitoring.diskHealth.readFailed') }, get power_state_unavailable() { return tr('monitoring.diskHealth.powerStateUnavailable') }, get not_run() { return tr('monitoring.diskHealth.shangWuZiJianJiLu') },
 }
 const groups = [
   { id: 'sectors', get name() { return tr('monitoring.diskHealth.yiChangShanQu') }, get keys() { return [['reallocated_sectors', tr('monitoring.diskHealth.zhongYingShe')], ['pending_sectors', tr('monitoring.diskHealth.daiYingShe')], ['uncorrectable_sectors', tr('monitoring.diskHealth.buKeXiaoZheng')]] } },
-  { id: 'temperature', get name() { return tr('monitoring.diskHealth.wenDu') }, get keys() { return [['temperature', tr('monitoring.diskHealth.zongHeWenDu')]] } },
-  { id: 'powerHours', get name() { return tr('monitoring.diskHealth.tongDianTime') }, get keys() { return [['power_on_hours', tr('monitoring.diskHealth.leiJiXiaoShi')]] } },
-  { id: 'powerCycles', get name() { return tr('monitoring.diskHealth.tongDianCiShu') }, get keys() { return [['power_cycles', tr('monitoring.diskHealth.tongDianCiShu')]] } },
+  { id: 'temperature', get name() { return tr('monitoring.diskHealth.zongHeWenDu') }, keys: [['temperature']] },
+  { id: 'powerHours', get name() { return tr('monitoring.diskHealth.tongDianTime') }, keys: [['power_on_hours']] },
+  { id: 'powerCycles', get name() { return tr('monitoring.diskHealth.tongDianCiShu') }, keys: [['power_cycles']] },
   { id: 'sensors', get name() { return tr('monitoring.diskHealth.controllerAndSensors') }, get keys() { return [['controller_temperature', tr('monitoring.diskHealth.zhuKongWenDu')]] } },
-  { id: 'bytesWritten', get name() { return tr('monitoring.diskHealth.leiJiXieRu') }, get keys() { return [['bytes_written', tr('monitoring.diskHealth.xieRuLiang')]] } },
-  { id: 'bytesRead', get name() { return tr('monitoring.diskHealth.leiJiRead') }, get keys() { return [['bytes_read', tr('monitoring.diskHealth.readLiang')]] } },
+  { id: 'bytesWritten', get name() { return tr('monitoring.diskHealth.leiJiXieRu') }, keys: [['bytes_written']] },
+  { id: 'bytesRead', get name() { return tr('monitoring.diskHealth.leiJiRead') }, keys: [['bytes_read']] },
   { id: 'selfTest', get name() { return tr('monitoring.diskHealth.latestSelfTest') }, keys: [] },
   { id: 'mediaErrors', get name() { return tr('monitoring.diskHealth.meiTiYuError') }, get keys() { return [['media_errors', tr('monitoring.diskHealth.jieZhiError')], ['error_log_entries', tr('monitoring.diskHealth.errorRiZhiTiaoMu')], ['udma_crc_errors', 'UDMA CRC']] } },
-  { id: 'endurance', get name() { return tr('monitoring.diskHealth.canKaoShengYuShouMing') }, get keys() { return [['remaining_life', tr('monitoring.diskHealth.deviceNaiJiuDuCanKao')]] } },
+  { id: 'endurance', get name() { return tr('monitoring.diskHealth.canKaoShengYuShouMing') }, keys: [['remaining_life']] },
 ]
 const errorNames: Record<string, string> = {
   get media_errors() { return tr('monitoring.diskHealth.jieZhiError') }, get error_log_entries() { return tr('monitoring.diskHealth.errorRiZhiTiaoMu') }, get critical_warning() { return tr('monitoring.diskHealth.nvmeYanZhongJingGao') },
@@ -106,7 +111,38 @@ const supplementary = computed(() => [
   ['unsafe_shutdowns', tr('monitoring.diskHealth.feiZhengChangGuanJi')], ['warning_temp_minutes', tr('monitoring.diskHealth.jingGaoWenDuLeiJi')],
   ['critical_temp_minutes', tr('monitoring.diskHealth.linJieWenDuLeiJi')], ['critical_warning', 'NVMe Critical Warning'],
 ])
-function label(value: string) { return statusLabels[value] ?? value }
+function label(value?: string) {
+  return value && Object.prototype.hasOwnProperty.call(statusLabels, value) ? statusLabels[value] : ''
+}
+function collectionLabel(row: Disk) {
+  if (row.status === 'partial' || row.status === 'sleeping') return label(row.status)
+  return label(row.code) || label(row.status) || '—'
+}
+function selfTestLabel(test: Disk['self_test']) {
+  const result = test.result?.trim()
+  if (result && result.toLowerCase() !== 'unknown') return result
+  return smartSelfTest(test.outcome) || (['ok', 'unsupported'].includes(test.status) ? '' : label(test.status))
+}
+const visibleGroups = computed(() => {
+  const row = disk.value
+  if (!row) return []
+  return groups.map(group => ({
+    ...group,
+    keys: group.keys.filter(([key]) => row.metrics[key]?.value != null),
+  })).filter(group => group.keys.length
+    || (group.id === 'sensors' && row.sensors?.some(sensor => sensor.value != null))
+    || (group.id === 'selfTest' && (selfTestLabel(row.self_test) || row.self_test.hours)))
+})
+const extraMetrics = computed(() => supplementary.value.filter(([key]) => disk.value?.metrics[key]?.value != null))
+
+function diskIdentity(row: Disk, details = false) {
+  const path = smartIdentity(row.model) && row.model !== row.path ? row.path : ''
+  return smartIdentity(path, row.protocol, details ? row.serial : '')
+}
+const snapshotIssue = computed(() => {
+  const snapshot = current.value?.snapshot
+  return snapshot?.code ? label(snapshot.code) || label(snapshot.status) || tr('monitoring.diskHealth.caiJiUnavailable') : ''
+})
 function age(at?: string): string {
   if (!at) return tr('monitoring.diskHealth.notYetCaiJi')
   const seconds = Math.max(0, Math.floor((clock.value - Date.parse(at)) / 1000))
@@ -158,7 +194,7 @@ async function readRaw() {
     const data = await request<{ text: string; code?: string; truncated: boolean }>({ url: `/api/hosts/${props.hostId}/smart/${disk.value.id}/raw`, signal: abort.signal })
     rawText.value = data.text
     rawTruncated.value = data.truncated
-    if (data.code) rawError.value = label(data.code)
+    if (data.code) rawError.value = label(data.code) || tr('monitoring.diskHealth.readFailed')
   } catch (cause) { rawError.value = formError(cause) }
   finally { rawLoading.value = false }
 }
@@ -226,31 +262,31 @@ onBeforeUnmount(() => {
       :toolbar-target="historyToolbar"
     />
     <template v-else>
-    <p v-if="current && (!current.enabled || current.policy_state !== 'collecting')" class="oc-muted" role="status">
+    <p v-if="current && (!current.enabled || (current.policy_state !== 'collecting' && label(current.policy_state)))" class="oc-muted" role="status">
       {{ current.enabled ? label(current.policy_state) : tr('monitoring.diskHealth.ciPanCaiJiYiGuanBi') }}
-      <span v-if="!current.enabled && current.policy_state !== 'stopped'"> · {{ label(current.policy_state) }}</span>
+      <span v-if="!current.enabled && current.policy_state !== 'stopped' && label(current.policy_state)"> · {{ label(current.policy_state) }}</span>
     </p>
     <p v-if="current?.received_at && !online" class="oc-muted">
       {{ tr('monitoring.diskHealth.agentLiXianXianShiZuiHouShuJu', { date: new Date(current.received_at).toLocaleString(locale) }) }}
     </p>
-    <p v-if="current?.snapshot.code" role="status">{{ label(current.snapshot.code) }}</p>
+    <p v-if="snapshotIssue && current?.snapshot.disks.length" role="status">{{ snapshotIssue }}</p>
     <p v-if="current?.snapshot.truncated" role="status">{{ tr('monitoring.diskHealth.deviceShuLiangChaoChuCaiJiShangXian') }}</p>
-    <CollectionState v-if="error || !current || current.enabled || current.snapshot.disks.length" class="smart-current" :loading="loading && !current" :count="current?.snapshot.disks.length ?? 0" :error="error" :empty-text="tr('monitoring.diskHealth.zanWuAvailableCiPanJianKangShuJu')" @retry="load">
+    <CollectionState v-if="error || !current || current.enabled || current.snapshot.disks.length" class="smart-current" :loading="loading && !current" :count="current?.snapshot.disks.length ?? 0" :error="error" :empty-text="snapshotIssue || tr('monitoring.diskHealth.zanWuAvailableCiPanJianKangShuJu')" @retry="load">
       <el-table v-responsive-table class="oc-list-surface" :data="current?.snapshot.disks ?? []" @row-click="openDetails">
         <el-table-column class-name="oc-mobile-primary" :label="tr('monitoring.diskHealth.ciPan')" min-width="180">
           <template #default="{ row }">
-            <el-button link type="primary" @click.stop="openDetails(row)">{{ row.model || row.path }}</el-button>
-            <div class="oc-muted">{{ row.path }} · {{ row.protocol }}</div>
+            <el-button link type="primary" @click.stop="openDetails(row)">{{ smartIdentity(row.model) || row.path }}</el-button>
+            <div v-if="diskIdentity(row)" class="oc-muted">{{ diskIdentity(row) }}</div>
           </template>
         </el-table-column>
         <el-table-column :label="tr('monitoring.diskHealth.rongLiang')" width="120">
           <template #default="{ row }">{{ value(row.capacity) }}</template>
         </el-table-column>
         <el-table-column :label="tr('monitoring.diskHealth.jianKang')" width="100">
-          <template #default="{ row }">{{ label(row.health) }}</template>
+          <template #default="{ row }">{{ smartHealth(row.health) || '—' }}</template>
         </el-table-column>
         <el-table-column :label="tr('monitoring.diskHealth.caiJi')" min-width="192">
-          <template #default="{ row }">{{ label(row.status) }}</template>
+          <template #default="{ row }">{{ collectionLabel(row) }}</template>
         </el-table-column>
         <el-table-column :label="tr('monitoring.diskHealth.wenDu')" width="112">
           <template #default="{ row }">
@@ -268,23 +304,24 @@ onBeforeUnmount(() => {
     </template>
     <FormDialog
       v-model="detailsOpen"
-      :title="disk?.model || disk?.path || tr('monitoring.diskHealth.ciPanXiangQing')"
+      :title="smartIdentity(disk?.model) || disk?.path || tr('monitoring.diskHealth.ciPanXiangQing')"
       width="80dvw"
       class="smart-detail-dialog"
       align-center
     >
       <template v-if="disk">
-        <div class="smart-heading smart-detail-heading">
-          <p class="oc-muted smart-identity">{{ disk.path }} · {{ disk.protocol }} · {{ disk.serial || tr('monitoring.diskHealth.wuXuLieHao') }}</p>
+        <div v-if="diskIdentity(disk, true)" class="smart-heading smart-detail-heading">
+          <p class="oc-muted smart-identity">{{ diskIdentity(disk, true) }}</p>
         </div>
-        <p class="oc-muted">
+        <p v-if="disk.code && !disk.full_received_at && !disk.sampled_at && !disk.temperature_at" class="oc-muted">{{ collectionLabel(disk) }}</p>
+        <p v-else class="oc-muted">
           {{ tr('monitoring.diskHealth.wanZhengInformation', { description: age(disk.full_received_at ?? disk.sampled_at) }) }}
-          <span v-if="expired(disk.expires_at, disk.sampled_at, disk.full_received_at)"> {{ tr('monitoring.diskHealth.yiExpired') }}</span>
-          <span v-if="disk.temperature_at"> {{ tr('monitoring.diskHealth.wenDuDescriptionDescription2', { description: age(disk.temperature_received_at ?? disk.temperature_at), description2: temperatureExpired(disk) ? tr('monitoring.diskHealth.yiExpired2') : '' }) }}</span>
+          <span v-if="(disk.full_received_at || disk.sampled_at) && expired(disk.expires_at, disk.sampled_at, disk.full_received_at)"> {{ tr('monitoring.diskHealth.yiExpired') }}</span>
+          <span v-if="disk.temperature_at && (disk.temperature_at !== disk.sampled_at || temperatureExpired(disk) !== expired(disk.expires_at, disk.sampled_at, disk.full_received_at))"> {{ tr('monitoring.diskHealth.wenDuDescriptionDescription2', { description: age(disk.temperature_received_at ?? disk.temperature_at), description2: temperatureExpired(disk) ? tr('monitoring.diskHealth.yiExpired2') : '' }) }}</span>
         </p>
         <dl class="smart-metrics smart-summary">
-          <div><dt>{{ tr('monitoring.diskHealth.wenDu') }}</dt><dd>{{ temperatureExpired(disk) ? tr('monitoring.diskHealth.shangCi') : '' }}{{ value(disk.metrics.temperature) }}</dd></div>
-          <div><dt>{{ tr('monitoring.diskHealth.jianKang') }}</dt><dd>{{ label(disk.health) }}</dd></div>
+          <div v-if="disk.metrics.temperature?.value != null"><dt>{{ tr('monitoring.diskHealth.wenDu') }}</dt><dd>{{ temperatureExpired(disk) ? tr('monitoring.diskHealth.shangCi') : '' }}{{ value(disk.metrics.temperature) }}</dd></div>
+          <div v-if="smartHealth(disk.health)"><dt>{{ tr('monitoring.diskHealth.jianKang') }}</dt><dd>{{ smartHealth(disk.health) }}</dd></div>
           <div v-if="disk.metrics.remaining_life?.value != null"><dt>{{ tr('monitoring.diskHealth.canKaoShouMing') }}</dt><dd>{{ value(disk.metrics.remaining_life) }}</dd></div>
           <template v-for="key in ['media_errors', 'error_log_entries', 'critical_warning', 'reallocated_sectors', 'pending_sectors', 'uncorrectable_sectors']" :key="key">
             <div v-if="disk.metrics[key]?.value && disk.metrics[key]?.value !== '0'">
@@ -296,20 +333,24 @@ onBeforeUnmount(() => {
           <el-button @click="detailsOpen = false; tab = 'history'">{{ tr('monitoring.diskHealth.chaKanCiPanLiShi') }}</el-button>
           <el-button :disabled="!online || !current?.enabled || rawLoading" @click="readRaw">{{ tr('monitoring.diskHealth.chaKanYuanShiSmartOutput') }}</el-button>
         </div>
-        <details class="all-metrics" :key="disk.id">
+        <details v-if="visibleGroups.length || extraMetrics.length" class="all-metrics" :key="disk.id">
           <summary>{{ tr('monitoring.diskHealth.quanBuZhiBiao') }}</summary>
         <dl class="smart-metrics">
-          <div v-for="group in groups" :key="group.id">
+          <div v-for="group in visibleGroups" :key="group.id">
             <dt>{{ group.name }}</dt>
-            <dd v-for="[key, name] in group.keys" :key="key" :title="disk.metrics[key]?.value ?? ''">{{ name }}{{ punctuation.colon }}{{ value(disk.metrics[key], key) }}</dd>
+            <dd v-for="[key, name] in group.keys" :key="key" :title="disk.metrics[key]?.value ?? ''"><template v-if="name">{{ name }}{{ punctuation.colon }}</template>{{ value(disk.metrics[key], key) }}</dd>
             <template v-if="group.id === 'sensors'">
-              <dd v-for="(sensor, i) in disk.sensors" :key="i">{{ tr('monitoring.diskHealth.chuanGanQi', { i: i + 1, value: value(sensor) }) }}</dd>
+              <template v-for="(sensor, i) in disk.sensors" :key="i">
+                <dd v-if="sensor.value != null">{{ tr('monitoring.diskHealth.chuanGanQi', { i: i + 1, value: value(sensor) }) }}</dd>
+              </template>
             </template>
-            <dd v-if="group.id === 'selfTest'">{{ disk.self_test.result || label(disk.self_test.status) }}<span v-if="disk.self_test.hours"> {{ tr('monitoring.diskHealth.tongDianXiaoShi', { hours: disk.self_test.hours }) }}</span></dd>
+            <dd v-if="group.id === 'selfTest'">
+              {{ [selfTestLabel(disk.self_test), disk.self_test.hours && tr('monitoring.diskHealth.tongDianXiaoShi', { hours: disk.self_test.hours })].filter(Boolean).join(' · ') }}
+            </dd>
           </div>
         </dl>
         <dl class="smart-metrics smart-extra">
-          <div v-for="[key, name] in supplementary" :key="key">
+          <div v-for="[key, name] in extraMetrics" :key="key">
             <dt>{{ name }}</dt>
             <dd>{{ value(disk.metrics[key]) }}</dd>
           </div>
@@ -377,6 +418,9 @@ onBeforeUnmount(() => {
 }
 .smart-heading h2, .smart-heading h3 {
   margin: 0;
+}
+.smart-metrics:empty {
+  display: none;
 }
 .smart-metrics {
   display: grid;

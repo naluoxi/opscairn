@@ -124,8 +124,13 @@ export function isPrimaryNetwork(network: NetworkStats) {
 }
 
 export function networkRoleLabel(network: NetworkStats) {
+  const member = network.master ? tr('monitoring.monitoringView.chengYuan', { master: network.master }) : ''
+  return [networkRole(network), member].filter(Boolean).join(' · ')
+}
+
+function networkRole(network: NetworkStats) {
   if (network.role === 'NETWORK_ROLE_UPLINK') return tr('monitoring.monitoring.jiRuShangLianZongLiang')
   if (network.role === 'NETWORK_ROLE_LOGICAL') return tr('monitoring.monitoring.luoJiJieKou')
   if (network.role === 'NETWORK_ROLE_INTERNAL' || network.loopback) return tr('monitoring.monitoring.neiBuJieKou')
-  return tr('monitoring.monitoring.weiFenLei')
+  return ''
 }

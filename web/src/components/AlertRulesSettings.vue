@@ -135,8 +135,8 @@ async function save(editor: RuleEditor) {
     const response = (cause as { response?: { status?: number } }).response
     editor.conflict = !response || response.status === 409
     editor.error = !response
-      ? tr('alerts.alertRulesSettings.saveResultCannotConfirmCurrentInputYiBaoLiu')
-      : editor.conflict ? tr('alerts.alertRulesSettings.ruleYiGengGaiCurrentInputYiBaoLiu') : formError(cause)
+      ? tr('common.status.unknown')
+      : editor.conflict ? tr('alerts.alertPresentation.ruleYiGengGai') : formError(cause)
     invalidate(cause)
   } finally {
     editor.saving = false

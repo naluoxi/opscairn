@@ -19,11 +19,16 @@ export const alertKinds: Array<{ value: AlertKind; label: string }> = [
   { value: 'smart_self_test', get label() { return tr('alerts.alertPresentation.zuiJinZiJianFailed') } },
 ]
 
+function labelFor(labels: Record<string, string>, key: string, fallback = '—'): string {
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : fallback
+}
+
 export function alertKindLabel(kind: string): string {
-  return alertKinds.find((item) => item.value === kind)?.label ?? tr('alerts.alertPresentation.unknownAlert')
+  return alertKinds.find((item) => item.value === kind)?.label ?? '—'
 }
 
 export function alertUnit(kind: AlertKind): string {
+  if (!alertKinds.some(item => item.value === kind)) return ''
   if (kind === 'agent_data_timeout') return tr('alerts.alertPresentation.miao')
   if (kind === 'smart_temperature') return '°C'
   if (kind === 'smart_health' || kind === 'smart_self_test') return ''
@@ -54,30 +59,30 @@ export function alertGrowth(kind: AlertKind): boolean {
   return kind.startsWith('smart_') && !alertBinary(kind) && !['smart_temperature', 'smart_life', 'smart_spare'].includes(kind)
 }
 
-export function alertRecovery(rule: AlertRule): string {
+export function alertRecovery(rule: Pick<AlertRule, 'kind' | 'recovery_threshold'>): string {
   return alertGrowth(rule.kind) ? tr('alerts.alertPresentation.lianXuLiangCiWuZengZhang') : alertValue(rule.kind, rule.recovery_threshold)
 }
 
 export function alertValue(kind: AlertKind, value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—'
-  if (kind === 'smart_health') return value === 0 ? tr('alerts.alertPresentation.mingQueZhengChang') : tr('alerts.alertPresentation.jianKangYiChang')
+  if (kind === 'smart_health') return value === 0 ? tr('alerts.alertPresentation.jianKang') : tr('alerts.alertPresentation.jianKangYiChang')
   if (kind === 'smart_self_test') return value === 0 ? tr('alerts.alertPresentation.ziJianTongGuo') : tr('alerts.alertPresentation.ziJianFailed')
   return `${Number(value.toFixed(1))}${kind === 'agent_data_timeout' ? tr('alerts.alertPresentation.miao2') : alertUnit(kind)}`
 }
 
 export function alertPhase(event: AlertEvent): string {
-  return { firing: tr('alerts.alertPresentation.chuFa'), recovered: tr('alerts.alertPresentation.restore'), closed: tr('alerts.alertPresentation.close') }[event.phase] ?? tr('alerts.alertPresentation.unknownShiJian')
+  return labelFor({ firing: tr('alerts.alertPresentation.chuFa'), recovered: tr('alerts.alertPresentation.restore'), closed: tr('alerts.alertPresentation.close') }, event.phase)
 }
 
 export function alertIncidentState(state: string): string {
   const labels: Record<string, string> = { active: tr('alerts.alertPresentation.alertZhong'), recovered: tr('alerts.alertPresentation.yiRestore'), closed: tr('alerts.alertPresentation.yiGuanBi') }
-  return labels[state] ?? tr('alerts.alertPresentation.unknownStatus')
+  return labelFor(labels, state)
 }
 
 export function alertReason(reason: string, kind?: AlertKind): string {
-  if (reason === 'recovered' && kind?.startsWith('smart_') && !['smart_health', 'smart_self_test', 'smart_temperature', 'smart_life', 'smart_spare'].includes(kind)) return tr('alerts.alertPresentation.zengZhangYiTingZhi')
+  if (reason === 'recovered' && kind && alertGrowth(kind)) return tr('alerts.alertPresentation.zengZhangYiTingZhi')
   const labels: Record<string, string> = {
-    threshold_exceeded: tr('alerts.alertPresentation.chaoGuoYuZhi'),
+    threshold_exceeded: tr('alerts.alertPresentation.triggerMet'),
     maintenance_ended: tr('alerts.alertPresentation.weiHuJieShuHouRengYiChang'),
     data_timeout: tr('alerts.alertPresentation.weiShouDaoXinCaiYang'),
     recovered: tr('alerts.alertPresentation.restoreZhengChang'),
@@ -85,7 +90,7 @@ export function alertReason(reason: string, kind?: AlertKind): string {
     source_changed: tr('alerts.alertPresentation.agentYiGengHuan'),
     source_removed: tr('alerts.alertPresentation.agentYiYiChu'),
   }
-  return labels[reason] ?? tr('alerts.alertPresentation.statusYiBianHua')
+  return labelFor(labels, reason)
 }
 
 export type AlertRuleField = 'threshold' | 'recovery_threshold' | 'hold_seconds'
@@ -138,10 +143,10 @@ export function alertRuleError(rule: AlertRule, field?: AlertRuleField): string 
 }
 
 export function deliveryState(status: AlertDelivery['status']): string {
-  return { pending: tr('alerts.alertPresentation.dengDaiFaSong'), sending: tr('alerts.alertPresentation.faSongZhong'), delivered: tr('alerts.alertPresentation.yiFaSong'), failed: tr('alerts.alertPresentation.faSongFailed'), cancelled: tr('alerts.alertPresentation.cancelled') }[status] ?? tr('alerts.alertPresentation.unknownStatus')
+  return labelFor({ pending: tr('alerts.alertPresentation.dengDaiFaSong'), sending: tr('alerts.alertPresentation.faSongZhong'), delivered: tr('alerts.alertPresentation.yiFaSong'), failed: tr('alerts.alertPresentation.faSongFailed'), cancelled: tr('alerts.alertPresentation.cancelled') }, status)
 }
 
-export function deliveryCode(code: string): string {
+export function deliveryCode(code: string, fallback = tr('alerts.alertPresentation.faSongFailed')): string {
   const labels: Record<string, string> = {
     config_changed: tr('alerts.alertPresentation.notificationConfigYiGengGai'),
     maintenance: tr('alerts.alertPresentation.weiHuJingMo'),
@@ -158,7 +163,7 @@ export function deliveryCode(code: string): string {
     unexpected_status: tr('alerts.alertPresentation.jieShouDuanReturnYiChangStatus'),
     retry_exhausted: tr('alerts.alertPresentation.zhongShiCiShuYiYongWan'),
   }
-  return labels[code] ?? tr('alerts.alertPresentation.faSongFailed')
+  return labelFor(labels, code, fallback)
 }
 
 export function alertTime(value?: string | null): string {

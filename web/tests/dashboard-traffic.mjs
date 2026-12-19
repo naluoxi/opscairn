@@ -5,6 +5,10 @@ const server = await createSSRTestServer()
 try {
   const { cumulativeReceive, cumulativeSend, dashboardNetworkTrafficChart } =
     await server.ssrLoadModule('/src/networkRates.ts')
+  const { networkRoleLabel } = await server.ssrLoadModule('/src/apis/monitoring.ts')
+  assert.equal(networkRoleLabel({ role: 'NETWORK_ROLE_UNKNOWN' }), '')
+  assert.equal(networkRoleLabel({ role: 'NETWORK_ROLE_UNKNOWN', master: 'bond0' }), 'bond0 成员')
+  assert.equal(networkRoleLabel({ role: 'NETWORK_ROLE_INTERNAL', master: 'bond0' }), '内部接口 · bond0 成员')
   const start = Date.UTC(2026, 0, 1)
   const width = 300000
   const time = bucket => new Date(start + bucket * width).toISOString()
