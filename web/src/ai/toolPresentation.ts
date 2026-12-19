@@ -295,6 +295,8 @@ export function toolPresentation(
       if (isNetworkRate(metrics.network_receive_bps)) field(tr('monitoring.workspaceStatus.receive'), rates.receive)
     }
     field(tr('ai.toolPresentation.connectionShu'), metrics.connection_count)
+    field(tr('monitoring.monitoringView.protocolConnections', { protocol: 'TCP' }), metrics.tcp_connection_count)
+    field(tr('monitoring.monitoringView.protocolConnections', { protocol: 'UDP' }), metrics.udp_connection_count)
     field(tr('ai.toolPresentation.jinChengShu'), metrics.process_count)
     field(tr('ai.toolPresentation.yunXingTimeMiao'), metrics.uptime_seconds)
     field(tr('ai.toolPresentation.caiYangTime'), metrics.sampled_at)
@@ -358,6 +360,9 @@ export function toolPresentation(
     const values = record(history.values)
     const labels = {
       cpu: metricLabels.cpu_percent, memory: tr('ai.toolPresentation.neiCun'), disk: tr('ai.toolPresentation.ciPan'), ...metricLabels,
+      connections: tr('ai.toolPresentation.connectionShu'),
+      tcp_connections: tr('monitoring.monitoringView.protocolConnections', { protocol: 'TCP' }),
+      udp_connections: tr('monitoring.monitoringView.protocolConnections', { protocol: 'UDP' }),
       network_send_bps: tr('ai.toolPresentation.wangLuoFaSongBS'),
       network_receive_bps: tr('ai.toolPresentation.wangLuoJieShouBS'),
     }

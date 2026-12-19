@@ -168,6 +168,7 @@ export default {
   "monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang": "此時段暫無已確認的上聯取樣",
   "monitoring.monitoringView.ciTimeDuanZanWuCaiYang": "此時間段暫無取樣",
   "monitoring.monitoringView.connectionShu": "連線數",
+  "monitoring.monitoringView.protocolConnections": "{protocol} 連線數",
   "monitoring.monitoringView.cpuHeShu": "CPU 核心數",
   "monitoring.monitoringView.cpuShiYongLu": "CPU 使用率",
   "monitoring.monitoringView.cpuXingHao": "CPU 型號",

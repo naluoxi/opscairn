@@ -37,6 +37,7 @@ const nodes = hosts.map((host, index) => ({
 const wallpaper = '<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="820"><rect width="100%" height="100%" fill="#b8d8e3"/><circle cx="1120" cy="145" r="400" fill="#86c0c1"/><circle cx="520" cy="670" r="430" fill="#c4cbef"/></svg>'
 const routes = {
   '/api/hosts': hosts,
+  '/api/alerts/active-hosts': ['1', '3'],
   '/api/alerts/events': { items: [{ host_id: '1' }, { host_id: '3' }] },
   '/api/account/appearance': { version: '0', media: {} },
   '/api/settings/watermark': { value: { enabled: false } },

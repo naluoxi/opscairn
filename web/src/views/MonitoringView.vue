@@ -204,8 +204,14 @@ onUnmounted(() => {
             </dd>
             <dt>{{ tr('monitoring.monitoringView.jinChengShu') }}</dt>
             <dd>{{ details?.process_count ?? '—' }}</dd>
-            <dt>{{ tr('monitoring.monitoringView.connectionShu') }}</dt>
-            <dd>{{ details?.connection_count ?? '—' }}</dd>
+            <template v-if="details?.connection_count != null || details?.unavailable?.includes('connection_count')">
+              <dt>{{ tr('monitoring.monitoringView.connectionShu') }}</dt>
+              <dd>{{ details?.connection_count ?? '—' }}</dd>
+            </template>
+            <template v-else>
+              <dt>{{ tr('monitoring.monitoringView.protocolConnections', { protocol: 'TCP / UDP' }) }}</dt>
+              <dd>{{ details?.tcp_connection_count ?? '—' }} / {{ details?.udp_connection_count ?? '—' }}</dd>
+            </template>
             <dt>{{ tr('monitoring.monitoringView.shangLianLeiJiJieShouFaSong') }}</dt>
             <dd>{{ bytes(totals && (totals.bytes_recv ?? '0')) }} / {{ bytes(totals && (totals.bytes_sent ?? '0')) }}</dd>
             <dt>{{ tr('monitoring.monitoringView.shangLianJieShouFaSongSuLu') }}</dt>

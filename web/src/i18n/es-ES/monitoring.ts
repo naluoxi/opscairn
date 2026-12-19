@@ -168,6 +168,7 @@ export default {
   "monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang": "No hay muestras confirmadas de enlace ascendente en este periodo.",
   "monitoring.monitoringView.ciTimeDuanZanWuCaiYang": "No hay muestras en este periodo.",
   "monitoring.monitoringView.connectionShu": "Número de conexiones",
+  "monitoring.monitoringView.protocolConnections": "Número de conexiones {protocol}",
   "monitoring.monitoringView.cpuHeShu": "Núcleos de CPU",
   "monitoring.monitoringView.cpuShiYongLu": "Uso de CPU",
   "monitoring.monitoringView.cpuXingHao": "Modelo de CPU",

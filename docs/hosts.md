@@ -15,6 +15,8 @@ The **Dashboard** shows Agent availability, unresolved alerts, live uplink rates
 
 Open a host for CPU, memory, disk and network figures and charts covering anything from the last hour to the last 30 days. The Panel keeps raw samples for 24 hours, 1-minute averages for 7 days and 5-minute averages for 30 days.
 
+**TCP / UDP connection counts** exclude Unix sockets. A dash means the value is unavailable. Older Agents and historical samples keep their original total. Upgrade the Panel before upgrading Agents.
+
 Network charts on host and public node detail pages show upload and download rates on the left and recorded byte totals for the selected window as dashed lines on the right. The Panel can recover the total bytes across a gap when successive reports establish the same host boot and uplink counters. It assigns the difference to the ending sample without reconstructing the intervening speeds. An interval must fit entirely within the window to contribute. Archived sums are excluded if their bucket or any interval in it crosses a window boundary.
 
 ![Host details with system information and resource history](assets/en/host.webp)

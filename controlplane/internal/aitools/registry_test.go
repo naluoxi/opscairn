@@ -41,3 +41,25 @@ func TestLatestMetricsOnlySelectOperationalFacts(t *testing.T) {
 		t.Fatal("unselected inventory text reached tool output")
 	}
 }
+
+func TestLatestMetricsKeepsTransportCountsSeparate(t *testing.T) {
+	for _, input := range []string{
+		`{"connection_count":7}`,
+		`{"tcp_connection_count":0,"udp_connection_count":3}`,
+		`{"udp_connection_count":0}`,
+		`{}`,
+	} {
+		got := latestMetrics(&inventory.MetricView{Details: json.RawMessage(input)})
+		var want map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(input), &want); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"connection_count", "tcp_connection_count", "udp_connection_count"} {
+			value, exists := got[key]
+			raw, present := want[key]
+			if exists != present || present && string(value.(json.RawMessage)) != string(raw) {
+				t.Fatalf("%s from %s: got %v", key, input, value)
+			}
+		}
+	}
+}

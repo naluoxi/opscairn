@@ -286,7 +286,7 @@ func latestMetrics(metric *inventory.MetricView) map[string]any {
 	if json.Unmarshal(metric.Details, &details) != nil {
 		return out
 	}
-	for _, key := range []string{"memory", "swap", "load", "connection_count", "process_count"} {
+	for _, key := range []string{"memory", "swap", "load", "connection_count", "tcp_connection_count", "udp_connection_count", "process_count"} {
 		if value, ok := details[key]; ok {
 			out[key] = value
 		}

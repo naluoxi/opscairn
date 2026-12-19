@@ -53,10 +53,12 @@ func (r *Registry) alertContext(ctx context.Context, actor *auth.User, call Call
 		"metric_units": map[string]string{
 			"cpu": "%", "memory": "%", "disk": "%", "swap": "%",
 			"load1": "load", "load5": "load", "load15": "load",
-			"connections": "count", "processes": "count", "net_recv": "B/s", "net_send": "B/s",
+			"connections": "count", "tcp_connections": "count", "udp_connections": "count",
+			"processes": "count", "net_recv": "B/s", "net_send": "B/s",
 			"net_uplink_recv": "B/s", "net_uplink_send": "B/s",
 		},
 		"network_metric_meanings": map[string]string{
+			"connections":                     "Legacy count, may include non-TCP/UDP sockets.",
 			"net_recv/net_send":               "Legacy non-loopback interface totals; may include internal traffic and duplicates.",
 			"net_uplink_recv/net_uplink_send": "Confirmed host uplinks only.",
 		},
