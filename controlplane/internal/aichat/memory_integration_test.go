@@ -204,6 +204,14 @@ func TestUnknownMemoryWriteStopsOtherWritesAndDisablesFurtherTools(t *testing.T)
 	if err := f.db.QueryRow("SELECT count(*) FROM ai_tool_calls WHERE turn_id=$1", run.turn.ID).Scan(&calls); err != nil || calls != 1 {
 		t.Fatal("a second memory mutation was started after an unknown result", err)
 	}
+	var outcome, auditContext string
+	if err := f.db.QueryRow(`SELECT detail->>'outcome', detail->>'context' FROM audit_logs
+WHERE action='ai.tool.finish' AND target=$1`, fmt.Sprint(run.turn.ID)).Scan(&outcome, &auditContext); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != "unknown" || !strings.HasSuffix(auditContext, " status=unknown") {
+		t.Fatalf("unknown memory write was audited as %q (%s)", outcome, auditContext)
+	}
 }
 
 func TestRepeatedInTurnCompactionRetainsReadProgress(t *testing.T) {
