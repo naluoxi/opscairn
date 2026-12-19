@@ -80,7 +80,7 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 		item.Close()
 		return nil, err
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), fmt.Sprint(connection)); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), auth.UserAudit(actor.ID, "requested", fmt.Sprint(connection))); err != nil {
 		return fail(err)
 	}
 	db, err := s.open(lifetime, c)
@@ -165,7 +165,7 @@ func (s *ExecutionSession) applyWithSQLFacts(ctx context.Context, actor *auth.Us
 			return result, revision, state, err
 		}
 	}
-	if err := s.service.audit.Audit(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), ""); err != nil {
+	if err := s.service.audit.AuditEvent(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return result, 0, "", err
 	}
 	if action != "rollback" {

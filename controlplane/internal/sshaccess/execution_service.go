@@ -86,7 +86,7 @@ FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id WHERE c.id=$1 
 	if err != nil {
 		return result, ErrNotFound
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "ssh.execution.requested", fmt.Sprint(target.ID), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "ssh.execution.requested", fmt.Sprint(target.ID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return result, err
 	}
 	plain, err := s.vault.Open(strconv.FormatInt(int64(credential), 10), encrypted)

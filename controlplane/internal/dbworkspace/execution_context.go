@@ -47,7 +47,7 @@ func (s *Service) GetExecutionSessionContext(ctx context.Context, actor *auth.Us
 		item.Close()
 		return unknown, authz.ErrDenied
 	}
-	if err := s.audit.Audit(ctx, actor.Username, "database.execution.context", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.context", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return unknown, err
 	}
 	if !item.initialize.TryLock() {

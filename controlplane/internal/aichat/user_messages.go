@@ -140,7 +140,7 @@ func (s *Service) SubmitMessage(ctx context.Context, actor *auth.User, token str
 		}
 		return UserMessage{}, err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.message.receive", fmt.Sprint(conversation), fmt.Sprintf("message=%d mode=%s target_turn=%d", id, in.Mode, in.TargetTurnID)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.message.receive", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("message=%d mode=%s target_turn=%d", id, in.Mode, in.TargetTurnID))); err != nil {
 		return UserMessage{}, err
 	}
 	s.mu.Lock()
@@ -213,7 +213,7 @@ func (s *Service) CancelMessage(ctx context.Context, actor *auth.User, token str
 	if _, err := tx.ExecContext(ctx, "UPDATE ai_user_messages SET status='cancelled',error='已取消，未纳入上下文' WHERE id=$1", id); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.message.cancel", fmt.Sprint(conversation), fmt.Sprintf("message=%d", id)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.message.cancel", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("message=%d", id))); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

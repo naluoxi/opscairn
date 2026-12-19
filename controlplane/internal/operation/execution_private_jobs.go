@@ -200,7 +200,7 @@ WHERE id=$1 AND user_id=$4 AND status='unknown'`, id, status, s.vault.Seal("exec
 		return ExecutionOutcome{Data: sealed.ResultVersion.project(latest, true), Refs: []ResourceRef{sealed.Binding.Resource},
 			Failed: status == "failed" || status == "cancelled" || status == "unknown", Stop: status == "unknown"}, nil
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), "retained_private_result"); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_private_result")); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {

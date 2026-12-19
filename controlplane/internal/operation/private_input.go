@@ -165,7 +165,7 @@ func (s *ExecutionService) persistInput(ctx context.Context, actor *auth.User, l
 	if err != nil {
 		return v, err
 	}
-	if err = s.audit.AuditInTx(ctx, tx, actor.Username, "execution.private_input."+action, fmt.Sprint(v.ID), ""); err != nil {
+	if err = s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.private_input."+action, fmt.Sprint(v.ID), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return v, err
 	}
 	return v, tx.Commit()
@@ -187,7 +187,7 @@ func (s *ExecutionService) RevokePrivateInput(ctx context.Context, actor *auth.U
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return authz.ErrNotFound
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.private_input.revoke", fmt.Sprint(id), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.private_input.revoke", fmt.Sprint(id), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return err
 	}
 	return tx.Commit()

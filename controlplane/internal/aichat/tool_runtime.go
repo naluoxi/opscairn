@@ -252,7 +252,7 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		return aitools.Outcome{}, err
 	}
 	// Parameters/results are intentionally excluded from the ordinary audit.
-	if err := s.audit.AuditInTx(r.ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), fmt.Sprintf("tool=%d", view.ID)); err != nil {
+	if err := s.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), auth.UserAudit(r.actor.ID, "dispatched", fmt.Sprintf("tool=%d", view.ID))); err != nil {
 		return aitools.Outcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -339,7 +339,7 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		}
 	}
 	view.Result = outcome.Data
-	if err := s.audit.Audit(r.ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), fmt.Sprintf("tool=%d status=%s", view.ID, view.Status)); err != nil {
+	if err := s.audit.AuditEvent(r.ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), auth.CompletionAudit(r.actor.ID, view.Status, fmt.Sprintf("tool=%d status=%s", view.ID, view.Status))); err != nil {
 		log.Printf("[ai] tool finish audit failed tool_id=%d turn_id=%d", view.ID, r.turn.ID)
 	}
 	finished := view

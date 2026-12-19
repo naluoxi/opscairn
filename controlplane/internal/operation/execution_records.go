@@ -135,7 +135,7 @@ AND turn_id IN (SELECT id FROM ai_turns WHERE conversation_id=$3)`, tool, string
 			return view, ErrExecution
 		}
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.policy."+view.Decision, fmt.Sprint(view.ID), string(mode)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.policy."+view.Decision, fmt.Sprint(view.ID), auth.UserAudit(actor.ID, decisionOutcome(view.Decision), string(mode))); err != nil {
 		return view, err
 	}
 	return view, tx.Commit()
@@ -239,7 +239,7 @@ AND EXISTS(SELECT 1 FROM execution_sessions WHERE id=$7 AND revision=$6 AND stat
 	if err != nil || count != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.dispatched", fmt.Sprint(operation), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.dispatched", fmt.Sprint(operation), auth.UserAudit(actor.ID, "dispatched", "")); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -288,6 +288,20 @@ func (s *ExecutionService) saveSession(ctx context.Context, item *managedExecuti
 	return err
 }
 
+// The outcome describes the decision itself, before any command runs.
+func decisionOutcome(decision string) string {
+	switch decision {
+	case "allowed", "approved":
+		return "succeeded"
+	case "denied", "failed":
+		return decision
+	case "ask", "pending":
+		return "requested"
+	default:
+		return "unknown"
+	}
+}
+
 func (s *ExecutionService) finish(actor *auth.User, operation idgen.ID, status string, result []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -305,7 +319,7 @@ WHERE id=$1 AND status='running'`, operation, status, s.vault.Seal("execution-re
 	if err != nil || count != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(operation), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(operation), auth.CompletionAudit(actor.ID, status, "")); err != nil {
 		return err
 	}
 	return tx.Commit()

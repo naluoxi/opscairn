@@ -130,7 +130,7 @@ AND NOT EXISTS(SELECT 1 FROM ai_tool_calls tc JOIN ai_turns t ON t.id=tc.turn_id
  WHERE tc.id=o.tool_id AND t.execution_mode_version IS NOT NULL)`, conversation); err != nil {
 		return err
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.mode.changed", fmt.Sprint(conversation), string(mode)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.mode.changed", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", string(mode))); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -335,7 +335,7 @@ AND policy_version=$3`, operation, decision, version)
 	if err != nil || n != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), ""); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), auth.UserAudit(actor.ID, decisionOutcome(decision), "")); err != nil {
 		return err
 	}
 	return tx.Commit()

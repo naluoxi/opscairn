@@ -113,7 +113,7 @@ AND NOT EXISTS (SELECT 1 FROM execution_operations o WHERE o.id=n.execution_id A
 		if err != nil {
 			return false, err
 		}
-	} else if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.execution.notification", fmt.Sprint(conversation), fmt.Sprintf("execution=%d", view.ExecutionID)); err != nil {
+	} else if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.execution.notification", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("execution=%d", view.ExecutionID))); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -335,7 +335,7 @@ WHERE ai_execution_notifications.status IN ('waiting','pending')`, result.Execut
 	if count, err := updated.RowsAffected(); err != nil {
 		return err
 	} else if count > 0 {
-		if err := r.service.audit.AuditInTx(r.ctx, tx, r.actor.Username, "ai.execution.result_consumed", fmt.Sprint(r.conversation), fmt.Sprintf("execution=%d turn=%d", result.ExecutionID, r.turn.ID)); err != nil {
+		if err := r.service.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.execution.result_consumed", fmt.Sprint(r.conversation), auth.UserAudit(r.actor.ID, "succeeded", fmt.Sprintf("execution=%d turn=%d", result.ExecutionID, r.turn.ID))); err != nil {
 			return err
 		}
 	}

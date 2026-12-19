@@ -88,3 +88,18 @@ func TestDockerIndependentPermissionsAndGrantAudit(t *testing.T) {
 		t.Fatal("Docker permission audit missing")
 	}
 }
+
+func TestDockerAuditResult(t *testing.T) {
+	for _, tc := range []struct{ code, phase, outcome string }{
+		{"", "completed", "succeeded"},
+		{"unavailable", "failed", "failed"},
+		{"agent_updating", "failed", "failed"},
+		{"stream_interrupted", "failed", "failed"},
+		{"outcome_unknown", "outcome_unknown", "unknown"},
+	} {
+		phase, outcome := dockerAuditResult(tc.code)
+		if phase != tc.phase || outcome != tc.outcome {
+			t.Errorf("code %q recorded as %s / %s", tc.code, phase, outcome)
+		}
+	}
+}

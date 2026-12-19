@@ -443,7 +443,7 @@ FROM ai_conversations c JOIN ai_models m ON m.id=c.model_id WHERE c.id=$1 AND c.
 				return err
 			}
 		}
-		if err := r.service.audit.AuditInTx(r.ctx, tx, r.actor.Username, "ai.context.compact", fmt.Sprint(r.conversation), fmt.Sprintf("checkpoint=%d through=%d", id, through)); err != nil {
+		if err := r.service.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.context.compact", fmt.Sprint(r.conversation), auth.UserAudit(r.actor.ID, "succeeded", fmt.Sprintf("checkpoint=%d through=%d", id, through))); err != nil {
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -606,7 +606,7 @@ func (s *Service) SetModelEnabled(ctx context.Context, actor *auth.User, id idge
 	if count, _ := result.RowsAffected(); count == 0 {
 		return ErrInvalid
 	}
-	if err := s.audit.AuditInTx(ctx, tx, actor.Username, "ai.model.enabled", fmt.Sprint(id), fmt.Sprintf("enabled=%t", enabled)); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.model.enabled", fmt.Sprint(id), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("enabled=%t", enabled))); err != nil {
 		return err
 	}
 	return tx.Commit()
