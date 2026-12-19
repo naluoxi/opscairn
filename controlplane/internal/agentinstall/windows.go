@@ -107,7 +107,7 @@ func (s *Service) WindowsRecoveryCommand(publicURL, token, caSHA256 string, targ
 		return "& ([scriptblock]::Create((irm -UseBasicParsing -ErrorAction Stop -MaximumRedirection 0 -Uri " + powerShellLiteral(scriptURL) + ")))" + arguments
 	}
 	arguments += " -CaSha256 " + powerShellLiteral(caSHA256)
-	return pinnedPowerShellCommand(scriptURL, arguments, WindowsScript(targets), "Agent installer SHA-256 mismatch. 安装脚本 SHA-256 校验失败，未执行。")
+	return pinnedPowerShellCommand(scriptURL, arguments, WindowsScript(targets), "Agent installer SHA-256 mismatch. 安装脚本 SHA-256 校验失败。")
 }
 
 func (s *Service) windowsUpdateCommand(publicURL, id, current string, target Target, force, disableRemoteUpdate bool) string {

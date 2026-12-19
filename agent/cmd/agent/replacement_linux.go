@@ -39,7 +39,7 @@ func readReplacementAttempt(statePath string) (*replacementAttempt, error) {
 	}
 	raw, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, errors.New("cannot read the recovery attempt record; re-enrollment was not attempted")
+		return nil, errors.New("cannot read the recovery attempt record")
 	}
 	var attempt replacementAttempt
 	if json.Unmarshal(raw, &attempt) != nil || attempt.ExpectedOldID == "" || len(attempt.TokenDigest) != 64 || attempt.BackupPath == "" {
@@ -126,7 +126,7 @@ func preflightReplacement(statePath, expectedOldID, token string) error {
 		return err
 	}
 	if state != nil && state.AgentID != expectedOldID {
-		return errors.New("local Agent ID does not match the identity to replace; the service was not stopped and the identity was not overwritten")
+		return errors.New("local Agent ID does not match the identity to replace")
 	}
 	attempt, err := readReplacementAttempt(statePath)
 	if err != nil {
@@ -134,7 +134,7 @@ func preflightReplacement(statePath, expectedOldID, token string) error {
 	}
 	digest := sha256.Sum256([]byte(token))
 	if attempt != nil && attempt.TokenDigest == hex.EncodeToString(digest[:]) {
-		return errors.New("this recovery command has already been attempted and the token may have been used; check Panel and the backup before issuing a new command")
+		return errors.New("the recovery token may have been used. Check Panel and the backup before issuing a new command")
 	}
 	return nil
 }
@@ -152,11 +152,11 @@ func copyPrivateIdentity(source, target string) error {
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(before, opened) {
-		return errors.New("身份文件在备份前发生变化；未移开身份")
+		return errors.New("身份文件在备份前发生变化")
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, 1024*1024+1))
 	if err != nil || len(raw) > 1024*1024 {
-		return errors.New("身份备份读取失败；未移开身份")
+		return errors.New("身份备份读取失败")
 	}
 	defer clear(raw)
 	return atomicIdentityFile(target, raw)
@@ -182,14 +182,14 @@ func beginReplacement(statePath, expectedOldID, token string) (string, error) {
 	}
 	root := filepath.Join(filepath.Dir(statePath), "identity-backups")
 	if err := os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
-		return "", errors.New("无法创建私密身份备份目录；未移开身份")
+		return "", errors.New("无法创建私密身份备份目录")
 	}
 	if err := privateIdentityDirectory(root); err != nil {
 		return "", err
 	}
 	backup, err := os.MkdirTemp(root, expectedOldID+"-")
 	if err != nil {
-		return "", errors.New("无法创建私密身份备份；未移开身份")
+		return "", errors.New("无法创建私密身份备份")
 	}
 	var files []string
 	if parts == 4 {
@@ -236,7 +236,7 @@ func beginReplacement(statePath, expectedOldID, token string) (string, error) {
 			return backup, err
 		}
 		if err := os.Rename(filename, filepath.Join(backup, filepath.Base(filename))); err != nil {
-			return backup, errors.New("身份移开未完成；私密备份已保留，请核实，勿重复注册")
+			return backup, errors.New("原身份备份中断，请检查私密备份，勿重复注册")
 		}
 	}
 	for _, directory := range []string{backup, filepath.Dir(statePath)} {
@@ -257,11 +257,11 @@ func beginReplacement(statePath, expectedOldID, token string) (string, error) {
 func finishReplacement(statePath, expectedOldID string) error {
 	parts, state, err := inspectLocalIdentity(statePath)
 	if err != nil || parts != 4 || state == nil || state.AgentID == expectedOldID {
-		return errors.New("the new identity was not fully saved; the backup and current files were retained. Check Panel before enrolling again")
+		return errors.New("new identity validation failed. Check Panel and the local backup before enrolling again")
 	}
 	attempt, err := readReplacementAttempt(statePath)
 	if err != nil || attempt == nil || attempt.ExpectedOldID != expectedOldID {
-		return errors.New("cannot complete the recovery record; current identity files were retained. Check Panel")
+		return errors.New("cannot complete the recovery record. Check Panel and the local identity files")
 	}
 	attempt.Phase, attempt.NewAgentID = "identity_saved", state.AgentID
 	return saveReplacementAttempt(statePath, attempt)

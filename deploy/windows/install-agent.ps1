@@ -61,7 +61,7 @@ $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::Progra
 $directory = Join-Path $programFiles $ServiceName
 if (-not $ReplaceAgentId -and ((Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) -or
     (Test-Path -LiteralPath $directory))) {
-    throw (Get-InstallText "服务或安装目录已存在，请先核实原安装。" "The service or installation directory already exists for $ServiceName. Inspect the existing installation before continuing.")
+    throw (Get-InstallText "服务或安装目录已存在。" "The service or installation directory already exists for $ServiceName.")
 }
 
 $agentSource = Get-Item -LiteralPath $AgentPath
@@ -166,7 +166,7 @@ if ($ReplaceAgentId) {
         if (-not $entry -or $entry.StartName -ine 'NT AUTHORITY\LocalService' -or
             $entry.ServiceType -ne 'Own Process' -or $entry.PathName -cne $commandLine -or
             $entry.State -notin @('Running', 'Stopped')) {
-            throw (Get-InstallText '无法核实原 LocalService 安装或其 Panel 接入地址。' 'The original standard LocalService installation or its Panel endpoint could not be verified.')
+            throw (Get-InstallText 'LocalService 服务或 Panel 接入地址校验失败。' 'LocalService or Panel endpoint validation failed.')
         }
         return $entry
     }
@@ -218,7 +218,7 @@ if ($ReplaceAgentId) {
                 $tokenText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($secret)
                 & $stage '-state' $state '-token' $tokenText '-check-replacement' $ReplaceAgentId | Out-Null
                 if ($LASTEXITCODE -ne 0) {
-                    throw (Get-InstallText '恢复前的本地检查未通过，未尝试注册。' 'The local recovery preflight failed. No registration was attempted.')
+                    throw (Get-InstallText '恢复前的本地检查未通过。' 'The local recovery check failed.')
                 }
                 $currentEntry = Get-RecoveryService
                 if ($currentEntry.StartMode -ne $entry.StartMode -or $currentEntry.ProcessId -ne $entry.ProcessId) {
@@ -228,7 +228,7 @@ if ($ReplaceAgentId) {
                     Stop-Service -InputObject $service
                     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
                 }
-                Invoke-AgentEnrollment $caSource.FullName (Get-InstallText '恢复未确认，请先核实 Panel 和本地身份，再签发新命令。' 'Recovery was not confirmed. Check Panel and the local identity before issuing a new command.')
+                Invoke-AgentEnrollment $caSource.FullName (Get-InstallText '签发新命令前请检查 Panel 和本地身份。' 'Check Panel and the local identity before issuing a new command.')
             } finally {
                 $tokenText = $null
                 [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($secret)
@@ -252,7 +252,7 @@ if ($ReplaceAgentId) {
         Start-Sleep -Seconds 2
         $currentEntry = Get-RecoveryService
         if (-not $processId -or $currentEntry.ProcessId -ne $processId -or $currentEntry.State -ne 'Running') {
-            throw (Get-InstallText '新身份已保存，但原服务未能持续运行，请核实服务状态和 Panel。' 'The new identity was saved but the original service did not stay running. Check the service and Panel.')
+            throw (Get-InstallText '新身份已保存，原服务未能持续运行。' 'The new identity was saved but the original service did not stay running.')
         }
         if ($SkipBanner) { Stop-InstallStep }
         Write-Output (Get-InstallText '[完成] 已重新接入，服务已启动' '[OK] Agent re-enrolled and running')
@@ -297,7 +297,7 @@ try {
     $secret = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($EnrollmentToken)
     try {
         $tokenText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($secret)
-        Invoke-AgentEnrollment $ca (Get-InstallText 'Agent 注册失败，请先核实 Panel，再签发或使用新令牌。' 'Agent enrollment failed. Check the Panel before issuing or trying another token.')
+        Invoke-AgentEnrollment $ca (Get-InstallText 'Agent 注册失败，使用新令牌前请检查 Panel。' 'Agent enrollment failed. Check the Panel before issuing or trying another token.')
     } finally {
         $tokenText = $null
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($secret)
@@ -327,7 +327,7 @@ try {
     if (-not $registrationAttempted) {
         Remove-Item -LiteralPath $directory -Recurse -Force
     } else {
-        Write-Warning (Get-InstallText "受保护的安装目录已保留在 $directory，请先核实原注册和服务状态再重试。" "The protected installation directory was preserved at $directory. Verify the original registration and service state before retrying.")
+        Write-Warning (Get-InstallText "安装目录 $directory 已保留，重试前请检查注册和服务状态。" "Installation directory $directory retained. Check enrollment and service status before retrying.")
     }
     throw
 }

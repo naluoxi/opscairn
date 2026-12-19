@@ -273,7 +273,7 @@ unload_job() {
 check_system_conflict() {
   if path_present "$system_root" || path_present "$system_plist" ||
     launchctl print "system/$label" >/dev/null 2>&1; then
-    fail '发现系统级安装或未完成的安装；请核实原服务' 'A system-wide or incomplete installation already exists. Check the original service.'
+    fail '检测到系统级 Agent 文件或服务' 'Found system-wide Agent files or a service.'
   fi
 }
 
@@ -282,8 +282,8 @@ if [ "$install_mode" = darwin-launchdaemon ]; then
     safe_system_parent "$parent" || fail '系统安装父目录必须由 root 管理且普通账号不可写' \
         'System installation parent directories must be managed by root and must not be writable by ordinary users.'
   done
-  check_user_services || fail '发现用户级安装或无法核实，保留原服务和身份' \
-      'A per-user installation exists or could not be ruled out. The original service and identity were retained.'
+  check_user_services || fail '请检查是否已安装用户级 Agent' \
+      'Check for an existing per-user Agent installation.'
 else
   check_system_conflict
   owned_dir "$account_home" && ensure_dir "$library" && ensure_dir "$support" && ensure_dir "$plist_dir" ||
@@ -292,7 +292,7 @@ fi
 
 if [ -n "$update_agent$replace_agent" ]; then
   if [ "$install_mode" = darwin-launchdaemon ]; then
-    verify_system_job || fail '无法核实系统服务文件、权限或专用账号' 'Could not verify the system service files, permissions or service account.'
+    verify_system_job || fail '系统服务文件、权限或专用账号校验失败' 'Could not verify the system service files, permissions or service account.'
   else
     owned_dir "$root" && [ "$(stat -f %Lp "$root")" = 700 ] &&
       owned_dir "$state_dir" && owned_file "$plist" 600 && owned_file "$binary" 700 ||
@@ -317,19 +317,19 @@ if [ -n "$update_agent$replace_agent" ]; then
   fi
 else
   if path_present "$plist" || job_read >/dev/null || pgrep -x opscairn-agent >/dev/null; then
-    fail '已存在 Agent 进程、服务或配置，请先核实原安装' \
-        'An Agent process, service or configuration already exists. Check the original installation first.'
+    fail '已存在 Agent 进程、服务或配置' \
+        'An Agent process, service or configuration already exists.'
   fi
   if [ "$install_mode" = darwin-launchdaemon ]; then
-    mkdir -m 755 "$root" || fail '已有系统目录，请先核实' 'The system installation directory already exists. Inspect it before continuing.'
+    mkdir -m 755 "$root" || fail '无法创建系统安装目录' 'Could not create the system installation directory.'
     if ! check_user_services; then
       rmdir "$root"
-      fail '发现用户级安装或无法核实，保留原服务和身份' \
-          'A per-user installation exists or could not be ruled out. The original service and identity were retained.'
+      fail '请检查是否已安装用户级 Agent' \
+          'Check for an existing per-user Agent installation.'
     fi
   else
-    mkdir -m 700 "$root" || fail '已有安装或身份目录，请先核实' \
-        'An installation or identity directory already exists. Inspect it before continuing.'
+    mkdir -m 700 "$root" || fail '无法创建用户安装目录' \
+        'Could not create the per-user installation directory.'
     if (check_system_conflict); then
       mkdir -m 700 "$state_dir" || fail '无法创建身份目录' 'Could not create the identity directory.'
     else
@@ -340,8 +340,8 @@ else
 fi
 
 lock=$root/.install.lock
-mkdir "$lock" 2>/dev/null || fail '有其他安装／更新操作，或上一次操作仍待核实' \
-    'Another install or update is in progress, or a previous operation still needs verification.'
+mkdir "$lock" 2>/dev/null || fail '无法获取安装锁，请检查是否有其他安装或更新正在运行' \
+    'Could not acquire the installation lock. Check for another install or update in progress.'
 work=
 plist_tmp=
 update_needs_restart=false
@@ -397,12 +397,12 @@ cleanup() {
           message '旧二进制已恢复，请核对 launchd 服务' 'The previous binary was restored. Check the launchd service.' >&2
         fi
       else
-        message '无法确认回滚，旧二进制保留在安装目录下的临时目录，请人工核实' 'Rollback could not be confirmed. Check the previous binary retained in the temporary directory under the installation directory.' >&2
+        message '回滚未完成，旧版程序保留在安装目录下的临时目录' 'Rollback incomplete. The previous binary is in a temporary directory under the installation directory.' >&2
         work=
       fi
     elif [ "$published_plist" = true ]; then
       if job_matches; then unload_job; fi
-      message '安装未确认；本地身份和服务配置保留，请先核实 Panel' 'Installation was not confirmed. The local identity and service configuration were retained. Check Panel before retrying.' >&2
+      message '本地身份和服务配置已保留，重试前请检查 Panel' 'Local identity and service configuration retained. Check Panel before retrying.' >&2
     fi
   fi
   [ -z "$plist_tmp" ] || rm -f "$plist_tmp"
@@ -443,8 +443,8 @@ fi
 manager=LaunchAgent
 if [ "$install_mode" = darwin-launchdaemon ]; then manager=LaunchDaemon; fi
 banner "${update_from:+$update_from -> }$version" "macOS / $package_arch" "$manager"
-ensure_smartmontools || message '[提示] 未确认 smartmontools 7.3+，磁盘健康采集可能受限' \
-  '[Note] Could not confirm smartmontools 7.3+. Disk health monitoring may be limited.' >&2
+ensure_smartmontools || message '[提示] 未找到 smartctl 7.3+，部分磁盘健康数据可能不可用' \
+  '[Note] smartctl 7.3+ unavailable. Some disk health data may be missing.' >&2
 download_package # @AGENT_BASE@
 verify_step
 matches_sha256 "$expected" "$work/agent.tar.gz" || fail 'Agent 安装包 SHA-256 校验失败' 'The Agent package SHA-256 did not match.'
@@ -471,7 +471,7 @@ if [ -n "$update_agent" ]; then
   cp -p "$binary" "$work/previous-agent"
   step 3 '替换程序并重启服务' 'Replace executable and restart service'
   update_needs_restart=true
-  unload_job || fail '无法确认旧服务已停止；未替换二进制' 'Could not confirm the old service stopped. Its binary was not replaced.'
+  unload_job || fail '停止旧服务失败' 'Could not stop the old service.'
   if [ "$old_support" = true ]; then
     as_agent "$binary" -internal-darwin-release save "$state"
     saved_release=true
@@ -497,17 +497,17 @@ else
   if [ -n "$replace_agent" ]; then
     step 2 '重新接入 Panel' 'Re-enroll with Panel'
     quiet as_agent "$work/opscairn-agent" -state "$state" -token "$token" -check-replacement "$replace_agent"
-    if job_read >/dev/null; then unload_job || fail '无法确认旧任务已停止；未注册' \
-        'Could not confirm the old job stopped. Enrollment was not attempted.'; fi
+    if job_read >/dev/null; then unload_job || fail '停止旧任务失败' \
+        'Could not stop the old job.'; fi
     quiet as_agent "$work/opscairn-agent" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -replace-agent "$replace_agent" -enroll-only ||
-      fail '恢复未确认；先核实 Panel 和本地身份，勿重放原命令' \
-          'Recovery was not confirmed. Check Panel and the local identity before issuing another command.'
+      fail '请检查 Panel 和本地身份，勿重复执行原命令' \
+          'Check Panel and the local identity. Do not repeat the original command.'
     token=
     step 3 '启动原服务' 'Start existing service'
     supports_update=$old_support
     apply_policy
-    load_job || fail '新身份已保存，原服务未稳定启动；保留材料，请核实 Panel 和原服务' \
-        'The new identity was saved but the original service did not stay running. Check Panel and the original service before retrying.'
+    load_job || fail '新身份已保存，原服务未能持续运行' \
+        'The new identity was saved but the original service did not stay running.'
     success=true
     install_result '已重新接入，服务已启动' 'Agent re-enrolled and running'
     exit 0
@@ -541,15 +541,15 @@ else
   plutil -insert StandardErrorPath -string "$log_path" "$plist_tmp"
   plutil -lint "$plist_tmp" >/dev/null
 
-  ln "$work/opscairn-agent" "$binary" || fail '可执行文件已存在；原文件已保留' 'The executable already exists. The original file was retained.'
+  ln "$work/opscairn-agent" "$binary" || fail '无法创建可执行文件' 'Could not create the executable.'
   touch "$root/registration-attempt"
   if ! quiet as_agent "$binary" -endpoint "$endpoint" -state "$state" -ca "$work/controlplane-ca.pem" -token "$token" -enroll-only; then
-    fail '注册未确认，令牌可能已消费，请先核实 Panel、本地身份和尝试记录' \
-        'Enrollment was not confirmed and the token may have been used. Check Panel, the local identity and the attempt record before retrying.'
+    fail '令牌可能已使用，重试前请检查 Panel、本地身份和尝试记录' \
+        'The token may have been used. Check Panel, the local identity and the attempt record before retrying.'
   fi
   token=
   step 3 '配置并启动服务' 'Configure and start service'
-  ln "$plist_tmp" "$plist" || fail '服务配置已存在；原文件已保留' 'The service configuration already exists. The original file was retained.'
+  ln "$plist_tmp" "$plist" || fail '无法创建服务配置' 'Could not create the service configuration.'
   rm "$plist_tmp"
   plist_tmp=
   published_plist=true

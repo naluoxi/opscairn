@@ -1,8 +1,8 @@
 # Inserted into the outer install function so streaming still parses first.
 configure_linux_service() {
   local pid1
-  pid1=$(readlink /proc/1/exe) || fail '无法识别 PID 1，未修改 Agent 安装' \
-      'Could not identify PID 1. The installation was left unchanged.'
+  pid1=$(readlink /proc/1/exe) || fail '无法识别 PID 1' \
+      'Could not identify PID 1.'
   local systemd_unit=/etc/systemd/system/opscairn-agent.service
   local init_unit=/etc/init.d/opscairn-agent
   local busybox_unit=/etc/init.d/S90opscairn-agent
@@ -11,10 +11,10 @@ configure_linux_service() {
   case "${pid1##*/}" in
     systemd)
       [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 ||
-        fail 'systemd 服务管理器不可用，未修改 Agent 安装' 'The systemd service manager is unavailable. The installation was left unchanged.'
+        fail 'systemd 服务管理器不可用' 'The systemd service manager is unavailable.'
       case "$(systemctl is-system-running 2>/dev/null || true)" in
         running|degraded) ;;
-        *) fail 'systemd 尚未就绪，未修改 Agent 安装' 'systemd is not ready. The installation was left unchanged.' ;;
+        *) fail 'systemd 尚未就绪' 'systemd is not ready.' ;;
       esac
       init_kind=systemd
       unit=$systemd_unit
@@ -23,11 +23,11 @@ configure_linux_service() {
       [ -r /etc/openwrt_release ] && [ -x /etc/rc.common ] &&
         command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1 &&
         procd_service_info >/dev/null 2>&1 ||
-        fail 'OpenWrt procd 服务管理器不可用，未修改 Agent 安装' \
-            'The OpenWrt procd service manager is unavailable. The installation was left unchanged.'
+        fail 'OpenWrt procd 服务管理器不可用' \
+            'The OpenWrt procd service manager is unavailable.'
       if [ ! -d /run ]; then
-        [ -d /var/run ] && [ -O /var/run ] || fail 'OpenWrt 运行目录不可用，未修改 Agent 安装' \
-            'The OpenWrt runtime directory is unavailable. The installation was left unchanged.'
+        [ -d /var/run ] && [ -O /var/run ] || fail 'OpenWrt 运行目录不可用' \
+            'The OpenWrt runtime directory is unavailable.'
         install_lock=/var/run/opscairn-agent-install.lock
       fi
       init_kind=procd
@@ -44,8 +44,8 @@ configure_linux_service() {
         ' /etc/inittab 2>/dev/null; then
         [ -e /run/openrc/softlevel ] && [ -x /sbin/openrc-run ] &&
           command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1 ||
-          fail '启动链使用 OpenRC，但服务管理器不可用，未修改 Agent 安装' \
-              'The system boots with OpenRC but its service manager is unavailable. The installation was left unchanged.'
+          fail '启动链使用 OpenRC，但服务管理器不可用' \
+              'The system boots with OpenRC but its service manager is unavailable.'
         init_kind=openrc
         unit=$init_unit
       else
@@ -54,8 +54,8 @@ configure_linux_service() {
             LC_ALL=C grep -aiq sysvinit /proc/1/exe &&
               command -v update-rc.d >/dev/null 2>&1 && [ -x /etc/init.d/rc ] &&
               grep -Eq '^[^#]*:wait:[[:space:]]*/etc/init.d/rc[[:space:]]' /etc/inittab 2>/dev/null ||
-              fail '无法确认 PID 1 和启动规则为受支持的 SysVinit 布局，未修改 Agent 安装' \
-                  'PID 1 and the boot rules do not identify a supported SysVinit layout. The installation was left unchanged.'
+              fail 'PID 1 或启动规则不符合支持的 SysVinit 布局' \
+                  'PID 1 and the boot rules do not identify a supported SysVinit layout.'
             init_kind=sysvinit
             unit=$init_unit
             ;;
@@ -65,16 +65,16 @@ configure_linux_service() {
               grep -Eq '^[^#]*:shutdown:[[:space:]]*/etc/init.d/rcK[[:space:]]*$' /etc/inittab &&
               grep -Eq '^[[:space:]]*for [[:alnum:]_]+ in /etc/init.d/S[?][?][*][[:blank:]]*;[[:space:]]*do' /etc/init.d/rcS &&
               grep -Eq '^[[:space:]]*for [[:alnum:]_]+ in [$][(]ls -r /etc/init.d/S[?][?][*][)][[:blank:]]*;[[:space:]]*do' /etc/init.d/rcK ||
-              fail 'BusyBox init 的 rcS/rcK 启动规则无法确认，未修改 Agent 安装' \
-                  'Could not verify the BusyBox init rcS/rcK boot rules. The installation was left unchanged.'
+              fail '不支持此 BusyBox init 的 rcS/rcK 启动规则' \
+                  'Unsupported BusyBox init rcS/rcK boot rules.'
             init_kind=busybox-init
             unit=$busybox_unit
             ;;
         esac
       fi
       ;;
-    *) fail '无法确认受支持的 Linux 服务管理器，未修改 Agent 安装' \
-        'Could not identify a supported Linux service manager. The installation was left unchanged.' ;;
+    *) fail '不支持当前 Linux 服务管理器' \
+        'Unsupported Linux service manager.' ;;
   esac
   local other
   if [ "$init_kind" = openrc ]; then
@@ -86,16 +86,16 @@ configure_linux_service() {
   fi
   for other in "$systemd_unit" "$init_unit" "$busybox_unit"; do
     [ "$other" = "$unit" ] || { [ ! -e "$other" ] && [ ! -L "$other" ]; } ||
-      fail '发现其他 init 方式的 Agent 服务文件，请先核实原部署，未修改 Agent 安装' \
-          'Found an Agent service for another init system. Check the original deployment before continuing.'
+      fail '发现其他 init 系统的 Agent 服务，请使用原部署方式维护' \
+          'Found an Agent service for another init system. Use the original deployment method.'
   done
   [ ! -L "$unit" ] || fail '安装路径不能是符号链接' 'The installation path must not be a symbolic link.'
   if [ -e "$unit" ] && [ "$init_kind" != systemd ]; then
     [ -f "$unit" ] && [ -x "$unit" ] && [ -O "$unit" ] &&
       grep -Fxq '# Managed by the OpsCairn Linux installer' "$unit" &&
       grep -Fxq "install_method='linux-$init_kind'" "$unit" ||
-      fail '已有同名 init 脚本不属于标准 Agent 安装，未修改' \
-          'An existing init script has the same name and is not a standard Agent installation. It was left in place.'
+      fail '同名 init 脚本不属于标准 Agent 安装' \
+          'The existing init script is not a standard Agent installation.'
   fi
 }
 
@@ -555,8 +555,8 @@ prepare_linux_unit() {
   fi
   if [ "$preserve_unit" = true ]; then
     [ "$revision" = 2 ] || ! grep -Fq -- '--disable-remote-update' "$unit" ||
-      fail '旧 Agent 无法使用当前服务参数，请在主机上核实服务配置' \
-        'The older Agent does not support the current service arguments. Review the service configuration on the host.'
+      fail '旧版 Agent 不支持当前服务参数' \
+        'The older Agent does not support the current service arguments.'
     message '保留 systemd 覆盖配置，仅更新程序。' \
         'Keeping the systemd overrides. Only the Agent binary will be updated.' >&2
     return

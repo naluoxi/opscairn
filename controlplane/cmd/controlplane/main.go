@@ -437,7 +437,7 @@ func runHostCommand(args []string) error {
 	}
 	fs := flag.NewFlagSet("host add", flag.ExitOnError)
 	name := fs.String("name", "", "资产名称（唯一）")
-	endpoint := fs.String("endpoint", "127.0.0.1:9091", "Agent TLS 接入地址（默认 :9091，首次注册禁止明文）")
+	endpoint := fs.String("endpoint", "127.0.0.1:9091", "Agent TLS 接入地址")
 	configPath := fs.String("config", "config.yaml", "配置文件路径")
 	dotEnvPath := fs.String("env", ".env", "本地秘密文件路径，传空字符串跳过")
 	if err := fs.Parse(args); err != nil {
@@ -487,7 +487,7 @@ func runHostCommand(args []string) error {
 	// 安装形态按平台给（跨平台原则 D034）：二进制 + 令牌；
 	// curl | sh 一键安装封装在后续切片补。
 	fmt.Printf("注册令牌（仅本次显示，%s 过期）：%s\n", expiresAt.Local().Format("2006-01-02 15:04"), token)
-	fmt.Printf("请通过可信渠道将以下公共 CA 证书保存到目标机 controlplane-ca.pem；不要从未验证的网络连接获取或自动信任 CA：\n%s\n", ca.CACertPEM())
+	fmt.Printf("请通过可信渠道将以下 CA 证书保存为目标主机上的 controlplane-ca.pem：\n%s\n", ca.CACertPEM())
 	fmt.Printf("Linux / macOS：\n  opscairn-agent -endpoint %s -ca controlplane-ca.pem -token %s\n", *endpoint, token)
 	fmt.Printf("Windows（PowerShell）：\n  opscairn-agent.exe -endpoint %s -ca controlplane-ca.pem -token %s\n", *endpoint, token)
 	return nil
@@ -509,7 +509,7 @@ func runUserCommand(args []string) error {
 	configPath := fs.String("config", "config.yaml", "配置文件路径")
 	dotEnvPath := fs.String("env", ".env", "本地秘密文件路径，传空字符串跳过")
 	name := fs.String("name", "", "用户名（add 用）")
-	role := fs.String("role", "user", "角色：admin 或 user（add 用，默认 user）")
+	role := fs.String("role", "user", "角色：admin 或 user（add 用）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -565,7 +565,7 @@ func runUserCommand(args []string) error {
 			fmt.Printf("%d\t%s\t%s\n", u.ID, u.Username, u.CreatedAt.Local().Format("2006-01-02 15:04"))
 		}
 	default:
-		return fmt.Errorf("未知子命令 %q（支持: add / list）", sub)
+		return fmt.Errorf("不支持子命令 %q，请使用 add 或 list", sub)
 	}
 	return nil
 }

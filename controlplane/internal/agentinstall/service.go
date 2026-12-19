@@ -284,7 +284,7 @@ func (s *Service) installationCommand(publicURL, token, caSHA256, suffix string,
 	scriptURL, _ := url.JoinPath(publicURL, "api/agent/install.sh")
 	arguments = "--server " + shellQuote(publicURL) + arguments
 	if strings.HasPrefix(publicURL, "http://") {
-		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败，未执行 / Agent installer download or SHA-256 verification failed. The installer was not run.")
+		return s.pinnedScriptCommand(scriptURL, arguments, true, "Agent 安装脚本下载或 SHA-256 校验失败 / Agent installer download or SHA-256 verification failed.")
 	}
 	return "curl --disable -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 " + shellQuote(scriptURL) +
 		" | sudo sh -s -- " + arguments
