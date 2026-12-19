@@ -183,6 +183,9 @@ message HostDetails {
   repeated string unavailable = 9;
   repeated double cpu_core_usage = 10;
   NetworkUplinkStats network_uplinks = 11;
+  // Independent socket counts. Field 7 retains the legacy collector's semantics.
+  optional uint32 tcp_connection_count = 12;
+  optional uint32 udp_connection_count = 13;
 }
 
 message SystemInfo {

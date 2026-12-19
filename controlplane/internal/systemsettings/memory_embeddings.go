@@ -19,6 +19,12 @@ import (
 
 const MemoryEmbeddingKey = "ai.memory_embeddings"
 
+// MemoryEmbeddingChanges wakes the local indexer to reload the committed
+// configuration. Changes can coalesce and never carry credential data.
+func (s *Service) MemoryEmbeddingChanges() <-chan struct{} {
+	return s.embeddingChanged
+}
+
 const defaultMemoryEmbeddingBaseURL = "https://api.openai.com/v1"
 const MaxMemoryEmbeddingDimensions = 16000
 
@@ -256,6 +262,12 @@ WHERE system_settings.version=$4 RETURNING version`, MemoryEmbeddingKey, string(
 	}
 	if err := tx.Commit(); err != nil {
 		return MemoryEmbeddingView{}, err
+	}
+	if changed {
+		select {
+		case s.embeddingChanged <- struct{}{}:
+		default:
+		}
 	}
 	schema, err := s.vectorSchema(ctx)
 	if err != nil {

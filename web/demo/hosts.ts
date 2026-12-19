@@ -124,7 +124,8 @@ function sample(asset: Asset, at: number) {
     load1: (asset.cpu + shift + spike) / 20,
     load5: asset.cpu / 23,
     load15: asset.cpu / 27,
-    connections: 11 + Number(asset.id) * 6,
+    tcp_connections: 11 + Number(asset.id) * 6,
+    udp_connections: 2 + Number(asset.id),
     processes: 119 + Number(asset.id) * 9,
   }
 }
@@ -168,7 +169,8 @@ function latest(asset: Asset): HostMetric {
       networks: interfaces,
       network_uplinks: networks,
       load: { load1: values.load1, load5: values.load5, load15: values.load15 },
-      connection_count: values.connections,
+      tcp_connection_count: values.tcp_connections,
+      udp_connection_count: values.udp_connections,
       process_count: values.processes,
     },
   }

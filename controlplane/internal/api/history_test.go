@@ -128,9 +128,14 @@ FROM agent_metric_latest l WHERE s.agent_id=$1 AND l.agent_id=s.agent_id AND s.s
 		NetworkUplinks: &agentv1.NetworkUplinkStats{SendRate: proto.Float64(0), RecvRate: proto.Float64(10)},
 	})
 	save(2*time.Second, 50, 20, &agentv1.HostDetails{
-		NetworkUplinks: &agentv1.NetworkUplinkStats{SendRate: proto.Float64(20)},
+		TcpConnectionCount: proto.Uint32(0),
+		UdpConnectionCount: proto.Uint32(9),
+		NetworkUplinks:     &agentv1.NetworkUplinkStats{SendRate: proto.Float64(20)},
 	})
-	save(time.Minute, 90, 60, &agentv1.HostDetails{Disks: []*agentv1.DiskStats{{Total: 100}}})
+	save(time.Minute, 90, 60, &agentv1.HostDetails{
+		TcpConnectionCount: proto.Uint32(4),
+		Disks:              []*agentv1.DiskStats{{Total: 100}},
+	})
 
 	check := func(want []int, cpu, disk, maximum float64) {
 		t.Helper()
@@ -153,6 +158,19 @@ FROM agent_metric_latest l WHERE s.agent_id=$1 AND l.agent_id=s.agent_id AND s.s
 			if p.Samples[key] != 1 || p.Values[key] != 0 {
 				t.Fatalf("recorded zero lost for %s: %+v", key, p)
 			}
+		}
+		if p.Samples["udp_connections"] != 1 || p.Values["udp_connections"] != 9 {
+			t.Fatalf("unexpected UDP statistics: %+v", p)
+		}
+		if len(private) == 1 {
+			if p.Samples["tcp_connections"] != 2 || p.Values["tcp_connections"] != 2 ||
+				p.Minimum["tcp_connections"] != 0 || p.Maximum["tcp_connections"] != 4 {
+				t.Fatalf("unexpected five-minute TCP statistics: %+v", p)
+			}
+		} else if p.Samples["tcp_connections"] != 1 || p.Values["tcp_connections"] != 0 ||
+			private[1].Samples["tcp_connections"] != 1 || private[1].Values["tcp_connections"] != 4 ||
+			private[1].Samples["udp_connections"] != 0 {
+			t.Fatalf("missing and zero connections confused: %+v", private)
 		}
 		for _, key := range []string{"processes", "disk_mount", "partial_send", "partial_recv"} {
 			if _, exists := p.Values[key]; exists {

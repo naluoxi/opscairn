@@ -254,6 +254,7 @@ export default {
   "monitoring.monitoringView.fuZai1m5m15m": "Load 1m / 5m / 15m",
   "monitoring.monitoringView.jinChengShu": "Process count",
   "monitoring.monitoringView.connectionShu": "Connection count",
+  "monitoring.monitoringView.protocolConnections": "{protocol} connection count",
   "monitoring.monitoringView.shangLianLeiJiJieShouFaSong": "Uplink cumulative received / sent",
   "monitoring.monitoringView.shangLianJieShouFaSongSuLu": "Uplink receive / send rate",
   "monitoring.monitoringView.liShiQuShi": "Historical trends",

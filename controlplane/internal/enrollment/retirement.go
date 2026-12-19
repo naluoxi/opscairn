@@ -181,6 +181,9 @@ WHERE host_id=$1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id`, host)
 	commitAttempted = true
 	err = tx.Commit()
 	if s.monitor != nil {
+		if err == nil {
+			s.monitor.RetireMetrics(expected)
+		}
 		s.monitor.MonitorInventoryChanged()
 	}
 	return result, err

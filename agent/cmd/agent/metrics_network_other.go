@@ -11,3 +11,7 @@ import (
 func newNetworkSampler(context.Context) (func(*agentv1.HostDetails), func()) {
 	return nil, func() {}
 }
+
+func connectionCount(context.Context, string) *uint32 {
+	return nil
+}

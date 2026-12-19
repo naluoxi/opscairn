@@ -44,8 +44,58 @@ type dashboardHostWindow struct {
 }
 
 type dashboardTrafficCache struct {
-	mu    sync.Mutex
-	hosts map[idgen.ID]dashboardHostWindow
+	mu      sync.Mutex
+	session context.Context
+	hosts   map[idgen.ID]dashboardHostWindow
+
+	// Writers only touch these cutoffs, never the lock held across SQL.
+	cutoffMu sync.Mutex
+	cutoffs  map[idgen.ID]time.Time
+}
+
+func (c *dashboardTrafficCache) sampleAccepted(host idgen.ID, at time.Time) {
+	c.cutoffMu.Lock()
+	defer c.cutoffMu.Unlock()
+	if at.Before(c.cutoffs[host]) {
+		c.cutoffs[host] = at.UTC().Truncate(dashboardBucketWidth)
+	}
+}
+
+// Mark the requested windows before taking the pending snapshot. A sample
+// arriving during the read will lower its cutoff again for the next reader.
+func (c *dashboardTrafficCache) refreshWindows(visible []idgen.ID, start, end time.Time) ([]int64, []time.Time) {
+	c.cutoffMu.Lock()
+	defer c.cutoffMu.Unlock()
+	if c.hosts == nil {
+		c.hosts = make(map[idgen.ID]dashboardHostWindow)
+		c.cutoffs = make(map[idgen.ID]time.Time)
+	}
+	for host, window := range c.hosts {
+		if !window.end.After(start) || window.end.After(end) {
+			delete(c.hosts, host)
+			delete(c.cutoffs, host)
+		}
+	}
+	ids := make([]int64, 0, len(visible))
+	from := make([]time.Time, 0, len(visible))
+	for _, host := range visible {
+		window := c.hosts[host]
+		if cutoff := c.cutoffs[host]; cutoff.Before(window.end) {
+			window.end = cutoff
+		}
+		if window.end.Equal(end) {
+			continue
+		}
+		if window.end.Before(start) {
+			window.end = start
+		}
+		// Preserve the actual retry point if the SQL fails.
+		c.hosts[host] = window
+		c.cutoffs[host] = end
+		ids = append(ids, int64(host))
+		from = append(from, window.end)
+	}
+	return ids, from
 }
 
 // DashboardTraffic reads closed buckets so that cached buckets never include a
@@ -64,36 +114,37 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if s.dashboard.hosts == nil {
-		s.dashboard.hosts = make(map[idgen.ID]dashboardHostWindow)
+	session := s.MetricSession()
+	if session == nil || session.Err() != nil {
+		return result, context.Canceled
 	}
-	for host, window := range s.dashboard.hosts {
-		if !window.end.After(start) || window.end.After(end) {
-			delete(s.dashboard.hosts, host)
-		}
+	if session != s.dashboard.session {
+		// A different Panel may have written into previously closed buckets.
+		s.dashboard.session = session
+		s.dashboard.hosts = nil
 	}
-	ids, from := make([]int64, 0, len(visible)), make([]time.Time, 0, len(visible))
-	for _, host := range visible {
-		last := s.dashboard.hosts[host].end
-		if last.Equal(end) {
-			continue
-		}
-		ids = append(ids, int64(host))
-		if last.Before(start) {
-			last = start
-		}
-		from = append(from, last)
-	}
+	ids, from := s.dashboard.refreshWindows(visible, start, end)
 	if len(ids) != 0 {
-		tail, err := readDashboardHostTraffic(ctx, s.db, ids, from, end)
+		samples := s.PendingSamples(visible, start, end)
+		// Never mark a pending bucket final. After a commit, eviction or
+		// revocation the next read replaces only its affected suffix.
+		for _, sample := range samples {
+			s.dashboard.sampleAccepted(sample.HostID, sample.SampledAt)
+		}
+		pending, err := pendingJSON(samples)
 		if err != nil {
 			return result, err
 		}
-		for _, id := range ids {
+		tail, err := readDashboardHostTraffic(ctx, s.db, ids, from, end, pending)
+		if err != nil {
+			return result, err
+		}
+		for i, id := range ids {
 			host := idgen.ID(id)
 			parts := s.dashboard.hosts[host].parts
 			first := sort.Search(len(parts), func(i int) bool { return !parts[i].bucket.Before(start) })
-			s.dashboard.hosts[host] = dashboardHostWindow{end: end, parts: append(parts[first:], tail[host]...)}
+			last := sort.Search(len(parts), func(j int) bool { return !parts[j].bucket.Before(from[i]) })
+			s.dashboard.hosts[host] = dashboardHostWindow{end: end, parts: append(parts[first:last], tail[host]...)}
 		}
 	}
 
@@ -143,7 +194,7 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 	for _, item := range ranked[:min(len(ranked), 5)] {
 		result.Ranking = append(result.Ranking, item.DashboardTrafficRank)
 	}
-	return result, nil
+	return result, session.Err()
 }
 
 type dashboardBucket struct {
@@ -200,8 +251,16 @@ func (b *dashboardBucket) point(at time.Time) HistoryPoint {
 	return point
 }
 
-func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64, from []time.Time, end time.Time) (map[idgen.ID][]dashboardHostPart, error) {
-	rows, err := db.QueryContext(ctx, dashboardTrafficSQL, ids, from, end, int(dashboardBucketWidth/time.Second))
+func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64, from []time.Time, end time.Time, pending []byte) (map[idgen.ID][]dashboardHostPart, error) {
+	// An explicit lower bound lets PostgreSQL skip the other 23h55m even
+	// when it picks a hash join for the per-host cutoffs.
+	earliest := from[0]
+	for _, at := range from[1:] {
+		if at.Before(earliest) {
+			earliest = at
+		}
+	}
+	rows, err := db.QueryContext(ctx, dashboardTrafficSQL, ids, from, end, int(dashboardBucketWidth/time.Second), pending, earliest)
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +293,8 @@ func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64
 // Group byte intervals by their starting five-minute bucket as well as their end
 // bucket. When the 24-hour window advances, only the intervals crossing the
 // new boundary are excluded, even when they share a bucket with newer bytes.
-const dashboardTrafficSQL = `
-WITH requested AS (
+var dashboardTrafficSQL = `
+WITH ` + rawHistorySQL("$5") + `, requested AS (
   SELECT * FROM unnest($1::bigint[], $2::timestamptz[]) AS r(host_id, from_at)
 ), source AS (
   SELECT r.host_id, m.sampled_at AS at,
@@ -247,14 +306,14 @@ WITH requested AS (
                    AND m.sampled_at - m.net_interval_start <= interval '6 seconds' THEN 1 ELSE 0 END::bigint AS observed,
          1 AS samples
   FROM requested r JOIN agents a ON a.host_id=r.host_id
-  JOIN agent_metric_samples m ON m.agent_id=a.id AND m.sampled_at>=r.from_at AND m.sampled_at<$3
+  JOIN raw_samples m ON m.agent_id=a.id AND m.sampled_at>=r.from_at AND m.sampled_at>=$6 AND m.sampled_at<$3
   UNION ALL
   SELECT r.host_id, m.bucket_at, m.net_uplink_send_sum, m.net_uplink_recv_sum,
          coalesce(m.net_uplink_send_count,0), coalesce(m.net_uplink_recv_count,0),
          m.net_sent_bytes, m.net_received_bytes, m.net_interval_start,
          coalesce(m.net_observation_count,0), coalesce(m.cpu_count,0)
   FROM requested r JOIN agents a ON a.host_id=r.host_id
-  JOIN agent_metric_rollups m ON m.agent_id=a.id AND m.bucket_at>=r.from_at AND m.bucket_at<$3
+  JOIN agent_metric_rollups m ON m.agent_id=a.id AND m.bucket_at>=r.from_at AND m.bucket_at>=$6 AND m.bucket_at<$3
        AND m.bucket_at + m.resolution * interval '1 second'<=$3
 )
 SELECT host_id, date_bin($4::integer * interval '1 second',at,'1970-01-01'::timestamptz) AS bucket,

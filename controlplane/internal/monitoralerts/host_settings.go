@@ -54,25 +54,48 @@ type HostSettings struct {
 	Maintenance Maintenance `json:"maintenance"`
 }
 
-func readHostRules(ctx context.Context, tx *sql.Tx, host idgen.ID, globals []Rule) ([]HostRule, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+ruleColumns+`,inherited FROM monitor_alert_host_rules WHERE host_id=$1`, host)
+// A nil host reads effective overrides once for the evaluation pass. Keep a
+// removed host's policy until its last incident has been reconciled. The
+// settings endpoint fetches only the authorized host, including inheritance.
+func readOverrides(ctx context.Context, tx *sql.Tx, host *idgen.ID) (map[idgen.ID]map[string]HostRule, error) {
+	query := `SELECT host_id,` + ruleColumns + `,inherited FROM monitor_alert_host_rules`
+	var args []any
+	if host != nil {
+		query += " WHERE host_id=$1"
+		args = append(args, *host)
+	} else {
+		query += ` r WHERE NOT inherited AND (
+EXISTS (SELECT 1 FROM hosts h WHERE h.id=r.host_id AND h.removed_at IS NULL)
+OR EXISTS (SELECT 1 FROM monitor_alert_states s WHERE s.host_id=r.host_id))`
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	overrides := map[string]HostRule{}
+	overrides := make(map[idgen.ID]map[string]HostRule)
 	for rows.Next() {
+		var id idgen.ID
 		var r HostRule
-		if err := rows.Scan(&r.Kind, &r.Version, &r.Enabled, &r.Threshold, &r.RecoveryThreshold,
+		if err := rows.Scan(&id, &r.Kind, &r.Version, &r.Enabled, &r.Threshold, &r.RecoveryThreshold,
 			&r.HoldSeconds, &r.UpdatedBy, &r.UpdatedAt, &r.Inherited); err != nil {
 			return nil, err
 		}
+		if overrides[id] == nil {
+			overrides[id] = make(map[string]HostRule)
+		}
 		r.OverrideVersion = r.Version
-		overrides[r.Kind] = r
+		overrides[id][r.Kind] = r
 	}
-	if err := rows.Err(); err != nil {
+	return overrides, rows.Err()
+}
+
+func readHostRules(ctx context.Context, tx *sql.Tx, host idgen.ID, globals []Rule) ([]HostRule, error) {
+	byHost, err := readOverrides(ctx, tx, &host)
+	if err != nil {
 		return nil, err
 	}
+	overrides := byHost[host]
 	result := make([]HostRule, 0, len(globals))
 	for _, global := range globals {
 		r, exists := overrides[global.Kind]

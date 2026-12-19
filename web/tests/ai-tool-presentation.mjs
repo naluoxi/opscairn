@@ -128,6 +128,13 @@ try {
   const fields = toolPresentation(metrics, {}).fields
   assert.ok(fields.some(field => field.label === 'CPU（%）' && field.value === '0'))
   assert.ok(!fields.some(field => field.label === '磁盘（%）'), 'Missing metrics must not become zero')
+  const connectionFields = values => toolPresentation({ ...metrics, result: { metrics: values } }, {}).fields
+  assert.deepEqual(connectionFields({ connection_count: 12 }), [{ label: '连接数', value: '12' }])
+  assert.deepEqual(connectionFields({ tcp_connection_count: 0, udp_connection_count: 3 }), [
+    { label: 'TCP 连接数', value: '0' },
+    { label: 'UDP 连接数', value: '3' },
+  ])
+  assert.deepEqual(connectionFields({ udp_connection_count: 0 }), [{ label: 'UDP 连接数', value: '0' }])
   const rawRates = Object.freeze({ network_send_bps: 1, network_receive_bps: 1024 ** 2 })
   const rateFields = toolPresentation({ ...metrics, result: { metrics: rawRates } }, {}).fields
   assert.deepEqual(rateFields.map(field => field.value), ['<0.01 MiB/s', '1.00 MiB/s'])
@@ -136,6 +143,16 @@ try {
   assert.deepEqual(partialRates.map(field => field.value), ['0.00 B/s'])
   const history = { ...assets, name: 'asset_get_metric_history', result: { values: { cpu: { mean: 10, minimum: 0, maximum: 20, samples: 3 } } } }
   assert.deepEqual(toolPresentation(history, {}).tables[0].rows, [['CPU（%）', '10', '0', '20', '3']])
+  const values = {
+    connections: { mean: 8, minimum: 8, maximum: 8, samples: 1 },
+    tcp_connections: { mean: 3, minimum: 0, maximum: 6, samples: 2 },
+    udp_connections: { mean: 0, minimum: 0, maximum: 0, samples: 1 },
+  }
+  assert.deepEqual(toolPresentation({ ...history, result: { values } }, {}).tables[0].rows, [
+    ['连接数', '8', '8', '8', '1'],
+    ['TCP 连接数', '3', '0', '6', '2'],
+    ['UDP 连接数', '0', '0', '0', '1'],
+  ])
   const context = { ...assets, name: 'database_get_session_context', result: { transaction_state: 'failed', isolation_level: 'read committed', read_only: false } }
   assert.deepEqual(toolPresentation(context, {}).fields, [
     { label: '事务状态', value: '事务失败，需回滚' },

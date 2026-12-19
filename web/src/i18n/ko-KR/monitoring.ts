@@ -168,6 +168,7 @@ export default {
   "monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang": "이 시간대에는 확인된 업링크 샘플이 없습니다",
   "monitoring.monitoringView.ciTimeDuanZanWuCaiYang": "이 시간대에는 샘플이 없습니다",
   "monitoring.monitoringView.connectionShu": "연결 수",
+  "monitoring.monitoringView.protocolConnections": "{protocol} 연결 수",
   "monitoring.monitoringView.cpuHeShu": "CPU 코어 수",
   "monitoring.monitoringView.cpuShiYongLu": "CPU 사용률",
   "monitoring.monitoringView.cpuXingHao": "CPU 모델",

@@ -121,15 +121,17 @@ type Auditor interface {
 }
 
 type Service struct {
-	db              *sql.DB
-	ids             *idgen.Generator
-	audit           Auditor
-	embeddingConfig func(context.Context) (systemsettings.MemoryEmbeddingConfig, error)
-	embed           func(context.Context, systemsettings.MemoryEmbeddingConfig, string) (embedding, error)
+	db               *sql.DB
+	ids              *idgen.Generator
+	audit            Auditor
+	embeddingWake    chan struct{}
+	embeddingChanged <-chan struct{}
+	embeddingConfig  func(context.Context) (systemsettings.MemoryEmbeddingConfig, error)
+	embed            func(context.Context, systemsettings.MemoryEmbeddingConfig, string) (embedding, error)
 }
 
 var _ authz.MemoryAuthorizer = (*Service)(nil)
 
 func New(db *sql.DB, ids *idgen.Generator, audit Auditor) *Service {
-	return &Service{db: db, ids: ids, audit: audit}
+	return &Service{db: db, ids: ids, audit: audit, embeddingWake: make(chan struct{}, 1)}
 }

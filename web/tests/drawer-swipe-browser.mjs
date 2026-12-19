@@ -25,7 +25,7 @@ const output = [
   ...Array.from({ length: 9 }, (_, i) => '检查完成。第 ' + (i + 1) + ' 项待人工复核。'),
 ].join('\n\n')
 const responses = new Map([
-  ['/api/auth/me', { id: '41', username: '验收账号', role: 'user' }],
+  ['/api/auth/me', { id: '41', username: '验收账号', role: 'user', locale: 'zh-CN' }],
   ['/api/account/ai-preferences', { running_input_mode: 'steer', version: '1' }],
   ['/api/ai/models', [{ id: 'm', name: '测试模型', protocol: 'responses' }]],
   ['/api/ai/conversations', { items: conversations }],
@@ -35,7 +35,10 @@ const responses = new Map([
     reasoning_summary: '', created_at: '2026-11-24T10:00:00Z', usage: {},
   }]],
   ['/api/hosts', []],
-  ['/api/monitoring/alerts/events', { items: [] }],
+  ['/api/alerts/events', { items: [] }],
+  ['/api/alerts/active-hosts', []],
+  ['/api/dashboard/traffic', { points: [], ranking: [] }],
+  ['/api/dashboard/storage', { personal_space: { state: 'disabled' } }],
 ])
 const trace = []
 

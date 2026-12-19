@@ -1,4 +1,4 @@
-// Package monitoralerts evaluates inherited or host-specific rules against committed Agent
+// Package monitoralerts evaluates inherited or host-specific rules against accepted Agent
 // metrics. Alert transitions and notification outbox writes share a transaction.
 package monitoralerts
 
@@ -11,6 +11,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 )
 
 const (
@@ -103,7 +104,12 @@ type Auditor interface {
 	AuditEventInTx(context.Context, *sql.Tx, string, string, string, auth.AuditDetail) error
 }
 
+type MetricSource interface {
+	PendingSamples(hosts []idgen.ID, start, end time.Time) []inventory.PendingSample
+}
+
 type Service struct {
+	metrics MetricSource
 	db      *sql.DB
 	ids     *idgen.Generator
 	manager *authz.Service
@@ -113,4 +119,9 @@ type Service struct {
 
 func NewService(db *sql.DB, ids *idgen.Generator, manager *authz.Service, audit Auditor, sink NotificationSink) *Service {
 	return &Service{db: db, ids: ids, manager: manager, audit: audit, sink: sink}
+}
+
+func (s *Service) WithMetrics(source MetricSource) *Service {
+	s.metrics = source
+	return s
 }

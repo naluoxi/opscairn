@@ -24,6 +24,8 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
+	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestAIToolsReadBoundaries(t *testing.T) {
@@ -46,6 +48,19 @@ func TestAIToolsReadBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("INSERT INTO host_grants(user_id,host_id,agent_terminal) VALUES($1,$2,false)", owner.ID, visible); err != nil {
+		t.Fatal(err)
+	}
+	// Both tools must see an accepted sample before the minute flush, and
+	// neither tool may serve it once the host grant is revoked below.
+	if _, err := db.Exec("INSERT INTO agents(id,host_id,credential_hash) VALUES('tool-agent',$1,'fixture')", visible); err != nil {
+		t.Fatal(err)
+	}
+	if err := inv.PrepareMetrics(ctx, "tool-agent", visible); err != nil {
+		t.Fatal(err)
+	}
+	defer inv.ReleaseMetrics("tool-agent")
+	details := &agentv1.HostDetails{TcpConnectionCount: proto.Uint32(0), UdpConnectionCount: proto.Uint32(13)}
+	if err := inv.AcceptMetric("tool-agent", visible, inventory.Metric{Details: details}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	databases := dbworkspace.New(db, ids, vault, access, audit)
@@ -176,8 +191,11 @@ func TestAIToolsReadBoundaries(t *testing.T) {
 		t.Fatal("other user read tool history")
 	}
 	mu.Lock()
-	if !strings.Contains(strings.Join(providerInputs, "\n"), "visible-host") {
-		t.Error("tool results not sent for model continuation")
+	delivered := strings.Join(providerInputs, "\n")
+	for _, field := range []string{"visible-host", "tcp_connection_count", "udp_connection_count", "tcp_connections", "udp_connections"} {
+		if !strings.Contains(delivered, field) {
+			t.Errorf("missing %s in model continuation", field)
+		}
 	}
 	mu.Unlock()
 	var encrypted []byte

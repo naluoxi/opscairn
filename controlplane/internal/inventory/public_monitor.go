@@ -54,7 +54,10 @@ const monitorSources = ` FROM public_monitor_nodes n
 const monitorEligible = ` (a.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agents WHERE host_id=h.id)) `
 
 func (s *Store) publicRead(ctx context.Context) (*sql.Tx, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// The history statement must see commits after the pending snapshot,
+	// even if this connection defaults to repeatable read. The final
+	// identity check also needs a fresh view after the aggregate.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +93,7 @@ func (s *Store) PublicHistory(ctx context.Context, key string, start, end time.T
 	if agent == nil {
 		return out, nil
 	}
-	points, err := queryHistory(ctx, tx, host, *agent, start, end, true)
+	points, err := s.queryHistory(ctx, tx, host, *agent, start, end, true)
 	if err != nil {
 		return nil, err
 	}

@@ -1241,8 +1241,11 @@ type HostDetails struct {
 	Unavailable     []string               `protobuf:"bytes,9,rep,name=unavailable,proto3" json:"unavailable,omitempty"`
 	CpuCoreUsage    []float64              `protobuf:"fixed64,10,rep,packed,name=cpu_core_usage,json=cpuCoreUsage,proto3" json:"cpu_core_usage,omitempty"`
 	NetworkUplinks  *NetworkUplinkStats    `protobuf:"bytes,11,opt,name=network_uplinks,json=networkUplinks,proto3" json:"network_uplinks,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Independent socket counts. Field 7 retains the legacy collector's semantics.
+	TcpConnectionCount *uint32 `protobuf:"varint,12,opt,name=tcp_connection_count,json=tcpConnectionCount,proto3,oneof" json:"tcp_connection_count,omitempty"`
+	UdpConnectionCount *uint32 `protobuf:"varint,13,opt,name=udp_connection_count,json=udpConnectionCount,proto3,oneof" json:"udp_connection_count,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *HostDetails) Reset() {
@@ -1350,6 +1353,20 @@ func (x *HostDetails) GetNetworkUplinks() *NetworkUplinkStats {
 		return x.NetworkUplinks
 	}
 	return nil
+}
+
+func (x *HostDetails) GetTcpConnectionCount() uint32 {
+	if x != nil && x.TcpConnectionCount != nil {
+		return *x.TcpConnectionCount
+	}
+	return 0
+}
+
+func (x *HostDetails) GetUdpConnectionCount() uint32 {
+	if x != nil && x.UdpConnectionCount != nil {
+		return *x.UdpConnectionCount
+	}
+	return 0
 }
 
 type SystemInfo struct {
@@ -3529,7 +3546,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"disk_usage\x18\x05 \x01(\x01R\tdiskUsage\x12%\n" +
 	"\x0euptime_seconds\x18\x06 \x01(\x03R\ruptimeSeconds\x128\n" +
-	"\adetails\x18\a \x01(\v2\x1e.opscairn.agent.v1.HostDetailsR\adetails\"\xec\x04\n" +
+	"\adetails\x18\a \x01(\v2\x1e.opscairn.agent.v1.HostDetailsR\adetails\"\x8c\x06\n" +
 	"\vHostDetails\x125\n" +
 	"\x06system\x18\x01 \x01(\v2\x1d.opscairn.agent.v1.SystemInfoR\x06system\x126\n" +
 	"\x06memory\x18\x02 \x01(\v2\x1e.opscairn.agent.v1.MemoryStatsR\x06memory\x122\n" +
@@ -3542,9 +3559,13 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\vunavailable\x18\t \x03(\tR\vunavailable\x12$\n" +
 	"\x0ecpu_core_usage\x18\n" +
 	" \x03(\x01R\fcpuCoreUsage\x12N\n" +
-	"\x0fnetwork_uplinks\x18\v \x01(\v2%.opscairn.agent.v1.NetworkUplinkStatsR\x0enetworkUplinksB\x13\n" +
+	"\x0fnetwork_uplinks\x18\v \x01(\v2%.opscairn.agent.v1.NetworkUplinkStatsR\x0enetworkUplinks\x125\n" +
+	"\x14tcp_connection_count\x18\f \x01(\rH\x02R\x12tcpConnectionCount\x88\x01\x01\x125\n" +
+	"\x14udp_connection_count\x18\r \x01(\rH\x03R\x12udpConnectionCount\x88\x01\x01B\x13\n" +
 	"\x11_connection_countB\x10\n" +
-	"\x0e_process_count\"\x95\x03\n" +
+	"\x0e_process_countB\x17\n" +
+	"\x15_tcp_connection_countB\x17\n" +
+	"\x15_udp_connection_count\"\x95\x03\n" +
 	"\n" +
 	"SystemInfo\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x0e\n" +

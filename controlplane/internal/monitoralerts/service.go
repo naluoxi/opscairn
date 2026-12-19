@@ -1,12 +1,16 @@
 package monitoralerts
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 )
 
 type stateKey struct {
@@ -15,11 +19,29 @@ type stateKey struct {
 	kind   string
 }
 
+// Collect one wakeup per transaction, including maintenance re-notifications.
+type evaluationSink struct {
+	NotificationSink
+	enqueued bool
+}
+
+func (sink *evaluationSink) EnqueueTx(ctx context.Context, tx *sql.Tx, event Event) error {
+	sink.enqueued = true
+	return sink.NotificationSink.EnqueueTx(ctx, tx, event)
+}
+
 // Evaluate runs one bounded-history evaluation. The caller owns scheduling and
 // cancellation. Another panel holding the evaluation lock makes this a no-op;
 // state, events, and notification enqueueing are otherwise one atomic commit.
-func (s *Service) Evaluate(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s Service) Evaluate(ctx context.Context) error {
+	// The receiver is a copy. Only this pass wraps its sink.
+	sink := &evaluationSink{NotificationSink: s.sink}
+	if s.sink != nil {
+		s.sink = sink
+	}
+	// PendingSamples runs after the first statement. A repeatable-read
+	// snapshot could miss a commit that was just retired from the buffer.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
@@ -43,10 +65,31 @@ func (s *Service) Evaluate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	overrides, err := readOverrides(ctx, tx, nil)
+	if err != nil {
+		return err
+	}
+	needMetrics, needSmart := evaluationSources(rules, overrides, states)
+	if !needMetrics && !needSmart {
+		if err := s.resumeMaintenance(ctx, tx, states, nil, now); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	previous := snapshotStates(states)
+	// Snapshot before reading committed rows. A concurrent flush may then
+	// show up in both copies, but never disappear between them.
+	var pending []inventory.PendingSample
+	if needMetrics && s.metrics != nil {
+		// Include clock-skewed receipts in the latest view, just like
+		// agent_metric_latest. advanceTimeout rejects a future baseline.
+		pending = s.metrics.PendingSamples(nil, time.Time{}, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC))
+	}
 	samples, err := readObservations(ctx, tx)
 	if err != nil {
 		return err
 	}
+	recent := mergePending(samples, pending, now)
 	hosts := make(map[idgen.ID]struct{}, len(samples)+len(states))
 	for host := range samples {
 		hosts[host] = struct{}{}
@@ -56,12 +99,11 @@ func (s *Service) Evaluate(ctx context.Context) error {
 	}
 	effective := make(map[idgen.ID][]Rule, len(hosts))
 	for host := range hosts {
-		hostRules, err := readHostRules(ctx, tx, host, rules)
-		if err != nil {
-			return err
-		}
-		for _, rule := range hostRules {
-			effective[host] = append(effective[host], rule.Rule)
+		for _, rule := range rules {
+			if override, ok := overrides[host][rule.Kind]; ok && !override.Inherited {
+				rule = override.Rule
+			}
+			effective[host] = append(effective[host], rule)
 		}
 	}
 	ruleByKind := make(map[string]Rule, len(rules))
@@ -139,7 +181,7 @@ func (s *Service) Evaluate(ctx context.Context) error {
 		if cutoff := now.Add(-SampleFreshness); since.Before(cutoff) {
 			since = cutoff
 		}
-		fresh, err := readNewSamples(ctx, tx, sample, since, now)
+		fresh, err := readNewSamples(ctx, tx, sample, recent[sample.HostID], since, now)
 		if err != nil {
 			return err
 		}
@@ -156,10 +198,15 @@ func (s *Service) Evaluate(ctx context.Context) error {
 			}
 		}
 	}
-	if err := s.evaluateSmart(ctx, tx, rules, states, samples, effective, now); err != nil {
-		return err
+	if needSmart {
+		if err := s.evaluateSmart(ctx, tx, rules, states, samples, effective, now); err != nil {
+			return err
+		}
 	}
 	for _, state := range states {
+		if before, ok := previous[state]; ok && reflect.DeepEqual(before, *state) {
+			continue
+		}
 		if err := saveState(ctx, tx, state, now); err != nil {
 			return err
 		}
@@ -167,7 +214,13 @@ func (s *Service) Evaluate(ctx context.Context) error {
 	if err := s.resumeMaintenance(ctx, tx, states, samples, now); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if worker, ok := sink.NotificationSink.(interface{ Wake() }); ok && sink.enqueued {
+		worker.Wake()
+	}
+	return nil
 }
 
 func (s *Service) applyTransition(ctx context.Context, tx *sql.Tx, rule Rule, sample observation, state *evaluationState, change *transition, now time.Time) error {
@@ -188,6 +241,50 @@ func (s *Service) applyTransition(ctx context.Context, tx *sql.Tx, rule Rule, sa
 	}
 	state.PendingSince = nil
 	return nil
+}
+
+// Disabled rules need no metric scans. Existing states still require a
+// final reconciliation on policy, identity or device changes.
+func evaluationSources(rules []Rule, overrides map[idgen.ID]map[string]HostRule, states map[stateKey]*evaluationState) (bool, bool) {
+	needMetrics, needSmart := false, false
+	include := func(kind string) {
+		if isSmartKind(kind) {
+			needSmart = true
+		} else {
+			needMetrics = true
+		}
+	}
+	for _, rule := range rules {
+		if rule.Enabled {
+			include(rule.Kind)
+		}
+	}
+	for _, hostRules := range overrides {
+		for _, rule := range hostRules {
+			if !rule.Inherited && rule.Enabled {
+				include(rule.Kind)
+			}
+		}
+	}
+	for _, state := range states {
+		include(state.Kind)
+	}
+	return needMetrics, needSmart
+}
+
+// Cursor and value pointers are replaced by the evaluator. SMART continuity
+// fields are updated in place, so copy that nested record before advancing.
+func snapshotStates(states map[stateKey]*evaluationState) map[*evaluationState]evaluationState {
+	previous := make(map[*evaluationState]evaluationState, len(states))
+	for _, state := range states {
+		before := *state
+		if state.Smart != nil {
+			smart := *state.Smart
+			before.Smart = &smart
+		}
+		previous[state] = before
+	}
+	return previous
 }
 
 func readStates(ctx context.Context, tx *sql.Tx) (map[stateKey]*evaluationState, error) {
@@ -255,7 +352,31 @@ LEFT JOIN agent_metric_latest m ON m.agent_id=a.id`)
 	return samples, rows.Err()
 }
 
-func readNewSamples(ctx context.Context, tx *sql.Tx, source observation, since, now time.Time) ([]observation, error) {
+// Timeouts use the newest metric, even when it is already stale. Resource
+// thresholds must see every point in the freshness window, not just the last.
+func mergePending(sources map[idgen.ID]observation, pending []inventory.PendingSample, now time.Time) map[idgen.ID][]observation {
+	recent := make(map[idgen.ID][]observation)
+	for i := range pending {
+		p := &pending[i]
+		source, ok := sources[p.HostID]
+		if !ok || source.AgentID != p.AgentID {
+			continue
+		}
+		point := source
+		point.MetricID, point.SampledAt = p.ID, &p.SampledAt
+		point.CPU, point.Memory, point.RootDisk = &p.CPU, &p.Memory, &p.Disk
+		if source.SampledAt == nil || p.SampledAt.After(*source.SampledAt) ||
+			(p.SampledAt.Equal(*source.SampledAt) && p.ID > source.MetricID) {
+			sources[p.HostID] = point
+		}
+		if age := now.Sub(p.SampledAt); age >= 0 && age <= SampleFreshness {
+			recent[p.HostID] = append(recent[p.HostID], point)
+		}
+	}
+	return recent
+}
+
+func readNewSamples(ctx context.Context, tx *sql.Tx, source observation, pending []observation, since, now time.Time) ([]observation, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,sampled_at,cpu_usage,memory_usage,disk_usage FROM agent_metric_samples
 WHERE agent_id=$1 AND sampled_at >= $2 AND sampled_at <= $3
 ORDER BY sampled_at,id`, source.AgentID, since, now)
@@ -271,5 +392,19 @@ ORDER BY sampled_at,id`, source.AgentID, since, now)
 		}
 		samples = append(samples, point)
 	}
-	return samples, rows.Err()
+	if err := rows.Err(); err != nil || len(pending) == 0 {
+		return samples, err
+	}
+	for _, point := range pending {
+		if !point.SampledAt.Before(since) {
+			samples = append(samples, point)
+		}
+	}
+	slices.SortFunc(samples, func(a, b observation) int {
+		if c := a.SampledAt.Compare(*b.SampledAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.MetricID, b.MetricID)
+	})
+	return slices.CompactFunc(samples, func(a, b observation) bool { return a.MetricID == b.MetricID }), nil
 }

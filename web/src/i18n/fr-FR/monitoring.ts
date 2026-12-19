@@ -168,6 +168,7 @@ export default {
   "monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang": "Aucun échantillon de liaison montante confirmé pour cette période",
   "monitoring.monitoringView.ciTimeDuanZanWuCaiYang": "Aucun échantillon pour cette période",
   "monitoring.monitoringView.connectionShu": "Nombre de connexions",
+  "monitoring.monitoringView.protocolConnections": "Nombre de connexions {protocol}",
   "monitoring.monitoringView.cpuHeShu": "Nombre de cœurs CPU",
   "monitoring.monitoringView.cpuShiYongLu": "Utilisation CPU",
   "monitoring.monitoringView.cpuXingHao": "Modèle CPU",

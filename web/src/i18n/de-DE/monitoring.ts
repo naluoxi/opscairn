@@ -168,6 +168,7 @@ export default {
   "monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang": "Keine bestätigten Uplink-Messwerte in diesem Zeitraum",
   "monitoring.monitoringView.ciTimeDuanZanWuCaiYang": "Keine Messwerte in diesem Zeitraum",
   "monitoring.monitoringView.connectionShu": "Verbindungen",
+  "monitoring.monitoringView.protocolConnections": "{protocol}-Verbindungen",
   "monitoring.monitoringView.cpuHeShu": "CPU-Kerne",
   "monitoring.monitoringView.cpuShiYongLu": "CPU-Auslastung",
   "monitoring.monitoringView.cpuXingHao": "CPU-Modell",

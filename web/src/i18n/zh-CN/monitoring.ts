@@ -254,6 +254,7 @@ export default {
   "monitoring.monitoringView.fuZai1m5m15m": "负载 1m / 5m / 15m",
   "monitoring.monitoringView.jinChengShu": "进程数",
   "monitoring.monitoringView.connectionShu": "连接数",
+  "monitoring.monitoringView.protocolConnections": "{protocol} 连接数",
   "monitoring.monitoringView.shangLianLeiJiJieShouFaSong": "上联累计接收 / 发送",
   "monitoring.monitoringView.shangLianJieShouFaSongSuLu": "上联接收 / 发送速率",
   "monitoring.monitoringView.liShiQuShi": "历史趋势",

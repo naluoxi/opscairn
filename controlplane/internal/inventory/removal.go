@@ -101,6 +101,11 @@ WHERE host_id=$1 AND used_at IS NULL AND revoked_at IS NULL`, host); err != nil 
 		return nil, err
 	}
 	err = tx.Commit()
+	if err == nil {
+		for _, id := range agents {
+			s.RetireMetrics(id)
+		}
+	}
 	s.MonitorInventoryChanged()
 	return agents, err
 }

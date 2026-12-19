@@ -351,6 +351,8 @@ async function desktop() {
     await shot(page, 'demo-dashboard')
     await link(page, /bookshop-reports, Online, view monitoring details/).click()
     await page.waitForURL(demo.origin + '/monitoring/3')
+    await text(page, 'TCP / UDP connection count').waitFor()
+    assert.equal(await page.locator('.info-panel').getByText('29 / 5', { exact: true }).count(), 1)
     await text(page, 'Historical trends').waitFor()
     await assertRegionTheme(page, false)
     await text(page, '6 hours').click()
@@ -500,7 +502,9 @@ async function desktop() {
     assert.ok(history.storage.points.every(point =>
       point.resolution === 6 && Date.parse(point.at) % 6000 === 0 &&
       point.samples.cpu > 0 && point.minimum.cpu <= point.values.cpu && point.values.cpu <= point.maximum.cpu &&
-      Object.hasOwn(point.samples, 'processes') && Object.hasOwn(point.samples, 'connections'),
+      Object.hasOwn(point.samples, 'processes') && !Object.hasOwn(point.samples, 'connections') &&
+      point.samples.tcp_connections === point.samples.cpu && point.values.tcp_connections === 35 &&
+      point.samples.udp_connections === point.samples.cpu && point.values.udp_connections === 6,
     ))
     assert.ok(history.storage.points.some(point => !Object.hasOwn(point.values, 'net_uplink_recv')))
     assert.ok(history.storage.points.every(point =>

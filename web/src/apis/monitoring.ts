@@ -54,6 +54,8 @@ export interface HostDetails {
   network_uplinks?: NetworkTotals
   load?: { load1?: number; load5?: number; load15?: number }
   connection_count?: number
+  tcp_connection_count?: number
+  udp_connection_count?: number
   process_count?: number
   unavailable?: string[]
 }

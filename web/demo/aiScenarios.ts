@@ -71,7 +71,9 @@ function assetMetrics(actions: ScenarioActions, asset: Asset) {
         network_send_bps: details?.network_uplinks?.send_rate,
         network_receive_bps: details?.network_uplinks?.recv_rate,
         load: details?.load, sampled_at: metric.sampled_at, uptime_seconds: metric.uptime_seconds,
-        connection_count: details?.connection_count, process_count: details?.process_count,
+        tcp_connection_count: details?.tcp_connection_count,
+        udp_connection_count: details?.udp_connection_count,
+        process_count: details?.process_count,
       },
     }
   })

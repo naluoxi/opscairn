@@ -4,6 +4,12 @@
 
 Run the commands below in the deployment directory. Docker Compose names containers and volumes after that directory, so starting the stack from a different directory creates a new, empty Panel.
 
+## Monitoring and shutdown
+
+Run one Panel per database. Back up the deployment and stop the old Panel before upgrading. Copy the database health check, startup dependency and stop grace period from the new Compose template. Restore the matching backup if you roll back.
+
+Agents sample every three seconds. The Panel shows updates immediately and saves them every minute. Use `docker compose stop controlplane` and allow 45 seconds for pending writes. A forced stop can lose the current minute. During a database outage the Panel buffers up to five minutes of data. Restarting discards unsaved samples.
+
 ## Back up
 
 A complete backup has four parts:

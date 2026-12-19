@@ -473,3 +473,52 @@ func TestWebhookConfigurationUpdateWaitsForBoundedInFlightSend(t *testing.T) {
 		})
 	}
 }
+
+func TestOutboxIdleWakeAndRetryDeadline(t *testing.T) {
+	f := newNotifyFixture(t)
+	ctx := t.Context()
+	configureQueue(t, f, "http://127.0.0.1:8088/events")
+	if delay := f.service.nextPoll(ctx, time.Minute); delay != time.Minute {
+		t.Fatal("empty outbox should back off", delay)
+	}
+	for range 100 {
+		f.service.Wake()
+	}
+	if len(f.service.wake) != deliveryWorkers {
+		t.Fatal("wakeups should coalesce for the two workers")
+	}
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	event := queueEvent(1100, 2200, "firing")
+	persistQueueEvent(t, tx, event)
+	if err := f.service.EnqueueTx(ctx, tx, event); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := f.service.processOne(ctx); err != nil || worked {
+		t.Fatal("worker saw uncommitted work", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate process exit between commit and wake. A future scan must
+	// recover the job, including the sending lease and retry deadline.
+	if delay := f.service.nextPoll(ctx, time.Minute); delay != time.Second {
+		t.Fatal("lost wake delayed ready work", delay)
+	}
+	job, err := f.service.claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delay := f.service.nextPoll(ctx, time.Minute); delay < 28*time.Second || delay > 30*time.Second {
+		t.Fatal("lease not reflected in idle timer", delay)
+	}
+	if err := f.service.complete(ctx, job, deliveryResult{code: "http_5xx", retry: true}); err != nil {
+		t.Fatal(err)
+	}
+	if delay := f.service.nextPoll(ctx, time.Minute); delay < 3*time.Second || delay > 6*time.Second {
+		t.Fatal("retry not reflected in idle timer", delay)
+	}
+}

@@ -100,7 +100,7 @@ func main() {
 	}
 }
 
-func run(configPath, dotEnvPath string) error {
+func run(configPath, dotEnvPath string) (runErr error) {
 	// 先保证 .env 存在（缺失则创建模板），再读配置——
 	// Load 需要从同一个文件取秘密覆盖层。
 	created, err := config.EnsureDotEnv(dotEnvPath)
@@ -116,13 +116,19 @@ func run(configPath, dotEnvPath string) error {
 		return err
 	}
 
-	db, err := store.Open(cfg.DSN())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	panel, err := store.OpenPanel(ctx, cfg.DSN())
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
-	defer db.Close()
+	defer panel.Close()
+	db := panel.DB
 
-	res, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, store.MigrateOptions{})
+	res, err := store.Migrate(ctx, db, controlplane.MigrationsFS, store.MigrateOptions{})
 	if err != nil {
 		return err
 	}
@@ -175,6 +181,7 @@ func run(configPath, dotEnvPath string) error {
 
 	enrollSvc := enrollment.NewService(db, time.Duration(cfg.Enrollment.TokenTTLHours)*time.Hour, ca, ids)
 	invStore := inventory.NewStore(db, ids)
+	invStore.WithPanelSession(panel.Session)
 	onlineThreshold := time.Duration(cfg.Agent.OnlineThresholdSeconds) * time.Second
 	if err := invStore.StartPublicMonitor(context.Background(), onlineThreshold); err != nil {
 		return fmt.Errorf("initialize public monitoring snapshot: %w", err)
@@ -223,7 +230,7 @@ func run(configPath, dotEnvPath string) error {
 	apiServer.WithSSH(sshService).WithVNCVault(vault)
 	if manager, ok := authorizer.(*authz.Service); ok {
 		notifications := alertnotify.New(db, vault, authSvc, ids)
-		alerts := monitoralerts.NewService(db, ids, manager, authSvc, notifications)
+		alerts := monitoralerts.NewService(db, ids, manager, authSvc, notifications).WithMetrics(invStore)
 		apiServer.WithMonitoringAlerts(alerts, notifications)
 		alertCtx, stopAlerts := context.WithCancel(retentionCtx)
 		var alertWorkers sync.WaitGroup
@@ -302,11 +309,38 @@ func run(configPath, dotEnvPath string) error {
 
 	// 两个 Agent 监听可独立关闭。明文仅用于开发，正式接入使用 mTLS。
 	var grpcServers []*grpc.Server
+	errCh := make(chan error, 3) // HTTP and up to two Agent listeners
 
 	plainLis, tlsLis, err := openAgentListeners(cfg.Agent)
 	if err != nil {
 		return err
 	}
+	metricCtx, stopMetrics := context.WithCancel(retentionCtx)
+	metricsDone := make(chan struct{})
+	go func() {
+		defer close(metricsDone)
+		invStore.RunMetrics(metricCtx)
+	}()
+	stopAgents := sync.OnceFunc(func() {
+		for _, server := range grpcServers {
+			server.Stop()
+		}
+	})
+	defer func() {
+		stopAgents()
+		stopMetrics()
+		<-metricsDone
+		timeout := 20 * time.Second
+		select {
+		case <-panel.Lost():
+			// Another instance has taken over. Do not replay our queue.
+			timeout = 0
+		default:
+		}
+		drain, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		runErr = errors.Join(runErr, invStore.DrainMetrics(drain))
+	}()
 	if plainLis != nil {
 		grpcPlain := grpc.NewServer(agentapi.StreamAuth(enrollSvc),
 			grpc.KeepaliveParams(keepalive.ServerParameters{Time: 10 * time.Second, Timeout: 5 * time.Second}),
@@ -316,7 +350,7 @@ func run(configPath, dotEnvPath string) error {
 		go func() {
 			log.Printf("Agent gRPC listening on %s (plaintext, development only)", cfg.Agent.Listen)
 			if err := grpcPlain.Serve(plainLis); err != nil {
-				log.Printf("Agent plaintext gRPC server stopped: %v", err)
+				errCh <- fmt.Errorf("Agent plaintext gRPC server stopped: %w", err)
 			}
 		}()
 	}
@@ -345,7 +379,7 @@ func run(configPath, dotEnvPath string) error {
 		go func() {
 			log.Printf("Agent gRPC listening on %s (mTLS)", cfg.Agent.TLSListen)
 			if err := grpcTLS.Serve(tlsLis); err != nil {
-				log.Printf("Agent mTLS gRPC server stopped: %v", err)
+				errCh <- fmt.Errorf("Agent mTLS gRPC server stopped: %w", err)
 			}
 		}()
 	}
@@ -373,10 +407,6 @@ func run(configPath, dotEnvPath string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
 	go func() {
 		log.Printf("Panel HTTP listening on %s", cfg.Server.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -386,27 +416,36 @@ func run(configPath, dotEnvPath string) error {
 		errCh <- nil
 	}()
 
-	select {
-	case err := <-errCh:
-		for _, s := range grpcServers {
-			s.Stop()
+	var retryPublication <-chan time.Time
+serving:
+	for {
+		select {
+		case runErr = <-errCh:
+			break serving
+		case <-panel.Lost():
+			runErr = errors.New("database ownership transferred to another Panel")
+			break serving
+		case <-panel.Restored():
+		case <-retryPublication:
+		case <-ctx.Done():
+			log.Printf("Received shutdown signal. Shutting down.")
+			break serving
 		}
-		return err
-	case <-ctx.Done():
-		log.Printf("Received shutdown signal. Shutting down.")
-		forceStop := time.AfterFunc(10*time.Second, func() {
-			for _, s := range grpcServers {
-				s.Stop()
-			}
-		})
-		for _, s := range grpcServers {
-			s.GracefulStop()
+		retryPublication = nil
+		reload, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := invStore.StartPublicMonitor(reload, onlineThreshold)
+		cancel()
+		if err != nil && panel.Active() && ctx.Err() == nil {
+			log.Printf("[public-monitor] reload after database recovery failed: %v", err)
+			retryPublication = time.After(5 * time.Second)
 		}
-		forceStop.Stop()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
 	}
+	// Connect is a long-lived stream. Stop it before draining accepted
+	// minutes, rather than waiting for the Agent to close voluntarily.
+	stopAgents()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return errors.Join(runErr, srv.Shutdown(shutdownCtx))
 }
 
 func openAgentListeners(cfg config.Agent) (plain, secure net.Listener, err error) {

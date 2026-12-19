@@ -1,0 +1,357 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
+	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+)
+
+func TestAgentMetricAckBeforeCommit(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer(agentapi.StreamAuth(f.service))
+	agentv1.RegisterAgentChannelServer(server, agentapi.NewServer(f.service, f.metrics, agentapi.NewHub()))
+	go server.Serve(listener)
+	defer server.Stop()
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	client := agentv1.NewAgentChannelClient(conn)
+	stream, err := client.Connect(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+f.identity.Credential))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = stream.Send(&agentv1.AgentMessage{Payload: &agentv1.AgentMessage_Hello{Hello: &agentv1.AgentHello{AgentId: f.identity.Agent.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "LOCK TABLE agent_metric_samples IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range []struct {
+		seq    int64
+		cpu    float64
+		accept bool
+	}{{2, 23, true}, {3, 101, false}, {4, 42, true}, {4, 92, false}, {2, 75, false}} {
+		seq, cpu := frame.seq, frame.cpu
+		payload := &agentv1.AgentMessage_Metrics{Metrics: &agentv1.HostMetrics{CpuUsage: cpu}}
+		if err = stream.Send(&agentv1.AgentMessage{Sequence: seq, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := stream.Recv()
+		if err != nil || reply.GetAck() == nil || reply.GetAck().Sequence != seq || reply.GetAck().Accepted != frame.accept {
+			t.Fatalf("metric ACK: %v %v", reply, err)
+		}
+	}
+	var n int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM agent_metric_samples").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := f.metrics.ListHosts(ctx, 30*time.Second)
+	if err != nil || len(hosts) != 1 || !hosts[0].Online || hosts[0].LatestMetric == nil || hosts[0].LatestMetric.CPUUsage != 42 {
+		t.Fatalf("unpublished ACK: %v %v", hosts, err)
+	}
+	if err = f.metrics.DrainMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.QueryRow("SELECT count(*) FROM agent_metric_samples").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("shutdown persisted %d points: %v", n, err)
+	}
+	if err = f.metrics.AcceptMetric(f.identity.Agent.ID, f.host.ID, inventory.Metric{}, time.Now()); !errors.Is(err, context.Canceled) {
+		t.Fatal("admitted after shutdown", err)
+	}
+}
+
+func TestMetricMinuteRollbackRebindAndHeartbeat(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx := t.Context()
+	store := f.metrics
+	f.service.WithMonitorObserver(store)
+	agent, host := f.identity.Agent.ID, f.host.ID
+	if err := store.PrepareMetrics(ctx, agent, host); err != nil {
+		t.Fatal(err)
+	}
+	edge := time.Now().UTC().Truncate(time.Minute)
+	before := edge.Add(-time.Microsecond)
+	if err := store.AcceptMetric(agent, host, inventory.Metric{CPUUsage: 42}, before); err != nil {
+		t.Fatal(err)
+	}
+	store.ReleaseMetrics(agent)
+	if err := store.PrepareMetrics(ctx, agent, host); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptHeartbeat(ctx, agent, host, edge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("ALTER TABLE agent_metric_samples ADD CONSTRAINT reject_point CHECK (cpu_usage<40)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FlushMetrics(ctx, edge); err == nil {
+		t.Fatal("accepted invalid transaction")
+	}
+	var n int
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_latest").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	rows := store.PendingSamples(nil, before, edge)
+	if len(rows) != 1 || rows[0].CPU != 42 {
+		t.Fatal("lost failed minute", rows)
+	}
+	if _, err := f.db.Exec("ALTER TABLE agent_metric_samples DROP CONSTRAINT reject_point"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FlushMetrics(ctx, edge); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FlushMetrics(ctx, edge.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var seen, at time.Time
+	if err := f.db.QueryRow(`SELECT last_seen_at,sampled_at FROM agents JOIN agent_metric_samples ON agent_id=agents.id WHERE agent_metric_samples.id=$1`, rows[0].ID).Scan(&seen, &at); err != nil || seen.Before(edge) || !at.Equal(before) {
+		t.Fatal(seen, at, err)
+	}
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_samples").Scan(&n); err != nil || n != 1 {
+		t.Fatal("heartbeat became a sample", n, err)
+	}
+	store.ReleaseMetrics(agent)
+	if err := store.PrepareMetrics(ctx, agent, host); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptMetric(agent, host, inventory.Metric{CPUUsage: 99}, edge.Add(59*time.Second)); err == nil {
+		t.Fatal("reconnect reopened a sealed minute after clock rollback")
+	}
+	if err := store.AcceptMetric(agent, host, inventory.Metric{CPUUsage: 99}, edge.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.RetireAgent(ctx, f.admin, host, agent); err != nil {
+		t.Fatal(err)
+	}
+	if pending := store.PendingSamples(nil, time.Time{}, edge.Add(2*time.Minute)); len(pending) > 0 {
+		t.Fatal("retired samples remained live")
+	}
+	if err := store.FlushMetrics(ctx, edge.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_samples").Scan(&n); err != nil || n != 1 {
+		t.Fatal("retired point was committed", n, err)
+	}
+}
+
+func TestSlowMetricInsertDoesNotBlockAgentAdmission(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	agent := f.identity.Agent.ID
+	if err := f.metrics.PrepareMetrics(ctx, agent, f.host.ID); err != nil {
+		t.Fatal(err)
+	}
+	defer f.metrics.ReleaseMetrics(agent)
+	now := time.Now()
+	if err := f.metrics.AcceptMetric(agent, f.host.ID, inventory.Metric{CPUUsage: 18}, now); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	if _, err = blocker.ExecContext(ctx, "LOCK TABLE agent_metric_samples IN SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.metrics.FlushMetrics(ctx, now.Add(time.Minute)) }()
+	for {
+		var waiting bool
+		if err = blocker.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks
+            WHERE relation='agent_metric_samples'::regclass AND mode='RowExclusiveLock' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("flush exited before insert: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	admit, cancelAdmission := context.WithTimeout(ctx, time.Second)
+	defer cancelAdmission()
+	if err = f.service.WithActiveAgent(admit, agent, func() error { return nil }); err != nil {
+		t.Fatal("metric writer blocked admission", err)
+	}
+	if err = blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMetricRecoveryDoesNotReplayPastANewerPanel(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx := t.Context()
+	agent, host := f.identity.Agent.ID, f.host.ID
+	first, lose := context.WithCancel(ctx)
+	defer lose()
+	session := first
+	f.metrics.WithPanelSession(func() context.Context { return session })
+	if err := f.metrics.PrepareMetrics(ctx, agent, host); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	m := func(seconds int64, counter uint64) inventory.Metric {
+		return inventory.Metric{CPUUsage: 12, UptimeSecs: seconds, ReportUnix: now.Unix() - 180 + seconds, Details: uplinkDetails(true, uplink("wan", counter, counter))}
+	}
+	if err := f.metrics.AcceptMetric(agent, host, m(177, 100), now.Add(-3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	lose()
+	f.metrics.ReleaseMetrics(agent)
+	// A replacement served the same identity before the old process regained
+	// ownership. Its durable checkpoint must win over the disconnected queue.
+	if err := f.metrics.SaveMetrics(ctx, agent, m(180, 150)); err != nil {
+		t.Fatal(err)
+	}
+	session = ctx
+	if err := f.metrics.PrepareMetrics(ctx, agent, host); err != nil {
+		t.Fatal(err)
+	}
+	defer f.metrics.ReleaseMetrics(agent)
+	if err := f.metrics.AcceptMetric(agent, host, m(183, 158), now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.metrics.FlushMetrics(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var rows, sent int
+	if err := f.db.QueryRow("SELECT count(*),sum(net_sent_bytes)::int FROM agent_metric_samples").Scan(&rows, &sent); err != nil || rows != 2 || sent != 8 {
+		t.Fatal(rows, sent, err)
+	}
+}
+
+func TestPublicReloadDoesNotBlockMinuteDrain(t *testing.T) {
+	db, inv := pendingHistoryFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	if _, err = blocker.ExecContext(ctx, "LOCK public_monitor_settings IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	go func() {
+		inv.MonitorInventoryChanged()
+		close(ready)
+	}()
+	for {
+		var waiting bool
+		err = blocker.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks
+			WHERE relation='public_monitor_settings'::regclass AND NOT granted)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	done := make(chan error, 1)
+	go func() {
+		now := time.Now()
+		if err := inv.AcceptMetric("agent-private", 1, inventory.Metric{CPUUsage: 77}, now); err != nil {
+			done <- err
+			return
+		}
+		if err := inv.AcceptHeartbeat(ctx, "agent-private", 1, now.Add(time.Second)); err != nil {
+			done <- err
+			return
+		}
+		done <- inv.DrainMetrics(ctx)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending public reload blocked intake or drain")
+	}
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	<-ready
+	for {
+		if data, ok := inv.PublicMonitorJSON("fixture-public"); ok && strings.Contains(string(data), `"cpu":77`) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("sample disappeared from the public snapshot after commit")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestPublicSnapshotRequiresCurrentPanelSession(t *testing.T) {
+	db, inv, _ := publishedFixture(t)
+	session, lose := context.WithCancel(t.Context())
+	defer lose()
+	inv.WithPanelSession(func() context.Context { return session })
+	if err := inv.StartPublicMonitor(t.Context(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := inv.PublicMonitorJSON("fixture-public"); !ok {
+		t.Fatal("missing initial publication")
+	}
+	lose()
+	if _, ok := inv.PublicMonitorJSON(""); ok {
+		t.Fatal("lost session still serves overview")
+	}
+	if _, err := db.Exec("UPDATE public_monitor_nodes SET public_key='replacement'"); err != nil {
+		t.Fatal(err)
+	}
+	session = t.Context()
+	if _, ok := inv.PublicMonitorJSON("fixture-public"); ok {
+		t.Fatal("stale key served before recovery")
+	}
+	if err := inv.StartPublicMonitor(t.Context(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := inv.PublicMonitorJSON("fixture-public"); ok {
+		t.Fatal("stale key served after recovery")
+	}
+	if _, ok := inv.PublicMonitorJSON("replacement"); !ok {
+		t.Fatal("replacement key unavailable")
+	}
+}

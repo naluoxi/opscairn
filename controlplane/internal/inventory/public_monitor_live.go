@@ -14,11 +14,13 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // One immutable publication per Panel. Visitors only load this pointer; even
 // JSON encoding and totals are shared. The working entries are writer-only.
 type monitorPublication struct {
+	session  context.Context
 	overview []byte
 	details  map[string][]byte
 }
@@ -34,6 +36,9 @@ type monitorEntry struct {
 
 type liveMonitor struct {
 	mu         sync.Mutex
+	session    context.Context
+	queueMu    sync.Mutex
+	queued     map[string]monitorUpdate
 	view       atomic.Pointer[monitorPublication]
 	threshold  time.Duration
 	wallpapers map[string]string
@@ -44,13 +49,18 @@ type liveMonitor struct {
 	deadline   time.Time
 }
 
-// Called before accepting HTTP or Agent connections. No reads are served from
-// a previous process or a partially loaded selection.
+// Load the publication on startup and after reacquiring Panel ownership.
 func (s *Store) StartPublicMonitor(ctx context.Context, threshold time.Duration) error {
 	live := &s.live
 	live.mu.Lock()
 	defer live.mu.Unlock()
+	live.reset()
+	live.session = s.MetricSession()
+	if live.session == nil {
+		return context.Canceled
+	}
 	live.threshold = threshold
+	recent := s.recentMetrics()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
@@ -60,6 +70,7 @@ func (s *Store) StartPublicMonitor(ctx context.Context, threshold time.Duration)
 		live.reset()
 		return err
 	}
+	live.overlay(recent)
 	live.publish()
 	return nil
 }
@@ -82,6 +93,7 @@ func (s *Store) MonitorInventoryChanged() {
 	m.view.Store(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	recent := s.recentMetrics()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err == nil {
 		defer tx.Rollback()
@@ -89,6 +101,8 @@ func (s *Store) MonitorInventoryChanged() {
 		err = next.load(ctx, tx)
 		if err == nil {
 			m.install(next)
+			m.overlay(recent)
+			m.publish()
 			return
 		}
 	}
@@ -111,9 +125,7 @@ func (m *liveMonitor) install(next *liveMonitor) {
 	m.deadline = time.Time{}
 	m.enabled, m.wallpapers = next.enabled, next.wallpapers
 	m.ordered, m.byAgent = next.ordered, next.byAgent
-	if m.enabled {
-		m.publish()
-	} else {
+	if !m.enabled {
 		m.view.Store(nil)
 	}
 }
@@ -168,6 +180,9 @@ func (m *liveMonitor) load(ctx context.Context, tx *sql.Tx) error {
 			&memoryUsed, &memoryTotal, &rawLoad, &entry.Sent, &entry.Received, &entry.SendRate, &entry.ReceiveRate)
 		if err != nil {
 			return err
+		}
+		if entry.ReportedAt != nil {
+			*entry.ReportedAt = entry.ReportedAt.UTC()
 		}
 		entry.setDisk(disk)
 		used, usedErr := strconv.ParseUint(memoryUsed, 10, 64)
@@ -309,7 +324,7 @@ func (m *liveMonitor) publish() {
 		Nodes      []PublicNode      `json:"nodes"`
 		Totals     trafficTotals     `json:"totals"`
 	}{Wallpapers: m.wallpapers, Nodes: make([]PublicNode, 0, len(m.ordered))}
-	view := &monitorPublication{details: make(map[string][]byte, len(m.ordered))}
+	view := &monitorPublication{session: m.session, details: make(map[string][]byte, len(m.ordered))}
 	var sent, received *big.Int
 	var next time.Time
 	var offline []PublicNode
@@ -369,7 +384,7 @@ func (m *liveMonitor) publish() {
 	}
 }
 
-// Coalesce bursts of committed samples. Expiration has its own deadline even
+// Coalesce bursts of accepted samples. Expiration has its own deadline even
 // if all Agents disappear and there are no visitors or further writes.
 func (m *liveMonitor) schedule(at time.Time) {
 	if m.timer != nil {
@@ -396,6 +411,9 @@ func (s *Store) PublicMonitorJSON(key string) ([]byte, bool) {
 	if view == nil {
 		return nil, false
 	}
+	if s.metrics.session != nil && (view.session == nil || view.session != s.MetricSession() || view.session.Err() != nil) {
+		return nil, false
+	}
 	if key == "" {
 		return view.overview, true
 	}
@@ -404,9 +422,10 @@ func (s *Store) PublicMonitorJSON(key string) ([]byte, bool) {
 }
 
 func (s *Store) MonitorSeen(agent string, at time.Time) {
-	m := &s.live
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	s.observeAccepted(agent, at, nil, Metric{})
+}
+
+func (m *liveMonitor) seen(agent string, at time.Time) {
 	if entry := m.byAgent[agent]; entry != nil && at.After(entry.lastSeen) {
 		wasOffline := !entry.lastSeen.Add(m.threshold).After(at)
 		entry.lastSeen = at
@@ -420,6 +439,10 @@ func (s *Store) observeMetric(agent string, at time.Time, disk monitorDisk, samp
 	m := &s.live
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.apply(agent, at, disk, sample)
+}
+
+func (m *liveMonitor) apply(agent string, at time.Time, disk monitorDisk, sample Metric) {
 	entry := m.byAgent[agent]
 	if entry == nil || (entry.ReportedAt != nil && at.Before(*entry.ReportedAt)) {
 		return
@@ -429,7 +452,9 @@ func (s *Store) observeMetric(agent string, at time.Time, disk monitorDisk, samp
 	}
 	uptime := idgen.Long(sample.UptimeSecs)
 	entry.ReportedAt, entry.Uptime = &at, &uptime
-	entry.CPU, entry.Memory = &sample.CPUUsage, &sample.MemoryUsage
+	// Keep the public view independent of the private host details in sample.
+	cpu, memoryUsage := sample.CPUUsage, sample.MemoryUsage
+	entry.CPU, entry.Memory = &cpu, &memoryUsage
 	entry.setDisk(disk)
 	memory := sample.Details.GetMemory()
 	entry.facts.MemoryCapacity = monitorMemory(memory.GetUsed(), memory.GetTotal())
@@ -443,5 +468,91 @@ func (s *Store) observeMetric(agent string, at time.Time, disk monitorDisk, samp
 		entry.Sent, entry.Received = &sent, &recv
 		entry.SendRate, entry.ReceiveRate = net.SendRate, net.RecvRate
 	}
-	m.schedule(time.Now().Add(time.Second))
+	if m.enabled {
+		m.schedule(time.Now().Add(time.Second))
+	}
+}
+
+type monitorUpdate struct {
+	seen, at time.Time
+	disk     monitorDisk
+	sample   Metric
+}
+
+// A reload can hold live.mu across SQL. Keep only the latest public fields
+// per Agent until it finishes, independent of the minute queue's lifetime.
+func (s *Store) observeAccepted(agent string, at time.Time, snapshot *metricSnapshot, m Metric) {
+	live := &s.live
+	if live.mu.TryLock() {
+		defer live.mu.Unlock()
+		if snapshot == nil {
+			live.seen(agent, at)
+		} else {
+			live.apply(agent, at, snapshot.disk, m)
+		}
+		return
+	}
+	live.queueMu.Lock()
+	defer live.queueMu.Unlock()
+	if live.queued == nil {
+		live.queued = make(map[string]monitorUpdate)
+		go live.replay()
+	}
+	v := live.queued[agent]
+	if at.After(v.seen) {
+		v.seen = at
+	}
+	if snapshot != nil && !at.Before(v.at) {
+		system := m.Details.GetSystem()
+		v.at, v.disk = at, snapshot.disk
+		v.sample = Metric{CPUUsage: m.CPUUsage, MemoryUsage: m.MemoryUsage, UptimeSecs: m.UptimeSecs,
+			Details: &agentv1.HostDetails{
+				System: &agentv1.SystemInfo{Os: system.GetOs(), Platform: system.GetPlatform()},
+				Memory: m.Details.GetMemory(), Load: m.Details.GetLoad(), NetworkUplinks: m.Details.GetNetworkUplinks(),
+			},
+		}
+	}
+	live.queued[agent] = v
+}
+
+func (m *liveMonitor) replay() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queueMu.Lock()
+	updates := m.queued
+	m.queued = nil
+	m.queueMu.Unlock()
+	for agent, v := range updates {
+		m.seen(agent, v.seen)
+		if !v.at.IsZero() {
+			m.apply(agent, v.at, v.disk, v.sample)
+		}
+	}
+}
+
+// Capture recent values before opening the SQL snapshot. A concurrent flush
+// can then release its minute without waiting for the membership transaction.
+func (live *liveMonitor) overlay(recent map[string]recentMetric) {
+	if !live.enabled || len(live.byAgent) == 0 {
+		return
+	}
+	for agent, v := range recent {
+		entry := live.byAgent[agent]
+		if entry == nil {
+			continue
+		}
+		live.seen(agent, v.seen)
+		p := v.latest
+		if p == nil {
+			continue
+		}
+		m := Metric{CPUUsage: p.CPUUsage, MemoryUsage: p.MemoryUsage, UptimeSecs: int64(p.UptimeSecs)}
+		if len(p.Details) > 0 {
+			m.Details = new(agentv1.HostDetails)
+			if err := protojson.Unmarshal(p.Details, m.Details); err != nil {
+				continue
+			}
+		}
+		live.apply(agent, p.SampledAt, p.disk, m)
+	}
 }

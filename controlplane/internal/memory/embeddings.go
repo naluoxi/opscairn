@@ -44,6 +44,7 @@ type embeddingJob struct {
 
 func (s *Service) WithEmbeddings(settings *systemsettings.Service) *Service {
 	s.embeddingConfig = settings.MemoryEmbeddingConfig
+	s.embeddingChanged = settings.MemoryEmbeddingChanges()
 	s.embed = requestEmbedding
 	return s
 }
@@ -222,12 +223,34 @@ AND t.config_version=f.config_version AND t.outcome IS NULL`,
 	return tx.Commit()
 }
 
+func (s *Service) wakeEmbeddings() {
+	select {
+	case s.embeddingWake <- struct{}{}:
+	default:
+	}
+}
+
+// A restarted worker can find a still-valid lease with no new mutation to
+// wake it. Do not let backoff postpone recovery until the next full scan.
+func (s *Service) embeddingPoll(ctx context.Context, version idgen.Long, idle time.Duration) time.Duration {
+	var seconds sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT EXTRACT(EPOCH FROM (min(i.lease_until)-now()))::double precision
+FROM memory_embedding_indexes i JOIN memory_entries m ON m.id=i.entry_id AND m.version=i.entry_version
+WHERE i.status='processing' AND i.config_version=$1 AND m.deleted_at IS NULL`, version).Scan(&seconds)
+	if err != nil || !seconds.Valid {
+		return idle
+	}
+	return min(idle, max(indexInterval, time.Duration(seconds.Float64*float64(time.Second))))
+}
+
 // RunEmbeddings finds missing and outdated indexes even when a writer exits or an older node wrote the revision.
 func (s *Service) RunEmbeddings(ctx context.Context) {
 	if s.embeddingConfig == nil {
 		return
 	}
+	idle := indexInterval
 	for ctx.Err() == nil {
+		delay := idle
 		cfg, err := s.embeddingConfig(ctx)
 		if err == nil && cfg.Version != 0 {
 			job, err := s.claimEmbedding(ctx, cfg.Version)
@@ -239,15 +262,26 @@ func (s *Service) RunEmbeddings(ctx context.Context) {
 						_ = s.finishEmbedding(ctx, cfg.Version, job, vector, err)
 					}
 				}
+				idle = indexInterval
 				continue
 			}
+			if idle > indexInterval && errors.Is(err, sql.ErrNoRows) {
+				delay = s.embeddingPoll(ctx, cfg.Version, idle)
+			}
 		}
-		timer := time.NewTimer(indexInterval)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-s.embeddingChanged:
+			timer.Stop()
+			idle = indexInterval
+		case <-s.embeddingWake:
+			timer.Stop()
+			idle = indexInterval
 		case <-timer.C:
+			idle = min(2*idle, time.Minute)
 		}
 	}
 }
@@ -494,5 +528,11 @@ SELECT entry_id,entry_version,config_version,$4 FROM queued`
 			return EmbeddingQueueReceipt{}, err
 		}
 	}
-	return receipt, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return receipt, err
+	}
+	if count > 0 {
+		s.wakeEmbeddings()
+	}
+	return receipt, nil
 }

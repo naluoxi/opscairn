@@ -91,6 +91,8 @@ function unavailableLabel(field: string) {
     uptime: tr('monitoring.workspaceStatus.yunXingTime'), memory: tr('monitoring.workspaceStatus.neiCun'), load: tr('monitoring.workspaceStatus.systemFuZai'), networks: tr('monitoring.workspaceStatus.wangLuo'), disks: tr('monitoring.workspaceStatus.ciPan'),
     system: tr('monitoring.workspaceStatus.system'), memory_cached: tr('monitoring.workspaceStatus.huanCun'), swap: 'Swap',
     process_count: tr('monitoring.monitoringView.jinChengShu'), connection_count: tr('monitoring.monitoringView.connectionShu'),
+    tcp_connection_count: tr('monitoring.monitoringView.protocolConnections', { protocol: 'TCP' }),
+    udp_connection_count: tr('monitoring.monitoringView.protocolConnections', { protocol: 'UDP' }),
     network_limit: tr('monitoring.workspaceStatus.wangKaListChaoChu128Xiang'), disk_limit: tr('monitoring.workspaceStatus.ciPanListChaoChu64Xiang'),
   }
   if (field.startsWith('network_rate:')) return tr('monitoring.workspaceStatus.wangLuoSuLu', { count: field.slice('network_rate:'.length) })

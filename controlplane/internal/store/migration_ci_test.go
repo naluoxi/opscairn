@@ -212,6 +212,49 @@ INSERT INTO sessions(id,user_id,expires_at) VALUES('existing',1,now()+interval '
 	}
 }
 
+func TestCIMigrationTransportConnectionUpgrade(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	old := fstest.MapFS{}
+	names, err := fs.Glob(files, "migrations/00[0-5]_*.sql")
+	if err != nil || len(names) != 6 {
+		t.Fatalf("pre-upgrade migrations: %v, %v", names, err)
+	}
+	for _, name := range names {
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: data}
+	}
+	ciMigrate(t, db, old)
+	ciMustExec(t, db, `INSERT INTO hosts(id,name) VALUES(1,'existing');
+INSERT INTO agents(id,host_id,credential_hash) VALUES ('agent',1,'fixture');
+INSERT INTO agent_metric_samples(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,connections,net_sent_bytes)
+VALUES (1,'agent',now(),1,2,3,0,18446744073709551615);
+INSERT INTO agent_metric_rollups(agent_id,bucket_at,resolution,connections_count,connections_sum)
+VALUES ('agent',now()-interval '2 days',60,2,7);
+ALTER TABLE schema_migrations ADD CONSTRAINT reject_new_version CHECK (version < 6)`)
+	// A failing ledger write must undo both ALTER TABLEs together.
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("migration accepted a failing ledger write")
+	}
+	ciCount(t, db, `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+AND table_name IN ('agent_metric_samples','agent_metric_rollups') AND column_name ~ '^(tcp|udp)_connections'`, 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_new_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, `SELECT count(*) FROM agent_metric_samples WHERE id=1 AND connections=0
+AND net_sent_bytes=18446744073709551615 AND tcp_connections IS NULL AND udp_connections IS NULL`, 1)
+	ciCount(t, db, `SELECT count(*) FROM agent_metric_rollups WHERE connections_count=2 AND connections_sum=7
+AND tcp_connections_count IS NULL AND udp_connections_count IS NULL`, 1)
+	if _, err := Migrate(t.Context(), db, old, ciQuiet); err == nil {
+		t.Fatal("older migration set accepted the upgraded ledger")
+	}
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("repeat startup reapplied the migration")
+	}
+}
+
 func TestCIMigrationNumericHistoryUpgrade(t *testing.T) {
 	db, _ := ciMigrationDB(t)
 	files := os.DirFS("../..")
@@ -278,8 +321,8 @@ VALUES(1,'old',$1,20,30,60,99,'{"swap":0,"connections":4294967295,"net_send":22,
 	ciCount(t, db, "SELECT count(*) FROM schema_migrations WHERE version=1 AND source='migration'", 1)
 	ciCount(t, db, "SELECT count(*) WHERE to_regclass('agent_metrics') IS NULL AND to_regclass('metric_rollups') IS NULL", 1)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_latest WHERE details->'system'->>'cpu_model'='test CPU' AND uptime_seconds=100", 1)
-	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE id=1 AND disk_mount=25 AND partial_recv=0 AND connections=4294967295 AND processes IS NULL", 1)
-	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE memory_count IS NULL AND disk_mount_count IS NULL AND net_recv_min=0", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE id=1 AND disk_mount=25 AND partial_recv=0 AND connections=4294967295 AND processes IS NULL AND tcp_connections IS NULL AND udp_connections IS NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE memory_count IS NULL AND disk_mount_count IS NULL AND net_recv_min=0 AND tcp_connections_count IS NULL AND udp_connections_count IS NULL", 1)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_latest WHERE network_reported_at IS NULL AND network_counter_baseline IS NULL", 1)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_samples WHERE net_sent_bytes IS NULL AND net_received_bytes IS NULL AND net_interval_start IS NULL", 2)
 	ciCount(t, db, "SELECT count(*) FROM agent_metric_rollups WHERE net_sent_bytes IS NULL AND net_received_bytes IS NULL AND net_observation_count IS NULL AND net_interval_start IS NULL", 1)
