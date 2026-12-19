@@ -23,10 +23,11 @@ type Service struct {
 	audit  Auditor
 	ids    *idgen.Generator
 	client *http.Client
+	wake   chan struct{}
 }
 
 func New(db *sql.DB, vault *credential.Vault, audit Auditor, ids *idgen.Generator) *Service {
-	return &Service{db: db, vault: vault, audit: audit, ids: ids, client: webhookClient()}
+	return &Service{db: db, vault: vault, audit: audit, ids: ids, client: webhookClient(), wake: make(chan struct{}, deliveryWorkers)}
 }
 
 type destination struct {

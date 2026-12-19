@@ -115,7 +115,7 @@ func advanceResource(rule Rule, sample observation, state *evaluationState, now 
 	if state.PendingSince == nil {
 		state.PendingSince = sample.SampledAt
 	}
-	// Only the timestamps of distinct, fresh committed samples advance this
+	// Only the timestamps of distinct, fresh accepted samples advance this
 	// window. Polling one high latest value repeatedly cannot make it fire.
 	if sample.SampledAt.Sub(*state.PendingSince) >= time.Duration(rule.HoldSeconds)*time.Second {
 		return &transition{Phase: "firing", Reason: "threshold_exceeded", Value: value, SampledAt: sample.SampledAt}
@@ -127,6 +127,12 @@ func advanceTimeout(rule Rule, sample observation, state *evaluationState, now t
 	baseline := sample.CreatedAt
 	if sample.SampledAt != nil {
 		baseline = *sample.SampledAt
+	}
+	// The state and event may have committed before their sample. After an
+	// unclean shutdown the older database snapshot must not move time back.
+	if state.LastSampleAt != nil && (sample.SampledAt == nil || sample.SampledAt.Before(*state.LastSampleAt)) {
+		sample.SampledAt = state.LastSampleAt
+		baseline = *state.LastSampleAt
 	}
 	if baseline.After(now) {
 		state.PendingSince = nil
@@ -141,7 +147,7 @@ func advanceTimeout(rule Rule, sample observation, state *evaluationState, now t
 	state.LastValue = value
 	if state.IncidentID != nil {
 		// Heartbeats, a moving clock, and re-reading an old metric cannot prove
-		// recovery. A newly committed, sufficiently fresh metric can.
+		// recovery. A newly accepted, sufficiently fresh metric can.
 		if newSample && age <= rule.RecoveryThreshold {
 			return &transition{Phase: "recovered", Reason: "recovered", Value: value, SampledAt: sample.SampledAt}
 		}
@@ -151,7 +157,7 @@ func advanceTimeout(rule Rule, sample observation, state *evaluationState, now t
 		state.PendingSince = nil
 		return nil
 	}
-	// A newly committed metric breaks the old outage even if the evaluator
+	// A newly accepted metric breaks the old outage even if the evaluator
 	// first sees it after it has already become stale. Derive the current
 	// outage window from that metric every time, including after restarts.
 	since := baseline.Add(seconds(rule.Threshold))

@@ -271,23 +271,62 @@ func (s *Service) processOne(ctx context.Context) (bool, error) {
 	return true, tx.Commit()
 }
 
-// Run owns two workers in this Panel process. PostgreSQL claims coordinate
-// multiple Panels and recover expired claims without retaining memory queues.
+const deliveryWorkers = 2
+
+// Wake is an advisory, coalesced hint after the outbox transaction commits.
+// PostgreSQL remains authoritative for ordering, retry times and leases.
+func (s *Service) Wake() {
+	for range deliveryWorkers {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+			return
+		}
+	}
+}
+
+// Do not let idle backoff defer a persisted retry or an expired lease. Due
+// rows blocked by incident ordering or another worker keep the old 1s poll.
+func (s *Service) nextPoll(ctx context.Context, idle time.Duration) time.Duration {
+	var seconds sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT EXTRACT(EPOCH FROM (min(
+CASE WHEN status='pending' THEN next_attempt_at ELSE lease_until END)-now()))::double precision
+FROM alert_webhook_deliveries WHERE status IN ('pending','sending')`).Scan(&seconds)
+	if err != nil || !seconds.Valid {
+		return idle
+	}
+	return min(idle, max(time.Second, time.Duration(seconds.Float64*float64(time.Second))))
+}
+
+// Run owns two workers. Claims recover abandoned jobs after restart even
+// if the process stopped between committing the event and waking a worker.
 func (s *Service) Run(ctx context.Context) {
 	var workers sync.WaitGroup
-	for range 2 {
+	for range deliveryWorkers {
 		workers.Go(func() {
+			idle := time.Second
 			for ctx.Err() == nil {
 				worked, err := s.processOne(ctx)
 				if err == nil && worked {
+					idle = time.Second
 					continue
 				}
-				timer := time.NewTimer(time.Second)
+				delay := idle
+				if err == nil && idle > time.Second {
+					pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					delay = s.nextPoll(pollCtx, idle)
+					cancel()
+				}
+				timer := time.NewTimer(delay)
 				select {
 				case <-ctx.Done():
 					timer.Stop()
 					return
+				case <-s.wake:
+					timer.Stop()
+					idle = time.Second
 				case <-timer.C:
+					idle = min(idle*2, time.Minute)
 				}
 			}
 		})
