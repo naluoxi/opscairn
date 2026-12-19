@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -219,5 +221,117 @@ func TestRequestEmbeddingEnforcesConfiguredDimensions(t *testing.T) {
 				t.Fatalf("unexpected vector: %#v", got)
 			}
 		})
+	}
+}
+
+func TestEmbeddingIdleBackoffWakeAndFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		service := New(nil, nil, nil)
+		config := make(chan struct{}, 1)
+		service.embeddingChanged = config
+		var calls atomic.Int32
+		service.embeddingConfig = func(context.Context) (systemsettings.MemoryEmbeddingConfig, error) {
+			calls.Add(1)
+			return systemsettings.MemoryEmbeddingConfig{}, nil
+		}
+		go service.RunEmbeddings(ctx)
+		synctest.Wait()
+		// No work: 0, 2, 6, 14, 30, 62, then once a minute.
+		time.Sleep(121 * time.Second)
+		synctest.Wait()
+		if got := calls.Load(); got != 6 {
+			t.Fatalf("idle scans = %d", got)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if calls.Load() != 7 {
+			t.Fatal("lost hint was not recovered by periodic scan")
+		}
+		config <- struct{}{}
+		synctest.Wait()
+		service.wakeEmbeddings()
+		synctest.Wait()
+		if calls.Load() != 9 {
+			t.Fatal("config or memory wake did not interrupt backoff")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if calls.Load() != 10 {
+			t.Fatal("wake did not reset initial interval")
+		}
+		cancel()
+		synctest.Wait()
+		time.Sleep(2 * time.Minute)
+		if calls.Load() != 10 {
+			t.Fatal("scan ran after cancellation")
+		}
+	})
+}
+
+func TestEmbeddingWakeAndExpiredLease(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.db.Exec("CREATE EXTENSION vector"); err != nil {
+		t.Skipf("pgvector unavailable in isolated PostgreSQL: %v", err)
+	}
+	settings := systemsettings.New(f.db, f.service.audit)
+	f.service.WithEmbeddings(settings)
+	expectWake := func(wake <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-wake:
+		default:
+			t.Fatal("missing wake after commit")
+		}
+	}
+	version := idgen.Long(0)
+	endpoint := "http://127.0.0.1/v1"
+	cfg, err := settings.SaveMemoryEmbedding(f.ctx, f.admin, systemsettings.MemoryEmbeddingInput{
+		Enabled: true, Model: "fixture", Version: &version, BaseURL: &endpoint,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectWake(f.service.embeddingChanged)
+	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "first"}, "create")
+	expectWake(f.service.embeddingWake)
+	edit := updateInput(entry)
+	edit.Summary = "second"
+	entry = f.save(t, f.admin, edit, "update")
+	expectWake(f.service.embeddingWake)
+	if _, err := f.service.QueueEmbedding(f.ctx, f.admin, entry.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expectWake(f.service.embeddingWake)
+	stale, err := f.service.claimEmbedding(f.ctx, cfg.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE memory_embedding_indexes SET lease_until=now()+interval '10 seconds'"); err != nil {
+		t.Fatal(err)
+	}
+	if delay := f.service.embeddingPoll(f.ctx, cfg.Version, time.Minute); delay < 8*time.Second || delay > 10*time.Second {
+		t.Fatal("idle worker would miss lease expiry", delay)
+	}
+	if _, err := f.db.Exec("UPDATE memory_embedding_indexes SET lease_until=now()-interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.service.claimEmbedding(f.ctx, cfg.Version)
+	if err != nil || current.claim == stale.claim || current.id != entry.ID {
+		t.Fatal("abandoned work not reclaimed", err)
+	}
+	if err := f.service.finishEmbedding(f.ctx, cfg.Version, stale, embedding{"[1,0]", 2}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var claim idgen.ID
+	if err := f.db.QueryRow("SELECT claim FROM memory_embedding_indexes").Scan(&claim); err != nil || claim != current.claim {
+		t.Fatal("expired worker replaced the current claim", err)
+	}
+	if _, err := f.service.Delete(f.ctx, f.admin, entry.ID, entry.Version, Source{Kind: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.finishEmbedding(f.ctx, cfg.Version, current, embedding{"[1,0]", 2}, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("deleted entry accepted stale vector", err)
 	}
 }

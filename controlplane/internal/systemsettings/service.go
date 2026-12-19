@@ -45,10 +45,11 @@ type Service struct {
 	db                        *sql.DB
 	audit                     Auditor
 	personalSpaceDefaultBytes int64
+	embeddingChanged          chan struct{}
 }
 
 func New(db *sql.DB, audit Auditor) *Service {
-	return &Service{db: db, audit: audit, personalSpaceDefaultBytes: 10 << 30}
+	return &Service{db: db, audit: audit, personalSpaceDefaultBytes: 10 << 30, embeddingChanged: make(chan struct{}, 1)}
 }
 
 // List includes registered defaults; arbitrary database keys are never exposed.

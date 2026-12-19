@@ -218,6 +218,9 @@ VALUES($1,$2,$3,$4,$5::jsonb)`, m.actor.ID, m.key, m.hash, entry.ID, string(enco
 		// remains the only safe way to identify this request on a later read.
 		return Mutation{}, ErrOutcomeUnknown
 	}
+	if changed && entry.DeletedAt == nil {
+		m.service.wakeEmbeddings()
+	}
 	return result, nil
 }
 
