@@ -127,10 +127,13 @@ func (c *metricsCollector) collect(ctx context.Context) (*agentv1.HostMetrics, e
 	} else {
 		unavailable("process_count")
 	}
-	if connections, err := gnet.ConnectionsWithContext(ctx, "all"); err == nil {
-		details.ConnectionCount = proto.Uint32(uint32(len(connections)))
-	} else {
-		unavailable("connection_count")
+	details.TcpConnectionCount = connectionCount(ctx, "tcp")
+	if details.TcpConnectionCount == nil {
+		unavailable("tcp_connection_count")
+	}
+	details.UdpConnectionCount = connectionCount(ctx, "udp")
+	if details.UdpConnectionCount == nil {
+		unavailable("udp_connection_count")
 	}
 	if c.system == nil || time.Since(c.systemAt) >= 5*time.Minute {
 		if info, err := host.InfoWithContext(ctx); err == nil {

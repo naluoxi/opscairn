@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,17 @@ func TestMetricsCollectRealSystem(t *testing.T) {
 	}
 	if metric.Details == nil || metric.Details.Memory == nil || len(metric.Details.Disks) == 0 {
 		t.Fatal("missing required metric groups")
+	}
+	if metric.Details.ConnectionCount != nil || slices.Contains(metric.Details.Unavailable, "connection_count") {
+		t.Fatal("new samples must not report a legacy total")
+	}
+	for key, value := range map[string]*uint32{
+		"tcp_connection_count": metric.Details.TcpConnectionCount,
+		"udp_connection_count": metric.Details.UdpConnectionCount,
+	} {
+		if (value == nil) != slices.Contains(metric.Details.Unavailable, key) {
+			t.Fatalf("%s must be either present or marked unavailable", key)
+		}
 	}
 	if runtime.GOOS == "windows" {
 		seen := make(map[string]bool)
