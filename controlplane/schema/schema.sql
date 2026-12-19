@@ -1820,7 +1820,9 @@ CREATE TABLE agent_metric_samples (
     net_recv double precision,
     net_sent_bytes numeric(20,0),
     net_received_bytes numeric(20,0),
-    net_interval_start timestamptz
+    net_interval_start timestamptz,
+    tcp_connections bigint,
+    udp_connections bigint
 );
 CREATE INDEX idx_agent_metric_samples_agent_time ON agent_metric_samples (agent_id, sampled_at DESC);
 CREATE INDEX idx_agent_metric_samples_time ON agent_metric_samples (sampled_at);
@@ -1899,6 +1901,14 @@ CREATE TABLE agent_metric_rollups (
     net_received_bytes numeric,
     net_observation_count bigint,
     net_interval_start timestamptz,
+    tcp_connections_sum double precision,
+    tcp_connections_count integer,
+    tcp_connections_min double precision,
+    tcp_connections_max double precision,
+    udp_connections_sum double precision,
+    udp_connections_count integer,
+    udp_connections_min double precision,
+    udp_connections_max double precision,
     PRIMARY KEY (agent_id, bucket_at, resolution)
 );
 CREATE INDEX idx_agent_metric_rollups_time ON agent_metric_rollups (bucket_at);
