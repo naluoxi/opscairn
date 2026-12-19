@@ -94,7 +94,7 @@ func (s *Server) handleVNCWS(c *gin.Context) {
 	manager, realAuth := s.authz.(*authz.Service)
 	actor := actorFrom(c)
 	if !realAuth || s.authDisabled || actor == nil || actor.ID <= 0 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "VNC 需要真实登录"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "VNC 需要登录认证"})
 		return
 	}
 	host, ok := resourceID(c, "host_id")

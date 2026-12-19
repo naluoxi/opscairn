@@ -92,13 +92,13 @@ defineExpose({ destination })
       <FilePathInput v-model="input" :disabled="busy || loading || !online" @submit="load(input)" />
       <FileIconButton :label="tr('files.fileDestinationPicker.refreshDirectory')" icon="refresh" :loading="loading" :disabled="busy || !online" @click="load(path, undefined, true)" />
     </div>
-    <p v-if="selectedID && !online" role="alert">{{ tr('files.fileDestinationPicker.muBiaoConnectionUnavailableQingAgainHuoTanCe') }}</p>
+    <p v-if="selectedID && !online && !choices.loading.value && !choices.loadError.value" role="alert">{{ tr('files.fileDestinationPicker.muBiaoConnectionUnavailableQingAgainHuoTanCe') }}</p>
     <p v-else-if="loading" role="status">{{ tr('files.fileDestinationPicker.loading') }}</p>
-    <div v-else-if="error" role="alert">
+    <div v-else-if="online && error" role="alert">
       <p>{{ error }}</p>
       <el-button :disabled="busy" @click="load(input)">{{ tr('files.fileDestinationPicker.retry') }}</el-button>
     </div>
-    <template v-else-if="selectedID && path">
+    <template v-else-if="selectedID && path && online">
       <p v-if="truncated" role="status">{{ tr('files.fileDestinationPicker.jinXianShiQian10000DeLuJing') }}</p>
       <ul class="destination-directories">
         <li v-for="entry in directories" :key="entry.name">

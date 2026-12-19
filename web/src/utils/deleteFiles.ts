@@ -2,7 +2,7 @@ import { punctuation, tr } from '@/i18n'
 
 import { removeEndpoint, type FileEndpoint } from '@/apis/files'
 import { confirmDialog } from '@/utils/dialogs'
-import { formError } from '@/utils/forms'
+import { formError, hasFormErrorDetail } from '@/utils/forms'
 import { startFileTransfer, finishFileTransfer } from '@/stores/fileTransfers'
 
 export async function deleteFiles(endpoint: FileEndpoint, files: { name: string; path: string; directory?: boolean; symlink?: boolean }[]) {
@@ -27,7 +27,8 @@ export async function deleteFiles(endpoint: FileEndpoint, files: { name: string;
     finishFileTransfer(task, tr('files.deleteFiles.deleted'))
   } catch (error) {
     task.details.push(`${files[task.completed]?.path}${punctuation.value.colon}${formError(error, tr('files.deleteFiles.deleteResultWeiConfirmQingRefreshHeShi'))}`)
-    finishFileTransfer(task, tr('files.deleteFiles.deleteWeiWanCheng'), true)
+    if (hasFormErrorDetail(error)) finishFileTransfer(task, tr('files.deleteFiles.deleteWeiWanCheng'), true)
+    else finishFileTransfer(task, tr('common.status.unknown'), true, 'warning')
   }
   return true
 }

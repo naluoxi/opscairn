@@ -89,7 +89,7 @@ func fileErrorDetail(err error) (int, string, string) {
 	}
 	// Avoid forwarding remote filesystem/server errors which may contain details
 	// outside the requested path. Known platform errors retain actionable wording.
-	message := "文件访问失败，请检查路径、系统权限与连接状态；传输中断后请刷新核实"
+	message := "文件访问失败"
 	if errors.Is(err, fileaccess.ErrNameExists) || errors.Is(err, fileaccess.ErrChanged) || errors.Is(err, fileaccess.ErrText) || errors.Is(err, fileaccess.ErrUnsupported) || errors.Is(err, fileaccess.ErrMetadata) || errors.Is(err, fileaccess.ErrCrossDevice) || errors.Is(err, fileaccess.ErrUnconfirmed) || errors.Is(err, fileaccess.ErrResultAudit) || errors.Is(err, fileaccess.ErrCopyPublishUnsupported) {
 		message = err.Error()
 	}
@@ -154,7 +154,7 @@ func (s *Server) handleFiles(c *gin.Context) {
 			}
 		}()
 	default:
-		c.JSON(429, gin.H{"error": "文件操作并发已满，请稍后再试"})
+		c.JSON(429, gin.H{"error": "文件操作已达并发上限"})
 		return
 	}
 	operation := "list"

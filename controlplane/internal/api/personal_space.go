@@ -60,7 +60,7 @@ func personalError(c *gin.Context, err error) {
 }
 
 func personalErrorDetail(err error) (int, string, string) {
-	status, message, code := http.StatusServiceUnavailable, "个人空间暂不可用，请刷新核实传输结果", "unavailable"
+	status, message, code := http.StatusServiceUnavailable, "个人空间暂不可用", "unavailable"
 	switch {
 	case errors.Is(err, auth.ErrAuditUnavailable):
 		message, code = auth.ErrAuditUnavailable.Error(), "audit_unavailable"

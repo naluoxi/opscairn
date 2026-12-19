@@ -72,9 +72,9 @@ try {
   }
   const { tr } = await server.ssrLoadModule('/src/i18n/index.ts')
   const { fileTransfers } = await server.ssrLoadModule('/src/stores/fileTransfers.ts')
-  for (const code of ['agent_updating', 'outcome_unknown', undefined]) {
-    globalThis.fetch = async () => Response.json({ code }, { status: 503 })
-    filesApi.move = async () => { throw { response: { status: 503, data: { code } } } }
+  for (const [status, code] of [[503, 'agent_updating'], [503, 'outcome_unknown'], [503, undefined], [408, undefined]]) {
+    globalThis.fetch = async () => Response.json({ code }, { status })
+    filesApi.move = async () => { throw { response: { status, data: { code } } } }
     for (const mode of ['copy', 'cut']) {
       captureFiles(mode, { ...source, path: '/source' }, [{ name: 'a', path: '/source/a' }])
       await pasteFiles(destination, true)
@@ -82,6 +82,10 @@ try {
       const transfer = fileTransfers.value.at(-1)
       assert.equal(transfer.failed, true)
       if (code === 'agent_updating') assert.ok(transfer.details[0].endsWith(tr('common.forms.agentUpdating')))
+      if (code === 'outcome_unknown') {
+        assert.equal(transfer.state, tr('common.status.unknown'))
+        assert.ok(transfer.details[0].endsWith(tr('files.fileClipboard.resultWeiConfirm')))
+      }
     }
   }
   console.log('Clipboard capture/clone, destination limits, partial cut retention, unknown stop and busy guards passed')

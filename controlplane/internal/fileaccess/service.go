@@ -31,12 +31,12 @@ const AssetToSpace = "asset_to_space"
 const AssetCopyRead = "asset_copy_read"
 const AssetCopyWrite = "asset_copy_write"
 
-var ErrUnavailable = errors.New("Agent 离线、不支持文件管理或通道已满，请检查 Agent 状态与版本")
+var ErrUnavailable = errors.New("Agent 文件服务不可用")
 var ErrTextUnsupported = errors.New("此 Agent 暂不支持文本编辑")
 
 var ErrExists = errors.New("文件已存在，请确认覆盖")
 
-var ErrResultAudit = errors.New("结果审计失败，操作可能已执行，请刷新核实，勿自动重试")
+var ErrResultAudit = errors.New("审计记录写入失败，请先刷新查看文件变化")
 
 var ErrNameExists = errors.New("同名文件或目录已存在")
 var ErrInvalid = errors.New("路径无效或目标不是普通文件")

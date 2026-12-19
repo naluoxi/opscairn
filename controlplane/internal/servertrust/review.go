@@ -11,9 +11,9 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 )
 
-var ErrOutcomeUnknown = errors.New("服务器身份更新结果尚未确认，请重新连接核实")
+var ErrOutcomeUnknown = errors.New("请重新连接以检查服务器身份")
 
-var ErrReview = errors.New("服务器身份核对已失效，请重新核对")
+var ErrReview = errors.New("请重新核对服务器身份")
 
 type Review struct {
 	Address   string    `json:"address"`

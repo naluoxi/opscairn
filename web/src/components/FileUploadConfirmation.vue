@@ -51,7 +51,9 @@ function special(mode: number) {
     <div class="upload-target">{{ confirmation.path }}</div>
     <p class="upload-explanation" role="status" aria-atomic="true">
       <span v-if="changes" class="oc-visually-hidden">{{ tr('files.fileUploadConfirmation.diCiUpdate', { changes }) }}</span>
-      {{ changes ? tr('files.fileUploadConfirmation.linShiFileShuXingZaiAgainHeDui') : tr('files.fileUploadConfirmation.fileNotYetTiHuan') }}{{ hasChanges ? tr('files.fileUploadConfirmation.cannotWanZhengRestoreYuanShuXingTiHuan') : tr('files.fileUploadConfirmation.qingHeDuiBenCiTiDeShuXing') }}
+      <template v-if="changes">{{ tr('files.fileUploadConfirmation.linShiFileShuXingZaiAgainHeDui') }}</template>
+      <template v-else-if="hasChanges">{{ tr('files.fileUploadConfirmation.cannotWanZhengRestoreYuanShuXingTiHuan') }}</template>
+      <template v-else>{{ tr('files.fileUploadConfirmation.qingHeDuiBenCiTiDeShuXing') }}</template>
     </p>
     <table class="upload-properties">
       <thead>
@@ -73,7 +75,6 @@ function special(mode: number) {
       <summary>{{ tr('files.fileUploadConfirmation.cannotHeShiDeFileShuXing') }}</summary>
       <p>{{ tr('files.fileUploadConfirmation.sftpCannotHeShiAclKuoJieGuanXi') }}</p>
     </details>
-    <p>{{ tr('files.fileUploadConfirmation.cancelJiangBaoLiuYuanFileLinShiFile') }}</p>
     <template #footer>
       <el-button :disabled="busy" @click="emit('cancel')">{{ tr('files.fileUploadConfirmation.cancelShangChuan') }}</el-button>
       <el-button type="danger" :loading="busy" @click="emit('confirm')">{{ tr('files.fileUploadConfirmation.anZheXieShuXingTiHuan') }}</el-button>

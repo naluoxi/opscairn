@@ -61,6 +61,7 @@ function finishConfirmation(approved: boolean) {
 const detail = ref<DockerResponse>()
 const detailOpen = ref(false)
 const detailHost = ref<Host>()
+const engineVersion = computed(() => detailHost.value && assetResult(detailHost.value)?.engine?.version)
 const logsOpen = ref(false)
 const logContainer = ref<DockerRow>()
 const logText = ref('')
@@ -102,7 +103,7 @@ const rows = computed(() => selectedHosts.value.flatMap(target => {
     if (!key.startsWith(`${assetKey(target)}:`)) continue
     const id = key.slice(key.lastIndexOf(':') + 1)
     if (!list.some(item => item.id === id)) {
-      list.push({ id, target, name: observation.name, image: tr('docker.dockerView.daiHeShi'), state: 'unknown', health: 'unknown' })
+      list.push({ id, target, name: observation.name, image: '', state: 'unknown', health: 'unknown' })
     }
   }
   return list
@@ -113,14 +114,16 @@ const visible = computed(() => {
 })
 const message = (result: DockerResponse) =>
   result.code ? (dockerMessages[result.code] ?? tr('docker.dockerView.dockerStatusCannotConfirmQingRefresh')) : ''
-const health = (value: string) =>
-  ({
+function health(value: string, previous = false) {
+  const label = {
     healthy: tr('docker.dockerView.jianKang'),
     unhealthy: tr('docker.dockerView.buJianKang'),
     starting: tr('docker.dockerView.jianChaZhong'),
     not_configured: tr('docker.dockerView.weiConfig'),
-    unknown: tr('docker.dockerView.daiChaKanXiangQing'),
-  })[value] ?? value
+  }[value]
+  if (!label) return '—'
+  return previous ? tr('docker.dockerView.shangCi', { health: label }) : label
+}
 const fullTime = (value: string) =>
   value
     ? new Date(value).toLocaleString(locale.value, {
@@ -141,8 +144,7 @@ const stateLabel = (value: string) =>
     restarting: tr('docker.dockerView.zhongQiZhong'),
     removing: tr('docker.dockerView.yiChuZhong'),
     dead: tr('docker.dockerView.yiChangTuiChu'),
-    unknown: tr('docker.dockerView.statusUnknown'),
-  })[value] ?? tr('docker.dockerView.statusUnknown')
+  })[value]
 const stateTone = (value: string) =>
   value === 'running'
     ? 'success'
@@ -176,7 +178,7 @@ const controlReason = (item: DockerRow) =>
       : busy.value
         ? tr('docker.dockerView.ongoingDengDaiActionResult')
         : !ready(item.target)
-          ? tr('docker.dockerView.qingXianHuoQuCurrentAvailableStatus')
+          ? tr('docker.dockerView.qingXianRefreshCurrentStatus')
           : ''
 const pendingHost = (key: string) =>
   hosts.value.find((item) => key.startsWith(`${item.host_id}:${item.agent_id}:`))
@@ -325,10 +327,11 @@ async function control(item: DockerRow, action: DockerAction) {
     const result = await dockerApi.control(target.host_id, target.agent_id, item.id, action)
     if (result.code === 'outcome_unknown') {
       uncertain.value[key] = item.name
-      void alertDialog(tr('docker.dockerView.requestResultUnknownQingRefreshStatusHeShi', { label }), title)
+      void alertDialog(tr('docker.docker.actionResultDaiConfirmQingRefreshZhongFuAction'), title)
     } else if (result.code) {
       void alertDialog(message(result), title)
     } else {
+      delete uncertain.value[key]
       controlStatus.value = { key, text: tr('docker.dockerView.yiFaQi', { label }) }
     }
     if (result.code) controlStatus.value = undefined
@@ -338,7 +341,7 @@ async function control(item: DockerRow, action: DockerAction) {
     const response = (cause as { response?: { data?: { code?: string } } }).response
     if (!response || response.data?.code === 'outcome_unknown') {
       uncertain.value[key] = item.name
-      void alertDialog(tr('docker.dockerView.requestResultUnknownQingRefreshStatusHeShi', { label }), title)
+      void alertDialog(tr('docker.docker.actionResultDaiConfirmQingRefreshZhongFuAction'), title)
       await refreshCurrent(target, item)
     } else {
       const code = response.data?.code
@@ -470,8 +473,10 @@ onBeforeUnmount(() => {
           v-for="item in availableHosts"
           :key="item.host_id"
           :value="item.host_id"
-          :label="assetIssue(item) ? `${item.name} · ${assetIssue(item)}` : item.name"
-        />
+          :label="item.name"
+        >
+          {{ item.name }}<span v-if="assetIssue(item)"> · {{ assetIssue(item) }}</span>
+        </el-option>
       </ResourceSelect>
       <el-input
         v-model="search"
@@ -493,7 +498,7 @@ onBeforeUnmount(() => {
       </el-button>
     </div>
     <el-alert
-      v-if="selectedIssue"
+      v-if="selectedIssue && visible.length"
       class="docker-warning"
       :title="`${selectedIssue}${host && rows.length ? tr('docker.dockerView.xiaFangWeiShangCiReadYiJinYong') : ''}`"
       type="warning"
@@ -506,6 +511,7 @@ onBeforeUnmount(() => {
     <CollectionState
       :loading="hostsLoading || loading"
       :error="hostsError"
+      :unavailable="!visible.length ? selectedIssue : ''"
       :count="visible.length"
       :empty-text="search ? tr('docker.dockerView.meiYouPiPeiDeContainer') : hasAvailableResult ? tr('docker.dockerView.ciEngineMeiYouContainer') : tr('docker.dockerView.dockerCurrentUnavailable')"
       @retry="loadHosts"
@@ -535,11 +541,13 @@ onBeforeUnmount(() => {
           min-width="210"
           show-overflow-tooltip
           class-name="docker-cell-image"
-        />
+        >
+          <template #default="{ row }">{{ row.image || '—' }}</template>
+        </el-table-column>
         <el-table-column :label="tr('docker.dockerView.status')" min-width="158" class-name="docker-cell-state">
           <template #default="{ row }">
             <div class="docker-observation" role="status"
-              :title="observations[targetKey(row.target, row.id)] && row.state !== 'unknown' ? tr('docker.dockerView.shangCiRead', { stateLabel: stateLabel(row.state), time: fullTime(row.sampled_at || '') }) : undefined">
+              :title="observations[targetKey(row.target, row.id)] && stateLabel(row.state) && row.sampled_at ? tr('docker.dockerView.shangCiRead', { stateLabel: stateLabel(row.state), time: fullTime(row.sampled_at) }) : undefined">
               <el-button
                 v-if="observations[targetKey(row.target, row.id)]?.status === 'unknown'"
                 link
@@ -553,8 +561,8 @@ onBeforeUnmount(() => {
                 <AppIcon name="refresh" :size="12" class="docker-spin" />{{ tr('docker.dockerView.ongoingRefresh') }}
               </span>
               <span v-else class="docker-state" :class="`tone-${stateTone(row.state)}`">
-                <i :class="{ 'oc-status-ripple': row.state === 'running' && ready(row.target) }" aria-hidden="true" />
-                {{ stateLabel(row.state) }}
+                <i v-if="stateLabel(row.state)" :class="{ 'oc-status-ripple': row.state === 'running' && ready(row.target) }" aria-hidden="true" />
+                {{ stateLabel(row.state) || '—' }}
               </span>
             </div>
           </template>
@@ -562,7 +570,7 @@ onBeforeUnmount(() => {
         <el-table-column :label="tr('docker.dockerView.jianKangJianCha')" width="125" class-name="docker-cell-health">
           <template #default="{ row }">
             <span v-if="observations[targetKey(row.target, row.id)]" class="docker-health oc-muted">
-              {{ row.health === 'unknown' ? tr('docker.dockerView.daiHeShi') : tr('docker.dockerView.shangCi', { health: health(row.health) }) }}
+              {{ health(row.health, true) }}
             </span>
             <span
               v-else
@@ -671,8 +679,8 @@ onBeforeUnmount(() => {
           <dt>{{ tr('docker.dockerView.status') }}</dt>
           <dd>
             <span class="docker-state" :class="`tone-${stateTone(detail.container.state)}`">
-              <i aria-hidden="true" />
-              {{ stateLabel(detail.container.state) }}
+              <i v-if="stateLabel(detail.container.state)" aria-hidden="true" />
+              {{ stateLabel(detail.container.state) || '—' }}
             </span>
           </dd>
           <dt>{{ tr('docker.dockerView.jianKangJianCha') }}</dt>
@@ -689,11 +697,13 @@ onBeforeUnmount(() => {
             {{ health(detail.container.health) }}
           </dd>
           <dt>{{ tr('docker.dockerView.jingXiang') }}</dt>
-          <dd>{{ detail.container.image }}</dd>
+          <dd>{{ detail.container.image || '—' }}</dd>
           <dt>{{ tr('docker.dockerView.caiJiTime') }}</dt>
           <dd>{{ fullTime(detail.sampled_at) }}</dd>
-          <dt>Engine</dt>
-          <dd>{{ (detailHost && assetResult(detailHost)?.engine?.version) || tr('docker.dockerView.unknown') }}</dd>
+          <template v-if="engineVersion">
+            <dt>Engine</dt>
+            <dd>{{ engineVersion }}</dd>
+          </template>
         </dl>
       </template>
     </FormDialog>

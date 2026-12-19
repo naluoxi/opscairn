@@ -15,9 +15,9 @@ import (
 	"github.com/pkg/sftp"
 )
 
-var ErrUnsupported = errors.New("当前通道不支持此操作；纯 SFTP 不提供禁止覆盖的重命名，Agent 请检查版本")
+var ErrUnsupported = errors.New("此连接不支持该操作")
 var ErrMetadata = errors.New("无法保留此文件的元数据，未执行替换")
-var ErrUnconfirmed = errors.New("远端结果未确认，请重新读取核实，勿自动重试")
+var ErrUnconfirmed = errors.New("重试前请重新读取远端文件")
 
 type Attributes struct {
 	Path            string `json:"path"`

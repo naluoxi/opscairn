@@ -30,7 +30,7 @@ export const dockerMessages: Record<string, string> = {
   get socket_missing() { return tr('docker.docker.weiZhaoDaoDockerSocket') },
   get invalid_socket() { return tr('docker.docker.dockerSocketConfigWuXiaoXuYongUnixSocket') },
   get permission_denied() { return tr('docker.docker.agentYunXingZhangHaoMeiFangWenPermission') },
-  get unavailable() { return tr('docker.docker.cannotReadDockerStatusQingJianWuHeSocket') },
+  get unavailable() { return tr('docker.dockerView.dockerStatusCannotConfirmQingRefresh') },
   get not_found() { return tr('docker.docker.containerYiBuCunZaiQingRefresh') },
   get conflict() { return tr('docker.docker.containerStatusChongTuQingRefreshHeDui') },
   get changed() { return tr('docker.docker.containerShenFenYiBianHuaHouAgainChoose') },
@@ -99,7 +99,7 @@ export const dockerApi = {
     try {
       while (true) {
         const { value, done } = await reader.read()
-        if (done) throw new Error(tr('docker.docker.riZhiReadWeiWanZhengJieShu'))
+        if (done) throw new Error(tr('docker.dockerView.riZhiReadZhongDuan'))
         bytes += new TextEncoder().encode(value).length
         if (bytes > 8 * 1024 * 1024) throw new Error(tr('docker.docker.riZhiXiangYingChaoChuXianZhi'))
         pending += value

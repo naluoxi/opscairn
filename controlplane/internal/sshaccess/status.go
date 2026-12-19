@@ -218,7 +218,7 @@ func readStatusSample(ctx context.Context, client *ssh.Client) (*linuxSample, er
 		if errors.As(err, &exit) && exit.ExitStatus() == 42 {
 			return nil, errors.New("当前 SSH 状态仅支持 Linux")
 		}
-		return nil, errors.New("SSH 状态采集失败或超时，请检查连接及只读命令支持")
+		return nil, errors.New("SSH 状态采集失败")
 	}
 	return parseLinuxSample(output.String())
 }

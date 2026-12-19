@@ -106,7 +106,11 @@ const mountRequested = ref(false)
 const personalSpaceLabel = computed(() => {
   const value = personalSpace.value?.state
   if (!value) return ''
-  if (state.value === 'disconnected') return tr('workspace.terminalSession.geRenSpaceStatusWeiConfirm')
+  if (state.value === 'disconnected') {
+    const checkMount = ['mounting', 'mounted', 'unmounting', 'busy'].includes(value) ||
+      ['cleanup_pending', 'mount_result_unknown', 'mount_not_confirmed', 'unmount_result_unknown'].includes(personalSpace.value?.code ?? '')
+    return checkMount ? tr('workspace.terminalSession.geRenSpaceStatusWeiConfirm') : ''
+  }
   if (value === 'busy' && personalSpace.value?.code === 'cleanup_pending') {
     return tr('workspace.terminalSession.daiXieZaiQingTuiChuZaiXieZai')
   }
@@ -131,12 +135,11 @@ const personalSpaceLabel = computed(() => {
     disabled: tr('workspace.terminalSession.manageYuanYiGuanBiGeSpaceGuaZai'),
     mounting: tr('workspace.terminalSession.geRenSpaceGuaZaiZhong'),
     mounted: tr('workspace.terminalSession.geRenSpaceYiGuaZai'),
-    failed: tr('workspace.terminalSession.geRenSpaceGuaZaiFailed'),
     unsupported: tr('workspace.terminalSession.ciConnectionZanUnsupportedGeRenSpace'),
     unmounting: tr('workspace.terminalSession.geRenSpaceXieZaiZhong'),
     unmounted: tr('workspace.terminalSession.geRenSpaceWeiGuaZai'),
     busy: tr('workspace.terminalSession.geRenSpaceZhanYongZhong'),
-  }[value] ?? tr('workspace.terminalSession.geRenSpaceGuaZaiFailed')
+  }[value] ?? tr('common.status.unknown')
 })
 const canMountSpace = computed(() =>
   !mountRequested.value && personalSpace.value?.code !== 'cleanup_pending' &&
@@ -538,11 +541,13 @@ function connect() {
     }
   }
   ws.onerror = () => {
+    if (state.value === 'disconnected' || state.value === 'confirmation') return
     setState('disconnected')
     term?.writeln(tr('workspace.terminalSession.terminalConnectionChuCuo'))
   }
   ws.onclose = () => {
-    if (state.value !== 'confirmation') setState('disconnected')
+    if (state.value === 'disconnected' || state.value === 'confirmation') return
+    setState('disconnected')
     term?.writeln(tr('workspace.terminalSession.connectionYiGuanBi'))
   }
   if (!inputInstalled) {
@@ -643,12 +648,16 @@ async function confirmHostKey(_observed: SSHHostKeyChange, version: number) {
         <AppIcon name="refresh" :size="14" />
       </button>
     </Teleport>
-    <div v-if="!connectionId && personalSpace" class="personal-space-state">
+    <div v-if="!connectionId && personalSpace && (state === 'connected' || personalSpaceLabel)" class="personal-space-state">
       <span v-if="personalSpaceLabel" role="status">{{ personalSpaceLabel }}</span>
-      <code v-if="personalSpace.state === 'mounted' && personalSpace.path" :title="personalSpace.path">{{ personalSpace.path }}</code>
-      <button v-if="personalSpace.state === 'mounted' && personalSpace.path" class="space-control copy-path" aria-live="polite" @click="copySpacePath">{{ copyState === 'copied' ? tr('workspace.terminalSession.copied') : tr('workspace.terminalSession.copyLuJing') }}</button>
-      <button v-if="canMountSpace" class="space-control" :disabled="state !== 'connected' || confirmingMount" @click="mountPersonalSpace">{{ tr('workspace.terminalSession.guaZaiGeRenSpace') }}</button>
-      <button v-if="canUnmountSpace" class="space-control" :disabled="state !== 'connected'" @click="unmountPersonalSpace">{{ tr('workspace.terminalSession.xieZaiGeRenSpace') }}</button>
+      <template v-if="state === 'connected'">
+        <template v-if="personalSpace.state === 'mounted' && personalSpace.path">
+          <code :title="personalSpace.path">{{ personalSpace.path }}</code>
+          <button class="space-control copy-path" aria-live="polite" @click="copySpacePath">{{ copyState === 'copied' ? tr('workspace.terminalSession.copied') : tr('workspace.terminalSession.copyLuJing') }}</button>
+        </template>
+        <button v-if="canMountSpace" class="space-control" :disabled="confirmingMount" @click="mountPersonalSpace">{{ tr('workspace.terminalSession.guaZaiGeRenSpace') }}</button>
+        <button v-if="canUnmountSpace" class="space-control" @click="unmountPersonalSpace">{{ tr('workspace.terminalSession.xieZaiGeRenSpace') }}</button>
+      </template>
     </div>
     <div class="session-body">
       <div

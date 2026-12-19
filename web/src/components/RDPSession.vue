@@ -149,7 +149,7 @@ function connect(shareSpace = true) {
   }
   current.onerror = onError
   tunnel.onerror = () => {
-    if (!message.value) onError({ message: tr('workspace.rdpSession.rdpConnectionYiDuanKaiQingMuBiaoStatus') })
+    if (!message.value) onError({ message: tr('workspace.rdpSession.rdpSessionYiDuanKai') })
   }
   tunnel.onstatechange = (state) => {
     if (state === Guacamole.Tunnel.State.CLOSED && client === current) current.disconnect()
