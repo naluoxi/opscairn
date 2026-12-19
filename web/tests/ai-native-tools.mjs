@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assertNoElements } from './html-assertions.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -76,7 +77,8 @@ try {
   assert.doesNotMatch(approval, /上一处|下一处/, 'Navigation appears after Monaco identifies multiple changes')
   assert.match(approval, /class="diff-editor"/)
   assert.match(approval, /aria-pressed="false"/)
-  assert.doesNotMatch(approval, /<script>|internal-baseline|internal-instance|snapshot_id|&quot;path&quot;|before-end|after-end/)
+  assertNoElements(approval, 'script')
+  assert.doesNotMatch(approval, /internal-baseline|internal-instance|snapshot_id|&quot;path&quot;|before-end|after-end/)
   const toolGroup = { type: 'tool', tools: [read, edit, privateShell] }
   const renderActivity = (opened, toolApprovals, segment = toolGroup, active = false, pendingToolIds = [], phase) => renderToString(createSSRApp({
     ...Activity,
@@ -201,7 +203,7 @@ try {
   assert.ok(isolated.includes('测试主机 · host-2'))
   const escaped = await renderChanges({ ...changesTurn, file_changes: [{ ...change, path: '/tmp/<img src=x onerror=alert(1)>' }] })
   assert.ok(escaped.includes('&lt;img src=x onerror=alert(1)&gt;'))
-  assert.doesNotMatch(escaped, /<img|<script>/)
+  assertNoElements(escaped, 'img', 'script')
   console.log('AI file and private Shell presentation passed: sealed diff controls, END-only net file projections, asset isolation and owner-bound credential downloads.')
 } finally {
   await server.close()

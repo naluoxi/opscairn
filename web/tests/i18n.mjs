@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { parse as parseHTML } from '@vue/compiler-dom'
 import { parse } from 'vue/compiler-sfc'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 
@@ -171,7 +172,7 @@ for (const file of [...files(src), join(web, 'index.html')]) {
     if (descriptor.template?.ast) checkTemplate(file, descriptor.template.ast)
     for (const style of descriptor.styles) checkCss(file, style.content)
   } else if (file.endsWith('.css')) checkCss(file, source)
-  else if (file.endsWith('.html')) untranslated(file, source.replace(/<!--[\s\S]*?-->/g, ''))
+  else if (file.endsWith('.html')) checkTemplate(file, parseHTML(source, { comments: false }))
   else checkScript(file, source)
 }
 for (const [file, allowed] of legacy) {

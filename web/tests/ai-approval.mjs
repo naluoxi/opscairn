@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { parse } from '@vue/compiler-dom'
+import { assertNoElements } from './html-assertions.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { afterOpeningProcess } from './ai-open-process.mjs'
 import { createSSRApp, h } from 'vue'
@@ -41,8 +43,18 @@ try {
   for (const text of [base.request.reason, base.target, '账号 admin', base.request.command, review.explanation, review.recommendation, review.uncertainties, '允许一次', '拒绝']) {
     assert.ok(manual.includes(text), `Manual card must retain ${text}`)
   }
-  assert.match(manual.replace(/<!--.*?-->/g, ''), /<section[^>]*>\s*<div[^>]*class="request-body"[^>]*>\s*<h3[^>]*>是否允许我重启服务，以便加载新配置？<\/h3>/)
-  assert.match(manual.replace(/<!--.*?-->/g, ''), /<\/div>\s*<footer[^>]*>.*?允许一次/s)
+  const [section] = parse(manual, { comments: false }).children
+  assert.equal(section.tag, 'section')
+  const [body, footer] = section.children
+  assert.equal(body.tag, 'div')
+  assert.equal(body.props.find(prop => prop.name === 'class')?.value?.content, 'request-body')
+  const [heading] = body.children
+  assert.equal(heading.tag, 'h3')
+  assert.equal(heading.children[0].content, base.request.reason)
+  assert.equal(footer.tag, 'footer')
+  assert.ok(footer.children.some(child =>
+    child.tag === 'button' && child.children.some(text => text.content === '允许一次')
+  ))
   assert.ok(manual.indexOf(base.target) < manual.indexOf(base.request.command))
   assert.doesNotMatch(manual, /[?？]{2}|始终允许|允许类似命令/)
   const declarative = await render({ ...base, request: { ...base.request, reason: '重启服务可加载新配置。' } })
@@ -137,7 +149,7 @@ try {
   const denied = await render({ ...base, decision: 'denied', code: 'permission_denied' })
   assert.ok(!denied.includes('本人决定：'), 'A policy denial is not a human decision')
   const escaped = await render({ ...base, review: { ...review, explanation: '<script>alert(1)</script>' } })
-  assert.ok(!escaped.includes('<script>'))
+  assertNoElements(escaped, 'script')
   assert.ok(escaped.includes('&lt;script&gt;'))
 
   const turn = {

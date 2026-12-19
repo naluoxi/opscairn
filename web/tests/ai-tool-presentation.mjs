@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assertNoElements } from './html-assertions.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -206,7 +207,8 @@ try {
   assert.match(html, /命令范围与检查任务一致/)
   assert.match(html, /失败原因/)
   assert.match(html, /输出&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
-  assert.doesNotMatch(html, /<script>|&quot;exit_code&quot;|&quot;session_id&quot;|调用参数|返回内容/)
+  assertNoElements(html, 'script')
+  assert.doesNotMatch(html, /&quot;exit_code&quot;|&quot;session_id&quot;|调用参数|返回内容/)
   assert.match(html, /NULL/)
   assert.match(html, /空字符串/)
   assert.match(html, /0 行/)

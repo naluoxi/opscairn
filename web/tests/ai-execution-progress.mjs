@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assertNoElements } from './html-assertions.mjs'
 import { encodeSSE } from '../fixtures/panel.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { afterOpeningProcess } from './ai-open-process.mjs'
@@ -62,7 +63,7 @@ try {
   }) }))
   assert.match(html, /资产 &lt;script&gt;alert\(1\)&lt;\/script&gt;/)
   assert.match(html, /警告 &amp; 注意/)
-  assert.doesNotMatch(html, /<script>alert/)
+  assertNoElements(html, 'script')
   assert.equal(JSON.stringify(tool), originalTool)
 
   // Tool records survive every turn status, while the prior summary disappears.
