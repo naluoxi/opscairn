@@ -54,7 +54,7 @@ function terminalStatus(item: AIExecutionProgress) {
   if (item.status === 'cancelled') return tr('ai.backgroundTasks.stopped')
   if (item.status === 'completed') return tr('ai.backgroundTasks.finished')
   if (item.status === 'failed') return tr('ai.backgroundTasks.failed')
-  return tr('ai.backgroundTasks.statusUnknown')
+  return tr('common.status.unknown')
 }
 
 async function stop(id: string) {
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
       <ul v-else>
         <li v-for="{ id, task, observation } in rows" :key="id" :data-execution-id="id">
           <div class="task-details">
-            <div class="task-asset">{{ task.asset || tr('ai.backgroundTasks.asset') }}</div>
+            <div v-if="task.asset" class="task-asset">{{ task.asset }}</div>
             <div v-if="task.summary" class="task-summary">{{ task.summary }}</div>
             <template v-if="observation.background_task">
               <time :aria-label="tr('ai.backgroundTasks.duration', { duration: duration(task.started_at) })">{{ duration(task.started_at) }}</time>
@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
                 {{ tr('ai.backgroundTasks.unconfirmed') }}
               </span>
               <span v-else-if="observation.status === 'unknown'" class="task-hint" role="status">
-                {{ tr('ai.backgroundTasks.statusUnknown') }}
+                {{ tr('common.status.unknown') }}
               </span>
             </template>
           </div>

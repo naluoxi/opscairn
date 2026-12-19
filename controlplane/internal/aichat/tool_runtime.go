@@ -154,7 +154,7 @@ func safeToolError(err error) aitools.Outcome {
 	stop := false
 	switch {
 	case errors.Is(err, memory.ErrOutcomeUnknown):
-		code, message, reasonCode = "outcome_unknown", "记忆写入结果未确认，请核实本轮记忆记录，勿重复提交", "memory_outcome_unknown"
+		code, message, reasonCode = "outcome_unknown", "请先检查本轮记忆记录，避免重复提交", "memory_outcome_unknown"
 		stop = true
 	case errors.Is(err, memory.ErrConflict):
 		code, message, reasonCode = "conflict", "记忆版本或原请求已变化，请重新读取并核对后再修改", "memory_version_conflict"

@@ -253,7 +253,7 @@ export function createFileUndoController(options: {
           if (!valid(source, entry, version, revision) || sessionExpired(lookupCause)) return
           const response = errorResponse(lookupCause)
           entry.state.error = response?.status === 403
-            ? fileUndoMessage(response.data?.code) : tr('ai.fileUndo.yiYouCheXiaoRequestZanCannotQueryResult')
+            ? fileUndoMessage(response.data?.code) : tr('ai.fileUndo.zanCannotQueryCheXiaoResult')
         }
       } else if (response?.data?.code === 'agent_updating' || (response?.status && response.status >= 400 && response.status < 500)) {
         entry.state.error = fileUndoMessage(response.data?.code)

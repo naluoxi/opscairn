@@ -261,7 +261,7 @@ AND s.resource_kind=$3 AND s.resource_id=$4)`, conversation, exclude, resource.K
 		return err
 	}
 	if blocked {
-		return executionFailure("execution_previous_unresolved", "该资源存在运行中或结果未知的操作，请查询或取消原任务")
+		return executionFailure("execution_previous_unresolved", "请先查询该资源的上一个任务，或取消仍在运行的任务")
 	}
 	return nil
 }

@@ -21,8 +21,8 @@ type TurnErrorReason struct {
 const (
 	turnStopped    = "本轮已停止"
 	turnRestarted  = "控制端重启，本轮已中断"
-	turnSaveFailed = "本轮保存失败，请刷新核实记录"
-	turnFailed     = "工具运行或记录保存失败，请先核实执行状态"
+	turnSaveFailed = "本轮保存失败，请刷新对话"
+	turnFailed     = "工具运行或记录保存失败"
 )
 
 var publicTurnMessages = map[string]string{
@@ -41,9 +41,6 @@ var publicTurnMessages = map[string]string{
 	turnRestarted:                       "panel_restarted",
 	turnSaveFailed:                      "turn_save_failed",
 	turnFailed:                          "turn_failed",
-	turnStopped + "，未自动重试":              "turn_stopped",
-	turnRestarted + "，未自动重试":            "panel_restarted",
-	turnSaveFailed + "，未自动重试":           "turn_save_failed",
 	ErrLimit.Error() + "：当前输入已接近上下文上限，无法通过压缩历史解决":     "input_context_limit",
 	ErrLimit.Error() + "：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型": "compacted_context_limit",
 	ErrLimit.Error() + "：历史图片体积过大，请新建会话":              "history_image_limit",
@@ -51,6 +48,16 @@ var publicTurnMessages = map[string]string{
 	ErrInvalid.Error() + "：该会话含图片，请选择支持图片的模型":         "history_images_unsupported",
 	ErrInvalid.Error() + "：当前模型不支持图片，或图片超过4张":         "invalid_images",
 	ErrInvalid.Error() + "：当前推理设置不在该模型声明的能力范围内，请重新选择": "invalid_reasoning",
+
+	// Keep recognition of messages stored by previous Panel versions.
+	turnStopped + "，未自动重试":            "turn_stopped",
+	turnRestarted + "，未自动重试":          "panel_restarted",
+	"本轮保存失败，请刷新核实记录，未自动重试":            "turn_save_failed",
+	"本轮保存失败，请刷新核实记录":                  "turn_save_failed",
+	"工具运行或记录保存失败，请先核实执行状态":            "turn_failed",
+	"执行结果未知":                          "outcome_unknown",
+	"模型响应不完整，请核实本轮状态后继续":              "model_response_incomplete",
+	"模型响应不完整，请核实本轮状态后继续：工具调用标识或参数不完整": "model_tool_call_incomplete",
 }
 
 var (
@@ -97,7 +104,13 @@ func (t *Turn) presentError() {
 		t.Error = turnRestarted
 	case "turn_save_failed":
 		t.Error = turnSaveFailed
-	case "":
+	case "outcome_unknown":
+		t.Error = operation.ErrOutcomeUnknown.Error()
+	case "model_response_incomplete":
+		t.Error = ErrIncomplete.Error()
+	case "model_tool_call_incomplete":
+		t.Error = ErrIncomplete.Error() + "：工具调用标识或参数不完整"
+	case "", "turn_failed":
 		t.Error, t.ErrorCode = turnFailed, "turn_failed"
 	}
 }

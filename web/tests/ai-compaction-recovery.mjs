@@ -146,7 +146,7 @@ export async function verifyCompactionRecovery({ fixture, turn, aiApi, deferred,
       }
       reopened.input.value = '/compact'
       await reopened.send()
-      assert.equal(reopened.error.value, '执行结果尚未确认。')
+      assert.equal(reopened.error.value, '压缩结果未知')
       assert.equal(reopened.input.value, '/compact')
       assert.deepEqual(posts, ['a', 'a', 'a'])
       assert.equal(observers.length, 4)

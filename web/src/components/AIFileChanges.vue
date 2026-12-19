@@ -124,7 +124,7 @@ function toggle(operationId: string, event: Event) {
         </span>
         <span v-else class="chain-interrupted">{{ tr('ai.aiFileChanges.versionLianZhongDuan') }}</span>
         <span v-if="conversationId && canOperate" class="undo-controls" aria-live="polite" :aria-busy="!!pending(change)">
-          <span v-if="uncertain(change)" class="undo-uncertain">{{ tr('ai.aiFileChanges.unconfirmed') }}</span>
+          <span v-if="uncertain(change)" class="undo-uncertain">{{ tr('common.status.unknown') }}</span>
           <button
             v-else
             type="button"

@@ -13,7 +13,7 @@ import (
 func (s *Server) registerAIPreferenceRoutes(group *gin.RouterGroup) {
 	routes := group.Group("/account/ai-preferences", func(c *gin.Context) {
 		if s.auth == nil || s.authDisabled {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "个人偏好需要真实用户认证", "code": "access_denied"})
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "个人偏好需要登录认证", "code": "access_denied"})
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")

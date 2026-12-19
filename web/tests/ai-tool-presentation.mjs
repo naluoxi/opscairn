@@ -20,8 +20,19 @@ try {
     code: 'ok', stale: false, sampled_at: '2026-11-14T10:00:00Z', known_count: 25,
     containers: [{ name: 'query-fixture', state: 'running', health: 'unknown' }], truncated: true,
   } }, {})
-  assert.deepEqual(docker.tables[0].rows, [['query-fixture', '运行中', '未知']])
+  assert.deepEqual(docker.tables[0].rows, [['query-fixture', '运行中']])
+  assert.equal(docker.tables[0].columns.length, 2)
+  const mixed = toolPresentation({ name: 'asset_docker_read', arguments: {}, result: {
+    containers: [{ name: 'a', state: 'running', health: 'unknown' }, { name: 'b', health: 'healthy' }],
+  } }, {})
+  assert.deepEqual(mixed.tables[0].rows, [['a', '运行中', '—'], ['b', '—', '正常']])
+  const copyPending = toolPresentation({ ...copyTool, result: { code: 'outcome_unknown', error: 'internal diagnostic', bytes: 0 } }, {})
+  assert.equal(copyPending.state, '未知')
+  assert.deepEqual(copyPending.messages, ['请先检查目标文件。'])
+  assert.deepEqual(copyPending.fields, [])
   assert.ok(docker.messages.includes('还有更多结果。'))
+  const missing = toolPresentation({ name: 'get_database_session_context', arguments: {}, result: { transaction_state: 'unknown' } }, {})
+  assert.deepEqual(missing.fields, [])
   const offlineDocker = toolPresentation({ name: 'asset_docker_read', arguments: {}, result: { code: 'agent_offline', stale: true, known_count: null, containers: [] } }, {})
   assert.ok(offlineDocker.messages.includes('Agent 离线'))
   assert.equal(offlineDocker.fields.some(field => field.label === '已查询容器数'), false)
@@ -48,8 +59,15 @@ try {
   const unknown = { ...shell, result: { code: 'outcome_unknown', result: { exit_code: 0, outcome_known: false } } }
   const uncertain = toolPresentation(unknown, names)
   assert.equal(uncertain.fields.some(field => field.label === '退出码'), false)
-  assert.deepEqual(uncertain.messages, ['执行结果未知，请核对原任务。'])
-  assert.equal(uncertain.state, '结果未知')
+  assert.deepEqual(uncertain.messages, [])
+  assert.equal(uncertain.state, '未知')
+  const noAck = toolPresentation({ ...shell, status: 'completed', result: { result: { outcome_known: false } } }, names)
+  assert.equal(noAck.state, '未知')
+  assert.deepEqual(noAck.messages, [])
+  for (const status of ['failed', 'cancelled', 'running']) {
+    const state = toolPresentation({ ...shell, result: { status, result: { outcome_known: false } } }, names)
+    assert.equal(state.state, undefined, 'An explicit terminal failure, cancellation or running state takes precedence')
+  }
   const denied = { ...shell, id: 'denied-tool', status: 'failed', result: { denied: true, code: 'protected_path' } }
   const refused = { ...shell, id: 'refused-tool', status: 'failed', result: { error: { code: 'execution_refused', reason_code: 'shell_target_unverified', message: '执行目标尚未核实' } } }
   const humanDenied = { ...refused, id: 'human-denied-tool', result: { error: { code: 'execution_refused', reason_code: 'user_denied', message: '已拒绝' } } }
@@ -65,14 +83,14 @@ try {
   const oldPrivateRefusal = { ...privateRefusal, result: { error: {
     code: 'execution_refused', reason_code: 'secret_channel_required', message: '此操作包含凭据，需要受控秘密通道',
   } } }
-  assert.deepEqual(toolPresentation(oldPrivateRefusal, names).messages, ['已选择私密交付，公开参数未通过凭据检查，命令未执行。'])
+  assert.deepEqual(toolPresentation(oldPrivateRefusal, names).messages, ['请移除公开参数中的凭据。命令未执行。'])
   assert.equal(toolPresentation(oldPrivateRefusal, names).state, '凭据检查未通过')
   assert.deepEqual(toolPresentation({
     name: 'asset_read_file', arguments: {}, status: 'failed', result: { code: 'file_size_limit' },
   }, names).messages, ['文件超过单次读取大小上限。'])
   assert.equal(toolPresentation(failed, names).state, undefined, 'A real nonzero exit retains the execution failure state')
   assert.equal(toolPresentation(denied, names, { ...progress, status: 'failed', result: denied.result }).state, '执行受阻', 'A failed progress wrapper must not hide a policy refusal')
-  assert.equal(toolPresentation(denied, names, { ...progress, status: 'unknown', result: denied.result }).state, '结果未知', 'An unknown outcome must not be presented as an unused denial')
+  assert.equal(toolPresentation(denied, names, { ...progress, status: 'unknown', result: denied.result }).state, '未知', 'An unknown outcome must not be presented as an unused denial')
 
   const businessJSON = '{"enabled":true,"nested":{"value":null}}'
   const sql = {
@@ -86,7 +104,7 @@ try {
   const original = JSON.stringify(sql)
   const presented = toolPresentation(sql, { 'database:opaque-database': '验收数据库' })
   assert.deepEqual(presented.tables[0].rows, [[null, '', businessJSON]])
-  assert.ok(presented.messages.includes('结果已截断，仅显示部分数据。'))
+  assert.ok(presented.messages.includes('结果已截断。'))
   assert.ok(presented.fields.some(field => field.label === '访问方式' && field.value === '只读'))
   assert.equal(JSON.stringify(sql), original, 'Presentation must not mutate source data')
   const emptySQL = { ...sql, id: 'empty-sql-tool', result: { result: { columns: ['id'], rows: [], command_tag: 'SELECT 0' } } }
@@ -114,7 +132,7 @@ try {
   assert.deepEqual(rateFields.map(field => field.value), ['<0.01 MiB/s', '1.00 MiB/s'])
   assert.ok(rateFields.every(field => !field.label.includes('B/s')))
   const partialRates = toolPresentation({ ...metrics, result: { metrics: { network_receive_bps: 0 } } }, {}).fields
-  assert.deepEqual(partialRates.map(field => field.value), ['—', '0.00 B/s'])
+  assert.deepEqual(partialRates.map(field => field.value), ['0.00 B/s'])
   const history = { ...assets, name: 'asset_get_metric_history', result: { values: { cpu: { mean: 10, minimum: 0, maximum: 20, samples: 3 } } } }
   assert.deepEqual(toolPresentation(history, {}).tables[0].rows, [['CPU（%）', '10', '0', '20', '3']])
   const context = { ...assets, name: 'database_get_session_context', result: { transaction_state: 'failed', isolation_level: 'read committed', read_only: false } }
@@ -136,11 +154,11 @@ try {
   const grouped = turnApprovals({ status: 'running', tools: [failed] }, [approval])
   assert.equal(grouped.active.length, 0)
   assert.equal(grouped.tools.length, 1)
-  const render = tools => renderToString(createSSRApp({
+  const render = (tools, opened = true) => renderToString(createSSRApp({
     ...Activity,
     setup(props, context) {
       const state = Activity.setup(props, context)
-      state.opened.value = true
+      state.opened.value = opened
       return state
     },
   }, {
@@ -148,6 +166,8 @@ try {
     executionProgress: {}, toolApprovals: grouped.tools,
   }))
   const unknownWithoutID = { ...shell, id: 'unknown-tool', status: 'completed', result: { status: 'unknown' } }
+  assert.match(await render([unknownWithoutID], false), /未知/, 'Collapsed tools still show unconfirmed outcomes')
+  assert.doesNotMatch(await render([{ ...shell, status: 'failed' }]), /没有返回内容/)
   const resultPage = { id: 'Wtest.1', title: 'PostgreSQL EXPLAIN', url: 'https://example.com/explain', excerpt: 'raw excerpt' }
   const fetchedPage = { id: 'Wtest.2', title: 'Guide', url: 'https://example.com/guide', excerpt: 'raw excerpt' }
   const search = {
@@ -191,7 +211,7 @@ try {
   assert.match(html, /空字符串/)
   assert.match(html, /0 行/)
   assert.match(html, /relation does not exist/)
-  assert.match(html, /结果未知/)
+  assert.equal(html.split('未知').length - 1, 1, 'Expanded groups show the outcome once on the affected tool')
   assert.match(html, /结果已截断/)
   assert.match(html, /已拒绝/)
   assert.doesNotMatch(html, /<dt[^>]*>目标<\/dt>/)

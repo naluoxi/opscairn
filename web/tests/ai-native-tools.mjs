@@ -63,8 +63,8 @@ try {
   assert.deepEqual(credentialArtifact(waiting, progress), { id: 'artifact-1', label: '凭据' })
   assert.deepEqual(turnCredentialArtifacts({ tools: [waiting] }, { 'internal-execution': progress }), [{ id: 'artifact-1', label: '凭据' }])
   const uncertain = toolPresentation({ ...privateShell, result: { status: 'unknown', result: { outcome_known: false } } }, names)
-  assert.equal(uncertain.state, '结果未知')
-  assert.ok(uncertain.messages.includes('执行结果未知，请核对原任务。'))
+  assert.equal(uncertain.state, '未知')
+  assert.deepEqual(uncertain.messages, [])
 
   const fileDiff = { path: read.arguments.path, before: `${read.result.content}<script>before</script>\n${'before-line\n'.repeat(100)}before-end`, after: `${edit.arguments.content}${'after-line\n'.repeat(100)}after-end`, replace_all: true, replacements: 3 }
   const operation = {
@@ -189,7 +189,7 @@ try {
   assert.doesNotMatch(await renderChanges({ ...changesTurn, file_changes: [] }), /文件修改/)
   const interruptedChange = { ...change, net_known: false }
   const interrupted = await renderChanges({ ...changesTurn, file_changes: [interruptedChange] })
-  assert.ok(interrupted.includes('版本链中断'))
+  assert.ok(interrupted.includes('修改记录不连续'))
   assert.doesNotMatch(interrupted, /class="added"|class="removed"|净行数变化/, 'Broken chains must not expose unverifiable net counts')
   const otherAsset = { ...change, operation_id: 'operation-2', asset_id: 'host-2' }
   assert.equal(fileChangeAssetLabel(change, [change]), change.asset_name)

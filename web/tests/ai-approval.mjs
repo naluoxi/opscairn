@@ -76,10 +76,10 @@ try {
     ...base,
     review: { ...review, decision: 'approve', error_code: 'review_history_incomplete' },
   })
-  assert.match(incomplete, /role="status"[^>]*>部分历史指令或选项无法核实/)
+  assert.match(incomplete, /role="status"[^>]*>历史记录不完整，请核对本次目标和操作/)
   assert.ok(incomplete.includes(review.recommendation))
   assert.ok(incomplete.includes('允许一次'))
-  assert.ok(manual.includes('风险：未确定'))
+  assert.ok(manual.includes('风险：未知'))
   const escalated = await render({ ...base, risk: 'unknown', review: { ...review, risk: 'high' } })
   assert.ok(escalated.includes('高风险'))
   assert.ok(escalated.includes('风险：较高'))
@@ -104,13 +104,17 @@ try {
 
   for (const status of ['failed', 'unconfigured']) {
     const unavailable = await render({ ...base, review: { ...review, status } })
-    assert.ok(unavailable.includes(status === 'failed' ? '未获得有效审查意见' : '未配置可用的独立审查模型'))
+    assert.ok(unavailable.includes(status === 'failed' ? '未获得有效审查意见' : '未配置审查模型'))
     assert.ok(unavailable.includes('允许一次'))
     assert.ok(!unavailable.includes('风险：'))
     assert.ok(!unavailable.includes(review.explanation), 'A failed response must not appear as a valid opinion')
   }
+  const timeout = await render({ ...base, review: { ...review, status: 'failed', error_code: 'review_timeout' } })
+  assert.match(timeout, /审查超时。/)
+  assert.doesNotMatch(timeout, /需由你确认/)
+  assert.match(timeout, /允许一次/)
   const legacy = await render({ ...base, review_status: 'unconfigured' })
-  assert.ok(legacy.includes('未配置可用的独立审查模型。'))
+  assert.ok(legacy.includes('未配置审查模型。'))
   assert.ok(legacy.includes('允许一次'))
   const legacyReviewing = await render({ ...base, review_status: 'reviewing' })
   assert.ok(!legacyReviewing.includes('execution-card'))

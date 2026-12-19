@@ -323,7 +323,7 @@ async function saveReaders() {
     readersSaved.value = true
     await refresh()
   } catch (cause) {
-    panelError.value = formError(cause, tr('memory.memoryList.gongXiangResultNotYetConfirmZaiHeShi'))
+    panelError.value = formError(cause)
     invalidate(cause)
   } finally {
     busy.value = false
@@ -347,7 +347,7 @@ async function remove() {
     selected.value = (await memoryApi.remove(entry, crypto.randomUUID())).entry
     await refresh()
   } catch (cause) {
-    detailError.value = formError(cause, tr('memory.memoryList.deleteResultNotYetConfirmQingRefreshHeShi'))
+    detailError.value = formError(cause)
     invalidate(cause)
     await refresh()
   } finally {
@@ -371,7 +371,7 @@ async function restore(revision?: MemoryRevision) {
     await refresh()
     tab.value = 'content'
   } catch (cause) {
-    detailError.value = formError(cause, tr('memory.memoryList.restoreResultNotYetConfirmQingRefreshHeShi'))
+    detailError.value = formError(cause)
     invalidate(cause)
     await refresh()
   } finally {
@@ -419,7 +419,7 @@ async function restore(revision?: MemoryRevision) {
           <template #default="{ row }">{{ factLabels[row.fact_type as keyof typeof factLabels] }}</template>
         </el-table-column>
         <el-table-column :label="tr('memory.memoryList.laiYuan')" width="100">
-          <template #default="{ row }">{{ row.source?.kind === 'ai' ? 'AI' : tr('memory.memoryList.renGong') }}</template>
+          <template #default="{ row }">{{ row.source?.kind === 'ai' ? 'AI' : row.source?.kind === 'manual' ? tr('memory.memoryList.renGong') : '—' }}</template>
         </el-table-column>
         <el-table-column class-name="oc-mobile-full" :label="tr('memory.memoryList.updatedAt')" min-width="180">
           <template #default="{ row }">{{ new Date(row.updated_at).toLocaleString(locale) }}</template>
@@ -433,7 +433,7 @@ async function restore(revision?: MemoryRevision) {
           <template #default="{ row }">
             {{ row.embedding_status === 'failed' && row.embedding_failure === 'dimension_mismatch'
               ? tr('memory.memoryList.failedWeiShuBuFu')
-              : indexLabels[row.embedding_status as MemoryEmbeddingStatus ?? 'disabled'] }}
+              : indexLabels[row.embedding_status as MemoryEmbeddingStatus] ?? '—' }}
           </template>
         </el-table-column>
         <el-table-column :label="tr('memory.memoryList.actions')" width="108" fixed="right" class-name="oc-actions">

@@ -52,7 +52,7 @@ async function refresh() {
     if (props.attached && !list.some(item => item.id === props.attached)) emit('attach')
     if (pending.value && !busy.value && !list.some(item => item.id === pending.value?.id && !item.ready)) reset()
   } catch {
-    if (!disposed && version === revision && !visible.value && entries.value.length) error.value = tr('ai.private.failed')
+    if (!disposed && version === revision && !visible.value && entries.value.length) error.value = tr('ai.private.loadFailed')
   } finally {
     if (!disposed && revision === version && (props.active || entries.value.length))
       timer = setTimeout(refresh, props.active ? 1800 : 15000)
@@ -85,7 +85,7 @@ async function open(item?: PrivateInput) {
     if (hosts.value.length === 1) host.value = hosts.value[0].host_id
     if (!hosts.value.length) error.value = tr('ai.private.unavailable')
   } catch {
-    error.value = tr('ai.private.failed')
+    error.value = tr('assets.hostsView.assetLoadFailed')
   }
 }
 defineExpose({ open })
@@ -114,7 +114,7 @@ async function submit() {
     const code = isAxiosError(cause) ? cause.response?.data?.code : undefined
     error.value = code === 'agent_updating' ? tr('common.forms.agentUpdating')
       : code === 'private_input_unsupported' ? tr('ai.private.upgrade')
-        : tr('ai.private.failed')
+        : tr('ai.private.submitFailed')
   } finally {
     busy.value = false
     if (!disposed) void refresh()
@@ -131,7 +131,7 @@ async function remove(item?: PrivateInput) {
     if (item.id === props.attached) emit('attach')
     reset()
   } catch {
-    error.value = tr('ai.private.failed')
+    error.value = tr('ai.private.revokeFailed')
   } finally {
     busy.value = false
     if (!disposed) void refresh()

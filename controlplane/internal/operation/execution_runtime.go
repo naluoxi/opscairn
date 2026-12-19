@@ -555,7 +555,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if failed {
 		status = "failed"
 	}
-	const unknownCopy = `{"error":"结果未知，请核实目标文件","code":"outcome_unknown"}`
+	const unknownCopy = `{"error":"重新复制前请检查目标文件","code":"outcome_unknown"}`
 	if unknown {
 		if action == "personal_copy_file" {
 			encoded = []byte(unknownCopy)

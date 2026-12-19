@@ -190,8 +190,8 @@ try {
   assert.equal(legacy[0].duration_ms, undefined)
   const usage = { reported: true, model_duration_ms: 2000, output_tokens: 100, reported_requests: 2, model_requests: 2 }
   assert.equal(tokenRate({ usage }), '50.0')
-  assert.equal(tokenRate({ usage: { ...usage, model_duration_ms: undefined } }), '—')
-  assert.equal(tokenRate({ usage: { ...usage, reported_requests: 1 } }), '—')
+  assert.equal(tokenRate({ usage: { ...usage, model_duration_ms: undefined } }), '')
+  assert.equal(tokenRate({ usage: { ...usage, reported_requests: 1 } }), '')
   const names = toolResourceNames([{ tools: [
     { name: 'list_assets', result: { items: [{ id: '1', name: '生产主机' }] } },
     { name: 'list_databases', result: { items: [{ id: '1', name: '业务库' }] } },
@@ -207,8 +207,8 @@ try {
   assert.equal(toolSummary({ name: 'query_sql', arguments: { database_id: '1', sql: 'SELECT 1' } }, names), '业务库 · SELECT 1')
   assert.equal(toolSummary({ name: 'get_database_session_context', arguments: { session_id: '4' } }, names), '业务库')
   assert.equal(toolSummary({ arguments: { database_id: '1', schema: 'public' } }, names), '业务库 · public')
-  assert.equal(toolSummary({ arguments: { host_id: '2111318984589451264' } }, names), '资产')
-  assert.equal(toolSummary({ arguments: { database_id: '99' } }, names), '数据库')
+  assert.equal(toolSummary({ arguments: { host_id: '2111318984589451264' } }, names), '')
+  assert.equal(toolSummary({ arguments: { database_id: '99' } }, names), '')
   const versionedNames = toolResourceNames([{ tools: [
     { name: 'asset_list', result: { items: [{ id: '1', name: '生产主机' }] } },
     { name: 'database_list', result: { items: [{ id: '1', name: '业务库' }] } },
@@ -230,11 +230,11 @@ try {
   assert.equal(toolState({ name: 'asset_execute_shell', status: 'completed', result: { execution_id: '5', running: true, status: 'running' } }), '已转入后台')
   assert.equal(toolState({ name: 'execution_get_output', status: 'completed', result: { execution_id: '5', running: true, status: 'running' } }), '仍在运行')
   assert.equal(toolState({ status: 'completed', result: { execution_id: '5', running: true, status: 'running', cancel_requested: true } }), '正在停止…')
-  for (const [status, label] of [['completed', '已完成'], ['failed', '失败'], ['cancelled', '已取消'], ['unknown', '结果未知']]) {
+  for (const [status, label] of [['completed', '已完成'], ['failed', '失败'], ['cancelled', '已取消'], ['unknown', '未知']]) {
     assert.equal(toolState({ status: 'completed', result: { execution_id: '5', running: false, status } }), label)
   }
   assert.equal(toolState({ status: 'completed', result: { denied: true } }), '已拒绝')
-  assert.equal(toolState({ status: 'completed', result: { code: 'outcome_unknown' } }), '结果未知')
+  assert.equal(toolState({ status: 'completed', result: { code: 'outcome_unknown' } }), '未知')
   assert.equal(toolState({ status: 'completed', result: { result: { exit_code: 0 } } }), '已完成')
   console.log('AI activity grouping, legacy timing, transitions and token rate passed')
 } finally {

@@ -170,7 +170,7 @@ try {
   assert.equal(bounded['execution-2'], undefined)
 
   // Durable terminal results take precedence over late running observations.
-  for (const [status, label] of [['completed', '已完成'], ['failed', '失败'], ['unknown', '结果未知'], ['cancelled', '已取消']]) {
+  for (const [status, label] of [['completed', '已完成'], ['failed', '失败'], ['unknown', '未知'], ['cancelled', '已取消']]) {
     const stored = Object.freeze({
       ...tool,
       status: 'completed',

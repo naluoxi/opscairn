@@ -89,7 +89,7 @@ func (s *ExecutionService) Mode(ctx context.Context, actor *auth.User, token str
 	return mode, err
 }
 
-var ErrModeChanged = executionFailure("execution_mode_changed", "审批方式已变化，请核实后重试")
+var ErrModeChanged = executionFailure("execution_mode_changed", "审批方式已变化，请刷新对话")
 
 func (s *ExecutionService) SetMode(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, mode Mode, confirmed bool, expected ...idgen.Long) error {
 	if !validMode(mode) {

@@ -50,7 +50,7 @@ function rangeValue(kind: 'numeric_range' | 'budget_range', key: 'min' | 'max', 
       ]"
     />
     <p class="oc-help">
-      {{ mode === 'declared' ? tr('ai.reasoningCapabilities.jinGouXuanDuanDianZhiDeXuanXiang') : tr('ai.reasoningCapabilities.weiHeShiDeTongYongDianJuJue') }}
+      {{ mode === 'declared' ? tr('ai.reasoningCapabilities.jinGouXuanDuanDianZhiDeXuanXiang') : tr('ai.modelSettings.jianRongMoShiZheXieDianShengMing') }}
     </p>
     <template v-if="modelValue">
       <div class="capability-label">{{ tr('ai.reasoningCapabilities.mingMingDangWei') }}</div>

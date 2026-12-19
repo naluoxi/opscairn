@@ -93,7 +93,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "UPDATE ai_tool_calls SET status='interrupted',finished_at=now() WHERE status='running'"); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE ai_turns SET status='interrupted',finished_at=now(),error='控制端重启，本轮已中断，未自动重试' WHERE status='running'`)
+	_, err := s.db.ExecContext(ctx, `UPDATE ai_turns SET status='interrupted',finished_at=now(),error='控制端重启，本轮已中断' WHERE status='running'`)
 	return err
 }
 
@@ -1147,7 +1147,7 @@ func (r *Run) execute(emit func(Event) error) {
 	}
 	if r.ctx.Err() != nil {
 		r.turn.Status = "cancelled"
-		r.turn.Error = "本轮已停止，未自动重试"
+		r.turn.Error = turnStopped
 	}
 	r.turn.restoreSummaryState()
 	var encrypted []byte
@@ -1190,7 +1190,7 @@ func (r *Run) execute(emit func(Event) error) {
 	if saveErr != nil {
 		// Do not report a durable completion when storage failed. Startup marks
 		// the remaining running row interrupted; no implicit replay is possible.
-		r.turn.Status, r.turn.Error = "interrupted", "本轮保存失败，请刷新核实记录，未自动重试"
+		r.turn.Status, r.turn.Error = "interrupted", turnSaveFailed
 		r.turn.FinishedAt = nil
 	}
 	// Ending audit is best effort after preserving the factual result. Audit

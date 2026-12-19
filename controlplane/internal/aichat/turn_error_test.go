@@ -14,6 +14,11 @@ func TestTurnErrorPresentation(t *testing.T) {
 		reason          TurnErrorReason
 	}{
 		{"", "", TurnErrorReason{}},
+		{"本轮保存失败，请刷新核实记录", turnSaveFailed, TurnErrorReason{ErrorCode: "turn_save_failed"}},
+		{"工具运行或记录保存失败，请先核实执行状态", turnFailed, TurnErrorReason{ErrorCode: "turn_failed"}},
+		{"执行结果未知", "未取得执行结果", TurnErrorReason{ErrorCode: "outcome_unknown"}},
+		{"模型响应不完整，请核实本轮状态后继续", "模型响应不完整", TurnErrorReason{ErrorCode: "model_response_incomplete"}},
+		{"模型响应不完整，请核实本轮状态后继续：工具调用标识或参数不完整", "模型响应不完整：工具调用标识或参数不完整", TurnErrorReason{ErrorCode: "model_tool_call_incomplete"}},
 		{"本轮已停止，未自动重试", "", TurnErrorReason{ErrorCode: "turn_stopped"}},
 		{"控制端重启，本轮已中断，未自动重试", turnRestarted, TurnErrorReason{ErrorCode: "panel_restarted"}},
 		{"本轮保存失败，请刷新核实记录，未自动重试", turnSaveFailed, TurnErrorReason{ErrorCode: "turn_save_failed"}},
