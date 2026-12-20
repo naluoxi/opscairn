@@ -106,11 +106,11 @@ func TestMemorySavePreservesOmittedDetailsAndBindsActualSource(t *testing.T) {
 	host := idgen.ID(55)
 	backend := &memoryToolBackend{entry: memory.Entry{ID: 41, Kind: "machine", Summary: "Original", Body: "Keep these details", FactType: "historical", HostID: &host, RelatedHostIDs: []idgen.ID{56}, Version: 7}}
 	run := memoryToolRun(backend)
-	outcome, err := run.executeMemoryTool(aitools.Call{Name: "memory_save", Arguments: json.RawMessage(`{"memory_id":"41","expected_version":"7","summary":"Updated summary"}`)}, ToolView{ID: 90})
+	outcome, err := run.executeMemoryTool(aitools.Call{Name: "memory_save", Arguments: json.RawMessage(`{"memory_id":"41","expected_version":"7","content":"Updated summary"}`)}, ToolView{ID: 90})
 	if err != nil || outcome.Failed {
 		t.Fatal("save failed", err)
 	}
-	if backend.saved.Body != backend.entry.Body || backend.saved.FactType != "historical" || backend.saved.HostID != 55 || backend.saved.Kind != "machine" || !reflect.DeepEqual(backend.saved.RelatedHostIDs, []idgen.ID{56}) || backend.saved.Version != 7 {
+	if backend.saved.Content != "Updated summary" || backend.saved.FactType != "historical" || backend.saved.HostID != 55 || backend.saved.Kind != "machine" || !reflect.DeepEqual(backend.saved.RelatedHostIDs, []idgen.ID{56}) || backend.saved.Version != 7 {
 		t.Fatalf("omitted details were lost: %#v", backend.saved)
 	}
 	if backend.source.Kind != "ai" || backend.source.ConversationID != 20 || backend.source.TurnID != 30 || backend.source.ToolCallID != "90" || backend.source.RequestID != "" {
@@ -119,8 +119,8 @@ func TestMemorySavePreservesOmittedDetailsAndBindsActualSource(t *testing.T) {
 	if !reflect.DeepEqual(outcome.Refs, []aitools.Ref{{Kind: "memory", ID: 41}}) {
 		t.Fatal("memory content was not bound to its own authorization reference")
 	}
-	_, err = run.executeMemoryTool(aitools.Call{Name: "memory_save", Arguments: json.RawMessage(`{"memory_id":"41","expected_version":"7","summary":"Updated summary","body":"","fact_type":"hypothesis","related_host_ids":[]}`)}, ToolView{ID: 91})
-	if err != nil || backend.saved.Body != "" || backend.saved.FactType != "hypothesis" || len(backend.saved.RelatedHostIDs) != 0 {
+	_, err = run.executeMemoryTool(aitools.Call{Name: "memory_save", Arguments: json.RawMessage(`{"memory_id":"41","expected_version":"7","content":"Updated summary","fact_type":"hypothesis","related_host_ids":[]}`)}, ToolView{ID: 91})
+	if err != nil || backend.saved.FactType != "hypothesis" || len(backend.saved.RelatedHostIDs) != 0 {
 		t.Fatal("explicit detail replacement did not apply", err)
 	}
 }
@@ -129,13 +129,15 @@ func TestMemoryArgumentsRejectInventedAuthorityAndMissingVersion(t *testing.T) {
 	backend := &memoryToolBackend{entry: memory.Entry{ID: 41, Kind: "personal", Version: 1}}
 	run := memoryToolRun(backend)
 	for _, args := range []string{
-		`{"kind":"personal","summary":"Entry","owner_id":"99"}`,
-		`{"kind":"environment","summary":"Entry","readers":["99"]}`,
-		`{"kind":"personal","summary":"Entry","source":{"kind":"manual"}}`,
-		`{"memory_id":"41","summary":"Entry"}`,
-		`{"memory_id":"041","expected_version":"1","summary":"Entry"}`,
-		`{"memory_id":"41","expected_version":"0","summary":"Entry"}`,
-		`{"kind":"personal","expected_version":"1","summary":"Entry"}`,
+		`{"kind":"personal","summary":"Legacy","body":"Extra"}`,
+		`{"kind":"personal","content":"Entry","body":"Extra"}`,
+		`{"kind":"personal","content":"Entry","owner_id":"99"}`,
+		`{"kind":"environment","content":"Entry","readers":["99"]}`,
+		`{"kind":"personal","content":"Entry","source":{"kind":"manual"}}`,
+		`{"memory_id":"41","content":"Entry"}`,
+		`{"memory_id":"041","expected_version":"1","content":"Entry"}`,
+		`{"memory_id":"41","expected_version":"0","content":"Entry"}`,
+		`{"kind":"personal","expected_version":"1","content":"Entry"}`,
 	} {
 		if _, err := run.executeMemoryTool(aitools.Call{Name: "memory_save", Arguments: json.RawMessage(args)}, ToolView{ID: 90}); !errors.Is(err, aitools.ErrInvalid) {
 			t.Fatalf("invalid authority or version accepted: %s (%v)", args, err)
@@ -219,5 +221,33 @@ func TestMemoryErrorsAreSpecificAndNeverLeakDiagnostics(t *testing.T) {
 		if json.Unmarshal(outcome.Data, &payload) != nil || !outcome.Failed || outcome.Stop != test.stop || payload.Error.Reason != test.reason || strings.Contains(payload.Error.Message, "must-not-leak") {
 			t.Fatalf("unsafe or ambiguous memory error: %s", outcome.Data)
 		}
+	}
+}
+
+func TestMemoryContentListBudget(t *testing.T) {
+	page := memory.Page{}
+	for i := 1; i <= 50; i++ {
+		page.Items = append(page.Items, memory.Entry{ID: idgen.ID(i), Summary: strings.Repeat("<", memory.MaxContent)})
+	}
+	out, err := memoryListOutcome(page, 3)
+	var got memory.Page
+	if err != nil || len(out.Data) > aitools.MaxResultBytes || json.Unmarshal(out.Data, &got) != nil || len(got.Items) == 0 || got.NextOffset == nil || *got.NextOffset != 3+len(got.Items) || len(out.Refs) != len(got.Items) {
+		t.Fatal("list did not paginate by encoded size", err)
+	}
+	for _, item := range got.Items {
+		if len(item.Content) != memory.MaxContent || item.ContentTruncated {
+			t.Fatal("new memory was shortened")
+		}
+	}
+	legacy := memory.Entry{ID: 51, Summary: "Old", Body: strings.Repeat("x", memory.MaxBody)}
+	out, err = memoryListOutcome(memory.Page{Items: []memory.Entry{legacy}}, 0)
+	if err != nil || json.Unmarshal(out.Data, &got) != nil || !got.Items[0].ContentTruncated || got.Items[0].Content != "Old" {
+		t.Fatal("missing legacy detail marker", err)
+	}
+	run := memoryToolRun(&memoryToolBackend{entry: legacy})
+	read, err := run.executeMemoryTool(aitools.Call{Name: "memory_read", Arguments: json.RawMessage(`{"memory_id":"51"}`)}, ToolView{})
+	var entry memory.Entry
+	if err != nil || json.Unmarshal(read.Data, &entry) != nil || entry.Content != "Old\n"+legacy.Body || entry.ContentTruncated {
+		t.Fatal("memory_read did not recover legacy content", err)
 	}
 }

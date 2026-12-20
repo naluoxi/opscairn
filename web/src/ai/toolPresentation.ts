@@ -211,10 +211,10 @@ export function toolPresentation(
         const matchLabels: Record<string, string> = { keyword: tr('ai.toolPresentation.guanJianCi'), semantic: tr('ai.toolPresentation.yuYi'), both: tr('ai.toolPresentation.guanJianCiYuYuYi') }
         const matches = data.items.some(item => typeof record(item).match === 'string')
         view.tables.push({
-          columns: matches ? [tr('ai.toolPresentation.summary'), tr('ai.toolPresentation.xingZhi'), tr('ai.toolPresentation.piPeiFangShi')] : [tr('ai.toolPresentation.summary'), tr('ai.toolPresentation.xingZhi')],
+          columns: matches ? [tr('memory.entry.content'), tr('ai.toolPresentation.xingZhi'), tr('ai.toolPresentation.piPeiFangShi')] : [tr('memory.entry.content'), tr('ai.toolPresentation.xingZhi')],
           rows: data.items.map(item => {
             const entry = record(item)
-            const row = [cell(entry.summary), typeof entry.fact_type === 'string' ? facts[entry.fact_type] ?? null : null]
+            const row = [cell(entry.content ?? entry.summary), typeof entry.fact_type === 'string' ? facts[entry.fact_type] ?? null : null]
             if (matches) row.push(typeof entry.match === 'string' ? matchLabels[entry.match] ?? null : null)
             return row
           }),
@@ -225,8 +225,12 @@ export function toolPresentation(
       field(tr('ai.toolPresentation.version'), entry.version)
       if (typeof entry.fact_type === 'string') field(tr('ai.toolPresentation.contentXingZhi'), facts[entry.fact_type])
       if (name === 'memory_read') {
-        field(tr('ai.toolPresentation.summary'), entry.summary)
-        message(entry.body)
+        if (typeof entry.content === 'string') {
+          message(entry.content)
+        } else {
+          field(tr('ai.toolPresentation.summary'), entry.summary)
+          message(entry.body)
+        }
       }
       if (outcome !== 'unknown' && data.changed === false) field(tr('ai.toolPresentation.editResult'), tr('ai.toolPresentation.contentWeiBianHua'))
       else if (outcome !== 'unknown' && data.changed === true) field(tr('ai.toolPresentation.editResult'), name === 'memory_delete' ? tr('ai.toolPresentation.deleted') : tr('ai.toolPresentation.saved'))

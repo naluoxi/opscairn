@@ -85,7 +85,7 @@ func TestManualCompactionKeepsPrefixHistoryAndUsage(t *testing.T) {
 	memories := memory.New(f.db, f.service.ids, f.audit)
 	f.service.WithMemory(memories)
 	const privateNote = "synthetic-snapshot-only-7WQ"
-	initialNote, err := memories.Save(ctx, f.actor, memory.SaveInput{Kind: memory.Personal, Summary: privateNote}, memory.Source{Kind: "manual"})
+	initialNote, err := memories.Save(ctx, f.actor, memory.SaveInput{Kind: memory.Personal, Content: privateNote}, memory.Source{Kind: "manual"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestManualCompactionKeepsPrefixHistoryAndUsage(t *testing.T) {
 	}
 	const revisedNote = "synthetic-snapshot-revised-3B"
 	if _, err := memories.Save(ctx, f.actor, memory.SaveInput{
-		ID: initialNote.Entry.ID, Version: initialNote.Entry.Version, Kind: memory.Personal, Summary: revisedNote,
+		ID: initialNote.Entry.ID, Version: initialNote.Entry.Version, Kind: memory.Personal, Content: revisedNote,
 	}, memory.Source{Kind: "manual"}); err != nil {
 		t.Fatal(err)
 	}

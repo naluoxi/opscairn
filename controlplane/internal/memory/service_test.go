@@ -94,8 +94,7 @@ func (f fixture) save(t *testing.T, actor *auth.User, input SaveInput, request s
 }
 
 func updateInput(entry Entry) SaveInput {
-	input := SaveInput{ID: entry.ID, Version: entry.Version, Kind: entry.Kind, Summary: entry.Summary,
-		Body: entry.Body, FactType: entry.FactType, RelatedHostIDs: entry.RelatedHostIDs}
+	input := SaveInput{ID: entry.ID, Version: entry.Version, Kind: entry.Kind, Content: entry.Unified().Content, FactType: entry.FactType, RelatedHostIDs: entry.RelatedHostIDs}
 	if entry.HostID != nil {
 		input.HostID = *entry.HostID
 	}
@@ -103,13 +102,13 @@ func updateInput(entry Entry) SaveInput {
 }
 
 func TestValidationRejectsInvalidContent(t *testing.T) {
-	valid := SaveInput{Kind: Personal, Summary: "A single fact"}
+	valid := SaveInput{Kind: Personal, Content: "A single fact"}
 	for _, change := range []func(*SaveInput){
-		func(i *SaveInput) { i.Summary = " \n\t" },
-		func(i *SaveInput) { i.Summary = strings.Repeat("x", MaxSummary+1) },
-		func(i *SaveInput) { i.Body = strings.Repeat("x", MaxBody+1) },
-		func(i *SaveInput) { i.Body = "before\x00after" },
-		func(i *SaveInput) { i.Summary = string([]byte{0xff}) },
+		func(i *SaveInput) { i.Content = " \n\t" },
+		func(i *SaveInput) { i.Content = strings.Repeat("x", MaxContent+1) },
+		func(i *SaveInput) { i.Content = strings.Repeat("记", 683) },
+		func(i *SaveInput) { i.Content = "before\x00after" },
+		func(i *SaveInput) { i.Content = string([]byte{0xff}) },
 		func(i *SaveInput) { i.ID = 1; i.Version = 0 },
 		func(i *SaveInput) { i.FactType = "certain" },
 		func(i *SaveInput) { i.RelatedHostIDs = []idgen.ID{1, 1} },
@@ -127,9 +126,9 @@ func TestValidationRejectsInvalidContent(t *testing.T) {
 
 func TestCurrentAuthorizationAndPrivacy(t *testing.T) {
 	f := newFixture(t)
-	machine := f.save(t, f.admin, SaveInput{Kind: Machine, HostID: 901, Summary: "machine summary", Body: "config at /etc/example.conf"}, "machine")
-	personal := f.save(t, f.alice, SaveInput{Kind: Personal, Summary: "private preference", Body: "private content must not enter audit", RelatedHostIDs: []idgen.ID{901}}, "personal")
-	environment := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "environment route", RelatedHostIDs: []idgen.ID{901, 902}}, "environment")
+	machine := f.save(t, f.admin, SaveInput{Kind: Machine, HostID: 901, Content: "machine summary\nconfig at /etc/example.conf"}, "machine")
+	personal := f.save(t, f.alice, SaveInput{Kind: Personal, Content: "private preference\nprivate content must not enter audit", RelatedHostIDs: []idgen.ID{901}}, "personal")
+	environment := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "environment route", RelatedHostIDs: []idgen.ID{901, 902}}, "environment")
 	if got, err := f.service.Get(f.ctx, f.alice, machine.ID); err != nil || got.CanWrite {
 		t.Fatalf("view grant must provide read only: %#v %v", got, err)
 	}
@@ -180,13 +179,13 @@ func TestCurrentAuthorizationAndPrivacy(t *testing.T) {
 	if _, err := f.service.List(f.ctx, f.alice, ListOptions{}); !errors.Is(err, ErrDenied) {
 		t.Fatalf("disabled actor list survived: %v", err)
 	}
-	if _, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Summary: "disabled write"}, Source{Kind: "manual"}); !errors.Is(err, ErrDenied) {
+	if _, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Content: "disabled write"}, Source{Kind: "manual"}); !errors.Is(err, ErrDenied) {
 		t.Fatalf("disabled actor write survived: %v", err)
 	}
 	if _, err := f.db.Exec("UPDATE users SET role='user' WHERE id=501"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.Save(f.ctx, f.admin, SaveInput{Kind: Machine, HostID: 901, Summary: "demoted write"}, Source{Kind: "manual"}); !errors.Is(err, ErrDenied) {
+	if _, err := f.service.Save(f.ctx, f.admin, SaveInput{Kind: Machine, HostID: 901, Content: "demoted write"}, Source{Kind: "manual"}); !errors.Is(err, ErrDenied) {
 		t.Fatalf("demoted administrator retained write: %v", err)
 	}
 	var leaked bool
@@ -197,14 +196,14 @@ func TestCurrentAuthorizationAndPrivacy(t *testing.T) {
 
 func TestVersionsDeletionRestoreAndReceipts(t *testing.T) {
 	f := newFixture(t)
-	input := SaveInput{Kind: Personal, Summary: "original", Body: "first body"}
+	input := SaveInput{Kind: Personal, Content: "first body"}
 	entry := f.save(t, f.alice, input, "create-once")
 	replay, err := f.service.Save(f.ctx, f.alice, input, Source{Kind: "manual", RequestID: "create-once"})
 	if err != nil || !replay.Replayed || replay.Entry.ID != entry.ID || replay.Entry.Version != 1 {
 		t.Fatalf("create receipt not reused: %#v %v", replay, err)
 	}
 	changed := updateInput(entry)
-	changed.Body = "second body"
+	changed.Content = "second body"
 	updated := f.save(t, f.alice, changed, "update-once")
 	if updated.Version != 2 {
 		t.Fatal("update did not advance revision")
@@ -224,19 +223,19 @@ func TestVersionsDeletionRestoreAndReceipts(t *testing.T) {
 		t.Fatalf("deleted memory remains in normal list: %#v %v", page, err)
 	}
 	page, err = f.service.List(f.ctx, f.alice, ListOptions{Kind: Personal, IncludeDeleted: true})
-	if err != nil || len(page.Items) != 1 || page.Items[0].Body != "" || !page.Items[0].HasBody {
-		t.Fatalf("archive listing must return summaries without body: %#v %v", page, err)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Summary != "second body" || page.Items[0].Body != "" {
+		t.Fatalf("archive listing must return the stored content: %#v %v", page, err)
 	}
 	restored, err := f.service.Restore(f.ctx, f.alice, entry.ID, 3, 0, Source{Kind: "manual", RequestID: "undelete"})
-	if err != nil || restored.Entry.DeletedAt != nil || restored.Entry.Version != 4 || restored.Entry.Body != "second body" {
+	if err != nil || restored.Entry.DeletedAt != nil || restored.Entry.Version != 4 || restored.Entry.Summary != "second body" {
 		t.Fatalf("undelete failed: %#v %v", restored, err)
 	}
 	reverted, err := f.service.Restore(f.ctx, f.alice, entry.ID, 4, 1, Source{Kind: "manual", RequestID: "restore-history"})
-	if err != nil || reverted.Entry.Version != 5 || reverted.Entry.Body != "first body" {
+	if err != nil || reverted.Entry.Version != 5 || reverted.Entry.Summary != "first body" {
 		t.Fatalf("history restore failed: %#v %v", reverted, err)
 	}
 	history, err := f.service.History(f.ctx, f.alice, entry.ID)
-	if err != nil || len(history) != 5 || history[0].Version != 5 || history[4].Entry.Body != "first body" {
+	if err != nil || len(history) != 5 || history[0].Version != 5 || history[4].Entry.Summary != "first body" {
 		t.Fatalf("history was overwritten: %#v %v", history, err)
 	}
 	noop := updateInput(reverted.Entry)
@@ -248,7 +247,7 @@ func TestVersionsDeletionRestoreAndReceipts(t *testing.T) {
 	if err != nil || result.Changed || !result.Replayed {
 		t.Fatalf("noop request lacked receipt: %#v %v", result, err)
 	}
-	noop.Body = "request substituted"
+	noop.Content = "request substituted"
 	if _, err := f.service.Save(f.ctx, f.alice, noop, Source{Kind: "manual", RequestID: "noop"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("request key accepted changed content: %v", err)
 	}
@@ -259,14 +258,14 @@ func TestVersionsDeletionRestoreAndReceipts(t *testing.T) {
 
 func TestConcurrentVersionAndIdempotentCreate(t *testing.T) {
 	f := newFixture(t)
-	entry := f.save(t, f.alice, SaveInput{Kind: Personal, Summary: "before"}, "initial")
+	entry := f.save(t, f.alice, SaveInput{Kind: Personal, Content: "before"}, "initial")
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, text := range []string{"one", "two"} {
 		go func(summary string) {
 			<-start
 			input := updateInput(entry)
-			input.Summary = summary
+			input.Content = summary
 			_, err := f.service.Save(f.ctx, f.alice, input, Source{Kind: "manual"})
 			results <- err
 		}(text)
@@ -292,7 +291,7 @@ func TestConcurrentVersionAndIdempotentCreate(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Summary: "one request"}, Source{Kind: "manual", RequestID: "concurrent-create"})
+			result, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Content: "one request"}, Source{Kind: "manual", RequestID: "concurrent-create"})
 			if err != nil {
 				t.Error(err)
 			}
@@ -315,7 +314,7 @@ func (unavailableAudit) AuditEventInTx(context.Context, *sql.Tx, string, string,
 func TestAuditFailureRollsBackBusinessAndReceipt(t *testing.T) {
 	f := newFixture(t)
 	f.service.audit = unavailableAudit{}
-	if _, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Summary: "never committed"}, Source{Kind: "manual", RequestID: "audit-fail"}); !errors.Is(err, auth.ErrAuditUnavailable) {
+	if _, err := f.service.Save(f.ctx, f.alice, SaveInput{Kind: Personal, Content: "never committed"}, Source{Kind: "manual", RequestID: "audit-fail"}); !errors.Is(err, auth.ErrAuditUnavailable) {
 		t.Fatalf("audit failure ignored: %v", err)
 	}
 	for _, table := range []string{"memory_entries", "memory_entry_versions", "memory_mutations"} {
@@ -351,7 +350,7 @@ func stringID(id idgen.ID) string {
 
 func TestAIProvenanceReceiptsAndNetChanges(t *testing.T) {
 	f := newFixture(t)
-	initial := SaveInput{Kind: Environment, Summary: "route", Body: "first route"}
+	initial := SaveInput{Kind: Environment, Content: "first route"}
 	source := f.aiSource(t, 705, "memory_save")
 	created, err := f.service.Save(f.ctx, f.admin, initial, source)
 	if err != nil {
@@ -362,11 +361,11 @@ func TestAIProvenanceReceiptsAndNetChanges(t *testing.T) {
 		t.Fatalf("AI source replay created duplicate: %#v %v", replay, err)
 	}
 	updated := updateInput(created.Entry)
-	updated.Body = "verified final route"
+	updated.Content = "verified final route"
 	if _, err := f.service.Save(f.ctx, f.admin, updated, f.aiSource(t, 706, "memory_save")); err != nil {
 		t.Fatal(err)
 	}
-	temporary, err := f.service.Save(f.ctx, f.admin, SaveInput{Kind: Personal, Summary: "temporary"}, f.aiSource(t, 707, "memory_save"))
+	temporary, err := f.service.Save(f.ctx, f.admin, SaveInput{Kind: Personal, Content: "temporary"}, f.aiSource(t, 707, "memory_save"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +374,7 @@ func TestAIProvenanceReceiptsAndNetChanges(t *testing.T) {
 	}
 	changes, err := f.service.ChangesForTurn(f.ctx, f.admin, 702, 704)
 	if err != nil || len(changes) != 1 || changes[0].Action != "created" || changes[0].Before != nil ||
-		changes[0].After.Body != "verified final route" || changes[0].Version != 2 {
+		changes[0].After.Summary != "verified final route" || changes[0].Version != 2 {
 		t.Fatalf("turn changes must be net confirmed facts: %#v %v", changes, err)
 	}
 	if err := f.service.CheckRefs(f.ctx, f.admin, []idgen.ID{temporary.Entry.ID}); err != nil {
@@ -403,18 +402,18 @@ func TestAIProvenanceReceiptsAndNetChanges(t *testing.T) {
 
 func TestTurnChangesPreserveInterleavedRevisionBoundaries(t *testing.T) {
 	f := newFixture(t)
-	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "interleaved", Body: "original"}, "interleaved-create")
+	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "original"}, "interleaved-create")
 	input := updateInput(entry)
-	input.Body = "first AI change"
+	input.Content = "first AI change"
 	first, err := f.service.Save(f.ctx, f.admin, input, f.aiSource(t, 705, "memory_save"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	input = updateInput(first.Entry)
-	input.Body = "external manual change"
+	input.Content = "external manual change"
 	external := f.save(t, f.admin, input, "interleaved-external")
 	input = updateInput(external)
-	input.Body = "original"
+	input.Content = "original"
 	last, err := f.service.Save(f.ctx, f.admin, input, f.aiSource(t, 706, "memory_save"))
 	if err != nil {
 		t.Fatal(err)
@@ -423,8 +422,8 @@ func TestTurnChangesPreserveInterleavedRevisionBoundaries(t *testing.T) {
 	if err != nil || len(changes) != 2 {
 		t.Fatalf("interleaved writes must remain separate despite overall equal content: %#v %v", changes, err)
 	}
-	if changes[0].Version != 2 || changes[0].Before == nil || changes[0].Before.Body != "original" || changes[0].After.Body != "first AI change" ||
-		changes[1].Version != last.Entry.Version || changes[1].Before == nil || changes[1].Before.Body != "external manual change" || changes[1].After.Body != "original" {
+	if changes[0].Version != 2 || changes[0].Before == nil || changes[0].Before.Summary != "original" || changes[0].After.Summary != "first AI change" ||
+		changes[1].Version != last.Entry.Version || changes[1].Before == nil || changes[1].Before.Summary != "external manual change" || changes[1].After.Summary != "original" {
 		t.Fatalf("turn claimed or cancelled an external revision: %#v", changes)
 	}
 	if changes[0].ID != changes[1].ID || changes[0].Version == changes[1].Version {
@@ -433,15 +432,15 @@ func TestTurnChangesPreserveInterleavedRevisionBoundaries(t *testing.T) {
 
 	// Reversals are omitted only within an uninterrupted sequence of this
 	// turn's own versions, not across another writer's intervening revision.
-	unchanged := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "uninterrupted reversal", Body: "same"}, "reversal-create")
+	unchanged := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "same"}, "reversal-create")
 	input = updateInput(unchanged)
-	input.Body = "temporary AI content"
+	input.Content = "temporary AI content"
 	forward, err := f.service.Save(f.ctx, f.admin, input, f.aiSource(t, 707, "memory_save"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	input = updateInput(forward.Entry)
-	input.Body = "same"
+	input.Content = "same"
 	if _, err := f.service.Save(f.ctx, f.admin, input, f.aiSource(t, 708, "memory_save")); err != nil {
 		t.Fatal(err)
 	}
@@ -453,5 +452,37 @@ func TestTurnChangesPreserveInterleavedRevisionBoundaries(t *testing.T) {
 		if change.ID == unchanged.ID {
 			t.Fatal("net-zero entry remained in turn changes")
 		}
+	}
+}
+
+func TestLegacyContentEditAndRestore(t *testing.T) {
+	f := newFixture(t)
+	entry := f.save(t, f.alice, SaveInput{Kind: Personal, Content: "Legacy"}, "create")
+	body := strings.Repeat("旧", 4000) + "needle"
+	if _, err := f.db.Exec("UPDATE memory_entries SET body=$1 WHERE id=$2", body, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE memory_entry_versions SET snapshot=snapshot || jsonb_build_object('body',$1::text,'has_body',true) WHERE entry_id=$2`, body, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, hybrid := range []bool{false, true} {
+		page, err := f.service.List(f.ctx, f.alice, ListOptions{Query: "needle", Hybrid: hybrid})
+		if err != nil || len(page.Items) != 1 || page.Items[0].Unified().Content != "Legacy\n"+body {
+			t.Fatalf("legacy search (hybrid=%t): %v", hybrid, err)
+		}
+	}
+	edit := updateInput(entry)
+	edit.Content = "Legacy\n" + body
+	if _, err := f.service.Save(f.ctx, f.alice, edit, Source{Kind: "manual"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("oversized save should be rejected without truncation", err)
+	}
+	edit.Content = strings.Repeat("新", 682) + "ab"
+	current := f.save(t, f.alice, edit, "replace")
+	if current.Version != 2 || current.Body != "" || current.Summary != edit.Content {
+		t.Fatal("single-field save left stale legacy content")
+	}
+	restored, err := f.service.Restore(f.ctx, f.alice, entry.ID, 2, 1, Source{Kind: "manual", RequestID: "restore"})
+	if err != nil || restored.Entry.Unified().Content != "Legacy\n"+body || restored.Entry.Body != body {
+		t.Fatal("legacy snapshot lost content", err)
 	}
 }

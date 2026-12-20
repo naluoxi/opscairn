@@ -159,7 +159,7 @@ func safeToolError(err error) aitools.Outcome {
 	case errors.Is(err, memory.ErrConflict):
 		code, message, reasonCode = "conflict", "记忆版本或原请求已变化，请重新读取并核对后再修改", "memory_version_conflict"
 	case errors.Is(err, memory.ErrInvalid):
-		code, message, reasonCode = "invalid_arguments", "记忆参数无效，请检查摘要、类型及版本；更新或删除需先读取当前条目", "memory_invalid"
+		code, message, reasonCode = "invalid_arguments", "记忆参数无效，请检查记忆内容（最多 2048 字节）、类型及版本；更新或删除需先读取当前条目", "memory_invalid"
 	case errors.Is(err, memory.ErrNotFound):
 		code, message = "access_denied", "目标不可访问或不存在"
 	case errors.Is(err, operation.ErrExecution), errors.Is(err, operation.ErrPending):

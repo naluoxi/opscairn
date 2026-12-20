@@ -101,7 +101,7 @@ func (s *Service) rankSearch(ctx context.Context, actor idgen.ID, opt ListOption
    COALESCE(1.0/(20+k.rank),0)+COALESCE(1.0/(20+s.rank),0) AS score,
    CASE WHEN s.rank IS NULL THEN 'keyword' WHEN k.rank IS NULL THEN 'semantic' ELSE 'both' END AS match
  FROM keywords k FULL JOIN semantic s USING (id)
-) SELECT ` + entryColumns(false) + `,f.match FROM fused f JOIN memory_entries m ON m.id=f.id
+) SELECT ` + entryColumns() + `,f.match FROM fused f JOIN memory_entries m ON m.id=f.id
 JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id
 ORDER BY f.exact_count DESC,f.score DESC,m.updated_at DESC,m.id DESC LIMIT $6 OFFSET $7`
 	return s.readPage(ctx, opt, query, func(entry *Entry) []any { return []any{&entry.SearchMatch} }, args...)

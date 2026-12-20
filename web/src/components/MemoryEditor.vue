@@ -29,8 +29,7 @@ const conflict = ref(false)
 const formRef = ref<FormInstance>()
 const form = reactive<MemoryInput>({
   kind: props.kind,
-  summary: '',
-  body: '',
+  content: '',
   fact_type: 'fact',
   related_host_ids: [],
 })
@@ -38,21 +37,15 @@ const draft = useDraft(() => form)
 const pending = ref<{ key: string; input: MemoryInput }>()
 const unknownResult = ref(false)
 const rules: FormRules = {
-  summary: [
-    requiredText(() => tr('memory.memoryEditor.summary')),
+  content: [
+    requiredText(() => tr('memory.entry.content')),
     {
       validator: (_rule, value: string, done) => {
-        done(new TextEncoder().encode(value ?? '').length > 1024 ? new Error(tr('memory.memoryEditor.zhaiYaoBuNengChaoGuo1024ZiJie')) : undefined)
+        done(new TextEncoder().encode(value ?? '').length > 2048 ? new Error(tr('memory.memoryEditor.contentTooLong')) : undefined)
       },
       trigger: 'blur',
     },
   ],
-  body: [{
-    validator: (_rule, value: string, done) => {
-      done(new TextEncoder().encode(value ?? '').length > 16 * 1024 ? new Error(tr('memory.memoryEditor.zhengWenBuNengChaoGuo16Kib')) : undefined)
-    },
-    trigger: 'blur',
-  }],
 }
 
 function load(entry?: MemoryEntry) {
@@ -60,8 +53,7 @@ function load(entry?: MemoryEntry) {
     kind: entry?.kind ?? props.kind,
     host_id: entry?.host_id ?? props.hostId,
     related_host_ids: [...(entry?.related_host_ids ?? [])],
-    summary: entry?.summary ?? '',
-    body: entry?.body ?? '',
+    content: entry?.content ?? '',
     fact_type: entry?.fact_type ?? 'fact',
     version: entry?.version,
   })
@@ -156,11 +148,8 @@ async function save() {
       label-position="top"
       :disabled="saving || unknownResult"
     >
-      <el-form-item :label="tr('memory.memoryEditor.summary')" prop="summary">
-        <el-input v-model="form.summary" type="textarea" :rows="2" />
-      </el-form-item>
-      <el-form-item :label="tr('memory.memoryEditor.zhengWenKeXuan')" prop="body">
-        <el-input v-model="form.body" type="textarea" :rows="8" />
+      <el-form-item :label="tr('memory.entry.content')" prop="content">
+        <el-input v-model="form.content" type="textarea" :rows="8" />
       </el-form-item>
       <el-form-item :label="tr('memory.memoryEditor.contentXingZhi')">
         <SegmentedControl

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -126,19 +125,6 @@ func requestEmbedding(ctx context.Context, cfg systemsettings.MemoryEmbeddingCon
 	return embedding{literal.String(), len(vector)}, nil
 }
 
-func indexContent(summary, body string) string {
-	content := summary + "\n" + body
-	const maxBytes = 8000
-	if len(content) <= maxBytes {
-		return content
-	}
-	end := maxBytes
-	for !utf8.RuneStart(content[end]) {
-		end--
-	}
-	return content[:end]
-}
-
 // A shared lock fences queue mutations against an administrator changing the configuration.
 func lockEmbeddingConfig(ctx context.Context, tx *sql.Tx, version idgen.Long) error {
 	var current idgen.Long
@@ -181,7 +167,7 @@ func (s *Service) claimEmbedding(ctx context.Context, configVersion idgen.Long) 
 		return embeddingJob{}, err
 	}
 	job.claim = claim
-	job.content = indexContent(summary, body)
+	job.content = joinContent(summary, body)
 	return job, tx.Commit()
 }
 

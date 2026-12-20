@@ -90,7 +90,7 @@ func TestPersonalMemorySnapshotRefreshesAfterIdle(t *testing.T) {
 		}
 		return outcome.Entry
 	}
-	initial := save(memory.SaveInput{Kind: memory.Personal, Summary: "stable-personal-code-original", Body: "private snapshot body"})
+	initial := save(memory.SaveInput{Kind: memory.Personal, Content: "stable-personal-code-original private snapshot body"})
 	request := func(want, absent string) Turn {
 		t.Helper()
 		run, err := f.service.Start(ctx, f.actor, f.token, f.conversation, "Answer briefly")
@@ -109,7 +109,7 @@ func TestPersonalMemorySnapshotRefreshesAfterIdle(t *testing.T) {
 	if first.Status != "completed" {
 		t.Fatal(first.Error)
 	}
-	updated := save(memory.SaveInput{ID: initial.ID, Version: initial.Version, Kind: memory.Personal, Summary: "stable-personal-code-revised"})
+	updated := save(memory.SaveInput{ID: initial.ID, Version: initial.Version, Kind: memory.Personal, Content: "stable-personal-code-revised"})
 	second := request(initial.Summary, updated.Summary)
 	if _, err := f.db.Exec("UPDATE ai_turns SET finished_at=now()-interval '1 hour' WHERE id=$1", second.ID); err != nil {
 		t.Fatal(err)

@@ -75,7 +75,7 @@ func TestUnknownCommitUsesOriginalReceipt(t *testing.T) {
 	db := sql.OpenDB(lostCommitConnector{Connector: stdlib.GetConnector(*cfg), lose: lose})
 	t.Cleanup(func() { db.Close() })
 	service := New(db, f.service.ids, f.service.audit)
-	input := SaveInput{Kind: Personal, Summary: "committed despite lost reply", Body: "protected content"}
+	input := SaveInput{Kind: Personal, Content: "committed despite lost reply\nprotected content"}
 	source := Source{Kind: "manual", RequestID: "original-unknown-commit"}
 	if _, err := service.Save(f.ctx, f.alice, input, source); !errors.Is(err, ErrOutcomeUnknown) {
 		t.Fatalf("unknown COMMIT was not preserved: %v", err)

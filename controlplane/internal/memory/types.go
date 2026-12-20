@@ -26,7 +26,7 @@ const (
 	Machine       = "machine"
 	Personal      = "personal"
 	Environment   = "environment"
-	MaxSummary    = 1024
+	MaxContent    = 2048
 	MaxBody       = 16 * 1024
 	MaxQueryRunes = 256
 )
@@ -44,9 +44,10 @@ type Source struct {
 type Entry struct {
 	ID               idgen.ID   `json:"id"`
 	Kind             string     `json:"kind"`
-	Summary          string     `json:"summary"`
+	Content          string     `json:"content,omitempty"`
+	ContentTruncated bool       `json:"content_truncated,omitempty"`
+	Summary          string     `json:"summary,omitempty"`
 	Body             string     `json:"body,omitempty"`
-	HasBody          bool       `json:"has_body"`
 	FactType         string     `json:"fact_type"`
 	OwnerID          idgen.ID   `json:"owner_id"`
 	HostID           *idgen.ID  `json:"host_id,omitempty"`
@@ -61,6 +62,22 @@ type Entry struct {
 	EmbeddingFailure string     `json:"embedding_failure,omitempty"`
 	SearchMatch      string     `json:"match,omitempty"`
 	Source           Source     `json:"source"`
+}
+
+// Unified projects stored or historical fields without changing the snapshot.
+func (e Entry) Unified() Entry {
+	if e.Summary != "" {
+		e.Content = joinContent(e.Summary, e.Body)
+		e.Summary, e.Body = "", ""
+	}
+	return e
+}
+
+func joinContent(summary, body string) string {
+	if body == "" {
+		return summary
+	}
+	return summary + "\n" + body
 }
 
 type ListOptions struct {
@@ -78,7 +95,7 @@ type Page struct {
 	NextOffset *int    `json:"next_offset"`
 }
 
-// Save replaces the content represented by this input. An omitted body is empty.
+// Save replaces one complete memory. Only historical restores write the legacy body.
 // The kind, owner, and primary machine are immutable after creation.
 type SaveInput struct {
 	ID             idgen.ID   `json:"id,omitempty"`
@@ -86,8 +103,7 @@ type SaveInput struct {
 	Kind           string     `json:"kind"`
 	HostID         idgen.ID   `json:"host_id,omitempty"`
 	RelatedHostIDs []idgen.ID `json:"related_host_ids"`
-	Summary        string     `json:"summary"`
-	Body           string     `json:"body,omitempty"`
+	Content        string     `json:"content"`
 	FactType       string     `json:"fact_type"`
 }
 

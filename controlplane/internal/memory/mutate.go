@@ -46,9 +46,9 @@ func validateSave(input SaveInput) (SaveInput, error) {
 	if input.ID < 0 || input.Version < 0 || input.HostID < 0 ||
 		(input.ID == 0 && (!validKind(input.Kind) || input.Version != 0)) ||
 		(input.ID > 0 && (input.Version == 0 || (input.Kind != "" && !validKind(input.Kind)))) ||
-		!utf8.ValidString(input.Summary) || !utf8.ValidString(input.Body) ||
-		strings.ContainsRune(input.Summary, 0) || strings.ContainsRune(input.Body, 0) ||
-		len(input.Summary) > MaxSummary || len(input.Body) > MaxBody || strings.TrimSpace(input.Summary) == "" {
+		!utf8.ValidString(input.Content) ||
+		strings.ContainsRune(input.Content, 0) ||
+		len(input.Content) > MaxContent || strings.TrimSpace(input.Content) == "" {
 		return SaveInput{}, ErrInvalid
 	}
 	if input.FactType == "" {
@@ -319,7 +319,7 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, input SaveInput, s
 	if err := m.checkRelated(ctx, input.RelatedHostIDs, before.RelatedHostIDs); err != nil {
 		return Mutation{}, err
 	}
-	if before.ID != 0 && before.Summary == input.Summary && before.Body == input.Body &&
+	if before.ID != 0 && before.Summary == input.Content && before.Body == "" &&
 		before.FactType == input.FactType && reflect.DeepEqual(before.RelatedHostIDs, input.RelatedHostIDs) {
 		return m.finish(ctx, before, false, "", nil)
 	}
@@ -330,14 +330,14 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, input SaveInput, s
 		if input.HostID > 0 {
 			host = input.HostID
 		}
-		_, err = m.tx.ExecContext(ctx, `INSERT INTO memory_entries(id,kind,owner_id,host_id,summary,body,fact_type,source)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`, input.ID, input.Kind, m.actor.ID, host,
-			input.Summary, input.Body, input.FactType, string(sourceJSON))
+		_, err = m.tx.ExecContext(ctx, `INSERT INTO memory_entries(id,kind,owner_id,host_id,summary,fact_type,source)
+VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`, input.ID, input.Kind, m.actor.ID, host,
+			input.Content, input.FactType, string(sourceJSON))
 	} else {
 		action = "updated"
-		_, err = m.tx.ExecContext(ctx, `UPDATE memory_entries SET summary=$2,body=$3,fact_type=$4,
-version=version+1,source=$5::jsonb,updated_at=clock_timestamp() WHERE id=$1`,
-			input.ID, input.Summary, input.Body, input.FactType, string(sourceJSON))
+		_, err = m.tx.ExecContext(ctx, `UPDATE memory_entries SET summary=$2,body='',fact_type=$3,
+version=version+1,source=$4::jsonb,updated_at=clock_timestamp() WHERE id=$1`,
+			input.ID, input.Content, input.FactType, string(sourceJSON))
 	}
 	if err != nil {
 		return Mutation{}, databaseError(err)
