@@ -39,7 +39,7 @@ def main():
             test_classes = Path(temporary) / "test-classes"
             test_classes.mkdir()
             subprocess.run([javac, "--release", "11", "-Xlint:all", "-cp", str(classes), "-d", str(test_classes), *map(str, tests)], check=True)
-            subprocess.run([java, "-cp", str(classes) + os.pathsep + str(test_classes), "cn.naluoxi.opscairn.jdbc.WorkerTests"], check=True)
+            subprocess.run([java, "-cp", str(classes) + os.pathsep + str(test_classes), "io.github.naluoxi.opscairn.jdbc.WorkerTests"], check=True)
         shutil.copyfile(pending, output)
     checksum = hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_suffix(output.suffix + ".sha256").write_text(checksum + "\n")
