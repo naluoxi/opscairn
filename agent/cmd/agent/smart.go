@@ -34,6 +34,9 @@ type smartSession struct {
 	issued   int64
 	disabled bool
 	output   chan<- *agentv1.AgentMessage
+
+	reportedRevision int64
+	reportedEnabled  bool
 }
 
 func init() {
@@ -84,6 +87,13 @@ func (s *smartSession) runLeases() {
 			return
 		case <-tick.C:
 			request()
+			// An expiry report can hit a full queue even when the Panel
+			// cannot renew the lease. Retry without waiting for a grant.
+			s.mu.Lock()
+			if !s.closed && s.revision > 0 && (s.ctx == nil || time.Now().Before(s.deadline)) {
+				s.ack(s.ctx != nil)
+			}
+			s.mu.Unlock()
 		case lease := <-s.leases:
 			id := lease.GetRequestId()
 			sent, ok := pending[id]
@@ -124,6 +134,8 @@ func (s *smartSession) apply(policy *agentv1.SmartPolicy) {
 		return
 	}
 	s.issued = policy.IssuedAtUnixMs
+	// Legacy policy pushes still receive a confirmation on each refresh.
+	s.reportedRevision = 0
 	now := time.Now()
 	remaining := time.UnixMilli(policy.ExpiresAtUnixMs).Sub(now)
 	enabled := policy.Enabled && policy.Revision > 0 && remaining > 0 && remaining <= diskhealth.LeaseDuration+time.Second
@@ -158,10 +170,13 @@ func (s *smartSession) applyLocked(revision int64, enabled bool, deadline time.T
 		s.timer = nil
 	}
 	changed := revision != s.revision
-	if enabled && (changed || (s.ctx != nil && !time.Now().Before(s.deadline))) {
+	if enabled && !changed && s.ctx != nil && !time.Now().Before(s.deadline) {
+		// Renewal can win the lock just before the expiry callback.
 		s.stopLocked()
+		s.ack(false)
 	}
 	if enabled && changed {
+		s.stopLocked()
 		smartCollector.ResetSamples()
 	}
 	s.revision = revision
@@ -190,11 +205,16 @@ func (s *smartSession) applyLocked(revision int64, enabled bool, deadline time.T
 }
 
 func (s *smartSession) ack(enabled bool) {
+	if s.revision > 0 && s.reportedRevision == s.revision && s.reportedEnabled == enabled {
+		return
+	}
 	// Status reporting must not hold the reader lock while the stream is backed up.
-	// The next renewal reports the state again.
 	select {
 	case s.output <- &agentv1.AgentMessage{Payload: &agentv1.AgentMessage_SmartPolicyState{SmartPolicyState: &agentv1.SmartPolicyState{Enabled: enabled, Revision: s.revision}}}:
+		s.reportedRevision, s.reportedEnabled = s.revision, enabled
 	default:
+		// Even if we return to the original state before a retry, report it.
+		s.reportedRevision = 0
 	}
 }
 

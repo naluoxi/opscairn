@@ -124,6 +124,106 @@ func TestSmartLeaseDisableCannotBeUndoneAtAnOldRevision(t *testing.T) {
 	})
 }
 
+func TestSmartLeaseStateChangesAndRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		output := make(chan *agentv1.AgentMessage, 1)
+		s := &smartSession{parent: t.Context(), output: output}
+		defer s.close()
+		renew := func(revision int64, enabled bool) {
+			t.Helper()
+			lease := &agentv1.SmartLease{Revision: revision, Enabled: enabled}
+			if enabled {
+				lease.TtlMs = 12000
+			}
+			if !s.applyLease(lease, time.Now()) {
+				t.Fatal("lease rejected")
+			}
+		}
+		check := func(revision int64, enabled bool) {
+			t.Helper()
+			select {
+			case msg := <-output:
+				state := msg.GetSmartPolicyState()
+				if state.GetRevision() != revision || state.GetEnabled() != enabled {
+					t.Fatalf("unexpected state %v", state)
+				}
+			default:
+				t.Fatal("missing state")
+			}
+		}
+		renew(1, false)
+		check(1, false)
+		renew(1, false)
+		if len(output) != 0 {
+			t.Fatal("duplicate disabled state")
+		}
+		renew(2, false)
+		renew(3, true) // No room for this report.
+		check(2, false)
+		renew(3, true)
+		check(3, true)
+		time.Sleep(9 * time.Second)
+		renew(3, true)
+		time.Sleep(4 * time.Second)
+		if len(output) != 0 {
+			t.Fatal("renewal repeated a report or failed to extend the deadline")
+		}
+		time.Sleep(8 * time.Second)
+		synctest.Wait()
+		check(3, false)
+		renew(3, true)
+		check(3, true)
+		output <- &agentv1.AgentMessage{}
+		time.Sleep(diskhealth.LeaseDuration)
+		synctest.Wait()
+		<-output // Expiry report could not be queued.
+		renew(3, true)
+		check(3, true)
+		renew(4, true)
+		check(4, true)
+	})
+}
+
+func TestSmartLeaseRetriesExpiryWithoutRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		output := make(chan *agentv1.AgentMessage, 2)
+		s := &smartSession{parent: ctx, output: output, leases: make(chan *agentv1.SmartLease)}
+		defer s.close()
+		go s.runLeases()
+		request := (<-output).GetSmartLeaseRequest()
+		s.leases <- &agentv1.SmartLease{RequestId: request.RequestId, Revision: 2, Enabled: true, TtlMs: 1000}
+		<-output
+		output <- &agentv1.AgentMessage{}
+		output <- &agentv1.AgentMessage{}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		<-output
+		<-output
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if len(output) != 2 || (<-output).GetSmartLeaseRequest() == nil {
+			t.Fatal("expected a lease request and a retried stop confirmation")
+		}
+		if state := (<-output).GetSmartPolicyState(); state.GetRevision() != 2 || state.GetEnabled() {
+			t.Fatalf("incorrect stop confirmation: %v", state)
+		}
+	})
+}
+
+func TestSmartLegacyPolicyRepeatsConfirmation(t *testing.T) {
+	output := make(chan *agentv1.AgentMessage, 2)
+	s := &smartSession{parent: t.Context(), output: output}
+	defer s.close()
+	for i := int64(1); i <= 2; i++ {
+		s.apply(&agentv1.SmartPolicy{Revision: 1, IssuedAtUnixMs: i})
+	}
+	if len(output) != 2 {
+		t.Fatal("legacy policy refresh lost its confirmation")
+	}
+}
+
 func TestSmartPolicyStartsDeniedAndDrainsOnDisable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
