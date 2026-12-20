@@ -472,7 +472,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", "tcp-forward-v1", "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, "tcp-forward-v1", "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。
@@ -621,6 +621,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		smartPolicy.close()
 	}()
 	metricsCh := make(chan *agentv1.HostMetrics, 1)
+	var systemInfo systemInfoSender
 	startServices := func() {
 		mountManager = getMounts()
 		mountSession = newPersonalMountSession(streamCtx, mountManager, client, tunnelSlots, outCh)
@@ -684,12 +685,14 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
 				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
+				systemInfo.enabled = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), agentv1.SystemInfoCapability)
 				if !trial {
 					startSmart()
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
 				pendingSmart.confirm(msg)
+				systemInfo.confirm(msg)
 				if !ack.GetAccepted() {
 					log.Printf("Message %d rejected: %s", ack.GetSequence(), ack.GetReason())
 				}
@@ -821,6 +824,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			m.AgentId = state.AgentID
 			m.UnixTime = time.Now().Unix()
 			seq++
+			systemInfo.prepare(m, seq, time.Now())
 			outCh <- &agentv1.AgentMessage{
 				Sequence: seq,
 				Payload:  &agentv1.AgentMessage_Metrics{Metrics: m},

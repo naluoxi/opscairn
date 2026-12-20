@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func monitoringClient(t *testing.T, f retirementFixture) agentv1.AgentChannelClient {
@@ -110,6 +111,75 @@ func TestAgentMetricAckBeforeCommit(t *testing.T) {
 	}
 	if err = f.metrics.AcceptMetric(f.identity.Agent.ID, f.host.ID, inventory.Metric{}, time.Now()); !errors.Is(err, context.Canceled) {
 		t.Fatal("admitted after shutdown", err)
+	}
+}
+
+func TestAgentMetricSystemInfoReferences(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	client := monitoringClient(t, f)
+	stream, allowed := monitoringStream(t, ctx, client, f)
+	if slices.Contains(allowed, agentv1.SystemInfoCapability) {
+		t.Fatal("implicitly enabled references for a legacy Agent")
+	}
+	send := func(seq, ref int64, info *agentv1.SystemInfo, cpu float64, accepted, need bool) {
+		t.Helper()
+		m := &agentv1.HostMetrics{CpuUsage: cpu, SystemInfoRef: ref, Details: &agentv1.HostDetails{System: info}}
+		ack := monitoringAck(t, stream, &agentv1.AgentMessage{Sequence: seq, Payload: &agentv1.AgentMessage_Metrics{Metrics: m}})
+		if ack.Accepted != accepted || ack.NeedSystemInfo != need {
+			t.Fatalf("sequence %d: unexpected ACK %v", seq, ack)
+		}
+	}
+	current := func(cpu float64, os string, missing bool) {
+		t.Helper()
+		hosts, err := f.metrics.ListHosts(ctx, 30*time.Second)
+		if err != nil || len(hosts) != 1 || hosts[0].LatestMetric == nil {
+			t.Fatalf("latest sample missing: %v", err)
+		}
+		latest := hosts[0].LatestMetric
+		var d agentv1.HostDetails
+		if err = protojson.Unmarshal(latest.Details, &d); err != nil || latest.CPUUsage != cpu ||
+			d.GetSystem().GetOs() != os || slices.Contains(d.Unavailable, "system") != missing {
+			t.Fatalf("unexpected latest sample: %+v %v", latest, err)
+		}
+	}
+	info := &agentv1.SystemInfo{Os: "windows"}
+	send(2, 0, info, 1, true, false)
+	send(3, 2, nil, 2, false, false)
+	stream, allowed = monitoringStream(t, ctx, client, f, agentv1.SystemInfoCapability)
+	if !slices.Contains(allowed, agentv1.SystemInfoCapability) {
+		t.Fatal("missing system reference capability")
+	}
+	send(3, 2, nil, 3, true, true)
+	current(3, "", true)
+	send(4, 0, info, 4, true, false)
+	send(5, 0, &agentv1.SystemInfo{Os: "linux"}, 101, false, false)
+	send(6, 4, nil, 6, true, false)
+	current(6, "windows", false)
+	send(7, 4, info, 7, false, false)
+	send(8, 0, nil, 8, true, false)
+	current(8, "", false)
+	send(9, 0, info, 9, true, false)
+	stream, _ = monitoringStream(t, ctx, client, f, agentv1.SystemInfoCapability)
+	send(10, 9, nil, 10, true, true)
+	current(10, "", true)
+	send(11, 0, &agentv1.SystemInfo{Os: "linux"}, 11, true, false)
+	send(12, 11, nil, 12, true, false)
+	current(12, "linux", false)
+	send(13, 0, &agentv1.SystemInfo{Os: "linux", Hostname: strings.Repeat("x", 16<<10)}, 13, true, true)
+	current(13, "linux", false)
+	send(14, 11, nil, 14, true, true)
+	current(14, "", true)
+	send(15, 0, info, 15, true, false)
+	send(16, 15, nil, 16, true, false)
+	if err := f.metrics.DrainMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current(16, "windows", false)
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_samples").Scan(&count); err != nil || count != 13 {
+		t.Fatalf("stored %d dynamic samples: %v", count, err)
 	}
 }
 

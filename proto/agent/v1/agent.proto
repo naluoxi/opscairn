@@ -168,6 +168,9 @@ message HostMetrics {
   double disk_usage = 5;
   int64 uptime_seconds = 6;
   HostDetails details = 7;
+  // Negotiated per Connect. References the AgentMessage sequence of an
+  // accepted full SystemInfo. Zero retains the legacy absence semantics.
+  int64 system_info_ref = 8;
 }
 
 // 扩展监控采用有类型的可选消息；缺省值表示未采集，不能当成零。
@@ -271,6 +274,8 @@ message Ack {
   string reason = 3;
   // Only a committed SMART snapshot can serve as a deduplication baseline.
   bool smart_stored = 4;
+  // The sample may be accepted without its missing system information.
+  bool need_system_info = 5;
 }
 
 // ---------- 远程终端（PTY 数据流；D041） ----------

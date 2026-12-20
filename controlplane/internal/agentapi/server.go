@@ -364,6 +364,11 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	if syncSnapshots {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, diskhealth.SnapshotSyncCapability)
 	}
+	var systemInfo systemInfoCache
+	if slices.Contains(hello.Capabilities, agentv1.SystemInfoCapability) {
+		systemInfo.enabled = true
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, agentv1.SystemInfoCapability)
+	}
 	if conn.updateInfo != nil {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, updateCapability)
 	}
@@ -449,10 +454,11 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 			sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true})
 		case *agentv1.AgentMessage_Metrics:
 			m := payload.Metrics
-			if m == nil || s.metrics == nil {
+			if m == nil || s.metrics == nil || !systemInfo.validReference(m, msg.Sequence) {
 				reject(msg.GetSequence(), "无效指标")
 				continue
 			}
+			needSystem := systemInfo.restore(m)
 			err := s.metrics.AcceptMetricContext(lifetime, agent.ID, hostID, inventory.Metric{
 				CPUUsage: m.GetCpuUsage(), MemoryUsage: m.GetMemoryUsage(), DiskUsage: m.GetDiskUsage(),
 				UptimeSecs: m.GetUptimeSeconds(), Details: m.GetDetails(), ReportUnix: m.GetUnixTime(),
@@ -461,7 +467,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 				log.Printf("[agent] metric rejected agent_id=%s: %v", agent.ID, err)
 				reject(msg.GetSequence(), "指标未接收")
 			} else {
-				sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true})
+				if systemInfo.enabled && m.SystemInfoRef == 0 {
+					needSystem = systemInfo.remember(msg.Sequence, m.GetDetails().GetSystem())
+				}
+				sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true, NeedSystemInfo: needSystem})
 			}
 		case *agentv1.AgentMessage_SmartLeaseRequest:
 			request := payload.SmartLeaseRequest
