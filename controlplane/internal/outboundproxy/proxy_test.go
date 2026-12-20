@@ -2,6 +2,7 @@ package outboundproxy
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -155,6 +156,54 @@ func TestProxyClearingAuthenticationChangesWireHandshake(t *testing.T) {
 			peer.RequireAuth.Store(false)
 			if !fetch(cleared) || hits.Load() != 2 || peer.Authenticated.Load() != 1 {
 				t.Fatal("anonymous negotiation unavailable after clearing credentials")
+			}
+		})
+	}
+}
+
+func TestProxyPreservesNegotiatedProtocol(t *testing.T) {
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	origin.EnableHTTP2 = true
+	origin.StartTLS()
+	defer origin.Close()
+
+	roots := origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	for _, kind := range []string{"http", "socks5"} {
+		t.Run(kind, func(t *testing.T) {
+			peer := proxyfixture.Start(t, kind, origin.Listener.Addr().String(), "", "")
+			cfg, err := parse(Input{Type: kind, Address: peer.Address})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []int{2, 1} {
+				base := &http.Transport{DisableKeepAlives: true}
+				if want == 1 {
+					base.TLSClientConfig = &tls.Config{RootCAs: roots}
+				}
+				client, release, err := cfg.Client(&http.Client{Transport: base})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				// Add the test CA after cloning so the default case starts with nil TLS config.
+				tr := client.Transport.(*http.Transport)
+				if tr.TLSClientConfig == nil {
+					tr.TLSClientConfig = &tls.Config{}
+				}
+				tr.TLSClientConfig.RootCAs = roots
+				res, err := client.Get(origin.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.ProtoMajor != want {
+					t.Fatalf("got %s, want HTTP/%d", res.Proto, want)
+				}
+			}
+			if got := peer.Accepted.Load(); got != 2 {
+				t.Fatalf("got %d proxy connections, want 2", got)
 			}
 		})
 	}
