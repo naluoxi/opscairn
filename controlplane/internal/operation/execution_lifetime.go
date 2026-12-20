@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -35,47 +36,71 @@ func (s *ExecutionService) maintain() {
 			}
 		case now := <-ticker.C:
 			s.mu.Lock()
-			items := make([]*managedExecution, 0, len(s.sessions))
-			for _, item := range s.sessions {
-				items = append(items, item)
+			ids := make([]idgen.ID, 0, len(s.sessions))
+			for id := range s.sessions {
+				ids = append(ids, id)
 			}
 			s.mu.Unlock()
-			for _, item := range items {
+			for _, id := range ids {
 				if s.ctx.Err() != nil {
 					return
 				}
-				if !item.op.TryLock() {
-					// Active actions and approval waits perform their own checks.
-					continue
-				}
-				if item.job != nil && item.job.isActive() {
-					item.op.Unlock()
-					continue
-				}
-				check, cancel := context.WithTimeout(s.ctx, 3*time.Second)
-				valid := s.validIdleSession(check, item)
-				cancel()
-				if s.ctx.Err() != nil {
-					item.op.Unlock()
-					return
-				}
-				if !valid || now.Sub(item.touched) >= executionIdleLease {
-					s.retire(item, "expired_or_revoked")
-				}
-				item.op.Unlock()
+				s.reviewIdleSession(id, now)
 			}
 		}
 	}
 }
 
-func (s *ExecutionService) validIdleSession(ctx context.Context, item *managedExecution) bool {
+func (s *ExecutionService) reviewIdleSession(id idgen.ID, now time.Time) {
+	// Keep the short snapshot invisible to lockSession. Never wait for an
+	// operation under s.mu: active actions and approvals check their own grants.
+	s.mu.Lock()
+	item := s.sessions[id]
+	if item == nil || !item.op.TryLock() {
+		s.mu.Unlock()
+		return
+	}
+	binding, touched, job := item.binding, item.touched, item.job
+	item.op.Unlock()
+	s.mu.Unlock()
+
+	if job != nil && job.isActive() {
+		return
+	}
+	if now.Sub(touched) < executionIdleLease {
+		check, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+		valid := s.validIdleSession(check, item.owner, item.login, binding)
+		cancel()
+		if valid {
+			return
+		}
+	}
+
+	// A command may have started, completed or closed this session during
+	// the lookup. Only retire the exact idle session we reviewed.
+	s.mu.Lock()
+	if s.ctx.Err() != nil || s.sessions[id] != item || !item.op.TryLock() {
+		s.mu.Unlock()
+		return
+	}
+	if item.binding.Revision != binding.Revision || item.touched != touched || item.job != job {
+		item.op.Unlock()
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	defer item.op.Unlock()
+	s.retire(item, "expired_or_revoked")
+}
+
+func (s *ExecutionService) validIdleSession(ctx context.Context, owner idgen.ID, login string, binding executionBinding) bool {
 	var valid bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
-WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.enabled)`, item.login, item.owner).Scan(&valid); err != nil || !valid {
+WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.enabled)`, login, owner).Scan(&valid); err != nil || !valid {
 		return false
 	}
-	actor := &auth.User{ID: item.owner}
-	valid, err := s.canAccessBinding(ctx, actor, item.binding)
+	actor := &auth.User{ID: owner}
+	valid, err := s.canAccessBinding(ctx, actor, binding)
 	return err == nil && valid
 }
 

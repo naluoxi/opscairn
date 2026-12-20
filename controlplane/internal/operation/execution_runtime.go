@@ -142,12 +142,16 @@ func shellDirectoryAbsolute(shell, cwd string) bool {
 	return drive >= 'a' && drive <= 'z'
 }
 
-func (s *ExecutionService) session(actor *auth.User, token string, conversation, id idgen.ID) (*managedExecution, error) {
+func (s *ExecutionService) lockSession(actor *auth.User, token string, conversation, id idgen.ID) (*managedExecution, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	item := s.sessions[id]
-	s.mu.Unlock()
 	if item == nil || item.owner != actor.ID || item.login != secrets.Hash(token) || item.conversation != conversation {
 		return nil, authz.ErrNotFound
+	}
+	// Serialize admission with the idle snapshot, never with its database queries.
+	if !item.op.TryLock() {
+		return nil, executionFailure("execution_busy", "执行会话正忙")
 	}
 	return item, nil
 }
@@ -320,13 +324,14 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	} else if newSession {
 		item, err = s.reserveSession(ctx, actor, token, conversation, request)
 	} else {
-		item, err = s.session(actor, token, conversation, request.SessionID)
+		item, err = s.lockSession(actor, token, conversation, request.SessionID)
 	}
 	if err != nil {
 		return outcome, err
 	}
-	if !first && action != "open_execution_session" && !item.op.TryLock() {
-		return outcome, executionFailure("execution_busy", "执行会话正忙")
+	if action == "query_sql" || action == "personal_copy_file" {
+		// One-shot operations create a private item outside the session registry.
+		item.op.Lock()
 	}
 	locked := true
 	defer func() {
