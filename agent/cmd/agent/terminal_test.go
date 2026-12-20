@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 func TestTerminalStartsInHome(t *testing.T) {
@@ -101,8 +104,8 @@ func TestIsolatedShellHistory(t *testing.T) {
 			for session, current := range []string{"echo SESSION_COMMAND\n", ""} {
 				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", isolatedShellCommand, "opscairn-shell", shell)
 				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HISTFILE=" + history, "TMPDIR=" + home, "ZDOTDIR=" + filepath.Join(home, "zconfig")}
-				cmd.Stdin = strings.NewReader("printf 'ENV=%s/%s HIST=%s PROMPT=%s\\n' \"$OPS_PROFILE\" \"$OPS_RC\" \"$HISTFILE\" \"$PS1\"\nops_alias\nops_function\nops_env_probe\n" + current + shellHistoryListing + "\nexit\n")
-				output, err := cmd.CombinedOutput()
+				input := "printf 'ENV=%s/%s HIST=%s PROMPT=%s\\n' \"$OPS_PROFILE\" \"$OPS_RC\" \"$HISTFILE\" \"$PS1\"\nops_alias\nops_function\nops_env_probe\n" + current + shellHistoryListing + "\nexit\n"
+				output, err := shellHistoryOutput(cmd, input)
 				if err != nil {
 					t.Fatalf("shell failed: %v\n%s", err, output)
 				}
@@ -134,6 +137,24 @@ func TestUnsupportedShellRejected(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("unsupported shell must not fall back to shared history")
 	}
+}
+
+// BusyBox ash records interactive history only on a terminal. Capture command
+// output separately so terminal input echo cannot satisfy the history checks.
+func shellHistoryOutput(cmd *exec.Cmd, input string) ([]byte, error) {
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 160, Rows: 30})
+	if err != nil {
+		return nil, err
+	}
+	defer terminal.Close()
+	go io.Copy(io.Discard, terminal)
+	_, writeErr := io.WriteString(terminal, input)
+	if err := cmd.Wait(); err != nil {
+		return output.Bytes(), err
+	}
+	return output.Bytes(), writeErr
 }
 
 // Probe the launched shell, since sh/ash/dash names do not identify build-time

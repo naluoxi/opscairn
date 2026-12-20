@@ -1,13 +1,18 @@
 package sshaccess
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 // 执行实际的 SSH 启动脚本；网络握手另由 transport_test 覆盖。
@@ -67,8 +72,8 @@ func TestSSHHistoryLauncher(t *testing.T) {
 			for session, current := range []string{"echo SSH_SESSION_COMMAND\n", ""} {
 				cmd := exec.CommandContext(ctx, bootstrap, "-c", isolatedShellCommand)
 				cmd.Env = []string{"HOME=" + home, "ZDOTDIR=" + filepath.Join(home, "zconfig"), "PATH=" + os.Getenv("PATH"), "SHELL=" + shell, "HISTFILE=" + history, "TMPDIR=" + home}
-				cmd.Stdin = strings.NewReader("printf 'ENV=%s/%s HIST=%s PROMPT=%s\\n' \"$OPS_PROFILE\" \"$OPS_RC\" \"$HISTFILE\" \"$PS1\"\nops_alias\nops_function\nops_env_probe\n" + current + shellHistoryListing + "\nexit\n")
-				out, err := cmd.CombinedOutput()
+				input := "printf 'ENV=%s/%s HIST=%s PROMPT=%s\\n' \"$OPS_PROFILE\" \"$OPS_RC\" \"$HISTFILE\" \"$PS1\"\nops_alias\nops_function\nops_env_probe\n" + current + shellHistoryListing + "\nexit\n"
+				out, err := shellHistoryOutput(cmd, input)
 				if name == "unsupported" {
 					if err == nil || !strings.Contains(string(out), "unsupported shell") {
 						t.Fatalf("must reject unsupported shell: %v %s", err, out)
@@ -169,6 +174,28 @@ func TestProfileExecsInteractiveZsh(t *testing.T) {
 	if err != nil || string(got) != original {
 		t.Fatal("shared history changed after shell transition", err)
 	}
+}
+
+// BusyBox ash records interactive history only on a terminal. Capture command
+// output separately so terminal input echo cannot satisfy the history checks.
+func shellHistoryOutput(cmd *exec.Cmd, input string) ([]byte, error) {
+	if runtime.GOOS == "windows" {
+		cmd.Stdin = strings.NewReader(input)
+		return cmd.CombinedOutput()
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 160, Rows: 30})
+	if err != nil {
+		return nil, err
+	}
+	defer terminal.Close()
+	go io.Copy(io.Discard, terminal)
+	_, writeErr := io.WriteString(terminal, input)
+	if err := cmd.Wait(); err != nil {
+		return output.Bytes(), err
+	}
+	return output.Bytes(), writeErr
 }
 
 // Probe the launched shell, since sh/ash/dash names do not identify build-time

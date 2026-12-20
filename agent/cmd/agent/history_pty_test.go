@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// Unlike history listings through a pipe, these checks exercise the same PTY
-// and cursor-up bytes used by the browser, with real startup files enabled.
+// Exercise cursor-up recall in concurrent Agent terminals with real startup files.
 func TestSessionHistoryPTY(t *testing.T) {
 	for _, name := range []string{"bash", "zsh"} {
 		t.Run(name, func(t *testing.T) {
