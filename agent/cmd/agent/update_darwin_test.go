@@ -131,3 +131,16 @@ func TestDarwinReleaseSelection(t *testing.T) {
 		t.Fatal("manual update raced unresolved task")
 	}
 }
+
+func TestDarwinServiceLabels(t *testing.T) {
+	for _, label := range []string{"io.github.naluoxi.opscairn.agent", "cn.naluoxi.opscairn-agent"} {
+		if !darwinServiceLabel(label) {
+			t.Errorf("did not recognize %q", label)
+		}
+		for _, other := range []string{"", label + ".plist", "system/" + label, label + "-test"} {
+			if darwinServiceLabel(other) {
+				t.Errorf("accepted %q", other)
+			}
+		}
+	}
+}

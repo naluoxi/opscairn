@@ -123,15 +123,17 @@ curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/relea
 
 There is no uninstaller for macOS and Windows yet. Stop and remove the service, then delete the folder listed above:
 
+On macOS, new installations use the launchd label `io.github.naluoxi.opscairn.agent`. Remote updates and re-enrollment keep the existing label. A manual update with the new installer migrates the old label and preserves the Agent identity. For an older installation, check the plist filename and use `cn.naluoxi.opscairn-agent` below if it still has that name. Run only the commands for your installation mode.
+
 ```sh
 # macOS LaunchAgent
-launchctl bootout gui/$(id -u)/cn.naluoxi.opscairn-agent
-rm ~/Library/LaunchAgents/cn.naluoxi.opscairn-agent.plist
+launchctl bootout gui/$(id -u)/io.github.naluoxi.opscairn.agent
+rm ~/Library/LaunchAgents/io.github.naluoxi.opscairn.agent.plist
 rm -r ~/Library/Application\ Support/OpsCairn\ Agent
 
 # macOS LaunchDaemon (the hidden _opscairn_agent account stays)
-sudo launchctl bootout system/cn.naluoxi.opscairn-agent
-sudo rm /Library/LaunchDaemons/cn.naluoxi.opscairn-agent.plist
+sudo launchctl bootout system/io.github.naluoxi.opscairn.agent
+sudo rm /Library/LaunchDaemons/io.github.naluoxi.opscairn.agent.plist
 sudo rm -r /Library/Application\ Support/OpsCairn\ Agent
 ```
 

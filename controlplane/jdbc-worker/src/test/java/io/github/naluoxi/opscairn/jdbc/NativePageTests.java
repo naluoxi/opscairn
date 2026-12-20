@@ -1,4 +1,4 @@
-package cn.naluoxi.opscairn.jdbc;
+package io.github.naluoxi.opscairn.jdbc;
 
 import java.lang.reflect.Proxy;
 import java.sql.ResultSet;

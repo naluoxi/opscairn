@@ -1,4 +1,4 @@
-package cn.naluoxi.opscairn.jdbc;
+package io.github.naluoxi.opscairn.jdbc;
 
 import java.io.StringReader;
 import java.lang.reflect.Constructor;
@@ -47,7 +47,7 @@ final class OracleLongTests {
     Constructor<Worker> constructor = Worker.class.getDeclaredConstructor(byte[].class);
     constructor.setAccessible(true);
     Worker worker = constructor.newInstance((Object) new byte[16]);
-    Class<?> replyType = Class.forName("cn.naluoxi.opscairn.jdbc.Worker$Reply");
+    Class<?> replyType = Class.forName("io.github.naluoxi.opscairn.jdbc.Worker$Reply");
     Constructor<?> replyConstructor = replyType.getDeclaredConstructor();
     replyConstructor.setAccessible(true);
     Object reply = replyConstructor.newInstance();

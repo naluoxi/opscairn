@@ -129,3 +129,56 @@ account_field NFSHomeDirectory
 		t.Fatalf("structured home read returned %q: %v", output, err)
 	}
 }
+
+func TestMacOSLegacyLabelMigration(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires macOS plutil")
+	}
+	// Run the installer's plist edits in isolation, without registering a job.
+	_, helpers, ok := strings.Cut(macOSInstallerTemplate, "select_job() {")
+	helpers, _, end := strings.Cut(helpers, "\nselect_job \"$current_label\"")
+	_, policy, start := strings.Cut(macOSInstallerTemplate, "apply_policy() {")
+	policy, _, finish := strings.Cut(policy, "\ncleanup() {")
+	if !ok || !end || !start || !finish {
+		t.Fatal("missing launchd installation helpers")
+	}
+	const fixture = `
+legacy_label=cn.naluoxi.opscairn-agent
+current_label=io.github.naluoxi.opscairn.agent
+domain=system
+plist_dir=$PWD
+work=$PWD
+policy=$PWD/disabled
+disabled=true
+supports_update=true
+launchctl() { return 1; }
+path_present() { [ -e "$1" ] || [ -L "$1" ]; }
+select_job "$legacy_label"
+cat > "$plist" <<'PLIST'
+<plist version="1.0"><dict>
+<key>Label</key><string>cn.naluoxi.opscairn-agent</string>
+<key>ProgramArguments</key><array><string>agent</string><string>-endpoint</string>
+<string>localhost</string><string>-state</string><string>state</string></array>
+</dict></plist>
+PLIST
+replace_agent=id
+update_agent=
+apply_policy
+test "$label" = "$legacy_label"
+test -f "$legacy_label.plist"
+test ! -e "$current_label.plist"
+replace_agent=
+update_agent=id
+apply_policy
+test "$service" = "system/$current_label"
+test ! -e "$legacy_label.plist"
+test "$(plutil -extract Label raw -o - "$current_label.plist")" = "$current_label"
+test "$(plutil -extract ProgramArguments.5 raw -o - "$plist")" = --disable-remote-update
+`
+	cmd := exec.Command("/bin/bash", "-p", "-s")
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader("set -eu\nselect_job() {" + helpers + "\napply_policy() {" + policy + fixture)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("legacy service migration: %v: %s", err, out)
+	}
+}

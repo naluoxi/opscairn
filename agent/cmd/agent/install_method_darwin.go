@@ -6,14 +6,23 @@ import (
 	"path/filepath"
 )
 
+const (
+	darwinLabel       = "io.github.naluoxi.opscairn.agent"
+	legacyDarwinLabel = "cn.naluoxi.opscairn-agent"
+)
+
 var (
-	darwinLabel       = "cn.naluoxi.opscairn-agent"
 	darwinSystemRoot  = "/Library/Application Support/OpsCairn Agent"
 	darwinServiceUser = "_opscairn_agent"
 )
 
+// Remote updates keep the existing launchd job and its original entry.
+func darwinServiceLabel(label string) bool {
+	return label == darwinLabel || label == legacyDarwinLabel
+}
+
 func localInstallMethod(statePath string) string {
-	if os.Getppid() != 1 || os.Getenv("XPC_SERVICE_NAME") != darwinLabel || os.Geteuid() == 0 {
+	if os.Getppid() != 1 || !darwinServiceLabel(os.Getenv("XPC_SERVICE_NAME")) || os.Geteuid() == 0 {
 		return ""
 	}
 	binary, err := os.Executable()

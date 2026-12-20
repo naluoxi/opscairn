@@ -1,4 +1,4 @@
-package cn.naluoxi.opscairn.jdbc;
+package io.github.naluoxi.opscairn.jdbc;
 
 import java.lang.reflect.*;
 import java.sql.Connection;
@@ -37,7 +37,7 @@ public final class WorkerTests {
                     }
                     throw new UnsupportedOperationException(method.getName());
                   });
-      Class<?> type = Class.forName("cn.naluoxi.opscairn.jdbc.Worker$Managed");
+      Class<?> type = Class.forName("io.github.naluoxi.opscairn.jdbc.Worker$Managed");
       Constructor<?> managedConstructor = type.getDeclaredConstructor(long.class, Connection.class, BridgeSocketFactory.Route.class, boolean.class);
       managedConstructor.setAccessible(true);
       Object managed = managedConstructor.newInstance(1L, connection, null, false);

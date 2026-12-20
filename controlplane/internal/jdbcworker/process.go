@@ -147,7 +147,7 @@ func Start(ctx context.Context, config Config) (*Process, error) {
 	if _, err = rand.Read(p.generation[:]); err != nil {
 		return nil, ErrUnavailable
 	}
-	p.command = exec.Command(java, "-Xms16m", "-Xmx128m", "-XX:ReservedCodeCacheSize=32m", "-XX:MaxMetaspaceSize=64m", "-XX:+UseSerialGC", "-cp", worker, "cn.naluoxi.opscairn.jdbc.Worker", hex.EncodeToString(p.generation[:]))
+	p.command = exec.Command(java, "-Xms16m", "-Xmx128m", "-XX:ReservedCodeCacheSize=32m", "-XX:MaxMetaspaceSize=64m", "-XX:+UseSerialGC", "-cp", worker, "io.github.naluoxi.opscairn.jdbc.Worker", hex.EncodeToString(p.generation[:]))
 	// JDBC logging is not a public result channel. Neither raw stderr nor
 	// private connection descriptors are included in returned process errors.
 	p.command.Stderr = io.Discard
