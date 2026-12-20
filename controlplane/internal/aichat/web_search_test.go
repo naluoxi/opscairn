@@ -119,7 +119,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	const privateMemory = "Internal acceptance label mistywood582"
 	memories := memory.New(f.db, f.service.ids, f.audit)
 	f.service.WithMemory(memories)
-	if _, err := memories.Save(ctx, f.actor, memory.SaveInput{Kind: "personal", Summary: privateMemory}, memory.Source{Kind: "manual"}); err != nil {
+	if _, err := memories.Save(ctx, f.actor, memory.SaveInput{Kind: "personal", Content: privateMemory}, memory.Source{Kind: "manual"}); err != nil {
 		t.Fatal(err)
 	}
 	admin, _, err := f.audit.CreateUserWithRole(ctx, "web-rewrite-fixture", "admin")

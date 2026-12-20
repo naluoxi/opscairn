@@ -16,10 +16,10 @@ import (
 
 func TestHybridMemoryKeywords(t *testing.T) {
 	f := newFixture(t)
-	forgejo := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "Forgejo 在CT160的证书切换", Body: "路径 /srv/git v1.2.3."}, "forgejo")
-	backup := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "CT1600 的新 PG 备份", Body: "路径 /srv/git/archive v1.2.30"}, "backup")
+	forgejo := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "Forgejo 在CT160的证书切换\n路径 /srv/git v1.2.3."}, "forgejo")
+	backup := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "CT1600 的新 PG 备份\n路径 /srv/git/archive v1.2.30"}, "backup")
 	query := strings.Repeat("云", 101)
-	long := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "长中文", Body: "开始" + query + "结束"}, "long")
+	long := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "长中文\n开始" + query + "结束"}, "long")
 	for _, tc := range []struct {
 		query string
 		want  []idgen.ID
@@ -36,7 +36,7 @@ func TestHybridMemoryKeywords(t *testing.T) {
 			t.Fatalf("query %q returned %d results: %v", tc.query, len(result.Items), err)
 		}
 		for i, entry := range result.Items {
-			if entry.ID != tc.want[i] || entry.SearchMatch != "keyword" || entry.Body != "" {
+			if entry.ID != tc.want[i] || entry.SearchMatch != "keyword" || entry.Summary == "" {
 				t.Fatalf("query %q: unexpected result %#v", tc.query, entry)
 			}
 		}
@@ -64,7 +64,7 @@ func TestMemoryEmbeddingVisibilityAndClaims(t *testing.T) {
 		requested = input
 		return embedding{"[1,0]", 2}, nil
 	}
-	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "Forgejo CT160 代理证书", Body: "重新载入 TLS"}, "old")
+	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "Forgejo CT160 代理证书\n重新载入 TLS"}, "old")
 	entry, err = f.service.SetReaders(f.ctx, f.admin, entry.ID, entry.Version, []idgen.ID{f.alice.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestMemoryEmbeddingVisibilityAndClaims(t *testing.T) {
 		t.Skipf("pgvector is unavailable in this test PostgreSQL cluster: %v", err)
 	}
 	job, err := f.service.claimEmbedding(f.ctx, config.Version)
-	if err != nil || job.id != entry.ID || !strings.Contains(job.content, entry.Body) {
+	if err != nil || job.id != entry.ID || job.content != entry.Summary {
 		t.Fatalf("existing current entry must be claimed for backfill: %#v %v", job, err)
 	}
 	initial := embedding{"[1,0]", 2}
@@ -236,7 +236,7 @@ func TestMemoryEmbeddingStatusTracksCurrentWork(t *testing.T) {
 	}
 	version = saveConfig("embedding-status-fixture")
 	assertStatus(EmbeddingIndexStatus{Version: version})
-	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "Track this index"}, "embedding-status")
+	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "Track this index"}, "embedding-status")
 	assertStatus(EmbeddingIndexStatus{Version: version, EmbeddingCounts: EmbeddingCounts{Pending: 1}})
 	claim := func() embeddingJob {
 		t.Helper()
@@ -288,9 +288,9 @@ func TestMemoryRebuildBatchFailureScopeAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "Visible failing memory"}, "visible")
-	second := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "Visible succeeding memory"}, "success")
-	private := f.save(t, f.alice, SaveInput{Kind: Personal, Summary: "Someone else's private memory"}, "private")
+	first := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "Visible failing memory"}, "visible")
+	second := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "Visible succeeding memory"}, "success")
+	private := f.save(t, f.alice, SaveInput{Kind: Personal, Content: "Someone else's private memory"}, "private")
 	start := func() EmbeddingQueueReceipt {
 		t.Helper()
 		result, err := f.service.QueueEmbedding(f.ctx, f.admin, 0, false)
@@ -300,7 +300,7 @@ func TestMemoryRebuildBatchFailureScopeAndRetry(t *testing.T) {
 		return result
 	}
 	batch := start()
-	late := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "Outside this batch"}, "outside")
+	late := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "Outside this batch"}, "outside")
 	if batch.Queued != 3 {
 		t.Fatalf("batch must snapshot the existing targets: %#v", batch)
 	}
@@ -369,7 +369,7 @@ func TestEmbeddingDimensionSwitchDoesNotCompareOldVectors(t *testing.T) {
 	}
 	settings := systemsettings.New(f.db, f.service.audit)
 	f.service.WithEmbeddings(settings)
-	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Summary: "CT160 入口接入"}, "dimension-sample")
+	entry := f.save(t, f.admin, SaveInput{Kind: Environment, Content: "CT160 入口接入"}, "dimension-sample")
 	vector := func(dim int) embedding {
 		return embedding{"[1" + strings.Repeat(",0", dim-1) + "]", dim}
 	}

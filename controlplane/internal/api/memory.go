@@ -207,6 +207,9 @@ func (s *Server) handleMemoryList(c *gin.Context) {
 		memoryError(c, err)
 		return
 	}
+	for i := range page.Items {
+		page.Items[i] = page.Items[i].Unified()
+	}
 	c.JSON(http.StatusOK, page)
 }
 
@@ -220,7 +223,7 @@ func (s *Server) handleMemoryRead(c *gin.Context) {
 		memoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, entry)
+	c.JSON(http.StatusOK, entry.Unified())
 }
 
 func (s *Server) handleMemoryCreate(c *gin.Context) {
@@ -237,15 +240,14 @@ func (s *Server) saveMemory(c *gin.Context, update bool) {
 		Kind           string     `json:"kind"`
 		HostID         idgen.ID   `json:"host_id"`
 		RelatedHostIDs []idgen.ID `json:"related_host_ids"`
-		Summary        string     `json:"summary"`
-		Body           string     `json:"body"`
+		Content        string     `json:"content"`
 		FactType       string     `json:"fact_type"`
 	}
 	if !decodeMemoryBody(c, &input) {
 		return
 	}
 	value := memory.SaveInput{Version: input.Version, Kind: input.Kind, HostID: input.HostID,
-		RelatedHostIDs: input.RelatedHostIDs, Summary: input.Summary, Body: input.Body, FactType: input.FactType}
+		RelatedHostIDs: input.RelatedHostIDs, Content: input.Content, FactType: input.FactType}
 	if update {
 		id, ok := memoryID(c)
 		if !ok {
@@ -265,6 +267,7 @@ func (s *Server) saveMemory(c *gin.Context, update bool) {
 		memoryError(c, err)
 		return
 	}
+	result.Entry = result.Entry.Unified()
 	c.JSON(http.StatusOK, result)
 }
 
@@ -288,6 +291,7 @@ func (s *Server) handleMemoryDelete(c *gin.Context) {
 		memoryError(c, err)
 		return
 	}
+	result.Entry = result.Entry.Unified()
 	c.JSON(http.StatusOK, result)
 }
 
@@ -312,6 +316,7 @@ func (s *Server) handleMemoryRestore(c *gin.Context) {
 		memoryError(c, err)
 		return
 	}
+	result.Entry = result.Entry.Unified()
 	c.JSON(http.StatusOK, result)
 }
 
@@ -324,6 +329,9 @@ func (s *Server) handleMemoryHistory(c *gin.Context) {
 	if err != nil {
 		memoryError(c, err)
 		return
+	}
+	for i := range items {
+		items[i].Entry = items[i].Entry.Unified()
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
@@ -358,5 +366,5 @@ func (s *Server) handleMemorySetReaders(c *gin.Context) {
 		memoryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, entry)
+	c.JSON(http.StatusOK, entry.Unified())
 }

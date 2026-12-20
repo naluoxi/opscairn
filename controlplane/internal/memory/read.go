@@ -38,12 +38,8 @@ type rowQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func entryColumns(body bool) string {
-	content := `''::text`
-	if body {
-		content = "m.body"
-	}
-	return `m.id,m.kind,m.summary,` + content + `,m.body<>'',m.fact_type,m.owner_id,
+func entryColumns() string {
+	return `m.id,m.kind,m.summary,m.body,m.fact_type,m.owner_id,
 m.host_id,COALESCE(h.name,''),COALESCE((SELECT jsonb_agg(mh.host_id::text ORDER BY mh.host_id)
  FROM memory_entry_hosts mh WHERE mh.entry_id=m.id),'[]'::jsonb),m.version,
 m.created_at,m.updated_at,m.deleted_at,m.source,` + writeAccess
@@ -57,7 +53,7 @@ func scanEntryExtra(row rowScanner, extra func(*Entry) []any) (Entry, error) {
 	var entry Entry
 	var host sql.NullInt64
 	var related, source []byte
-	dest := []any{&entry.ID, &entry.Kind, &entry.Summary, &entry.Body, &entry.HasBody,
+	dest := []any{&entry.ID, &entry.Kind, &entry.Summary, &entry.Body,
 		&entry.FactType, &entry.OwnerID, &host, &entry.HostName, &related, &entry.Version,
 		&entry.CreatedAt, &entry.UpdatedAt, &entry.DeletedAt, &source, &entry.CanWrite}
 	if extra != nil {
@@ -103,7 +99,7 @@ func (s *Service) currentActor(ctx context.Context, q rowQuery, actor *auth.User
 }
 
 func readEntry(ctx context.Context, q rowQuery, actor idgen.ID, id idgen.ID, lock bool) (Entry, error) {
-	query := `SELECT ` + entryColumns(true) + ` FROM memory_entries m
+	query := `SELECT ` + entryColumns() + ` FROM memory_entries m
 JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id WHERE m.id=$2 AND ` + readAccess
 	if lock {
 		query += " FOR UPDATE OF m"
@@ -159,7 +155,7 @@ LEFT JOIN memory_embedding_indexes i ON i.entry_id=m.id AND i.entry_version=m.ve
 		extra = func(entry *Entry) []any { return []any{&entry.EmbeddingStatus, &entry.EmbeddingFailure} }
 		args = append(args, systemsettings.MemoryEmbeddingKey)
 	}
-	query := `SELECT ` + entryColumns(false) + column + ` FROM memory_entries m
+	query := `SELECT ` + entryColumns() + column + ` FROM memory_entries m
 JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id ` + join + ` WHERE ` + readAccess + `
 AND ($2='' OR m.kind=$2) AND ($3::bigint=0 OR m.host_id=$3 OR EXISTS (
  SELECT 1 FROM memory_entry_hosts mh WHERE mh.entry_id=m.id AND mh.host_id=$3))

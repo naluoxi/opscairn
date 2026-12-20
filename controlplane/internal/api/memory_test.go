@@ -111,7 +111,8 @@ func TestMemoryHTTPAuthorizationHistoryAndIdempotency(t *testing.T) {
 		return `{"version":"` + strconv.FormatInt(int64(version), 10) + `"}`
 	}
 	request("", "GET", "/api/memories?kind=personal", "", "", "", 401)
-	create := `{"kind":"machine","host_id":"2001","summary":"Service configuration path","body":"never-in-general-audit-content-20261027","fact_type":"fact"}`
+	create := `{"kind":"machine","host_id":"2001","content":"Service configuration path never-in-general-audit-content-20261027","fact_type":"fact"}`
+	request("memory-admin", "POST", "/api/memories", `{"kind":"personal","content":"new","body":"old"}`, uuid.NewString(), "same", 400)
 	request("memory-admin", "POST", "/api/memories", create, uuid.NewString(), "https://other.example", 403)
 	request("memory-admin", "POST", "/api/memories", create, "", "same", 400)
 	request("memory-reader", "POST", "/api/memories", create, uuid.NewString(), "same", 403)
@@ -127,14 +128,14 @@ func TestMemoryHTTPAuthorizationHistoryAndIdempotency(t *testing.T) {
 	request("memory-admin", "POST", "/api/memories", strings.Replace(create, "Service configuration path", "changed request", 1), key, "same", 409)
 	var page memory.Page
 	list := request("memory-reader", "GET", "/api/memories?kind=machine", "", "", "", 200)
-	if err := json.Unmarshal(list, &page); err != nil || len(page.Items) != 1 || page.Items[0].Body != "" || !page.Items[0].HasBody {
-		t.Fatal("authorized list should contain one summary without the body", err)
+	if err := json.Unmarshal(list, &page); err != nil || len(page.Items) != 1 || page.Items[0].Content != created.Entry.Content || created.Entry.Content == "" {
+		t.Fatal("authorized list should include the memory content", err)
 	}
 	path := pathFor(created.Entry.ID)
 	request("memory-private", "GET", path, "", "", "", 403, 404)
 	request("memory-reader", "GET", path, "", "", "", 200)
 	request("memory-reader", "DELETE", path, versionBody(created.Entry.Version), uuid.NewString(), "same", 403)
-	update := `{"kind":"machine","host_id":"2001","summary":"Updated service path","body":"new detail","fact_type":"fact","version":"` + strconv.FormatInt(int64(created.Entry.Version), 10) + `"}`
+	update := `{"kind":"machine","host_id":"2001","content":"Updated service path new detail","fact_type":"fact","version":"` + strconv.FormatInt(int64(created.Entry.Version), 10) + `"}`
 	changed := decodeMutation(request("memory-admin", "PUT", path, update, uuid.NewString(), "same", 200))
 	request("memory-admin", "PUT", path, update, uuid.NewString(), "same", 409)
 	history := request("memory-reader", "GET", path+"/history", "", "", "", 200)
@@ -147,7 +148,7 @@ func TestMemoryHTTPAuthorizationHistoryAndIdempotency(t *testing.T) {
 	}
 	request("memory-reader", "POST", path+"/restore", versionBody(deleted.Entry.Version), uuid.NewString(), "same", 403)
 	restored := decodeMutation(request("memory-admin", "POST", path+"/restore", versionBody(deleted.Entry.Version), uuid.NewString(), "same", 200))
-	if restored.Entry.DeletedAt != nil || restored.Entry.Body != "new detail" {
+	if restored.Entry.DeletedAt != nil || restored.Entry.Content != "Updated service path new detail" {
 		t.Fatal("restore changed content or left the tombstone")
 	}
 	if err := access.ReplaceGrants(ctx, users["memory-admin"], users["memory-reader"].ID, nil); err != nil {
@@ -155,7 +156,7 @@ func TestMemoryHTTPAuthorizationHistoryAndIdempotency(t *testing.T) {
 	}
 	request("memory-reader", "GET", path, "", "", "", 403, 404)
 	request("memory-reader", "GET", path+"/history", "", "", "", 403, 404)
-	createEnvironment := `{"kind":"environment","summary":"Cross host route","related_host_ids":["2001","2002"],"body":"environment detail","fact_type":"fact"}`
+	createEnvironment := `{"kind":"environment","content":"Cross host route environment detail","related_host_ids":["2001","2002"],"fact_type":"fact"}`
 	environment := decodeMutation(request("memory-admin", "POST", "/api/memories", createEnvironment, uuid.NewString(), "same", 200))
 	envPath := pathFor(environment.Entry.ID)
 	request("memory-private", "GET", envPath, "", "", "", 403, 404)
@@ -171,11 +172,11 @@ func TestMemoryHTTPAuthorizationHistoryAndIdempotency(t *testing.T) {
 	clearReaders := `{"version":"` + strconv.FormatInt(int64(shared.Version), 10) + `","user_ids":[]}`
 	request("memory-admin", "PUT", envPath+"/readers", clearReaders, "", "same", 200)
 	request("memory-private", "GET", envPath, "", "", "", 403, 404)
-	personal := decodeMutation(request("memory-private", "POST", "/api/memories", `{"kind":"personal","summary":"Private preference","body":"private-personal-contents","fact_type":"fact"}`, uuid.NewString(), "same", 200))
+	personal := decodeMutation(request("memory-private", "POST", "/api/memories", `{"kind":"personal","content":"Private preference private-personal-contents","fact_type":"fact"}`, uuid.NewString(), "same", 200))
 	request("memory-admin", "GET", pathFor(personal.Entry.ID), "", "", "", 403, 404)
 	request("memory-admin", "GET", pathFor(personal.Entry.ID)+"/history", "", "", "", 403, 404)
-	request("memory-private", "POST", "/api/memories", `{"kind":"personal","summary":"forged source","source":{"kind":"ai"}}`, uuid.NewString(), "same", 400)
-	request("memory-private", "POST", "/api/memories", "{\"kind\":\"personal\",\"summary\":\""+string([]byte{0xff})+"\"}", uuid.NewString(), "same", 400)
+	request("memory-private", "POST", "/api/memories", `{"kind":"personal","content":"forged source","source":{"kind":"ai"}}`, uuid.NewString(), "same", 400)
+	request("memory-private", "POST", "/api/memories", "{\"kind\":\"personal\",\"content\":\""+string([]byte{0xff})+"\"}", uuid.NewString(), "same", 400)
 	var leaked bool
 	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action LIKE 'memory.%' AND (detail::text LIKE '%never-in-general-audit-content-20261027%' OR detail::text LIKE '%private-personal-contents%'))`).Scan(&leaked); err != nil || leaked {
 		t.Fatal("ordinary audit must not expose memory content", err)

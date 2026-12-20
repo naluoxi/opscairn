@@ -59,7 +59,7 @@ func TestEmbeddingProxyForProbeIndexAndSearch(t *testing.T) {
 	if err != nil || TestEmbedding(f.ctx, probe) != nil || defaultRoutes.Load() != 1 {
 		t.Fatal("unconfigured embeddings did not inherit the client transport", err)
 	}
-	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "inventory"}, "proxy")
+	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "inventory"}, "proxy")
 	waitIndex := func(ctx context.Context, expected string, version idgen.Long) {
 		t.Helper()
 		for ctx.Err() == nil {
@@ -294,10 +294,10 @@ func TestEmbeddingWakeAndExpiredLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectWake(f.service.embeddingChanged)
-	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Summary: "first"}, "create")
+	entry := f.save(t, f.admin, SaveInput{Kind: Personal, Content: "first"}, "create")
 	expectWake(f.service.embeddingWake)
 	edit := updateInput(entry)
-	edit.Summary = "second"
+	edit.Content = "second"
 	entry = f.save(t, f.admin, edit, "update")
 	expectWake(f.service.embeddingWake)
 	if _, err := f.service.QueueEmbedding(f.ctx, f.admin, entry.ID, false); err != nil {

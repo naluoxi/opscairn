@@ -25,9 +25,9 @@ type personalMemoryReader interface {
 }
 
 type personalMemoryLine struct {
-	ID      idgen.ID `json:"id"`
-	Summary string   `json:"summary"`
-	Body    string   `json:"body,omitempty"`
+	ID        idgen.ID `json:"id"`
+	Content   string   `json:"content"`
+	Truncated bool     `json:"content_truncated,omitempty"`
 }
 
 // The three provider protocols do not share a tokenizer. Using serialized UTF-8
@@ -55,7 +55,7 @@ func renderPersonalMemory(ctx context.Context, source personalMemoryReader, acto
 	fullFits, summaryFits, found := true, true, false
 	err := source.VisitPersonalSnapshot(ctx, actor, func(entry memory.Entry) bool {
 		found = true
-		line := personalMemoryLine{ID: entry.ID, Summary: entry.Summary}
+		line := personalMemoryLine{ID: entry.ID, Content: entry.Summary, Truncated: entry.Body != ""}
 		raw, _ := json.Marshal(line)
 		if summaries.Len()+len(raw)+1+32 > budget {
 			summaryFits = false
@@ -64,7 +64,8 @@ func renderPersonalMemory(ctx context.Context, source personalMemoryReader, acto
 		summaries.WriteByte('\n')
 		summaries.Write(raw)
 		if fullFits {
-			line.Body = entry.Body
+			line.Content = entry.Unified().Content
+			line.Truncated = false
 			raw, _ = json.Marshal(line)
 			fullFits = full.Len()+len(raw)+1+32 <= budget
 			if fullFits {
