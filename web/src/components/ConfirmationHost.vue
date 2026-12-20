@@ -4,11 +4,13 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import { activeDialog, dialogVisible, dialogClosed, disposeDialogs, finishDialog } from '@/utils/dialogs'
 
+const checked = ref(false)
 const input = ref('')
 const error = ref('')
 const copied = ref('')
 const inputElement = ref<HTMLInputElement>()
 watch(activeDialog, (current) => {
+  checked.value = false
   input.value = current?.options.inputValue ?? ''
   error.value = ''
   copied.value = ''
@@ -38,7 +40,7 @@ async function confirm() {
       return
     }
   }
-  finishDialog(true, input.value)
+  finishDialog(true, current.options.checkbox && checked.value ? 'checked' : input.value)
 }
 
 onBeforeUnmount(disposeDialogs)
@@ -51,7 +53,8 @@ onBeforeUnmount(disposeDialogs)
     :model-value="dialogVisible"
     :title="activeDialog.title"
     :message="activeDialog.message"
-    :confirm-text="activeDialog.options.confirmButtonText ?? (activeDialog.kind === 'alert' ? tr('assets.confirmationHost.dismiss') : tr('assets.confirmationHost.confirm'))"
+    :confirm-text="checked && activeDialog.options.checkbox ? activeDialog.options.checkbox.confirmText
+      : activeDialog.options.confirmButtonText ?? (activeDialog.kind === 'alert' ? tr('assets.confirmationHost.dismiss') : tr('assets.confirmationHost.confirm'))"
     :show-cancel="activeDialog.kind !== 'alert'"
     :cancel-text="activeDialog.options.cancelButtonText ?? tr('assets.confirmationHost.cancel')"
     :tone="activeDialog.options.tone"
@@ -76,6 +79,10 @@ onBeforeUnmount(disposeDialogs)
       <p>{{ tr('assets.confirmationHost.qingTongGuoKeXinQuXinZhiWen') }}</p>
       <p v-if="copied" role="status">{{ copied }}</p>
     </div>
+    <div v-if="activeDialog.options.checkbox" class="confirm-option">
+      <el-checkbox v-model="checked">{{ activeDialog.options.checkbox.label }}</el-checkbox>
+      <p v-if="checked" role="alert">{{ activeDialog.options.checkbox.warning }}</p>
+    </div>
     <form v-if="activeDialog.kind === 'prompt'" class="confirm-prompt" @submit.prevent="confirm">
       <input
         ref="inputElement"
@@ -92,6 +99,30 @@ onBeforeUnmount(disposeDialogs)
 </template>
 
 <style scoped>
+.confirm-option {
+  margin-top: 14px;
+}
+
+.confirm-option .el-checkbox {
+  white-space: normal;
+  height: auto;
+  align-items: flex-start;
+}
+
+.confirm-option :deep(.el-checkbox__label) {
+  line-height: 1.4;
+}
+
+.confirm-option :deep(.el-checkbox__input) {
+  margin-top: 3px;
+}
+
+.confirm-option p {
+  color: var(--confirm-danger);
+  white-space: pre-line;
+  margin: 8px 0 0;
+}
+
 .confirm-prompt {
   margin-top: 16px;
 }

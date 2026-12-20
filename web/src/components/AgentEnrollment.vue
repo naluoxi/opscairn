@@ -6,7 +6,7 @@ import {
   agentEnrollmentApi, agentUpdateActive, agentUpdateLocked,
   type AgentCommand, type AgentEnrollmentStatus, type AgentInstallPlatform, type InstallationCommand,
 } from '@/apis/agentEnrollment'
-import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
+import { confirmDialog, confirmWithCheckbox, useAlertDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { useAuth } from '@/stores/auth'
 import CollectionState from './CollectionState.vue'
@@ -34,11 +34,12 @@ const loading = ref(false)
 const failed = ref(false)
 const issuing = ref(false)
 const retiring = ref(false)
+const clearing = ref(false)
 const needsRefresh = ref(false)
 const error = ref('')
 const remoteBusy = ref(false)
 const allowRemoteUpdate = ref(true)
-const busy = computed(() => issuing.value || retiring.value || requestingUpdate.value || remoteBusy.value)
+const busy = computed(() => issuing.value || retiring.value || clearing.value || requestingUpdate.value || remoteBusy.value)
 const updating = computed(() => agentUpdateActive(status.value?.update_task))
 const updateLocked = computed(() => agentUpdateLocked(status.value?.update_task))
 const supportsRemoteUpdate = computed(() => ['linux', 'darwin', 'windows'].includes(status.value?.agent_os ?? ''))
@@ -215,13 +216,56 @@ function mutationFailed(cause: unknown, fallback: string) {
   }
 }
 
+async function clearMonitoringData() {
+  const agentId = status.value?.retired_agent_id
+  if (!allowed.value || busy.value || loading.value || needsRefresh.value || !agentId ||
+    status.value?.bound || !status.value?.retired_monitoring) return
+  try {
+    await confirmDialog(tr('assets.agentEnrollment.clearWarning'),
+      tr('assets.agentEnrollment.clearTitle', { hostName: props.hostName || props.hostId }), {
+        confirmButtonText: tr('assets.agentEnrollment.clearMonitoring'),
+        tone: 'danger',
+      })
+  } catch {
+    return
+  }
+  if (disposed || !allowed.value || busy.value || needsRefresh.value) return
+  if (status.value?.bound || status.value?.retired_agent_id !== agentId || !status.value.retired_monitoring) {
+    needsRefresh.value = true
+    error.value = tr('assets.agentEnrollment.agentStatusYiGengGaiQingHouHeShi')
+    return
+  }
+  clearing.value = true
+  emit('busy', true)
+  error.value = ''
+  try {
+    await agentEnrollmentApi.clearMonitoring(props.hostId, agentId)
+    if (disposed) return
+    status.value = { ...status.value, retired_monitoring: false }
+    emit('changed')
+  } catch (cause) {
+    mutationFailed(cause, tr('assets.agentEnrollment.clearUnknown'))
+  } finally {
+    clearing.value = false
+    emit('busy', false)
+    if (!disposed && !needsRefresh.value) await load()
+  }
+}
+
 async function retire() {
   if (!allowed.value || busy.value || loading.value || needsRefresh.value || updating.value || !status.value?.bound || !status.value.agent_id) return
   const agentId = status.value.agent_id
   const name = props.hostName ? tr('assets.agentEnrollment.de', { hostName: props.hostName }) : tr('assets.agentEnrollment.current')
+  let clearMonitoring: boolean
   try {
-    await confirmDialog(tr('assets.agentEnrollment.jiuShenFenJiangShiXiaoLuBaoLiu'), tr('assets.agentEnrollment.tuiYiAgent', { name }), {
-      confirmButtonText: tr('assets.agentEnrollment.tuiYiAgent2'), type: 'warning', tone: 'danger',
+    clearMonitoring = await confirmWithCheckbox(tr('assets.agentEnrollment.retireMessage'), tr('assets.agentEnrollment.tuiYiAgent', { name }), {
+      confirmButtonText: tr('assets.agentEnrollment.tuiYiAgent2'),
+      tone: 'danger',
+      checkbox: {
+        label: tr('assets.agentEnrollment.clearOnRetire'),
+        warning: tr('assets.agentEnrollment.clearWarning'),
+        confirmText: tr('assets.agentEnrollment.retireAndClear'),
+      },
     })
   } catch {
     return
@@ -236,7 +280,7 @@ async function retire() {
   emit('busy', true)
   error.value = ''
   try {
-    await agentEnrollmentApi.retire(props.hostId, agentId)
+    await agentEnrollmentApi.retire(props.hostId, agentId, clearMonitoring)
     if (disposed) return
     clearInstallation()
     status.value = { ...status.value, bound: false, pending: false, agent_id: '', retired_agent_id: agentId }
@@ -442,6 +486,11 @@ onBeforeUnmount(() => {
         </div>
         <pre class="installation-command" tabindex="0" :aria-label="replacement ? tr('assets.agentEnrollment.againJieRuMingLingYuLan') : tr('assets.agentEnrollment.anZhuangMingLingYuLan')">{{ preview.command }}</pre>
       </template>
+      <div v-if="replacement && status.retired_monitoring" class="retire-action">
+        <el-button type="danger" plain :loading="clearing" :disabled="busy || loading || needsRefresh" @click="clearMonitoringData">
+          {{ tr('assets.agentEnrollment.clearMonitoring') }}
+        </el-button>
+      </div>
     </section>
   </CollectionState>
 </template>

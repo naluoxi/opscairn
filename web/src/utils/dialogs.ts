@@ -19,7 +19,14 @@ interface DialogOptions {
   closeOnClickModal?: boolean
 }
 
+interface CheckboxOption {
+  label: string
+  warning: string
+  confirmText: string
+}
+
 interface PromptOptions extends DialogOptions {
+  checkbox?: CheckboxOption
   inputValue?: string
   inputPattern?: RegExp
   inputValidator?: (value: string) => boolean | string
@@ -57,6 +64,10 @@ function request(message: string, title: string, options: PromptOptions, kind: D
 
 export function confirmDialog(message: string, title: string, options: DialogOptions = {}): Promise<void> {
   return request(message, title, options, 'confirm').then(() => {})
+}
+
+export function confirmWithCheckbox(message: string, title: string, options: DialogOptions & { checkbox: CheckboxOption }) {
+  return request(message, title, options, 'confirm').then(value => value === 'checked')
 }
 
 export function useAlertDialog() {

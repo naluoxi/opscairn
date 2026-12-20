@@ -354,6 +354,48 @@ try {
   clearTimeout(enrollment.timer)
 
   auth.user.value = { id: '2', username: 'administrator', role: 'admin', enabled: true }
+  let current = { ...active }
+  agentEnrollmentApi.status = async () => ({ ...current })
+  await enrollment.load()
+  const flags = []
+  agentEnrollmentApi.retire = async (_host, _agent, clear) => {
+    flags.push(clear)
+    current = { ...retired, retired_monitoring: !clear }
+  }
+  for (const clear of [false, true]) {
+    current = { ...active }
+    await enrollment.load()
+    const retiring = enrollment.retire()
+    assert.ok(dialogs.activeDialog.value.options.checkbox)
+    dialogs.finishDialog(true, clear ? 'checked' : '')
+    dialogs.dialogClosed()
+    await retiring
+    assert.equal(enrollment.status.retired_monitoring, !clear)
+  }
+  assert.deepEqual(flags, [false, true])
+  const cleanups = []
+  agentEnrollmentApi.clearMonitoring = async (host, agent) => {
+    cleanups.push([host, agent])
+    current.retired_monitoring = false
+  }
+  current = { ...retired, retired_monitoring: true }
+  await enrollment.load()
+  const staleCleanup = enrollment.clearMonitoringData()
+  enrollment.status = { ...active, agent_id: 'replacement' }
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await staleCleanup
+  assert.equal(enrollment.needsRefresh, true)
+  assert.equal(cleanups.length, 0)
+  await enrollment.load()
+  const cleanup = enrollment.clearMonitoringData()
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await cleanup
+  assert.deepEqual(cleanups, [['host-one', 'old-agent']])
+  assert.equal(enrollment.status.retired_monitoring, false)
+  clearTimeout(enrollment.timer)
+
   const { downloadOptions, downloadCommand, releaseTag } = await server.ssrLoadModule('/src/utils/agentDownload.ts')
   assert.equal(releaseTag('v0.0.1-dev-1f94af092821'), false)
   assert.equal(releaseTag('v0.2.0'), true)
