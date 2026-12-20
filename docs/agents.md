@@ -4,6 +4,8 @@
 
 An Agent is a small service that runs on each managed host. It connects out to the Panel on port 9091 over mutual TLS, reports metrics every 3 seconds, and carries terminal sessions, file transfers, Docker actions and approved AI commands. Hosts can also be managed over SSH without an Agent; see [Hosts and remote access](hosts.md).
 
+When both the Agent and Panel support zstd, the Agent tries to compress metric reports and SMART snapshots of 1 KiB or more. It sends the compressed data only if the payload shrinks by at least 10%. This requires no configuration and preserves the sampling interval and all network interface details.
+
 ## Platforms
 
 | OS | Architectures | Installed as |

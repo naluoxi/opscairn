@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
 	"github.com/naluoxi/opscairn/proto/diskhealth"
 	"github.com/naluoxi/opscairn/proto/execution"
+	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/personalspace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -472,7 +474,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, "tcp-forward-v1", "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。
@@ -514,6 +516,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 	}
 
 	outCh := make(chan *agentv1.AgentMessage, 8)
+	var compressMonitoring atomic.Bool
 	errCh := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -521,6 +524,9 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		for {
 			select {
 			case msg := <-outCh:
+				if compressMonitoring.Load() {
+					compressMonitoringPayload(msg)
+				}
 				if err := stream.Send(msg); err != nil {
 					select {
 					case errCh <- err:
@@ -686,6 +692,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
 				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
 				systemInfo.enabled = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), agentv1.SystemInfoCapability)
+				compressMonitoring.Store(slices.Contains(payload.ServerHello.GetAllowedCapabilities(), monitoringwire.Capability))
 				if !trial {
 					startSmart()
 				}
