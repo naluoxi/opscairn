@@ -26,7 +26,7 @@ type metricBatch struct {
 func (b *metricBatch) size() int {
 	n := 256 + len(b.rows)*512
 	if b.latest != nil {
-		n += cap(b.latest.Details) + b.latest.metricCheckpoint.size()
+		n += b.latest.details.size() + b.latest.metricCheckpoint.size()
 	}
 	return n
 }
@@ -56,9 +56,12 @@ var errSuperseded = errors.New("a newer metric checkpoint already exists")
 
 func (b *metricBatch) writeSamples(ctx context.Context, tx *sql.Tx, agent string) error {
 	m := b.latest
+	details, err := m.details.json()
+	if err != nil {
+		return err
+	}
 	var baseline []byte
 	if m.network.Last != nil || m.network.networkBaseline != nil {
-		var err error
 		baseline, err = json.Marshal(m.network)
 		if err != nil {
 			return err
@@ -71,7 +74,7 @@ func (b *metricBatch) writeSamples(ctx context.Context, tx *sql.Tx, agent string
             uptime_seconds=EXCLUDED.uptime_seconds,details=EXCLUDED.details,
             network_reported_at=EXCLUDED.network_reported_at,network_counter_baseline=EXCLUDED.network_counter_baseline
         WHERE agent_metric_latest.sampled_at<=EXCLUDED.sampled_at`,
-		agent, m.SampledAt, m.CPUUsage, m.MemoryUsage, m.DiskUsage, m.UptimeSecs, m.Details, m.reported, baseline)
+		agent, m.SampledAt, m.CPUUsage, m.MemoryUsage, m.DiskUsage, m.UptimeSecs, details, m.reported, baseline)
 	if err != nil {
 		return err
 	}

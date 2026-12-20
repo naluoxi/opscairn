@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
 	"github.com/naluoxi/opscairn/proto/diskhealth"
 	"github.com/naluoxi/opscairn/proto/execution"
+	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/personalspace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -472,7 +474,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", "tcp-forward-v1", "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。
@@ -514,6 +516,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 	}
 
 	outCh := make(chan *agentv1.AgentMessage, 8)
+	var compressMonitoring atomic.Bool
 	errCh := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -521,6 +524,9 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		for {
 			select {
 			case msg := <-outCh:
+				if compressMonitoring.Load() {
+					compressMonitoringPayload(msg)
+				}
 				if err := stream.Send(msg); err != nil {
 					select {
 					case errCh <- err:
@@ -609,22 +615,23 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 
 	hbTicker := time.NewTicker(heartbeatInterval)
 	defer hbTicker.Stop()
-	smartCh := make(chan []byte, 1)
+	smartCh := make(chan smartUpload, 1)
+	var pendingSmart smartReceipt
 	smartPolicy := &smartSession{
 		parent: streamCtx, output: outCh,
 		updates: make(chan *agentv1.SmartPolicy, 1), leases: make(chan *agentv1.SmartLease, 4),
 	}
-	var smartPolicyStarted, smartLeaseV2 bool
+	var smartPolicyStarted, smartLeaseV2, syncSnapshots bool
 	defer func() {
 		cancel()
 		smartPolicy.close()
 	}()
 	metricsCh := make(chan *agentv1.HostMetrics, 1)
+	var systemInfo systemInfoSender
 	startServices := func() {
 		mountManager = getMounts()
 		mountSession = newPersonalMountSession(streamCtx, mountManager, client, tunnelSlots, outCh)
 		mountSession.terminals = termMgr
-		go collectSmart(streamCtx, stop, smartCh, smartPolicy)
 		go collectMetrics(ctx, stop, metricsCh, mountManager.OwnsPartition)
 	}
 	if !trial {
@@ -633,6 +640,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 	startSmart := func() {
 		if !smartPolicyStarted && smartcollector.Supported() {
 			smartPolicyStarted = true
+			go collectSmart(streamCtx, stop, smartCh, smartPolicy, syncSnapshots)
 			if smartLeaseV2 {
 				go smartPolicy.runLeases()
 			} else {
@@ -682,11 +690,16 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
 				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
+				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
+				systemInfo.enabled = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), agentv1.SystemInfoCapability)
+				compressMonitoring.Store(slices.Contains(payload.ServerHello.GetAllowedCapabilities(), monitoringwire.Capability))
 				if !trial {
 					startSmart()
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
+				pendingSmart.confirm(msg)
+				systemInfo.confirm(msg)
 				if !ack.GetAccepted() {
 					log.Printf("Message %d rejected: %s", ack.GetSequence(), ack.GetReason())
 				}
@@ -813,11 +826,12 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			}
 		case snapshot := <-smartCh:
 			seq++
-			outCh <- &agentv1.AgentMessage{Sequence: seq, Payload: &agentv1.AgentMessage_SmartSnapshotJson{SmartSnapshotJson: snapshot}}
+			pendingSmart.send(outCh, seq, snapshot)
 		case m := <-metricsCh:
 			m.AgentId = state.AgentID
 			m.UnixTime = time.Now().Unix()
 			seq++
+			systemInfo.prepare(m, seq, time.Now())
 			outCh <- &agentv1.AgentMessage{
 				Sequence: seq,
 				Payload:  &agentv1.AgentMessage_Metrics{Metrics: m},

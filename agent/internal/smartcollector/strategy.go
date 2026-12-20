@@ -13,6 +13,12 @@ import (
 	"github.com/naluoxi/opscairn/proto/diskhealth"
 )
 
+var (
+	smartctlVersion = regexp.MustCompile(`smartctl ([0-9]+)\.([0-9]+)`)
+	nvmeController  = regexp.MustCompile(`^nvme[0-9]+$`)
+	nvmeNamespace   = regexp.MustCompile(`^n[0-9]+$`)
+)
+
 // Config contains engineering defaults, not manufacturer health thresholds.
 type Config struct {
 	HDDTemperature  time.Duration
@@ -83,7 +89,7 @@ func controllerKey(d device) string {
 	}
 	name := filepath.Base(d.Name)
 	if strings.EqualFold(d.Protocol, "NVMe") {
-		if match := regexp.MustCompile(`^(nvme[0-9]+)(?:n[0-9]+)?$`).FindStringSubmatch(name); match != nil {
+		if match := nvmeDevice.FindStringSubmatch(name); match != nil {
 			return "nvme:" + match[1]
 		}
 	}
@@ -94,7 +100,7 @@ func controllerKey(d device) string {
 	return d.Type + ":" + d.Name
 }
 func backendPowerGuard(version string) bool {
-	match := regexp.MustCompile(`smartctl ([0-9]+)\.([0-9]+)`).FindStringSubmatch(version)
+	match := smartctlVersion.FindStringSubmatch(version)
 	if match == nil {
 		return false
 	}
@@ -203,7 +209,7 @@ func (c *Collector) temperature(d device) (*string, bool) {
 		return c.Temperature(d)
 	}
 	name := strings.TrimPrefix(controllerKey(d), "nvme:")
-	if runtime.GOOS == "windows" || !regexp.MustCompile(`^nvme[0-9]+$`).MatchString(name) {
+	if runtime.GOOS == "windows" || !nvmeController.MatchString(name) {
 		return nil, false
 	}
 	patterns := []string{
@@ -241,9 +247,9 @@ func (c *Collector) ioTicks(d device) (uint64, error) {
 		controller := strings.TrimPrefix(controllerKey(d), "nvme:")
 		candidates, _ := filepath.Glob("/sys/class/block/" + controller + "n*/stat")
 		paths = nil
-		valid := regexp.MustCompile(`^` + regexp.QuoteMeta(controller) + `n[0-9]+$`)
 		for _, path := range candidates {
-			if valid.MatchString(filepath.Base(filepath.Dir(path))) {
+			suffix, ok := strings.CutPrefix(filepath.Base(filepath.Dir(path)), controller)
+			if ok && nvmeNamespace.MatchString(suffix) {
 				paths = append(paths, path)
 			}
 		}

@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,15 +13,15 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"github.com/naluoxi/opscairn/proto/diskhealth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
-func TestAgentMetricAckBeforeCommit(t *testing.T) {
-	f := newRetirementFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+func monitoringClient(t *testing.T, f retirementFixture) agentv1.AgentChannelClient {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -27,23 +29,49 @@ func TestAgentMetricAckBeforeCommit(t *testing.T) {
 	server := grpc.NewServer(agentapi.StreamAuth(f.service))
 	agentv1.RegisterAgentChannelServer(server, agentapi.NewServer(f.service, f.metrics, agentapi.NewHub()))
 	go server.Serve(listener)
-	defer server.Stop()
+	t.Cleanup(server.Stop)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	client := agentv1.NewAgentChannelClient(conn)
+	t.Cleanup(func() { conn.Close() })
+	return agentv1.NewAgentChannelClient(conn)
+}
+
+func monitoringStream(t *testing.T, ctx context.Context, client agentv1.AgentChannelClient, f retirementFixture, capabilities ...string) (agentv1.AgentChannel_ConnectClient, []string) {
+	t.Helper()
 	stream, err := client.Connect(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+f.identity.Credential))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = stream.Send(&agentv1.AgentMessage{Payload: &agentv1.AgentMessage_Hello{Hello: &agentv1.AgentHello{AgentId: f.identity.Agent.ID}}}); err != nil {
+	hello := &agentv1.AgentHello{AgentId: f.identity.Agent.ID, Capabilities: capabilities}
+	if err = stream.Send(&agentv1.AgentMessage{Payload: &agentv1.AgentMessage_Hello{Hello: hello}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = stream.Recv(); err != nil {
+	welcome, err := stream.Recv()
+	if err != nil || welcome.GetServerHello() == nil {
+		t.Fatalf("missing ServerHello: %v", err)
+	}
+	return stream, welcome.GetServerHello().AllowedCapabilities
+}
+
+func monitoringAck(t *testing.T, stream agentv1.AgentChannel_ConnectClient, msg *agentv1.AgentMessage) *agentv1.Ack {
+	t.Helper()
+	if err := stream.Send(msg); err != nil {
 		t.Fatal(err)
 	}
+	reply, err := stream.Recv()
+	if err != nil || reply.GetAck() == nil || reply.GetSequence() != msg.Sequence || reply.GetAck().Sequence != msg.Sequence {
+		t.Fatalf("missing ACK for %d: %v", msg.Sequence, err)
+	}
+	return reply.GetAck()
+}
+
+func TestAgentMetricAckBeforeCommit(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stream, _ := monitoringStream(t, ctx, monitoringClient(t, f), f)
 	tx, err := f.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -59,12 +87,9 @@ func TestAgentMetricAckBeforeCommit(t *testing.T) {
 	}{{2, 23, true}, {3, 101, false}, {4, 42, true}, {4, 92, false}, {2, 75, false}} {
 		seq, cpu := frame.seq, frame.cpu
 		payload := &agentv1.AgentMessage_Metrics{Metrics: &agentv1.HostMetrics{CpuUsage: cpu}}
-		if err = stream.Send(&agentv1.AgentMessage{Sequence: seq, Payload: payload}); err != nil {
-			t.Fatal(err)
-		}
-		reply, err := stream.Recv()
-		if err != nil || reply.GetAck() == nil || reply.GetAck().Sequence != seq || reply.GetAck().Accepted != frame.accept {
-			t.Fatalf("metric ACK: %v %v", reply, err)
+		ack := monitoringAck(t, stream, &agentv1.AgentMessage{Sequence: seq, Payload: payload})
+		if ack.Accepted != frame.accept {
+			t.Fatalf("metric ACK: %v", ack)
 		}
 	}
 	var n int
@@ -87,6 +112,122 @@ func TestAgentMetricAckBeforeCommit(t *testing.T) {
 	if err = f.metrics.AcceptMetric(f.identity.Agent.ID, f.host.ID, inventory.Metric{}, time.Now()); !errors.Is(err, context.Canceled) {
 		t.Fatal("admitted after shutdown", err)
 	}
+}
+
+func TestAgentMetricSystemInfoReferences(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	client := monitoringClient(t, f)
+	stream, allowed := monitoringStream(t, ctx, client, f)
+	if slices.Contains(allowed, agentv1.SystemInfoCapability) {
+		t.Fatal("implicitly enabled references for a legacy Agent")
+	}
+	send := func(seq, ref int64, info *agentv1.SystemInfo, cpu float64, accepted, need bool) {
+		t.Helper()
+		m := &agentv1.HostMetrics{CpuUsage: cpu, SystemInfoRef: ref, Details: &agentv1.HostDetails{System: info}}
+		ack := monitoringAck(t, stream, &agentv1.AgentMessage{Sequence: seq, Payload: &agentv1.AgentMessage_Metrics{Metrics: m}})
+		if ack.Accepted != accepted || ack.NeedSystemInfo != need {
+			t.Fatalf("sequence %d: unexpected ACK %v", seq, ack)
+		}
+	}
+	current := func(cpu float64, os string, missing bool) {
+		t.Helper()
+		hosts, err := f.metrics.ListHosts(ctx, 30*time.Second)
+		if err != nil || len(hosts) != 1 || hosts[0].LatestMetric == nil {
+			t.Fatalf("latest sample missing: %v", err)
+		}
+		latest := hosts[0].LatestMetric
+		var d agentv1.HostDetails
+		if err = protojson.Unmarshal(latest.Details, &d); err != nil || latest.CPUUsage != cpu ||
+			d.GetSystem().GetOs() != os || slices.Contains(d.Unavailable, "system") != missing {
+			t.Fatalf("unexpected latest sample: %+v %v", latest, err)
+		}
+	}
+	info := &agentv1.SystemInfo{Os: "windows"}
+	send(2, 0, info, 1, true, false)
+	send(3, 2, nil, 2, false, false)
+	stream, allowed = monitoringStream(t, ctx, client, f, agentv1.SystemInfoCapability)
+	if !slices.Contains(allowed, agentv1.SystemInfoCapability) {
+		t.Fatal("missing system reference capability")
+	}
+	send(3, 2, nil, 3, true, true)
+	current(3, "", true)
+	send(4, 0, info, 4, true, false)
+	send(5, 0, &agentv1.SystemInfo{Os: "linux"}, 101, false, false)
+	send(6, 4, nil, 6, true, false)
+	current(6, "windows", false)
+	send(7, 4, info, 7, false, false)
+	send(8, 0, nil, 8, true, false)
+	current(8, "", false)
+	send(9, 0, info, 9, true, false)
+	stream, _ = monitoringStream(t, ctx, client, f, agentv1.SystemInfoCapability)
+	send(10, 9, nil, 10, true, true)
+	current(10, "", true)
+	send(11, 0, &agentv1.SystemInfo{Os: "linux"}, 11, true, false)
+	send(12, 11, nil, 12, true, false)
+	current(12, "linux", false)
+	send(13, 0, &agentv1.SystemInfo{Os: "linux", Hostname: strings.Repeat("x", 16<<10)}, 13, true, true)
+	current(13, "linux", false)
+	send(14, 11, nil, 14, true, true)
+	current(14, "", true)
+	send(15, 0, info, 15, true, false)
+	send(16, 15, nil, 16, true, false)
+	if err := f.metrics.DrainMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current(16, "windows", false)
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_samples").Scan(&count); err != nil || count != 13 {
+		t.Fatalf("stored %d dynamic samples: %v", count, err)
+	}
+}
+
+func TestSmartAckRequiresCommit(t *testing.T) {
+	f := newRetirementFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client := monitoringClient(t, f)
+	var revision int64
+	if err := f.db.QueryRow("UPDATE hosts SET smart_enabled=true WHERE id=$1 RETURNING smart_revision", f.host.ID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	caps := []string{diskhealth.Capability, diskhealth.LeaseCapability, diskhealth.ObservationSequenceCapability}
+	stream, allowed := monitoringStream(t, ctx, client, f, caps...)
+	if slices.Contains(allowed, diskhealth.SnapshotSyncCapability) {
+		t.Fatal("legacy Agent received snapshot negotiation")
+	}
+	var envelope int64
+	upload := func(sequence, policy int64, accepted, stored bool) {
+		t.Helper()
+		data, err := json.Marshal(diskhealth.Snapshot{
+			CollectionSequence: sequence, PolicyRevision: policy, Status: "ok", SampledAt: time.Now().UTC(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope++
+		ack := monitoringAck(t, stream, &agentv1.AgentMessage{Sequence: envelope, Payload: &agentv1.AgentMessage_SmartSnapshotJson{SmartSnapshotJson: data}})
+		if ack.Accepted != accepted || ack.SmartStored != stored {
+			t.Fatalf("upload %d: unexpected ACK %v", envelope, ack)
+		}
+	}
+	upload(1, revision, true, false)
+	stream, allowed = monitoringStream(t, ctx, client, f, append(caps, diskhealth.SnapshotSyncCapability)...)
+	if !slices.Contains(allowed, diskhealth.SnapshotSyncCapability) {
+		t.Fatal("missing snapshot capability")
+	}
+	upload(1, revision, true, true)
+	upload(1, revision, true, false)
+	upload(2, revision+1, true, false)
+	if _, err := f.db.Exec("ALTER TABLE agent_disk_health_latest ADD CONSTRAINT reject_test CHECK (snapshot->>'collection_sequence' <> '2')"); err != nil {
+		t.Fatal(err)
+	}
+	upload(2, revision, false, false)
+	if _, err := f.db.Exec("ALTER TABLE agent_disk_health_latest DROP CONSTRAINT reject_test"); err != nil {
+		t.Fatal(err)
+	}
+	upload(2, revision, true, true)
 }
 
 func TestMetricMinuteRollbackRebindAndHeartbeat(t *testing.T) {

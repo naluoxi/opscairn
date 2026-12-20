@@ -433,6 +433,8 @@ type AgentMessage struct {
 	//	*AgentMessage_SmartPolicyState
 	//	*AgentMessage_SmartLeaseRequest
 	//	*AgentMessage_Update
+	//	*AgentMessage_MetricsZstd
+	//	*AgentMessage_SmartSnapshotZstd
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -581,6 +583,24 @@ func (x *AgentMessage) GetUpdate() *UpdateReport {
 	return nil
 }
 
+func (x *AgentMessage) GetMetricsZstd() []byte {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_MetricsZstd); ok {
+			return x.MetricsZstd
+		}
+	}
+	return nil
+}
+
+func (x *AgentMessage) GetSmartSnapshotZstd() []byte {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_SmartSnapshotZstd); ok {
+			return x.SmartSnapshotZstd
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -629,6 +649,17 @@ type AgentMessage_Update struct {
 	Update *UpdateReport `protobuf:"bytes,12,opt,name=update,proto3,oneof"`
 }
 
+type AgentMessage_MetricsZstd struct {
+	// Negotiated per Connect via monitoring-zstd-v1. Each payload is one
+	// zstd frame with a content size and a window of at most 128 KiB.
+	// Sequence and receipt semantics match the corresponding plain payload.
+	MetricsZstd []byte `protobuf:"bytes,13,opt,name=metrics_zstd,json=metricsZstd,proto3,oneof"` // Serialized HostMetrics.
+}
+
+type AgentMessage_SmartSnapshotZstd struct {
+	SmartSnapshotZstd []byte `protobuf:"bytes,14,opt,name=smart_snapshot_zstd,json=smartSnapshotZstd,proto3,oneof"` // Original SMART snapshot JSON.
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Payload() {}
@@ -650,6 +681,10 @@ func (*AgentMessage_SmartPolicyState) isAgentMessage_Payload() {}
 func (*AgentMessage_SmartLeaseRequest) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Update) isAgentMessage_Payload() {}
+
+func (*AgentMessage_MetricsZstd) isAgentMessage_Payload() {}
+
+func (*AgentMessage_SmartSnapshotZstd) isAgentMessage_Payload() {}
 
 type ControlMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1144,6 +1179,9 @@ type HostMetrics struct {
 	DiskUsage     float64                `protobuf:"fixed64,5,opt,name=disk_usage,json=diskUsage,proto3" json:"disk_usage,omitempty"`
 	UptimeSeconds int64                  `protobuf:"varint,6,opt,name=uptime_seconds,json=uptimeSeconds,proto3" json:"uptime_seconds,omitempty"`
 	Details       *HostDetails           `protobuf:"bytes,7,opt,name=details,proto3" json:"details,omitempty"`
+	// Negotiated per Connect. References the AgentMessage sequence of an
+	// accepted full SystemInfo. Zero retains the legacy absence semantics.
+	SystemInfoRef int64 `protobuf:"varint,8,opt,name=system_info_ref,json=systemInfoRef,proto3" json:"system_info_ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1225,6 +1263,13 @@ func (x *HostMetrics) GetDetails() *HostDetails {
 		return x.Details
 	}
 	return nil
+}
+
+func (x *HostMetrics) GetSystemInfoRef() int64 {
+	if x != nil {
+		return x.SystemInfoRef
+	}
+	return 0
 }
 
 // 扩展监控采用有类型的可选消息；缺省值表示未采集，不能当成零。
@@ -1967,9 +2012,13 @@ type Ack struct {
 	Sequence int64                  `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	Accepted bool                   `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	// 拒绝原因（不泄露凭据，保留可定位的关联信息）。
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Only a committed SMART snapshot can serve as a deduplication baseline.
+	SmartStored bool `protobuf:"varint,4,opt,name=smart_stored,json=smartStored,proto3" json:"smart_stored,omitempty"`
+	// The sample may be accepted without its missing system information.
+	NeedSystemInfo bool `protobuf:"varint,5,opt,name=need_system_info,json=needSystemInfo,proto3" json:"need_system_info,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Ack) Reset() {
@@ -2021,6 +2070,20 @@ func (x *Ack) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *Ack) GetSmartStored() bool {
+	if x != nil {
+		return x.SmartStored
+	}
+	return false
+}
+
+func (x *Ack) GetNeedSystemInfo() bool {
+	if x != nil {
+		return x.NeedSystemInfo
+	}
+	return false
 }
 
 // TerminalOpen 由控制端下发：打开一个 PTY 会话。
@@ -3484,7 +3547,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x18RenewCertificateResponse\x12&\n" +
 	"\x0fclient_cert_pem\x18\x01 \x01(\tR\rclientCertPem\x12\"\n" +
 	"\rca_bundle_pem\x18\x02 \x01(\tR\vcaBundlePem\x12%\n" +
-	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\xc5\x06\n" +
+	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\x9c\a\n" +
 	"\fAgentMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x125\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1d.opscairn.agent.v1.AgentHelloH\x00R\x05hello\x12<\n" +
@@ -3498,7 +3561,9 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x12smart_policy_state\x18\n" +
 	" \x01(\v2#.opscairn.agent.v1.SmartPolicyStateH\x00R\x10smartPolicyState\x12V\n" +
 	"\x13smart_lease_request\x18\v \x01(\v2$.opscairn.agent.v1.SmartLeaseRequestH\x00R\x11smartLeaseRequest\x129\n" +
-	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06updateB\t\n" +
+	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06update\x12#\n" +
+	"\fmetrics_zstd\x18\r \x01(\fH\x00R\vmetricsZstd\x120\n" +
+	"\x13smart_snapshot_zstd\x18\x0e \x01(\fH\x00R\x11smartSnapshotZstdB\t\n" +
 	"\apayload\"\xf6\b\n" +
 	"\x0eControlMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12C\n" +
@@ -3537,7 +3602,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x06update\x18\t \x01(\v2\x1f.opscairn.agent.v1.UpdateReportR\x06update\"C\n" +
 	"\tHeartbeat\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1b\n" +
-	"\tunix_time\x18\x02 \x01(\x03R\bunixTime\"\x85\x02\n" +
+	"\tunix_time\x18\x02 \x01(\x03R\bunixTime\"\xad\x02\n" +
 	"\vHostMetrics\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1b\n" +
 	"\tunix_time\x18\x02 \x01(\x03R\bunixTime\x12\x1b\n" +
@@ -3546,7 +3611,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"disk_usage\x18\x05 \x01(\x01R\tdiskUsage\x12%\n" +
 	"\x0euptime_seconds\x18\x06 \x01(\x03R\ruptimeSeconds\x128\n" +
-	"\adetails\x18\a \x01(\v2\x1e.opscairn.agent.v1.HostDetailsR\adetails\"\x8c\x06\n" +
+	"\adetails\x18\a \x01(\v2\x1e.opscairn.agent.v1.HostDetailsR\adetails\x12&\n" +
+	"\x0fsystem_info_ref\x18\b \x01(\x03R\rsystemInfoRef\"\x8c\x06\n" +
 	"\vHostDetails\x125\n" +
 	"\x06system\x18\x01 \x01(\v2\x1d.opscairn.agent.v1.SystemInfoR\x06system\x126\n" +
 	"\x06memory\x18\x02 \x01(\v2\x1e.opscairn.agent.v1.MemoryStatsR\x06memory\x122\n" +
@@ -3635,11 +3701,13 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\vServerHello\x12%\n" +
 	"\x0eserver_version\x18\x01 \x01(\tR\rserverVersion\x12*\n" +
 	"\x11min_agent_version\x18\x02 \x01(\tR\x0fminAgentVersion\x121\n" +
-	"\x14allowed_capabilities\x18\x03 \x03(\tR\x13allowedCapabilities\"U\n" +
+	"\x14allowed_capabilities\x18\x03 \x03(\tR\x13allowedCapabilities\"\xa2\x01\n" +
 	"\x03Ack\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xa3\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12!\n" +
+	"\fsmart_stored\x18\x04 \x01(\bR\vsmartStored\x12(\n" +
+	"\x10need_system_info\x18\x05 \x01(\bR\x0eneedSystemInfo\"\xa3\x01\n" +
 	"\fTerminalOpen\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -3928,6 +3996,8 @@ func file_agent_v1_agent_proto_init() {
 		(*AgentMessage_SmartPolicyState)(nil),
 		(*AgentMessage_SmartLeaseRequest)(nil),
 		(*AgentMessage_Update)(nil),
+		(*AgentMessage_MetricsZstd)(nil),
+		(*AgentMessage_SmartSnapshotZstd)(nil),
 	}
 	file_agent_v1_agent_proto_msgTypes[5].OneofWrappers = []any{
 		(*ControlMessage_ServerHello)(nil),

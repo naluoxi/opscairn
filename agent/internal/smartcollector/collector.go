@@ -91,6 +91,8 @@ func Run(ctx context.Context, binary string, args ...string) ([]byte, int, bool)
 }
 
 var accessType = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_,+./:-]{0,79}$`)
+var sataDevice = regexp.MustCompile(`^sata[0-9]+$`)
+var nvmeDevice = regexp.MustCompile(`^(nvme[0-9]+)(?:n[0-9]+)?$`)
 
 func validDevice(d device) bool {
 	if runtime.GOOS == "windows" {
@@ -181,7 +183,7 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 			paths, _ := filepath.Glob("/sys/block/sata[0-9]*")
 			for _, path := range paths {
 				name := filepath.Base(path)
-				if !regexp.MustCompile(`^sata[0-9]+$`).MatchString(name) {
+				if !sataDevice.MatchString(name) {
 					continue
 				}
 				node := "/dev/" + name
@@ -536,7 +538,7 @@ func (c *Collector) power(d device) string {
 	if !strings.EqualFold(d.Protocol, "NVMe") && !strings.HasPrefix(d.Type, "nvme") {
 		return "active"
 	}
-	match := regexp.MustCompile(`^(nvme[0-9]+)(n[0-9]+)?$`).FindStringSubmatch(filepath.Base(d.Name))
+	match := nvmeDevice.FindStringSubmatch(filepath.Base(d.Name))
 	if match == nil {
 		return "unknown"
 	}

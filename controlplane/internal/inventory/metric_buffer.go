@@ -286,6 +286,8 @@ func (s *Store) enqueueMetric(ctx context.Context, agent string, host idgen.ID, 
 	}
 	next.seen = at
 	if row != nil {
+		snapshot.details.buffer = buf
+		snapshot.details.agent = agent
 		snapshot.advance(st.baseline, row, m)
 		row.ID = s.ids.NewID()
 		next.rows = append(next.rows, *row)

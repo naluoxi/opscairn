@@ -59,13 +59,10 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 	if first {
 		item, err = s.reserveSession(ctx, actor, token, conversation, target)
 	} else {
-		item, err = s.session(actor, token, conversation, request.SessionID)
+		item, err = s.lockSession(actor, token, conversation, request.SessionID)
 	}
 	if err != nil {
 		return outcome, err
-	}
-	if !first && !item.op.TryLock() {
-		return outcome, executionFailure("execution_busy", "执行会话正忙")
 	}
 	defer item.op.Unlock()
 	dispatched := false

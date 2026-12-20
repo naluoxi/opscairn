@@ -34,12 +34,15 @@ type smartSession struct {
 	issued   int64
 	disabled bool
 	output   chan<- *agentv1.AgentMessage
+
+	reportedRevision int64
+	reportedEnabled  bool
 }
 
 func init() {
 	if smartcollector.Supported() {
 		agentCapabilities = append(agentCapabilities, diskhealth.Capability, diskhealth.PolicyCapability,
-			diskhealth.LeaseCapability, diskhealth.ObservationSequenceCapability)
+			diskhealth.LeaseCapability, diskhealth.ObservationSequenceCapability, diskhealth.SnapshotSyncCapability)
 	}
 }
 
@@ -84,6 +87,13 @@ func (s *smartSession) runLeases() {
 			return
 		case <-tick.C:
 			request()
+			// An expiry report can hit a full queue even when the Panel
+			// cannot renew the lease. Retry without waiting for a grant.
+			s.mu.Lock()
+			if !s.closed && s.revision > 0 && (s.ctx == nil || time.Now().Before(s.deadline)) {
+				s.ack(s.ctx != nil)
+			}
+			s.mu.Unlock()
 		case lease := <-s.leases:
 			id := lease.GetRequestId()
 			sent, ok := pending[id]
@@ -124,6 +134,8 @@ func (s *smartSession) apply(policy *agentv1.SmartPolicy) {
 		return
 	}
 	s.issued = policy.IssuedAtUnixMs
+	// Legacy policy pushes still receive a confirmation on each refresh.
+	s.reportedRevision = 0
 	now := time.Now()
 	remaining := time.UnixMilli(policy.ExpiresAtUnixMs).Sub(now)
 	enabled := policy.Enabled && policy.Revision > 0 && remaining > 0 && remaining <= diskhealth.LeaseDuration+time.Second
@@ -158,10 +170,13 @@ func (s *smartSession) applyLocked(revision int64, enabled bool, deadline time.T
 		s.timer = nil
 	}
 	changed := revision != s.revision
-	if enabled && (changed || (s.ctx != nil && !time.Now().Before(s.deadline))) {
+	if enabled && !changed && s.ctx != nil && !time.Now().Before(s.deadline) {
+		// Renewal can win the lock just before the expiry callback.
 		s.stopLocked()
+		s.ack(false)
 	}
 	if enabled && changed {
+		s.stopLocked()
 		smartCollector.ResetSamples()
 	}
 	s.revision = revision
@@ -190,11 +205,16 @@ func (s *smartSession) applyLocked(revision int64, enabled bool, deadline time.T
 }
 
 func (s *smartSession) ack(enabled bool) {
+	if s.revision > 0 && s.reportedRevision == s.revision && s.reportedEnabled == enabled {
+		return
+	}
 	// Status reporting must not hold the reader lock while the stream is backed up.
-	// The next renewal reports the state again.
 	select {
 	case s.output <- &agentv1.AgentMessage{Payload: &agentv1.AgentMessage_SmartPolicyState{SmartPolicyState: &agentv1.SmartPolicyState{Enabled: enabled, Revision: s.revision}}}:
+		s.reportedRevision, s.reportedEnabled = s.revision, enabled
 	default:
+		// Even if we return to the original state before a retry, report it.
+		s.reportedRevision = 0
 	}
 }
 
@@ -228,11 +248,22 @@ func (s *smartSession) begin() (context.Context, func(), bool) {
 	return context.WithValue(s.ctx, smartRevisionKey{}, s.revision), s.readers.Done, true
 }
 
-func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byte, session *smartSession) {
+const smartPollInterval = 5 * time.Second
+
+// Use the scheduled tick for resync only. Small timer jitter must not defer
+// the twelfth poll, and a slow read may have skipped one or more ticks.
+func smartPollTime(start, tick time.Time) time.Time {
+	return start.Add(tick.Sub(start).Round(smartPollInterval))
+}
+
+func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- smartUpload, session *smartSession, syncSnapshots bool) {
 	if !smartcollector.Supported() {
 		return
 	}
-	tick := time.NewTicker(5 * time.Second)
+	var snapshots smartSnapshotSync
+	start := time.Now()
+	at := start
+	tick := time.NewTicker(smartPollInterval)
 	defer tick.Stop()
 	for {
 		if allowed, done, ok := session.begin(); ok {
@@ -240,10 +271,9 @@ func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byt
 			snapshot := smartCollector.Poll(sample)
 			snapshot.PolicyRevision, _ = allowed.Value(smartRevisionKey{}).(int64)
 			cancel()
-			data, err := json.Marshal(snapshot)
-			if err == nil && allowed.Err() == nil && len(data) <= diskhealth.MaxBytes {
+			if upload, ok := snapshots.prepare(allowed, snapshot, at, syncSnapshots); ok {
 				select {
-				case output <- data:
+				case output <- upload:
 				case <-allowed.Done():
 				}
 			}
@@ -254,7 +284,8 @@ func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byt
 			return
 		case <-stop:
 			return
-		case <-tick.C:
+		case tickAt := <-tick.C:
+			at = smartPollTime(start, tickAt)
 		}
 	}
 }

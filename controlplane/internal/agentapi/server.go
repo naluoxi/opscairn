@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/dockermanagement"
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
+	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -328,32 +330,15 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		return status.Error(codes.Unauthenticated, "Agent 身份已失效")
 	}
 	defer s.hub.unregisterGeneration(agent.ID, conn)
+	if s.enroll != nil {
+		s.hub.watchIdentity(conn, agent.HostID, s.enroll.ActiveBindings)
+	}
 	var smartLeaseRequests chan *agentv1.SmartLeaseRequest
 	if conn.smartCapable && smartLeaseCapable {
 		smartLeaseRequests = make(chan *agentv1.SmartLeaseRequest, 1)
 		go s.respondSmartLeases(lifetime, conn, smartLeaseRequests)
 	} else if conn.smartPolicyCapable && !smartLeaseCapable {
 		go s.renewSmartPolicy(lifetime, conn)
-	}
-	if s.enroll != nil {
-		go func() {
-			tick := time.NewTicker(2 * time.Second)
-			defer tick.Stop()
-			for {
-				select {
-				case <-lifetime.Done():
-					return
-				case <-tick.C:
-					checkCtx, stop := context.WithTimeout(lifetime, 3*time.Second)
-					current, err := s.enroll.AuthenticateByID(checkCtx, agent.ID)
-					stop()
-					if err != nil || current.HostID != agent.HostID {
-						cancel()
-						return
-					}
-				}
-			}
-		}()
 	}
 	go func() {
 		for {
@@ -376,6 +361,19 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}()
 
 	welcome := serverHello()
+	syncSnapshots := conn.smartCapable && smartLeaseCapable && smartSequenced && slices.Contains(hello.Capabilities, diskhealth.SnapshotSyncCapability)
+	if syncSnapshots {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, diskhealth.SnapshotSyncCapability)
+	}
+	var systemInfo systemInfoCache
+	if slices.Contains(hello.Capabilities, agentv1.SystemInfoCapability) {
+		systemInfo.enabled = true
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, agentv1.SystemInfoCapability)
+	}
+	monitoringZstd := slices.Contains(hello.Capabilities, monitoringwire.Capability)
+	if monitoringZstd {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, monitoringwire.Capability)
+	}
 	if conn.updateInfo != nil {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, updateCapability)
 	}
@@ -401,17 +399,18 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		})
 	}
 
-	sendAck := func(seq int64, accepted bool, reason string) {
+	sendAck := func(ack *agentv1.Ack) {
 		message := &agentv1.ControlMessage{
-			Sequence: seq,
-			Payload: &agentv1.ControlMessage_Ack{Ack: &agentv1.Ack{
-				Sequence: seq, Accepted: accepted, Reason: reason,
-			}},
+			Sequence: ack.Sequence,
+			Payload:  &agentv1.ControlMessage_Ack{Ack: ack},
 		}
 		select {
 		case outCh <- message:
 		case <-persistCtx.Done():
 		}
+	}
+	reject := func(seq int64, reason string) {
+		sendAck(&agentv1.Ack{Sequence: seq, Reason: reason})
 	}
 
 	// Released Agents sequence heartbeats and samples on the same stream.
@@ -436,10 +435,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 
 		switch msg.GetPayload().(type) {
-		case *agentv1.AgentMessage_Heartbeat, *agentv1.AgentMessage_Metrics:
+		case *agentv1.AgentMessage_Heartbeat, *agentv1.AgentMessage_Metrics, *agentv1.AgentMessage_MetricsZstd:
 			seq := msg.GetSequence()
 			if seq < 0 || (lastMonitoringSequence > 0 && seq <= lastMonitoringSequence) {
-				sendAck(seq, false, "重复或乱序的监控消息")
+				reject(seq, "重复或乱序的监控消息")
 				continue
 			}
 			lastMonitoringSequence = seq
@@ -457,22 +456,26 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 			if s.metrics != nil {
 				_ = s.metrics.AcceptHeartbeat(lifetime, agent.ID, hostID, time.Time{})
 			}
-			sendAck(msg.GetSequence(), true, "")
-		case *agentv1.AgentMessage_Metrics:
-			m := payload.Metrics
-			if m == nil || s.metrics == nil {
-				sendAck(msg.GetSequence(), false, "无效指标")
+			sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true})
+		case *agentv1.AgentMessage_Metrics, *agentv1.AgentMessage_MetricsZstd:
+			m := decodeMetrics(msg, monitoringZstd)
+			if m == nil || s.metrics == nil || !systemInfo.validReference(m, msg.Sequence) {
+				reject(msg.GetSequence(), "无效指标")
 				continue
 			}
+			needSystem := systemInfo.restore(m)
 			err := s.metrics.AcceptMetricContext(lifetime, agent.ID, hostID, inventory.Metric{
 				CPUUsage: m.GetCpuUsage(), MemoryUsage: m.GetMemoryUsage(), DiskUsage: m.GetDiskUsage(),
 				UptimeSecs: m.GetUptimeSeconds(), Details: m.GetDetails(), ReportUnix: m.GetUnixTime(),
 			}, time.Time{})
 			if err != nil {
 				log.Printf("[agent] metric rejected agent_id=%s: %v", agent.ID, err)
-				sendAck(msg.GetSequence(), false, "指标未接收")
+				reject(msg.GetSequence(), "指标未接收")
 			} else {
-				sendAck(msg.GetSequence(), true, "")
+				if systemInfo.enabled && m.SystemInfoRef == 0 {
+					needSystem = systemInfo.remember(msg.Sequence, m.GetDetails().GetSystem())
+				}
+				sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true, NeedSystemInfo: needSystem})
 			}
 		case *agentv1.AgentMessage_SmartLeaseRequest:
 			request := payload.SmartLeaseRequest
@@ -490,10 +493,15 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 				conn.smartRevision, conn.smartEnabled = state.Revision, state.Enabled
 			}
 			s.hub.mu.Unlock()
-		case *agentv1.AgentMessage_SmartSnapshotJson:
-			data, sequence := payload.SmartSnapshotJson, msg.GetSequence()
-			if !conn.smartCapable || sequence <= 0 || len(data) > diskhealth.MaxBytes {
-				sendAck(sequence, false, "无效 SMART 快照")
+		case *agentv1.AgentMessage_SmartSnapshotJson, *agentv1.AgentMessage_SmartSnapshotZstd:
+			sequence := msg.GetSequence()
+			if !conn.smartCapable || sequence <= 0 {
+				reject(sequence, "无效 SMART 快照")
+				continue
+			}
+			data := decodeSmartSnapshot(msg, monitoringZstd)
+			if len(data) == 0 || len(data) > diskhealth.MaxBytes {
+				reject(sequence, "无效 SMART 快照")
 				continue
 			}
 			if !persistence.enqueue(func(ctx context.Context) {
@@ -504,16 +512,16 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 				// SaveSmartUpload rechecks identity and policy under Host→Agent locks
 				// in its own atomic latest/history transaction. Do not nest an
 				// enrollment Agent lock around its Host lock.
-				err := s.metrics.SaveSmartUpload(ctx, agent.ID, data, inventory.SmartUpload{
+				stored, err := s.metrics.SaveSmartUpload(ctx, agent.ID, data, inventory.SmartUpload{
 					Generation: conn.smartGeneration, Sequence: sequence, Sequenced: smartSequenced, ReceivedAt: receivedAt,
 				})
 				if err != nil {
-					sendAck(sequence, false, "SMART 持久化失败")
+					reject(sequence, "SMART 持久化失败")
 				} else {
-					sendAck(sequence, true, "")
+					sendAck(&agentv1.Ack{Sequence: sequence, Accepted: true, SmartStored: syncSnapshots && stored})
 				}
 			}) {
-				sendAck(sequence, false, "SMART 队列已满")
+				reject(sequence, "SMART 队列已满")
 			}
 		case *agentv1.AgentMessage_PersonalMountStatus:
 			s.hub.deliverPersonalMountStatus(conn, payload.PersonalMountStatus)
@@ -525,7 +533,7 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 			s.hub.DeliverClosed(payload.TerminalClosed.GetSessionId())
 		default:
 			// 未知消息类型明确拒绝，不静默吞掉。
-			sendAck(msg.GetSequence(), false, "该消息类型尚未启用")
+			reject(msg.GetSequence(), "该消息类型尚未启用")
 		}
 	}
 }

@@ -33,7 +33,9 @@ type smartLeaseReplayStream struct {
 	first       *agentv1.ControlMessage
 	heldAt      time.Time
 	sent        bool
-	replayDone  chan<- struct{}
+	replayDone  chan<- bool
+	firstAck    atomic.Int64
+	dropped     bool
 	replayAck   atomic.Int64
 	replayed    bool
 	snapshots   int
@@ -55,6 +57,7 @@ func (s *smartLeaseReplayStream) RecvMsg(msg any) error {
 	}
 	s.snapshots++
 	if s.snapshots == 1 {
+		s.firstAck.Store(m.GetSequence())
 		// Leave room for an older positive sequence on this same stream.
 		snapshot.CollectionSequence += 100
 		s.firstSample = snapshot.CollectionSequence
@@ -79,9 +82,17 @@ func (s *smartLeaseReplayStream) RecvMsg(msg any) error {
 
 func (s *smartLeaseReplayStream) SendMsg(msg any) error {
 	m := msg.(*agentv1.ControlMessage)
-	if ack := m.GetAck(); ack != nil && !s.replayed && ack.GetSequence() == s.replayAck.Load() && ack.GetSequence() != 0 {
-		s.replayed = true
-		close(s.replayDone)
+	if ack := m.GetAck(); ack != nil && !s.replayed && ack.GetSequence() != 0 {
+		if ack.GetSequence() == s.firstAck.Load() {
+			// Simulate a lost commit receipt. The Agent must send the
+			// cached observation again on its next poll.
+			s.dropped = ack.GetAccepted() && ack.GetSmartStored()
+			return nil
+		}
+		if ack.GetSequence() == s.replayAck.Load() {
+			s.replayed = true
+			s.replayDone <- s.dropped && ack.GetAccepted() && !ack.GetSmartStored()
+		}
 	}
 	if !m.GetSmartLease().GetEnabled() {
 		return s.ServerStream.SendMsg(msg)
@@ -160,7 +171,7 @@ func TestSmartLeaseRealAgentPersistence(t *testing.T) {
 	var generations atomic.Int32
 	var previous atomic.Pointer[agentv1.ControlMessage]
 	late := make(chan struct{})
-	replayDone := make(chan struct{})
+	replayDone := make(chan bool, 1)
 	var resume atomic.Bool
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
 		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert},
@@ -246,7 +257,10 @@ esac
 		t.Fatalf("current sample absent from full history: %s (%v)", raw, err)
 	}
 	select {
-	case <-replayDone:
+	case valid := <-replayDone:
+		if !valid {
+			t.Fatal("SMART receipt must distinguish the first commit from an ignored replay")
+		}
 	case <-ctx.Done():
 		t.Fatal("did not deliver repeated and out-of-order SMART snapshots")
 	}

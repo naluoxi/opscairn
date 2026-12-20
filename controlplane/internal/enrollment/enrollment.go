@@ -332,6 +332,29 @@ func (s *Service) AuthenticateByID(ctx context.Context, agentID string) (*Agent,
 	return s.lookupAgent(ctx, agentID)
 }
 
+// ActiveBindings rechecks existing connections. It does not authorize new
+// operations, which still require WithActiveAgent's retirement guard.
+func (s *Service) ActiveBindings(ctx context.Context, ids []string) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, host_id FROM agents WHERE id=ANY($1::text[]) AND revoked_at IS NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hosts := make(map[string]int64, len(ids))
+	for rows.Next() {
+		var id string
+		var host int64
+		if err := rows.Scan(&id, &host); err != nil {
+			return nil, err
+		}
+		hosts[id] = host
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}
+
 // Authenticate 用运行凭据（Bearer）解析 Agent 身份，明文监听路径用。
 func (s *Service) Authenticate(ctx context.Context, credential string) (*Agent, error) {
 	credential = strings.TrimSpace(credential)

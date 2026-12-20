@@ -202,8 +202,12 @@ SELECT h.id, h.name, h.created_at, h.address, h.description, h.group_id, h.allow
 				v.Online = now.Sub(live.seen) <= onlineThreshold
 			}
 			if live.latest != nil && (v.LatestMetric == nil || !live.latest.SampledAt.Before(v.LatestMetric.SampledAt)) {
+				details, err := live.latest.details.json()
+				if err != nil {
+					return nil, err
+				}
 				snapshot := live.latest.MetricView
-				snapshot.Details = append(json.RawMessage(nil), snapshot.Details...)
+				snapshot.Details = append(json.RawMessage(nil), details...)
 				v.LatestMetric = &snapshot
 			}
 		}

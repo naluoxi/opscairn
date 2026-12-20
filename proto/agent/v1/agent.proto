@@ -108,6 +108,11 @@ message AgentMessage {
     SmartPolicyState smart_policy_state = 10;
     SmartLeaseRequest smart_lease_request = 11;
     UpdateReport update = 12;
+    // Negotiated per Connect via monitoring-zstd-v1. Each payload is one
+    // zstd frame with a content size and a window of at most 128 KiB.
+    // Sequence and receipt semantics match the corresponding plain payload.
+    bytes metrics_zstd = 13; // Serialized HostMetrics.
+    bytes smart_snapshot_zstd = 14; // Original SMART snapshot JSON.
   }
 }
 
@@ -168,6 +173,9 @@ message HostMetrics {
   double disk_usage = 5;
   int64 uptime_seconds = 6;
   HostDetails details = 7;
+  // Negotiated per Connect. References the AgentMessage sequence of an
+  // accepted full SystemInfo. Zero retains the legacy absence semantics.
+  int64 system_info_ref = 8;
 }
 
 // 扩展监控采用有类型的可选消息；缺省值表示未采集，不能当成零。
@@ -269,6 +277,10 @@ message Ack {
   bool accepted = 2;
   // 拒绝原因（不泄露凭据，保留可定位的关联信息）。
   string reason = 3;
+  // Only a committed SMART snapshot can serve as a deduplication baseline.
+  bool smart_stored = 4;
+  // The sample may be accepted without its missing system information.
+  bool need_system_info = 5;
 }
 
 // ---------- 远程终端（PTY 数据流；D041） ----------

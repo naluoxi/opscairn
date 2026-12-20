@@ -1,7 +1,6 @@
 package inventory
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
-	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // PendingSample is the numeric projection shared by history, traffic and
@@ -45,7 +43,8 @@ type PendingSample struct {
 
 type metricSnapshot struct {
 	MetricView
-	disk monitorDisk
+	details metricDetails
+	disk    monitorDisk
 	metricCheckpoint
 }
 
@@ -111,12 +110,8 @@ func prepareSample(agent string, host idgen.ID, m Metric, at time.Time) (Pending
 		disk: mountUsage(m.Details),
 	}
 	if m.Details != nil {
-		snapshot.Details, err = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(m.Details)
-		if err != nil {
+		if err := snapshot.details.freeze(m.Details); err != nil {
 			return row, nil, err
-		}
-		if containsJSONNull(snapshot.Details) {
-			return row, nil, errors.New("metric details contain NUL")
 		}
 		row.TCP, row.UDP = copyValue(m.Details.TcpConnectionCount), copyValue(m.Details.UdpConnectionCount)
 	}
@@ -126,25 +121,6 @@ func prepareSample(agent string, host idgen.ID, m Metric, at time.Time) (Pending
 	row.Connections, row.Processes = copyValue(h.connections), copyValue(h.processes)
 	row.Send, row.Recv, row.PartialSend, row.PartialRecv = copyValue(h.send), copyValue(h.recv), copyValue(h.partialSend), copyValue(h.partialRecv)
 	return row, snapshot, nil
-}
-
-// PostgreSQL jsonb cannot represent U+0000. A quoted backslash followed
-// by the literal text u0000 is valid and must survive.
-func containsJSONNull(data []byte) bool {
-	for {
-		i := bytes.Index(data, []byte(`\u0000`))
-		if i < 0 {
-			return false
-		}
-		slashes := 0
-		for j := i - 1; j >= 0 && data[j] == '\\'; j-- {
-			slashes++
-		}
-		if slashes%2 == 0 {
-			return true
-		}
-		data = data[i+6:]
-	}
 }
 
 func (s *metricSnapshot) advance(previous metricCheckpoint, row *PendingSample, m Metric) {
