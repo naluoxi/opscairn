@@ -108,6 +108,11 @@ message AgentMessage {
     SmartPolicyState smart_policy_state = 10;
     SmartLeaseRequest smart_lease_request = 11;
     UpdateReport update = 12;
+    // Negotiated per Connect via monitoring-zstd-v1. Each payload is one
+    // zstd frame with a content size and a window of at most 128 KiB.
+    // Sequence and receipt semantics match the corresponding plain payload.
+    bytes metrics_zstd = 13; // Serialized HostMetrics.
+    bytes smart_snapshot_zstd = 14; // Original SMART snapshot JSON.
   }
 }
 

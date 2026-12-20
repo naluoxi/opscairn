@@ -433,6 +433,8 @@ type AgentMessage struct {
 	//	*AgentMessage_SmartPolicyState
 	//	*AgentMessage_SmartLeaseRequest
 	//	*AgentMessage_Update
+	//	*AgentMessage_MetricsZstd
+	//	*AgentMessage_SmartSnapshotZstd
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -581,6 +583,24 @@ func (x *AgentMessage) GetUpdate() *UpdateReport {
 	return nil
 }
 
+func (x *AgentMessage) GetMetricsZstd() []byte {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_MetricsZstd); ok {
+			return x.MetricsZstd
+		}
+	}
+	return nil
+}
+
+func (x *AgentMessage) GetSmartSnapshotZstd() []byte {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_SmartSnapshotZstd); ok {
+			return x.SmartSnapshotZstd
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -629,6 +649,17 @@ type AgentMessage_Update struct {
 	Update *UpdateReport `protobuf:"bytes,12,opt,name=update,proto3,oneof"`
 }
 
+type AgentMessage_MetricsZstd struct {
+	// Negotiated per Connect via monitoring-zstd-v1. Each payload is one
+	// zstd frame with a content size and a window of at most 128 KiB.
+	// Sequence and receipt semantics match the corresponding plain payload.
+	MetricsZstd []byte `protobuf:"bytes,13,opt,name=metrics_zstd,json=metricsZstd,proto3,oneof"` // Serialized HostMetrics.
+}
+
+type AgentMessage_SmartSnapshotZstd struct {
+	SmartSnapshotZstd []byte `protobuf:"bytes,14,opt,name=smart_snapshot_zstd,json=smartSnapshotZstd,proto3,oneof"` // Original SMART snapshot JSON.
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Payload() {}
@@ -650,6 +681,10 @@ func (*AgentMessage_SmartPolicyState) isAgentMessage_Payload() {}
 func (*AgentMessage_SmartLeaseRequest) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Update) isAgentMessage_Payload() {}
+
+func (*AgentMessage_MetricsZstd) isAgentMessage_Payload() {}
+
+func (*AgentMessage_SmartSnapshotZstd) isAgentMessage_Payload() {}
 
 type ControlMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3512,7 +3547,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x18RenewCertificateResponse\x12&\n" +
 	"\x0fclient_cert_pem\x18\x01 \x01(\tR\rclientCertPem\x12\"\n" +
 	"\rca_bundle_pem\x18\x02 \x01(\tR\vcaBundlePem\x12%\n" +
-	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\xc5\x06\n" +
+	"\x0etrust_revision\x18\x03 \x01(\x03R\rtrustRevision\"\x9c\a\n" +
 	"\fAgentMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x125\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1d.opscairn.agent.v1.AgentHelloH\x00R\x05hello\x12<\n" +
@@ -3526,7 +3561,9 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x12smart_policy_state\x18\n" +
 	" \x01(\v2#.opscairn.agent.v1.SmartPolicyStateH\x00R\x10smartPolicyState\x12V\n" +
 	"\x13smart_lease_request\x18\v \x01(\v2$.opscairn.agent.v1.SmartLeaseRequestH\x00R\x11smartLeaseRequest\x129\n" +
-	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06updateB\t\n" +
+	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06update\x12#\n" +
+	"\fmetrics_zstd\x18\r \x01(\fH\x00R\vmetricsZstd\x120\n" +
+	"\x13smart_snapshot_zstd\x18\x0e \x01(\fH\x00R\x11smartSnapshotZstdB\t\n" +
 	"\apayload\"\xf6\b\n" +
 	"\x0eControlMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12C\n" +
@@ -3959,6 +3996,8 @@ func file_agent_v1_agent_proto_init() {
 		(*AgentMessage_SmartPolicyState)(nil),
 		(*AgentMessage_SmartLeaseRequest)(nil),
 		(*AgentMessage_Update)(nil),
+		(*AgentMessage_MetricsZstd)(nil),
+		(*AgentMessage_SmartSnapshotZstd)(nil),
 	}
 	file_agent_v1_agent_proto_msgTypes[5].OneofWrappers = []any{
 		(*ControlMessage_ServerHello)(nil),
