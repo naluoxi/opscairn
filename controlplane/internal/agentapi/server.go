@@ -328,32 +328,15 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		return status.Error(codes.Unauthenticated, "Agent 身份已失效")
 	}
 	defer s.hub.unregisterGeneration(agent.ID, conn)
+	if s.enroll != nil {
+		s.hub.watchIdentity(conn, agent.HostID, s.enroll.ActiveBindings)
+	}
 	var smartLeaseRequests chan *agentv1.SmartLeaseRequest
 	if conn.smartCapable && smartLeaseCapable {
 		smartLeaseRequests = make(chan *agentv1.SmartLeaseRequest, 1)
 		go s.respondSmartLeases(lifetime, conn, smartLeaseRequests)
 	} else if conn.smartPolicyCapable && !smartLeaseCapable {
 		go s.renewSmartPolicy(lifetime, conn)
-	}
-	if s.enroll != nil {
-		go func() {
-			tick := time.NewTicker(2 * time.Second)
-			defer tick.Stop()
-			for {
-				select {
-				case <-lifetime.Done():
-					return
-				case <-tick.C:
-					checkCtx, stop := context.WithTimeout(lifetime, 3*time.Second)
-					current, err := s.enroll.AuthenticateByID(checkCtx, agent.ID)
-					stop()
-					if err != nil || current.HostID != agent.HostID {
-						cancel()
-						return
-					}
-				}
-			}
-		}()
 	}
 	go func() {
 		for {

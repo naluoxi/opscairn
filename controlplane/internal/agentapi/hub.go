@@ -27,6 +27,8 @@ type Hub struct {
 	personalMounts map[string]*personalMount
 	mountWaiters   map[string]*personalMountWaiter
 	admitAgent     func(context.Context, string, func() error) error
+	rechecking     bool
+	recheckSlots   chan struct{}
 }
 
 // NewHub 创建空 Hub。进程内单例，由 main 装配给 agentapi 与 api 两方。
@@ -39,6 +41,7 @@ func NewHub() *Hub {
 		admissions:     map[string]int{},
 		personalMounts: map[string]*personalMount{},
 		mountWaiters:   map[string]*personalMountWaiter{},
+		recheckSlots:   make(chan struct{}, 2),
 	}
 }
 
@@ -53,6 +56,7 @@ type agentConn struct {
 	dispatch   sync.RWMutex // serializes the final admission with a manual update
 
 	agentID                string
+	identity               *connectionIdentity // armed after registration commits, protected by Hub.mu
 	tunnelCapable          bool
 	personalMountCapable   bool
 	personalMountNamespace bool
