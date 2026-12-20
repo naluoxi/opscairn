@@ -14,9 +14,10 @@ try {
   const entry = { id: '2111318984589451264', kind: 'personal', summary: '优先报告当前结果', body: '随后说明剩余事项。', fact_type: 'fact', related_host_ids: [], version: '1' }
   const { default: EntryContent } = await server.ssrLoadModule('/src/components/MemoryEntryContent.vue')
   const renderEntry = source => renderToString(createSSRApp(EntryContent, {
-    entry: { ...entry, source, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T10:00:00Z' },
+    entry: { ...entry, content: "完整记忆内容", source, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T10:00:00Z' },
     hostNames: {},
   }))
+  assert.match(await renderEntry(undefined), /完整记忆内容/)
   assert.doesNotMatch(await renderEntry(undefined), /人工维护|AI 维护/)
   assert.match(await renderEntry({ kind: 'manual' }), /人工维护/)
   assert.match(await renderEntry({ kind: 'ai' }), /AI 维护/)
@@ -65,8 +66,14 @@ try {
   }] }))
   assert.ok(!reorderedHosts.includes('关联资产已调整'), 'Asset set order does not manufacture a change')
 
+  const content = '完整记忆内容'
+  const currentList = toolPresentation({ name: 'memory_list', arguments: {}, result: { items: [{ content, fact_type: 'fact' }] } }, {})
+  assert.deepEqual(currentList.tables[0].rows, [[content, '事实']])
+  const currentRead = toolPresentation({ name: 'memory_read', arguments: { memory_id: entry.id }, result: { content } }, {})
+  assert.ok(currentRead.messages.includes(content))
+  // Existing conversations retain their original tool results.
   const listed = toolPresentation({ name: 'memory_list', arguments: { kind: 'machine' }, result: { items: [{ summary: '配置入口在 /etc/demo.conf', fact_type: 'fact', body: 'large body should not be listed' }], next_offset: null } }, {})
-  assert.deepEqual(listed.tables[0], { columns: ['摘要', '性质'], rows: [['配置入口在 /etc/demo.conf', '事实']] })
+  assert.deepEqual(listed.tables[0], { columns: ['记忆内容', '性质'], rows: [['配置入口在 /etc/demo.conf', '事实']] })
   assert.ok(!JSON.stringify(listed).includes('large body should not be listed'))
   const read = toolPresentation({ name: 'memory_read', arguments: { memory_id: entry.id }, result: entry }, {})
   assert.ok(read.fields.some(field => field.label === '摘要' && field.value === entry.summary))

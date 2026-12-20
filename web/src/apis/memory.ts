@@ -40,9 +40,7 @@ export interface MemorySource {
 export interface MemoryEntry {
   id: string
   kind: MemoryKind
-  summary: string
-  body?: string
-  has_body: boolean
+  content: string
   fact_type: MemoryFactType
   owner_id: string
   host_id?: string
@@ -62,8 +60,7 @@ export interface MemoryInput {
   kind: MemoryKind
   host_id?: string
   related_host_ids?: string[]
-  summary: string
-  body?: string
+  content: string
   fact_type: MemoryFactType
   version?: string
 }
@@ -88,14 +85,17 @@ export interface MemoryMutation {
   replayed: boolean
 }
 
+// Conversation history includes the original fields of each saved version.
+type MemoryChangeSnapshot = Omit<MemoryEntry, 'content'> & { summary: string; body?: string }
+
 export interface AIMemoryChange {
   id: string
   kind: MemoryKind
   summary: string
   action: MemoryAction
   version: string
-  before?: MemoryEntry
-  after: MemoryEntry
+  before?: MemoryChangeSnapshot
+  after: MemoryChangeSnapshot
 }
 
 export const memoryApi = {

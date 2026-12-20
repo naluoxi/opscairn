@@ -15,7 +15,7 @@ const factLabels: Record<MemoryFactType, string> = {
 
 <template>
   <section class="memory-content">
-    <h3>{{ entry.summary }}</h3>
+    <p class="memory-body">{{ entry.content }}</p>
     <div class="memory-meta">
       <span>{{ factLabels[entry.fact_type] }}</span>
       <span v-if="entry.source?.kind === 'ai'">{{ tr('memory.memoryEntryContent.aiWeiHu') }}</span>
@@ -23,7 +23,6 @@ const factLabels: Record<MemoryFactType, string> = {
       <span>{{ tr('memory.memoryEntryContent.version', { version: entry.version }) }}</span>
       <span v-if="entry.deleted_at" class="deleted">{{ tr('memory.memoryEntryContent.deleted') }}</span>
     </div>
-    <p v-if="entry.body" class="memory-body">{{ entry.body }}</p>
     <div v-if="entry.related_host_ids?.length" class="related-hosts">
       <span class="oc-muted">{{ tr('memory.memoryEntryContent.guanLianAsset') }}</span>
       <span v-for="(name, index) in visibleHosts" :key="index">{{ name }}</span>
@@ -39,15 +38,6 @@ const factLabels: Record<MemoryFactType, string> = {
 </template>
 
 <style scoped>
-h3 {
-  margin: 0;
-  color: var(--oc-text);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .memory-meta {
   display: flex;
   flex-wrap: wrap;
@@ -57,10 +47,10 @@ h3 {
   font-size: 12px;
 }
 .memory-body {
-  margin: 24px 0;
+  margin: 0;
   color: var(--oc-text);
-  font-size: 13px;
-  line-height: 1.85;
+  font-size: 14px;
+  line-height: 1.8;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -94,10 +84,6 @@ dd {
   .memory-meta,
   .memory-times {
     font-size: 13px;
-  }
-
-  .memory-body {
-    font-size: 14px;
   }
 }
 </style>

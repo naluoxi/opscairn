@@ -383,7 +383,7 @@ async function restore(revision?: MemoryRevision) {
 <template>
   <div class="oc-collection">
     <div class="oc-toolbar oc-list-toolbar">
-      <el-input v-model="search" :placeholder="tr('memory.memoryList.searchZhaiYaoHuoZhengWen')" clearable class="oc-search" @keyup.enter="refresh()">
+      <el-input v-model="search" :placeholder="tr('memory.memoryList.searchContent')" clearable class="oc-search" @keyup.enter="refresh()">
         <template #prefix><AppIcon name="search" :size="16" /></template>
       </el-input>
       <el-checkbox v-model="includeDeleted">{{ tr('memory.memoryList.xianShiDeleted') }}</el-checkbox>
@@ -410,9 +410,9 @@ async function restore(revision?: MemoryRevision) {
       @clear="search = ''"
     >
       <el-table v-responsive-table class="oc-list-surface" v-loading="loading" :data="items" row-key="id" @row-click="open">
-        <el-table-column class-name="oc-mobile-primary" :label="tr('memory.memoryList.summary')" min-width="300">
+        <el-table-column class-name="oc-mobile-primary" :label="tr('memory.entry.content')" min-width="300">
           <template #default="{ row }">
-            <button class="memory-summary" @click.stop="open(row)">{{ row.summary }}</button>
+            <button class="memory-summary" @click.stop="open(row)">{{ row.content }}</button>
           </template>
         </el-table-column>
         <el-table-column :label="tr('memory.memoryList.xingZhi')" width="125">
@@ -444,7 +444,7 @@ async function restore(revision?: MemoryRevision) {
               :disabled="!!indexBusy"
             >
               <template #trigger="{ trigger }">
-                <el-button v-bind="trigger" link :aria-label="tr('memory.memoryList.gengDuoAction', { summary: row.summary })" :disabled="!!indexBusy" @click.stop>
+                <el-button v-bind="trigger" link :aria-label="tr('memory.memoryList.gengDuoAction', { summary: row.content })" :disabled="!!indexBusy" @click.stop>
                   <AppIcon name="more" :size="16" />
                 </el-button>
               </template>
@@ -605,6 +605,11 @@ async function restore(revision?: MemoryRevision) {
 }
 
 .memory-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
