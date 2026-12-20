@@ -16,7 +16,6 @@ import (
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
 	gnet "github.com/shirou/gopsutil/v4/net"
-	"github.com/shirou/gopsutil/v4/process"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -33,6 +32,7 @@ type metricsCollector struct {
 	ignorePartition func(path, source string) bool
 	dsm             bool
 	sampleNetwork   func(*agentv1.HostDetails)
+	connections     connectionCounter
 }
 
 // Sampling runs outside the control loop. A slow OS query never blocks PTY,
@@ -107,14 +107,11 @@ func (c *metricsCollector) collect(ctx context.Context) (*agentv1.HostMetrics, e
 	if err != nil {
 		return nil, err
 	}
-	uptime, err := host.UptimeWithContext(ctx)
+	result.UptimeSeconds, details.Swap, err = uptimeAndSwap(ctx)
 	if err != nil {
 		return nil, err
 	}
-	result.UptimeSeconds = int64(uptime)
-	if swap, err := mem.SwapMemoryWithContext(ctx); err == nil {
-		details.Swap = &agentv1.MemoryStats{Total: swap.Total, Used: swap.Used, UsedPercent: swap.UsedPercent}
-	} else {
+	if details.Swap == nil {
 		unavailable("swap")
 	}
 	if average, err := load.AvgWithContext(ctx); err == nil {
@@ -122,16 +119,15 @@ func (c *metricsCollector) collect(ctx context.Context) (*agentv1.HostMetrics, e
 	} else {
 		unavailable("load")
 	}
-	if pids, err := process.PidsWithContext(ctx); err == nil {
-		details.ProcessCount = proto.Uint32(uint32(len(pids)))
-	} else {
+	details.ProcessCount = processCount(ctx)
+	if details.ProcessCount == nil {
 		unavailable("process_count")
 	}
-	details.TcpConnectionCount = connectionCount(ctx, "tcp")
+	details.TcpConnectionCount = c.connections.count(ctx, "tcp")
 	if details.TcpConnectionCount == nil {
 		unavailable("tcp_connection_count")
 	}
-	details.UdpConnectionCount = connectionCount(ctx, "udp")
+	details.UdpConnectionCount = c.connections.count(ctx, "udp")
 	if details.UdpConnectionCount == nil {
 		unavailable("udp_connection_count")
 	}

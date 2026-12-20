@@ -10,11 +10,16 @@ import (
 	"path/filepath"
 )
 
-func connectionCount(ctx context.Context, protocol string) *uint32 {
-	return procConnectionCount(ctx, "/proc/net", protocol)
+// Each collector reads all four tables serially, reusing its reader across samples.
+type connectionCounter struct {
+	reader *bufio.Reader
 }
 
-func procConnectionCount(ctx context.Context, dir, protocol string) *uint32 {
+func (c *connectionCounter) count(ctx context.Context, protocol string) *uint32 {
+	return c.procConnectionCount(ctx, "/proc/net", protocol)
+}
+
+func (c *connectionCounter) procConnectionCount(ctx context.Context, dir, protocol string) *uint32 {
 	var total uint32
 	for _, name := range []string{protocol, protocol + "6"} {
 		if ctx.Err() != nil {
@@ -31,7 +36,7 @@ func procConnectionCount(ctx context.Context, dir, protocol string) *uint32 {
 			}
 			return nil
 		}
-		rows, err := countSocketRows(ctx, f)
+		rows, err := c.countSocketRows(ctx, f)
 		f.Close()
 		if err != nil {
 			return nil
@@ -43,15 +48,19 @@ func procConnectionCount(ctx context.Context, dir, protocol string) *uint32 {
 
 // Count each nonempty row after the header, including listeners and TIME_WAIT.
 // ReadSlice keeps storage bounded even for tables with very long rows.
-func countSocketRows(ctx context.Context, table io.Reader) (uint32, error) {
-	r := bufio.NewReaderSize(table, 16*1024)
+func (c *connectionCounter) countSocketRows(ctx context.Context, table io.Reader) (uint32, error) {
+	if c.reader == nil {
+		c.reader = bufio.NewReaderSize(table, 16*1024)
+	} else {
+		c.reader.Reset(table)
+	}
 	var count uint32
 	header, nonempty := true, false
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		part, err := r.ReadSlice('\n')
+		part, err := c.reader.ReadSlice('\n')
 		nonempty = nonempty || len(bytes.TrimSpace(part)) != 0
 		if err == bufio.ErrBufferFull {
 			continue

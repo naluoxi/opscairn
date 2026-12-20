@@ -29,17 +29,19 @@ func TestConnectionCountPresence(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	var counter connectionCounter
 	for _, protocol := range []string{"tcp", "udp"} {
-		if connectionCount(ctx, protocol) != nil {
+		if counter.count(ctx, protocol) != nil {
 			t.Fatalf("%s measurement should be unavailable after cancellation", protocol)
 		}
 	}
 }
 
 func BenchmarkConnectionCounts(b *testing.B) {
+	var counter connectionCounter
 	for b.Loop() {
 		for _, protocol := range []string{"tcp", "udp"} {
-			if connectionCount(b.Context(), protocol) == nil {
+			if counter.count(b.Context(), protocol) == nil {
 				b.Fatalf("%s count unavailable", protocol)
 			}
 		}
