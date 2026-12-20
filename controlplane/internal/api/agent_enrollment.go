@@ -178,7 +178,8 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		}
 		configurationError := s.installationConfigurationError()
 		response := gin.H{"bound": status.Bound, "pending": status.Pending, "agent_id": status.AgentID,
-			"retired_agent_id": status.RetiredAgentID, "configured": configurationError == "", "configuration_error": configurationError,
+			"retired_monitoring": status.RetiredMonitoring,
+			"retired_agent_id":   status.RetiredAgentID, "configured": configurationError == "", "configuration_error": configurationError,
 			"version": version, "platforms": platforms, "windows_available": len(windows) != 0, "windows_architectures": windows,
 			"macos_architectures": macOS,
 			"agent_version":       status.AgentVersion, "agent_os": status.AgentOS, "agent_arch": status.AgentArch}
@@ -253,7 +254,7 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		}
 		c.JSON(200, gin.H{"command": command, "http_download": strings.HasPrefix(publicURL, "http://")})
 	})
-	admin.POST("/hosts/:host_id/agent-retirement", sameOriginMutation(), func(c *gin.Context) {
+	admin.POST("/hosts/:host_id/agent-monitoring-cleanup", sameOriginMutation(), func(c *gin.Context) {
 		id, ok := resourceID(c, "host_id")
 		if !ok {
 			return
@@ -264,7 +265,31 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 		if !decodeEnrollmentInput(c, &request) {
 			return
 		}
-		retirement, err := s.enrollment.RetireAgent(c.Request.Context(), actorFrom(c), id, request.AgentID)
+		retirement, err := s.enrollment.ClearRetiredMonitoring(c.Request.Context(), actorFrom(c), id, request.AgentID)
+		if err != nil {
+			enrollmentError(c, err)
+			return
+		}
+
+		c.JSON(200, retirement)
+	})
+	admin.POST("/hosts/:host_id/agent-retirement", sameOriginMutation(), func(c *gin.Context) {
+		id, ok := resourceID(c, "host_id")
+		if !ok {
+			return
+		}
+		var request struct {
+			AgentID         string `json:"agent_id"`
+			ClearMonitoring bool   `json:"clear_monitoring"`
+		}
+		if !decodeEnrollmentInput(c, &request) {
+			return
+		}
+		retire := s.enrollment.RetireAgent
+		if request.ClearMonitoring {
+			retire = s.enrollment.RetireAndClearMonitoring
+		}
+		retirement, err := retire(c.Request.Context(), actorFrom(c), id, request.AgentID)
 		if err != nil {
 			enrollmentError(c, err)
 			return

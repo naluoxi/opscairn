@@ -44,6 +44,8 @@ var auditActionCodes = []string{
 	"agent.enrollment_token.issued",
 	"agent.enrollment_token.rejected",
 	"agent.enrollment_token.revoked",
+	"agent.monitoring_cleanup",
+	"agent.monitoring_cleanup.failed",
 	"agent.retired",
 	"agent.retirement.failed",
 	"agent.update",

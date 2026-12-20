@@ -9,6 +9,7 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 )
 
@@ -24,6 +25,7 @@ func unboundHost(ctx context.Context, tx *sql.Tx, hostID int64) error {
 }
 
 type WebStatus struct {
+	RetiredMonitoring  bool   `json:"retired_monitoring"`
 	Bound              bool   `json:"bound"`
 	Pending            bool   `json:"pending"`
 	AgentID            string `json:"agent_id"`
@@ -56,6 +58,12 @@ WHERE host.id=$1 AND host.removed_at IS NULL`, hostID).Scan(&result.AgentID, &re
 		return WebStatus{}, err
 	}
 	result.Bound = result.AgentID != ""
+	if !result.Bound && result.RetiredAgentID != "" {
+		result.RetiredMonitoring, err = inventory.HasMonitoringData(ctx, tx, result.RetiredAgentID)
+		if err != nil {
+			return WebStatus{}, err
+		}
+	}
 	return result, tx.Commit()
 }
 

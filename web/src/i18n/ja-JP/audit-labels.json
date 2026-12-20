@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Agent 登録トークン発行",
     "agent.enrollment_token.rejected": "Agent 登録トークン拒否",
     "agent.enrollment_token.revoked": "Agent インストールコマンド失効",
+    "agent.monitoring_cleanup": "Agent の監視データを削除",
+    "agent.monitoring_cleanup.failed": "Agent の監視データの削除が未完了",
     "agent.retired": "Agent ID 退役",
     "agent.retirement.failed": "Agent ID 退役未完了",
     "agent.update": "Agent を更新",

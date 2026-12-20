@@ -103,9 +103,10 @@ func TestAgentRetirementHTTPAdministratorAndDenialAudit(t *testing.T) {
 		WithAgentEnrollment(f.service, nil, config.Enrollment{}).Register(router)
 	server := httptest.NewServer(router)
 	defer server.Close()
-	path := "/api/hosts/" + strconv.FormatInt(int64(f.host.ID), 10) + "/agent-retirement"
+	base := "/api/hosts/" + strconv.FormatInt(int64(f.host.ID), 10)
+	retirePath, cleanupPath := base+"/agent-retirement", base+"/agent-monitoring-cleanup"
 	body := `{"agent_id":"` + f.identity.Agent.ID + `"}`
-	request := func(token, payload, origin string, expected int) {
+	request := func(path, token, payload, origin string, expected int) {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewBufferString(payload))
 		if err != nil {
@@ -125,24 +126,29 @@ func TestAgentRetirementHTTPAdministratorAndDenialAudit(t *testing.T) {
 			t.Fatalf("retirement HTTP status=%d, want=%d", response.StatusCode, expected)
 		}
 	}
-	request("", body, server.URL, 401)
-	request(memberToken, body, server.URL, 403)
+	request(retirePath, "", body, server.URL, 401)
+	request(retirePath, memberToken, body, server.URL, 403)
 	var count int
 	if err := f.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='authz.denied' AND target=$1
 AND detail->>'change_kind'='agent_retirement' AND detail->>'resource_type'='asset' AND detail->>'outcome'='denied'`,
 		strconv.FormatInt(int64(f.host.ID), 10)).Scan(&count); err != nil || count != 1 {
 		t.Fatal("ordinary-user retirement denial was not safely audited", count, err)
 	}
-	request(adminToken, body, "https://untrusted.invalid", 403)
-	request(adminToken, body+` {}`, server.URL, 400)
-	request(adminToken, `{"agent_id":"`+uuid.NewString()+`"}`, server.URL, 409)
-	request(adminToken, body, server.URL, 200)
-	request(adminToken, body, server.URL, 200)
+	request(cleanupPath, "", body, server.URL, 401)
+	request(cleanupPath, memberToken, body, server.URL, 403)
+	request(cleanupPath, adminToken, body, "https://untrusted.invalid", 403)
+	request(cleanupPath, adminToken, body, server.URL, 409)
+	request(retirePath, adminToken, body, "https://untrusted.invalid", 403)
+	request(retirePath, adminToken, body+` {}`, server.URL, 400)
+	request(retirePath, adminToken, `{"agent_id":"`+uuid.NewString()+`"}`, server.URL, 409)
+	request(retirePath, adminToken, body, server.URL, 200)
+	request(retirePath, adminToken, body, server.URL, 200)
+	request(cleanupPath, adminToken, body, server.URL, 200)
 	// The same cookie is no longer an administrator after a current DB role change.
 	if _, err := f.db.Exec(`UPDATE users SET role='user' WHERE id=$1`, f.admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	request(adminToken, body, server.URL, 403)
+	request(retirePath, adminToken, body, server.URL, 403)
 }
 
 func TestAgentRetirementCASPreservesHostAndFencesIngestion(t *testing.T) {

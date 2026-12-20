@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Agent 등록 토큰 발급",
     "agent.enrollment_token.rejected": "Agent 등록 토큰 거부",
     "agent.enrollment_token.revoked": "Agent 설치 명령 폐기",
+    "agent.monitoring_cleanup": "Agent 모니터링 데이터 삭제",
+    "agent.monitoring_cleanup.failed": "Agent 모니터링 데이터 삭제 미완료",
     "agent.retired": "Agent ID 폐기",
     "agent.retirement.failed": "Agent ID 폐기 미완료",
     "agent.update": "Agent 업데이트",
