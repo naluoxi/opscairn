@@ -55,7 +55,14 @@ create_system_account() {
 path_present() { [ -e "$1" ] || [ -L "$1" ]; }
 
 check_user_services() {
-  local homes account user_home user_uid
+  local label
+  for label in "$current_label" "$legacy_label"; do
+    check_user_label "$label" || return 1
+  done
+}
+
+check_user_label() {
+  local label=$1 homes account user_home user_uid
   ! path_present "/Library/LaunchAgents/$label.plist" || return 1
   homes=$(dscl . -list /Users NFSHomeDirectory) || return 1
   # An elevated caller or current console session may belong to a directory

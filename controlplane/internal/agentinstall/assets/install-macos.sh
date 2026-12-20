@@ -90,11 +90,11 @@ else
   fi
 fi
 
-label=cn.naluoxi.opscairn-agent
+current_label=io.github.naluoxi.opscairn.agent
+legacy_label=cn.naluoxi.opscairn-agent
 daemon_account=_opscairn_agent
 install_name='OpsCairn Agent'
 system_root="/Library/Application Support/$install_name"
-system_plist="/Library/LaunchDaemons/$label.plist"
 
 runtime_uid=$uid
 runtime_gid=$(id -g)
@@ -102,7 +102,6 @@ binary_mode=700
 if [ "$install_mode" = darwin-launchdaemon ]; then
   domain=system
   root=$system_root
-  plist=$system_plist
   plist_dir=/Library/LaunchDaemons
   account_home=$root/state
   binary_mode=755
@@ -121,9 +120,19 @@ else
   support="$library/Application Support"
   plist_dir=$library/LaunchAgents
   root="$support/$install_name"
-  plist=$plist_dir/$label.plist
 fi
-service=$domain/$label
+
+select_job() {
+  label=$1
+  plist=$plist_dir/$label.plist
+  service=$domain/$label
+}
+
+job_present() {
+  path_present "$plist_dir/$1.plist" || launchctl print "$domain/$1" >/dev/null 2>&1
+}
+
+select_job "$current_label"
 launchctl print "$domain" >/dev/null 2>&1 || fail '对应 launchd 域不可用；用户级安装需要图形登录会话' \
     'The launchd domain is unavailable. Sign in to a graphical session for a per-user installation.'
 state_dir=$root/state
@@ -271,8 +280,11 @@ unload_job() {
 }
 
 check_system_conflict() {
-  if path_present "$system_root" || path_present "$system_plist" ||
-    launchctl print "system/$label" >/dev/null 2>&1; then
+  if path_present "$system_root" ||
+    path_present "/Library/LaunchDaemons/$current_label.plist" ||
+    path_present "/Library/LaunchDaemons/$legacy_label.plist" ||
+    launchctl print "system/$current_label" >/dev/null 2>&1 ||
+    launchctl print "system/$legacy_label" >/dev/null 2>&1; then
     fail '检测到系统级 Agent 文件或服务' 'Found system-wide Agent files or a service.'
   fi
 }
@@ -290,6 +302,14 @@ else
     fail '账号安装目录属主、权限或路径无效' 'The account installation directory has an invalid owner, permissions or path.'
 fi
 
+# Never choose between two installations, even if one job is unloaded.
+if job_present "$legacy_label"; then
+  if job_present "$current_label"; then
+    fail '新旧 launchd 配置同时存在，请先检查服务' 'Both launchd labels are present. Check the existing services.'
+  fi
+  select_job "$legacy_label"
+fi
+
 if [ -n "$update_agent$replace_agent" ]; then
   if [ "$install_mode" = darwin-launchdaemon ]; then
     verify_system_job || fail '系统服务文件、权限或专用账号校验失败' 'Could not verify the system service files, permissions or service account.'
@@ -299,16 +319,20 @@ if [ -n "$update_agent$replace_agent" ]; then
       fail '找不到与当前账号匹配的标准 LaunchAgent' 'No standard LaunchAgent matching this account was found.'
   fi
   valid_update_argument || fail '原服务启动参数不匹配' 'Unexpected service arguments.'
-  if [ -n "$replace_agent" ]; then
-    plutil -lint "$plist" >/dev/null &&
-      [ "$(plutil -extract Label raw -o - "$plist")" = "$label" ] &&
-      [ "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$binary" ] &&
-      [ "$(plutil -extract ProgramArguments.1 raw -o - "$plist")" = -endpoint ] &&
-      [ "$(plutil -extract ProgramArguments.2 raw -o - "$plist")" = "$endpoint" ] &&
-      [ "$(plutil -extract ProgramArguments.3 raw -o - "$plist")" = -state ] &&
-      [ "$(plutil -extract ProgramArguments.4 raw -o - "$plist")" = "$state" ] &&
-      ! plutil -extract Program raw -o - "$plist" >/dev/null 2>&1 ||
+  if [ -n "$update_agent" ]; then
+    endpoint=$(plutil -extract ProgramArguments.2 raw -o - "$plist")
+  fi
+  plutil -lint "$plist" >/dev/null &&
+    [ -n "$endpoint" ] &&
+    [ "$(plutil -extract Label raw -o - "$plist")" = "$label" ] &&
+    [ "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$binary" ] &&
+    [ "$(plutil -extract ProgramArguments.1 raw -o - "$plist")" = -endpoint ] &&
+    [ "$(plutil -extract ProgramArguments.2 raw -o - "$plist")" = "$endpoint" ] &&
+    [ "$(plutil -extract ProgramArguments.3 raw -o - "$plist")" = -state ] &&
+    [ "$(plutil -extract ProgramArguments.4 raw -o - "$plist")" = "$state" ] &&
+    ! plutil -extract Program raw -o - "$plist" >/dev/null 2>&1 ||
       fail '原服务的程序、状态路径或接入地址不匹配' 'The original service executable, state path or endpoint does not match.'
+  if [ -n "$replace_agent" ]; then
     if job_read >/dev/null && ! job_matches; then fail '当前 launchd 任务定义存在冲突' \
         'The current launchd job definition conflicts with the expected one.'; fi
   else
@@ -349,6 +373,7 @@ binary_replaced=false
 published_plist=false
 success=false
 saved_release=false
+original_label=$label
 policy_changed=false
 disabled=false
 policy=$root/disable-remote-update
@@ -366,7 +391,21 @@ apply_policy() {
     if [ "$disabled" = true ] && [ "$supports_update" = true ]; then
       plutil -insert ProgramArguments.5 -string --disable-remote-update "$work/job.plist"
     fi
-    mv -f "$work/job.plist" "$plist"
+    # Re-enrollment restarts the old entry, which may only know the old label.
+    # Switch names only when a manual update also replaces that entry.
+    if [ -n "$update_agent" ] && [ "$label" = "$legacy_label" ]; then
+      if job_present "$current_label"; then
+        fail '新服务名称已被占用' 'The new service name is already in use.'
+      fi
+      plutil -replace Label -string "$current_label" "$work/job.plist"
+      plutil -lint "$work/job.plist" >/dev/null
+      ln "$work/job.plist" "$plist_dir/$current_label.plist"
+      select_job "$current_label"
+      rm "$work/job.plist"
+      rm "$plist_dir/$legacy_label.plist"
+    else
+      mv -f "$work/job.plist" "$plist"
+    fi
   fi
 }
 
@@ -380,6 +419,10 @@ cleanup() {
       if [ "$binary_replaced" = true ] && job_matches; then unload_job; fi
       if ! job_read >/dev/null; then
         if [ "$policy_changed" = true ]; then
+          if [ "$original_label" != "$label" ]; then
+            rm -f "$plist"
+            select_job "$original_label"
+          fi
           mv -f "$work/previous.plist" "$plist"
           if [ "$was_disabled" = true ]; then mkdir -p "$policy"; else rmdir "$policy" 2>/dev/null || :; fi
         fi

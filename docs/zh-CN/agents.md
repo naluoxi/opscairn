@@ -123,15 +123,17 @@ curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/relea
 
 macOS 和 Windows 暂无卸载程序，需要手动停止并删除服务，再删除上表中的目录：
 
+macOS 新安装使用的 launchd 标签为 `io.github.naluoxi.opscairn.agent`。远程升级和重新接入会沿用原标签，使用新版安装脚本手动更新时会迁移旧标签并保留 Agent 身份。卸载前请核对 plist 文件名。若仍为旧版，请将下面的标签替换为 `cn.naluoxi.opscairn-agent`。只执行对应安装方式的命令。
+
 ```sh
 # macOS LaunchAgent
-launchctl bootout gui/$(id -u)/cn.naluoxi.opscairn-agent
-rm ~/Library/LaunchAgents/cn.naluoxi.opscairn-agent.plist
+launchctl bootout gui/$(id -u)/io.github.naluoxi.opscairn.agent
+rm ~/Library/LaunchAgents/io.github.naluoxi.opscairn.agent.plist
 rm -r ~/Library/Application\ Support/OpsCairn\ Agent
 
 # macOS LaunchDaemon（隐藏账号 _opscairn_agent 不会被删除）
-sudo launchctl bootout system/cn.naluoxi.opscairn-agent
-sudo rm /Library/LaunchDaemons/cn.naluoxi.opscairn-agent.plist
+sudo launchctl bootout system/io.github.naluoxi.opscairn.agent
+sudo rm /Library/LaunchDaemons/io.github.naluoxi.opscairn.agent.plist
 sudo rm -r /Library/Application\ Support/OpsCairn\ Agent
 ```
 
