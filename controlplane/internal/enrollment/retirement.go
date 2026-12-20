@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 )
 
@@ -66,9 +67,34 @@ func (s *Service) WithActiveAgent(ctx context.Context, agentID string, fn func()
 // RetireAgent permanently revokes the exact currently bound identity. Host,
 // grants, SSH connections and history are untouched. The API closes transports
 // only after this transaction commits; other Panels observe the database state.
-func (s *Service) RetireAgent(ctx context.Context, actor *auth.User, host idgen.ID, expected string) (_ Retirement, operationErr error) {
+func (s *Service) RetireAgent(ctx context.Context, actor *auth.User, host idgen.ID, expected string) (Retirement, error) {
+	return s.retire(ctx, actor, host, expected, retireOnly)
+}
+
+type retirementMode int
+
+const (
+	retireOnly retirementMode = iota
+	retireAndClear
+	clearAlreadyRetired
+)
+
+func (s *Service) RetireAndClearMonitoring(ctx context.Context, actor *auth.User, host idgen.ID, expected string) (Retirement, error) {
+	return s.retire(ctx, actor, host, expected, retireAndClear)
+}
+
+func (s *Service) ClearRetiredMonitoring(ctx context.Context, actor *auth.User, host idgen.ID, expected string) (Retirement, error) {
+	return s.retire(ctx, actor, host, expected, clearAlreadyRetired)
+}
+
+func (s *Service) retire(ctx context.Context, actor *auth.User, host idgen.ID, expected string, mode retirementMode) (_ Retirement, operationErr error) {
 	detail := auth.AuditDetail{ActorType: "unknown", Outcome: "failed", ResourceType: "asset", HostID: host,
 		AgentID: expected, ChangeKind: "agent_retirement", ReasonCode: "operation_failed"}
+	failureAction := "agent.retirement.failed"
+	if mode != retireOnly {
+		detail.ChangeKind = "agent_monitoring_cleanup"
+		failureAction = "agent.monitoring_cleanup.failed"
+	}
 	actorName := "unknown"
 	if actor != nil {
 		detail.ActorType, detail.ActorID, actorName = "user", actor.ID, actor.Username
@@ -93,7 +119,7 @@ func (s *Service) RetireAgent(ctx context.Context, actor *auth.User, host idgen.
 		if commitAttempted {
 			detail.Outcome, detail.ReasonCode = "unknown", "storage_error"
 		}
-		operationErr = s.recordFailure(ctx, actorName, "agent.retirement.failed", detail, operationErr)
+		operationErr = s.recordFailure(ctx, actorName, failureAction, detail, operationErr)
 	}()
 	if host <= 0 || !validAgentID(expected) {
 		// Do not put invalid, arbitrarily sized client material in failure audits.
@@ -111,6 +137,11 @@ func (s *Service) RetireAgent(ctx context.Context, actor *auth.User, host idgen.
 		return Retirement{}, err
 	}
 	detail.ResourceName, detail.HostName = name, name
+	if mode != retireOnly {
+		if err := inventory.LockMonitoringCleanup(ctx, tx, expected); err != nil {
+			return Retirement{}, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM agents WHERE host_id=$1 AND revoked_at IS NULL FOR UPDATE`, host)
 	if err != nil {
 		return Retirement{}, err
@@ -129,62 +160,85 @@ func (s *Service) RetireAgent(ctx context.Context, actor *auth.User, host idgen.
 	if err != nil {
 		return Retirement{}, err
 	}
+	result := Retirement{HostID: host, AgentID: expected}
 	if len(active) == 0 {
 		id, at, err := latestRetiredAgent(ctx, tx, host)
 		if err != nil {
 			return Retirement{}, err
 		}
-		if id != expected || at == nil {
+		if id != expected || at == nil || mode == retireAndClear {
 			return Retirement{}, ErrAgentLifecycleConflict
 		}
-		return Retirement{HostID: host, AgentID: id, RetiredAt: *at}, tx.Commit()
-	}
-	if len(active) != 1 || active[0] != expected {
-		return Retirement{}, ErrAgentLifecycleConflict
-	}
-	result := Retirement{HostID: host, AgentID: expected}
-	if err := tx.QueryRowContext(ctx, `UPDATE agents SET revoked_at=clock_timestamp(),updated_at=clock_timestamp()
-WHERE id=$1 AND host_id=$2 AND revoked_at IS NULL RETURNING revoked_at`, expected, host).Scan(&result.RetiredAt); err != nil {
-		return Retirement{}, err
-	}
-	rows, err = tx.QueryContext(ctx, `UPDATE enrollment_tokens SET revoked_at=now()
-WHERE host_id=$1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id`, host)
-	if err != nil {
-		return Retirement{}, err
-	}
-	var tokens []idgen.ID
-	for rows.Next() {
-		var id idgen.ID
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return Retirement{}, err
+		result.RetiredAt = *at
+		if mode == retireOnly {
+			return result, tx.Commit()
 		}
-		tokens = append(tokens, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return Retirement{}, err
-	}
-	for _, token := range tokens {
-		tokenDetail := detail
-		tokenDetail.Outcome, tokenDetail.TokenID = "succeeded", token
-		tokenDetail.ReasonCode = ""
-		if err := s.audit.AuditEventInTx(ctx, tx, username, "agent.enrollment_token.revoked", fmt.Sprint(token), tokenDetail); err != nil {
+	} else {
+		if len(active) != 1 || active[0] != expected || mode == clearAlreadyRetired {
+			return Retirement{}, ErrAgentLifecycleConflict
+		}
+		if err := s.revokeIdentity(ctx, tx, username, &result, detail); err != nil {
 			return Retirement{}, err
 		}
 	}
-	detail.Outcome, detail.ReasonCode = "succeeded", ""
-	if err := s.audit.AuditEventInTx(ctx, tx, username, "agent.retired", expected, detail); err != nil {
-		return Retirement{}, err
+	if mode != retireOnly {
+		if err := inventory.ClearRetiredMonitoring(ctx, tx, expected); err != nil {
+			return Retirement{}, err
+		}
+		audit := detail
+		audit.Outcome, audit.ReasonCode = "succeeded", ""
+		if err := s.audit.AuditEventInTx(ctx, tx, username, "agent.monitoring_cleanup", expected, audit); err != nil {
+			return Retirement{}, err
+		}
 	}
 	commitAttempted = true
 	err = tx.Commit()
 	if s.monitor != nil {
 		if err == nil {
 			s.monitor.RetireMetrics(expected)
+			if mode != retireOnly {
+				s.monitor.InvalidateDashboardTraffic(host)
+			}
 		}
 		s.monitor.MonitorInventoryChanged()
 	}
 	return result, err
+}
+
+func (s *Service) revokeIdentity(ctx context.Context, tx *sql.Tx, username string, result *Retirement, detail auth.AuditDetail) error {
+	detail.ChangeKind = "agent_retirement"
+	host, expected := result.HostID, result.AgentID
+	if err := tx.QueryRowContext(ctx, `UPDATE agents SET revoked_at=clock_timestamp(),updated_at=clock_timestamp()
+WHERE id=$1 AND host_id=$2 AND revoked_at IS NULL RETURNING revoked_at`, expected, host).Scan(&result.RetiredAt); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE enrollment_tokens SET revoked_at=now()
+WHERE host_id=$1 AND used_at IS NULL AND revoked_at IS NULL RETURNING id`, host)
+	if err != nil {
+		return err
+	}
+	var tokens []idgen.ID
+	for rows.Next() {
+		var id idgen.ID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		tokens = append(tokens, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		tokenDetail := detail
+		tokenDetail.Outcome, tokenDetail.TokenID = "succeeded", token
+		tokenDetail.ReasonCode = ""
+		if err := s.audit.AuditEventInTx(ctx, tx, username, "agent.enrollment_token.revoked", fmt.Sprint(token), tokenDetail); err != nil {
+			return err
+		}
+	}
+	detail.Outcome, detail.ReasonCode = "succeeded", ""
+	return s.audit.AuditEventInTx(ctx, tx, username, "agent.retired", expected, detail)
 }

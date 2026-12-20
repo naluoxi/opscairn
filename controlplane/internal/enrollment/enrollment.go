@@ -67,6 +67,7 @@ type EnrollReported struct {
 type MonitorObserver interface {
 	MonitorInventoryChanged()
 	RetireMetrics(agent string)
+	InvalidateDashboardTraffic(host idgen.ID)
 	MonitorSeen(agent string, at time.Time)
 }
 

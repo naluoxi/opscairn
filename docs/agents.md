@@ -98,6 +98,10 @@ When downgrading Linux to a version that lacks the remote update flag, use an in
 
 **Retire Agent** on the **Agent** tab revokes the Agent's certificate and disconnects it. Nothing is removed from the host. To move the asset to a new machine, or to reinstall after the identity folder was lost, retire the old Agent first. The tab then offers a replacement command that enrolls the new Agent under the same asset.
 
+Retirement keeps stored monitoring data by default. To remove data from an Agent enrolled on the wrong machine, an administrator can select **Also clear this Agent’s monitoring data** when retiring it. Until a replacement connects, **Clear monitoring data** is also available on the **Agent** tab.
+
+This permanently deletes the most recently retired Agent’s metric snapshots, samples, rollups and SMART data. It preserves data from earlier Agents, alert events, audit logs and asset settings.
+
 ## Certificates
 
 Agent certificates are valid for one year and renew automatically when 30 days remain. The Panel's certificate authority is valid for ten years and can be rotated under **Settings → Agent certificate**.

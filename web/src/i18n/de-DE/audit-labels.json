@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Agent-Registrierungstoken ausstellen",
     "agent.enrollment_token.rejected": "Agent-Registrierungstoken abgelehnt",
     "agent.enrollment_token.revoked": "Agent-Installationsbefehl widerrufen",
+    "agent.monitoring_cleanup": "Überwachungsdaten des Agents löschen",
+    "agent.monitoring_cleanup.failed": "Löschen der Überwachungsdaten des Agents nicht abgeschlossen",
     "agent.retired": "Agent-Identität außer Betrieb nehmen",
     "agent.retirement.failed": "Außerbetriebnahme der Agent-Identität nicht abgeschlossen",
     "agent.update": "Agent aktualisieren",

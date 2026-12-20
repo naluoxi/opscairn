@@ -46,6 +46,7 @@ const permissionActions = new Map([
   ['asset_removal', 'asset.remove'],
   ['user_removal', 'user.remove'],
   ['password_reset', 'user.password.reset'],
+  ['agent_monitoring_cleanup', 'agent.monitoring_cleanup'],
   ['agent_retirement', 'agent.retired'],
 ])
 

@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Issue Agent enrollment token",
     "agent.enrollment_token.rejected": "Reject Agent enrollment token",
     "agent.enrollment_token.revoked": "Revoke Agent installation command",
+    "agent.monitoring_cleanup": "Clear Agent monitoring data",
+    "agent.monitoring_cleanup.failed": "Agent monitoring data cleanup not completed",
     "agent.retired": "Retire Agent identity",
     "agent.retirement.failed": "Agent identity retirement not completed",
     "agent.update": "Update Agent",

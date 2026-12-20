@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "簽發 Agent 註冊權杖",
     "agent.enrollment_token.rejected": "拒絕 Agent 註冊權杖",
     "agent.enrollment_token.revoked": "撤銷 Agent 安裝命令",
+    "agent.monitoring_cleanup": "清除 Agent 監控資料",
+    "agent.monitoring_cleanup.failed": "清除 Agent 監控資料未完成",
     "agent.retired": "退役 Agent 身分",
     "agent.retirement.failed": "退役 Agent 身分未完成",
     "agent.update": "升級 Agent",

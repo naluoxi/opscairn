@@ -31,7 +31,7 @@ type SmartUpload struct {
 func (s *Store) BeginSmartStream(ctx context.Context, agentID string) (int64, error) {
 	var generation int64
 	err := s.db.QueryRowContext(ctx, `INSERT INTO agent_smart_streams(agent_id,generation)
-SELECT id,1 FROM agents WHERE id=$1 AND revoked_at IS NULL
+SELECT id,1 FROM agents WHERE id=$1 AND revoked_at IS NULL FOR SHARE
 ON CONFLICT(agent_id) DO UPDATE SET generation=agent_smart_streams.generation+1,last_sequence=0
 RETURNING generation`, agentID).Scan(&generation)
 	return generation, err

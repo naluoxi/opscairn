@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "签发 Agent 注册令牌",
     "agent.enrollment_token.rejected": "拒绝 Agent 注册令牌",
     "agent.enrollment_token.revoked": "废弃 Agent 安装命令",
+    "agent.monitoring_cleanup": "清除 Agent 监控数据",
+    "agent.monitoring_cleanup.failed": "清除 Agent 监控数据未完成",
     "agent.retired": "退役 Agent 身份",
     "agent.retirement.failed": "退役 Agent 身份未完成",
     "agent.update": "升级 Agent",

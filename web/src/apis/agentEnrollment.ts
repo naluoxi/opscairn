@@ -40,6 +40,7 @@ export interface AgentEnrollmentStatus {
   windows_architectures?: string[]
   agent_id: string
   retired_agent_id: string
+  retired_monitoring?: boolean
   agent_version?: string
   agent_os?: string
   agent_arch?: string
@@ -106,8 +107,13 @@ export const agentEnrollmentApi = {
     method: 'POST',
     data: { agent_id: agentId, confirm_unresolved: true },
   }),
-  retire: (host: string, agentId: string) => request<{ host_id: string; agent_id: string; retired_at: string }>({
+  retire: (host: string, agentId: string, clearMonitoring = false) => request<{ host_id: string; agent_id: string; retired_at: string }>({
     url: `/api/hosts/${host}/agent-retirement`,
+    method: 'POST',
+    data: { agent_id: agentId, clear_monitoring: clearMonitoring || undefined },
+  }),
+  clearMonitoring: (host: string, agentId: string) => request({
+    url: `/api/hosts/${host}/agent-monitoring-cleanup`,
     method: 'POST',
     data: { agent_id: agentId },
   }),

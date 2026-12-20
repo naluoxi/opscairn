@@ -348,11 +348,42 @@ func TestSlowMetricInsertDoesNotBlockAgentAdmission(t *testing.T) {
 	if err = f.service.WithActiveAgent(admit, agent, func() error { return nil }); err != nil {
 		t.Fatal("metric writer blocked admission", err)
 	}
+	// Clearing while the flush owns the latest snapshot must wait for the
+	// writer before locking the Agent, otherwise both transactions can deadlock.
+	cleared := make(chan error, 1)
+	go func() {
+		_, err := f.service.RetireAndClearMonitoring(ctx, f.admin, f.host.ID, agent)
+		cleared <- err
+	}()
+	for {
+		var waiting bool
+		if err := blocker.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks w JOIN pg_locks h
+			ON h.classid=w.classid AND h.objid=w.objid AND h.database=w.database
+			WHERE w.locktype='advisory' AND NOT w.granted AND h.granted AND h.pid IN
+			(SELECT pid FROM pg_locks WHERE relation='agent_metric_samples'::regclass AND NOT granted))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-cleared:
+			t.Fatalf("cleanup did not wait for the writer: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	if err = blocker.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 	if err = <-done; err != nil {
 		t.Fatal(err)
+	}
+	if err = <-cleared; err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.db.QueryRow("SELECT count(*) FROM agent_metric_samples WHERE agent_id=$1", agent).Scan(&n); err != nil || n != 0 {
+		t.Fatal("concurrent flush left history", n, err)
 	}
 }
 

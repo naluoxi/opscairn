@@ -255,6 +255,8 @@ func (s *Server) auditSensitiveAdminDenial(c *gin.Context, authorizationErr erro
 		key, resourceType, changeKind = "host_id", "asset", "rdp_target"
 	case strings.HasSuffix(path, "/vnc"):
 		key, resourceType, changeKind = "host_id", "asset", "vnc_target"
+	case strings.HasSuffix(path, "/agent-monitoring-cleanup"):
+		key, resourceType, changeKind = "host_id", "asset", "agent_monitoring_cleanup"
 	case strings.HasSuffix(path, "/agent-retirement"):
 		key, resourceType, changeKind = "host_id", "asset", "agent_retirement"
 	case strings.HasSuffix(path, "/agent-enrollment"):

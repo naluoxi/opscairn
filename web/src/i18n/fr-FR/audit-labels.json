@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Émettre un jeton d’inscription de l’Agent",
     "agent.enrollment_token.rejected": "Jeton d’inscription de l’Agent refusé",
     "agent.enrollment_token.revoked": "Commande d’installation de l’Agent révoquée",
+    "agent.monitoring_cleanup": "Effacer les données de surveillance de l’Agent",
+    "agent.monitoring_cleanup.failed": "Suppression des données de surveillance de l’Agent inachevée",
     "agent.retired": "Retirer l’identité de l’Agent",
     "agent.retirement.failed": "Retrait de l’identité de l’Agent non terminé",
     "agent.update": "Mettre à jour l’Agent",

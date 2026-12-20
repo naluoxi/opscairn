@@ -10,6 +10,8 @@
     "agent.enrollment_token.issued": "Emitir token de registro de Agent",
     "agent.enrollment_token.rejected": "Rechazar token de registro de Agent",
     "agent.enrollment_token.revoked": "Retirar comando de instalación de Agent",
+    "agent.monitoring_cleanup": "Borrar datos de monitorización del Agent",
+    "agent.monitoring_cleanup.failed": "No se completó el borrado de datos de monitorización del Agent",
     "agent.retired": "Retirar identidad de Agent",
     "agent.retirement.failed": "Retirada de identidad de Agent no completada",
     "agent.update": "Actualizar Agent",

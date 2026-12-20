@@ -178,6 +178,11 @@ func (s *Store) commitBatch(ctx context.Context, agent string, host idgen.ID, b 
 		return err
 	}
 	defer tx.Rollback()
+	if b.latest != nil {
+		if err := lockMetricWriter(ctx, tx, agent); err != nil {
+			return err
+		}
+	}
 	if err := b.write(ctx, tx, agent, host); err != nil {
 		return err
 	}
