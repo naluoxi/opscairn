@@ -14,7 +14,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
-	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // One immutable publication per Panel. Visitors only load this pointer; even
@@ -546,13 +545,11 @@ func (live *liveMonitor) overlay(recent map[string]recentMetric) {
 		if p == nil {
 			continue
 		}
-		m := Metric{CPUUsage: p.CPUUsage, MemoryUsage: p.MemoryUsage, UptimeSecs: int64(p.UptimeSecs)}
-		if len(p.Details) > 0 {
-			m.Details = new(agentv1.HostDetails)
-			if err := protojson.Unmarshal(p.Details, m.Details); err != nil {
-				continue
-			}
+		details, err := p.details.decode()
+		if err != nil {
+			continue
 		}
+		m := Metric{CPUUsage: p.CPUUsage, MemoryUsage: p.MemoryUsage, UptimeSecs: int64(p.UptimeSecs), Details: details}
 		live.apply(agent, p.SampledAt, p.disk, m)
 	}
 }
