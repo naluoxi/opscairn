@@ -25,6 +25,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/dockermanagement"
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
+	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -369,6 +370,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		systemInfo.enabled = true
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, agentv1.SystemInfoCapability)
 	}
+	monitoringZstd := slices.Contains(hello.Capabilities, monitoringwire.Capability)
+	if monitoringZstd {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, monitoringwire.Capability)
+	}
 	if conn.updateInfo != nil {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, updateCapability)
 	}
@@ -430,7 +435,7 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 
 		switch msg.GetPayload().(type) {
-		case *agentv1.AgentMessage_Heartbeat, *agentv1.AgentMessage_Metrics:
+		case *agentv1.AgentMessage_Heartbeat, *agentv1.AgentMessage_Metrics, *agentv1.AgentMessage_MetricsZstd:
 			seq := msg.GetSequence()
 			if seq < 0 || (lastMonitoringSequence > 0 && seq <= lastMonitoringSequence) {
 				reject(seq, "重复或乱序的监控消息")
@@ -452,8 +457,8 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 				_ = s.metrics.AcceptHeartbeat(lifetime, agent.ID, hostID, time.Time{})
 			}
 			sendAck(&agentv1.Ack{Sequence: msg.Sequence, Accepted: true})
-		case *agentv1.AgentMessage_Metrics:
-			m := payload.Metrics
+		case *agentv1.AgentMessage_Metrics, *agentv1.AgentMessage_MetricsZstd:
+			m := decodeMetrics(msg, monitoringZstd)
 			if m == nil || s.metrics == nil || !systemInfo.validReference(m, msg.Sequence) {
 				reject(msg.GetSequence(), "无效指标")
 				continue
@@ -488,9 +493,14 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 				conn.smartRevision, conn.smartEnabled = state.Revision, state.Enabled
 			}
 			s.hub.mu.Unlock()
-		case *agentv1.AgentMessage_SmartSnapshotJson:
-			data, sequence := payload.SmartSnapshotJson, msg.GetSequence()
-			if !conn.smartCapable || sequence <= 0 || len(data) > diskhealth.MaxBytes {
+		case *agentv1.AgentMessage_SmartSnapshotJson, *agentv1.AgentMessage_SmartSnapshotZstd:
+			sequence := msg.GetSequence()
+			if !conn.smartCapable || sequence <= 0 {
+				reject(sequence, "无效 SMART 快照")
+				continue
+			}
+			data := decodeSmartSnapshot(msg, monitoringZstd)
+			if len(data) == 0 || len(data) > diskhealth.MaxBytes {
 				reject(sequence, "无效 SMART 快照")
 				continue
 			}
