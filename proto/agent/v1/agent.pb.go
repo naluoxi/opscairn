@@ -1967,7 +1967,9 @@ type Ack struct {
 	Sequence int64                  `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	Accepted bool                   `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	// 拒绝原因（不泄露凭据，保留可定位的关联信息）。
-	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Only a committed SMART snapshot can serve as a deduplication baseline.
+	SmartStored   bool `protobuf:"varint,4,opt,name=smart_stored,json=smartStored,proto3" json:"smart_stored,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2021,6 +2023,13 @@ func (x *Ack) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *Ack) GetSmartStored() bool {
+	if x != nil {
+		return x.SmartStored
+	}
+	return false
 }
 
 // TerminalOpen 由控制端下发：打开一个 PTY 会话。
@@ -3635,11 +3644,12 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\vServerHello\x12%\n" +
 	"\x0eserver_version\x18\x01 \x01(\tR\rserverVersion\x12*\n" +
 	"\x11min_agent_version\x18\x02 \x01(\tR\x0fminAgentVersion\x121\n" +
-	"\x14allowed_capabilities\x18\x03 \x03(\tR\x13allowedCapabilities\"U\n" +
+	"\x14allowed_capabilities\x18\x03 \x03(\tR\x13allowedCapabilities\"x\n" +
 	"\x03Ack\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xa3\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12!\n" +
+	"\fsmart_stored\x18\x04 \x01(\bR\vsmartStored\"\xa3\x01\n" +
 	"\fTerminalOpen\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +

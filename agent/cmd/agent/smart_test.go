@@ -310,9 +310,9 @@ func TestSmartDisabledInvokesNoCollectorOrRaw(t *testing.T) {
 	defer func() { smartCollector = previous }()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &smartSession{parent: ctx, output: make(chan *agentv1.AgentMessage, 8)}
-	output := make(chan []byte, 1)
+	output := make(chan smartUpload, 1)
 	finished := make(chan struct{})
-	go func() { collectSmart(ctx, make(chan struct{}), output, s); close(finished) }()
+	go func() { collectSmart(ctx, make(chan struct{}), output, s, true); close(finished) }()
 	runSmart(ctx, nil, &agentv1.FileOpen{SessionId: "denied", Token: "denied"}, s)
 	time.Sleep(50 * time.Millisecond)
 	cancel()

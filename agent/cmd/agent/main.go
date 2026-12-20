@@ -609,12 +609,13 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 
 	hbTicker := time.NewTicker(heartbeatInterval)
 	defer hbTicker.Stop()
-	smartCh := make(chan []byte, 1)
+	smartCh := make(chan smartUpload, 1)
+	var pendingSmart smartReceipt
 	smartPolicy := &smartSession{
 		parent: streamCtx, output: outCh,
 		updates: make(chan *agentv1.SmartPolicy, 1), leases: make(chan *agentv1.SmartLease, 4),
 	}
-	var smartPolicyStarted, smartLeaseV2 bool
+	var smartPolicyStarted, smartLeaseV2, syncSnapshots bool
 	defer func() {
 		cancel()
 		smartPolicy.close()
@@ -624,7 +625,6 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		mountManager = getMounts()
 		mountSession = newPersonalMountSession(streamCtx, mountManager, client, tunnelSlots, outCh)
 		mountSession.terminals = termMgr
-		go collectSmart(streamCtx, stop, smartCh, smartPolicy)
 		go collectMetrics(ctx, stop, metricsCh, mountManager.OwnsPartition)
 	}
 	if !trial {
@@ -633,6 +633,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 	startSmart := func() {
 		if !smartPolicyStarted && smartcollector.Supported() {
 			smartPolicyStarted = true
+			go collectSmart(streamCtx, stop, smartCh, smartPolicy, syncSnapshots)
 			if smartLeaseV2 {
 				go smartPolicy.runLeases()
 			} else {
@@ -682,11 +683,13 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
 				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
+				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
 				if !trial {
 					startSmart()
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
+				pendingSmart.confirm(msg)
 				if !ack.GetAccepted() {
 					log.Printf("Message %d rejected: %s", ack.GetSequence(), ack.GetReason())
 				}
@@ -813,7 +816,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			}
 		case snapshot := <-smartCh:
 			seq++
-			outCh <- &agentv1.AgentMessage{Sequence: seq, Payload: &agentv1.AgentMessage_SmartSnapshotJson{SmartSnapshotJson: snapshot}}
+			pendingSmart.send(outCh, seq, snapshot)
 		case m := <-metricsCh:
 			m.AgentId = state.AgentID
 			m.UnixTime = time.Now().Unix()

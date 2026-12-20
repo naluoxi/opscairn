@@ -10,6 +10,7 @@ const Capability = "smart-read-v1"
 const PolicyCapability = "smart-policy-v1"
 const LeaseCapability = "smart-lease-v2"
 const ObservationSequenceCapability = "smart-observation-sequence-v1"
+const SnapshotSyncCapability = "smart-snapshot-sync-v1"
 const LeaseInterval = 3 * time.Second
 const LeaseDuration = 12 * time.Second
 const MaxDevices = 64

@@ -269,6 +269,8 @@ message Ack {
   bool accepted = 2;
   // 拒绝原因（不泄露凭据，保留可定位的关联信息）。
   string reason = 3;
+  // Only a committed SMART snapshot can serve as a deduplication baseline.
+  bool smart_stored = 4;
 }
 
 // ---------- 远程终端（PTY 数据流；D041） ----------

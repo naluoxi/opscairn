@@ -38,59 +38,62 @@ RETURNING generation`, agentID).Scan(&generation)
 }
 
 func (s *Store) SaveSmart(ctx context.Context, agentID string, data []byte) error {
-	return s.saveSmart(ctx, agentID, data, SmartUpload{})
+	_, err := s.saveSmart(ctx, agentID, data, SmartUpload{})
+	return err
 }
 
-func (s *Store) SaveSmartUpload(ctx context.Context, agentID string, data []byte, upload SmartUpload) error {
+// SaveSmartUpload reports whether the snapshot committed. An obsolete policy,
+// identity or sequence is ignored without becoming a deduplication baseline.
+func (s *Store) SaveSmartUpload(ctx context.Context, agentID string, data []byte, upload SmartUpload) (bool, error) {
 	if upload.Generation <= 0 || upload.Sequence <= 0 || upload.ReceivedAt.IsZero() {
-		return errors.New("invalid SMART upload metadata")
+		return false, errors.New("invalid SMART upload metadata")
 	}
 	return s.saveSmart(ctx, agentID, data, upload)
 }
 
-func (s *Store) saveSmart(ctx context.Context, agentID string, data []byte, upload SmartUpload) error {
+func (s *Store) saveSmart(ctx context.Context, agentID string, data []byte, upload SmartUpload) (bool, error) {
 	var snapshot diskhealth.Snapshot
 	if len(data) > diskhealth.MaxBytes || json.Unmarshal(data, &snapshot) != nil || len(snapshot.Disks) > diskhealth.MaxDevices || len(snapshot.Version) > 256 || (snapshot.SamplingVersion != "" && !diskhealth.ValidID(snapshot.SamplingVersion)) {
-		return errors.New("invalid SMART snapshot")
+		return false, errors.New("invalid SMART snapshot")
 	}
 	if snapshot.Status != "ok" && snapshot.Status != "partial" && snapshot.Status != "unavailable" {
-		return errors.New("invalid SMART status")
+		return false, errors.New("invalid SMART status")
 	}
 	sequence := upload.Sequence
 	if upload.Sequenced {
 		sequence = snapshot.CollectionSequence
 		if sequence <= 0 {
-			return errors.New("invalid SMART collection sequence")
+			return false, errors.New("invalid SMART collection sequence")
 		}
 	}
 	seen := map[string]bool{}
 	for _, d := range snapshot.Disks {
 		if !diskhealth.ValidID(d.ID) || seen[d.ID] || len(d.Metrics) > 64 || len(d.FullMetrics) > 64 || len(d.Sensors) > 8 {
-			return errors.New("invalid SMART device")
+			return false, errors.New("invalid SMART device")
 		}
 		if len(d.Path) > 256 || len(d.Model) > 512 || len(d.Serial) > 256 || len(d.Protocol) > 64 {
-			return errors.New("invalid SMART metadata")
+			return false, errors.New("invalid SMART metadata")
 		}
 		if d.Health != "healthy" && d.Health != "warning" && d.Health != "critical" && d.Health != "unknown" {
-			return errors.New("invalid SMART health")
+			return false, errors.New("invalid SMART health")
 		}
 		if d.FullReceivedAt != nil || d.TemperatureReceivedAt != nil {
-			return errors.New("invalid SMART receipt metadata")
+			return false, errors.New("invalid SMART receipt metadata")
 		}
 		if upload.Sequenced && (d.FullSequence < 0 || d.FullSequence > sequence ||
 			d.TemperatureSequence < 0 || d.TemperatureSequence > sequence) {
-			return errors.New("invalid SMART observation sequence")
+			return false, errors.New("invalid SMART observation sequence")
 		}
 		for _, value := range d.Metrics {
 			if value.Value != nil && len(*value.Value) > 128 {
-				return errors.New("invalid SMART value")
+				return false, errors.New("invalid SMART value")
 			}
 		}
 		seen[d.ID] = true
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	// Match retirement's Host→Agent order; this transaction owns admission.
@@ -98,100 +101,129 @@ func (s *Store) saveSmart(ctx context.Context, agentID string, data []byte, uplo
 	err = tx.QueryRowContext(ctx, `SELECT h.id FROM hosts h WHERE h.id=(SELECT host_id FROM agents WHERE id=$1 AND revoked_at IS NULL)
 AND h.smart_enabled AND h.smart_revision=$2 FOR SHARE OF h`, agentID, snapshot.PolicyRevision).Scan(&host)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var admitted string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM agents WHERE id=$1 AND host_id=$2 AND revoked_at IS NULL
 AND id=(SELECT id FROM agents WHERE host_id=$2 AND revoked_at IS NULL ORDER BY created_at DESC,id LIMIT 1) FOR SHARE`, agentID, host).Scan(&admitted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Snapshot writes for one source are ordered, including simultaneous uploads.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,140017090))`, agentID); err != nil {
-		return err
+		return false, err
 	}
 	if upload.Generation != 0 {
 		var accepted int64
 		err = tx.QueryRowContext(ctx, `UPDATE agent_smart_streams SET last_sequence=$3
 WHERE agent_id=$1 AND generation=$2 AND last_sequence<$3 RETURNING last_sequence`, agentID, upload.Generation, sequence).Scan(&accepted)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return false, nil
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	var previous []byte
 	var previousGeneration int64
 	err = tx.QueryRowContext(ctx, `SELECT snapshot,COALESCE(stream_generation,0) FROM agent_disk_health_latest WHERE agent_id=$1`, agentID).Scan(&previous, &previousGeneration)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
 	}
 	var old diskhealth.Snapshot
 	if len(previous) > 0 {
 		if err = json.Unmarshal(previous, &old); err != nil {
-			return err
+			return false, err
 		}
 		if upload.Generation == 0 && !snapshot.SampledAt.IsZero() && !old.SampledAt.IsZero() && snapshot.SampledAt.Before(old.SampledAt) {
-			return nil
+			return false, nil
 		}
 	}
 	if upload.ReceivedAt.IsZero() {
 		if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&upload.ReceivedAt); err != nil {
-			return err
+			return false, err
 		}
 	}
-	var previousSequence int64
+	var previousSnapshot diskhealth.Snapshot
 	if upload.Sequenced {
-		var previousDisks []diskhealth.Disk
 		if previousGeneration == upload.Generation {
-			previousSequence, previousDisks = old.CollectionSequence, old.Disks
+			previousSnapshot = old
 		}
-		setSmartReceipts(&snapshot, previousDisks, upload.ReceivedAt)
+		if err := setSmartReceipts(ctx, tx, agentID, upload, &snapshot, previousSnapshot); err != nil {
+			return false, err
+		}
 		data, err = json.Marshal(snapshot)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	if err = s.saveSmartHistory(ctx, tx, host, agentID, snapshot, old.Disks, previousSequence, upload); err != nil {
-		return err
+	if err = s.saveSmartHistory(ctx, tx, host, agentID, snapshot, old.Disks, previousSnapshot.CollectionSequence, upload); err != nil {
+		return false, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_disk_health_latest(agent_id,snapshot,received_at,stream_generation)
 VALUES($1,$2::jsonb,$3,NULLIF($4::bigint,0)) ON CONFLICT(agent_id) DO UPDATE SET
 received_at=EXCLUDED.received_at,snapshot=EXCLUDED.snapshot,stream_generation=EXCLUDED.stream_generation`, agentID, string(data), upload.ReceivedAt, upload.Generation); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-func setSmartReceipts(snapshot *diskhealth.Snapshot, previous []diskhealth.Disk, received time.Time) {
-	byID := make(map[string]diskhealth.Disk, len(previous))
-	for _, disk := range previous {
+func setSmartReceipts(ctx context.Context, tx *sql.Tx, agentID string, upload SmartUpload, snapshot *diskhealth.Snapshot, previous diskhealth.Snapshot) error {
+	byID := make(map[string]diskhealth.Disk, len(previous.Disks))
+	for _, disk := range previous.Disks {
 		byID[disk.ID] = disk
 	}
 	for i := range snapshot.Disks {
 		disk := &snapshot.Disks[i]
 		old := byID[disk.ID]
-		disk.FullReceivedAt, disk.TemperatureReceivedAt = nil, nil
+		receipt := func(family string, sequence, prior int64, received *time.Time) (*time.Time, error) {
+			if sequence > previous.CollectionSequence {
+				return &upload.ReceivedAt, nil
+			}
+			if sequence == prior && received != nil && snapshot.PolicyRevision == previous.PolicyRevision {
+				return received, nil
+			}
+			// A discovery gap can remove this disk from the latest snapshot.
+			// Recover the original receipt, never extend a cached reading's life.
+			var original time.Time
+			err := tx.QueryRowContext(ctx, `SELECT received_at FROM disk_health_samples
+WHERE agent_id=$1 AND device_id=$2 AND stream_generation=$3 AND sample_sequence=$4 AND family=$5 AND policy_revision=$6`,
+				agentID, disk.ID, upload.Generation, sequence, family, snapshot.PolicyRevision).Scan(&original)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			return &original, err
+		}
+		var err error
 		if disk.FullSequence > 0 {
-			disk.FullReceivedAt = &received
-			if disk.FullSequence == old.FullSequence && old.FullReceivedAt != nil {
-				disk.FullReceivedAt = old.FullReceivedAt
+			disk.FullReceivedAt, err = receipt("full", disk.FullSequence, old.FullSequence, old.FullReceivedAt)
+			if err != nil {
+				return err
+			}
+			if disk.FullReceivedAt == nil {
+				disk.ExpiresAt = nil
 			}
 		}
 		if disk.TemperatureSequence > 0 && disk.TemperatureStatus == "ok" {
-			disk.TemperatureReceivedAt = &received
-			if disk.TemperatureSequence == old.TemperatureSequence && old.TemperatureReceivedAt != nil {
-				disk.TemperatureReceivedAt = old.TemperatureReceivedAt
+			disk.TemperatureReceivedAt, err = receipt("temperature", disk.TemperatureSequence, old.TemperatureSequence, old.TemperatureReceivedAt)
+			if err != nil {
+				return err
+			}
+			if disk.TemperatureReceivedAt == nil {
+				disk.TemperatureExpiresAt = nil
 			}
 		}
 	}
+	return nil
 }
 
 func (s *Store) Smart(ctx context.Context, host idgen.ID) (SmartCurrent, error) {

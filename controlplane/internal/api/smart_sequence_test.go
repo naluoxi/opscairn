@@ -54,9 +54,10 @@ func TestSmartSequenceCurrentHistoryAndTemperature(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return store.SaveSmartUpload(ctx, agent, raw, inventory.SmartUpload{
+		_, err = store.SaveSmartUpload(ctx, agent, raw, inventory.SmartUpload{
 			Generation: generation, Sequence: envelope.Add(1), Sequenced: true, ReceivedAt: receipt,
 		})
+		return err
 	}
 	save := func(generation, sequence, observedSequence int64, receipt, observed time.Time, temp string) {
 		t.Helper()
@@ -178,5 +179,34 @@ FROM disk_health_samples WHERE agent_id=$1 AND (stream_generation=$3 OR sample_s
 WHERE agent_id=$1 AND stream_generation=$2 AND sample_sequence=6 AND received_at=$3`,
 		agent, nextGeneration, at1012.Add(time.Second)).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("first receipt of a cached observation was not recorded once per family: %d (%v)", count, err)
+	}
+
+	// Discovery can temporarily lose the device without invalidating the
+	// Agent's cached full reading or temperature.
+	missing, err := json.Marshal(diskhealth.Snapshot{
+		Status: "unavailable", PolicyRevision: 1, CollectionSequence: 9, SampledAt: at1012.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := api.inventory.SaveSmartUpload(ctx, agent, missing, inventory.SmartUpload{
+		Generation: nextGeneration, Sequence: envelope.Add(1), Sequenced: true, ReceivedAt: at1012.Add(time.Minute),
+	})
+	if err != nil || !stored {
+		t.Fatalf("record discovery failure: stored=%t err=%v", stored, err)
+	}
+	save(nextGeneration, 10, 6, at1012.Add(2*time.Minute), at1012, "46")
+	recovered := readCurrent().Snapshot.Disks[0]
+	if recovered.FullReceivedAt == nil || !recovered.FullReceivedAt.Equal(at1012.Add(time.Second)) ||
+		recovered.TemperatureReceivedAt == nil || !recovered.TemperatureReceivedAt.Equal(at1012.Add(time.Second)) {
+		t.Fatalf("discovery recovery refreshed a cached reading: %+v", recovered)
+	}
+	// No matching history for this old sequence. A fast Agent clock must
+	// not make an unverified reading look fresh.
+	save(nextGeneration, 11, 5, at1012.Add(3*time.Minute), time.Now().Add(time.Hour), "44")
+	unknown := readCurrent().Snapshot.Disks[0]
+	if !unknown.Stale || unknown.ExpiresAt != nil || unknown.TemperatureExpiresAt != nil ||
+		unknown.FullReceivedAt != nil || unknown.TemperatureReceivedAt != nil {
+		t.Fatalf("recovered a receipt for an unknown sample: %+v", unknown)
 	}
 }

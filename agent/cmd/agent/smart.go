@@ -42,7 +42,7 @@ type smartSession struct {
 func init() {
 	if smartcollector.Supported() {
 		agentCapabilities = append(agentCapabilities, diskhealth.Capability, diskhealth.PolicyCapability,
-			diskhealth.LeaseCapability, diskhealth.ObservationSequenceCapability)
+			diskhealth.LeaseCapability, diskhealth.ObservationSequenceCapability, diskhealth.SnapshotSyncCapability)
 	}
 }
 
@@ -248,11 +248,22 @@ func (s *smartSession) begin() (context.Context, func(), bool) {
 	return context.WithValue(s.ctx, smartRevisionKey{}, s.revision), s.readers.Done, true
 }
 
-func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byte, session *smartSession) {
+const smartPollInterval = 5 * time.Second
+
+// Use the scheduled tick for resync only. Small timer jitter must not defer
+// the twelfth poll, and a slow read may have skipped one or more ticks.
+func smartPollTime(start, tick time.Time) time.Time {
+	return start.Add(tick.Sub(start).Round(smartPollInterval))
+}
+
+func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- smartUpload, session *smartSession, syncSnapshots bool) {
 	if !smartcollector.Supported() {
 		return
 	}
-	tick := time.NewTicker(5 * time.Second)
+	var snapshots smartSnapshotSync
+	start := time.Now()
+	at := start
+	tick := time.NewTicker(smartPollInterval)
 	defer tick.Stop()
 	for {
 		if allowed, done, ok := session.begin(); ok {
@@ -260,10 +271,9 @@ func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byt
 			snapshot := smartCollector.Poll(sample)
 			snapshot.PolicyRevision, _ = allowed.Value(smartRevisionKey{}).(int64)
 			cancel()
-			data, err := json.Marshal(snapshot)
-			if err == nil && allowed.Err() == nil && len(data) <= diskhealth.MaxBytes {
+			if upload, ok := snapshots.prepare(allowed, snapshot, at, syncSnapshots); ok {
 				select {
-				case output <- data:
+				case output <- upload:
 				case <-allowed.Done():
 				}
 			}
@@ -274,7 +284,8 @@ func collectSmart(ctx context.Context, stop <-chan struct{}, output chan<- []byt
 			return
 		case <-stop:
 			return
-		case <-tick.C:
+		case tickAt := <-tick.C:
+			at = smartPollTime(start, tickAt)
 		}
 	}
 }
