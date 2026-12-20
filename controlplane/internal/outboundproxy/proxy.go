@@ -150,6 +150,12 @@ func (c Config) Client(base *http.Client) (*http.Client, func(), error) {
 		proxy.User = url.UserPassword(c.view.Username, c.password)
 	}
 	transport := t.Clone()
+	// Clone initializes automatic HTTP/2 on t and copies its TLS config,
+	// but not the automatic h2 handler. The copied config would otherwise
+	// suppress HTTP/2 setup while still advertising h2 during TLS.
+	if transport.Protocols == nil && transport.TLSNextProto == nil && t.TLSNextProto["h2"] != nil {
+		transport.ForceAttemptHTTP2 = true
+	}
 	transport.Proxy = http.ProxyURL(proxy)
 	client := *base
 	client.Transport = transport
