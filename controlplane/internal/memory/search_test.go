@@ -8,7 +8,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -47,8 +46,8 @@ func TestHybridMemoryKeywords(t *testing.T) {
 			t.Fatal("accepted invalid query")
 		}
 	}
-	if got := indexContent("摘要", strings.Repeat("字", 4000)); !utf8.ValidString(got) || len(got) > 8000 {
-		t.Fatal("truncating index content must preserve UTF-8")
+	if got := joinContent("摘要", strings.Repeat("字", 4000)); got != "摘要\n"+strings.Repeat("字", 4000) {
+		t.Fatal("index must include the entire legacy body")
 	}
 }
 

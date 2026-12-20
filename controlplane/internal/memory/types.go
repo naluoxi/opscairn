@@ -63,6 +63,13 @@ type Entry struct {
 	Source           Source     `json:"source"`
 }
 
+func joinContent(summary, body string) string {
+	if body == "" {
+		return summary
+	}
+	return summary + "\n" + body
+}
+
 type ListOptions struct {
 	Kind           string
 	HostID         idgen.ID

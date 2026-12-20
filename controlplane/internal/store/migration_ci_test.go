@@ -631,3 +631,43 @@ func TestCIMigrationComparisonDetectsDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestCIMigrationMemoryContent(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	old := fstest.MapFS{}
+	names, err := fs.Glob(files, "migrations/00[0-6]_*.sql")
+	if err != nil || len(names) != 7 {
+		t.Fatalf("pre-upgrade migrations: %v, %v", names, err)
+	}
+	for _, name := range names {
+		raw, err := fs.ReadFile(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: raw}
+	}
+	ciMigrate(t, db, old)
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash,role) VALUES(1,'owner','unused','user');
+INSERT INTO memory_entries(id,kind,owner_id,summary,body,source)
+VALUES (1,'personal',1,'a',repeat('x',7998),'{}'),(2,'personal',1,'b',repeat('x',7999),'{}');
+INSERT INTO memory_embedding_indexes(entry_id,entry_version,config_version,status,embedding,dimensions)
+SELECT id,1,1,'ready','[1,0]',2 FROM memory_entries;
+ALTER TABLE schema_migrations ADD CONSTRAINT reject_memory_version CHECK(version < 7)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM memory_embedding_indexes WHERE status='ready'", 2)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_memory_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM memory_entries WHERE version=1 AND length(body)=7997+id", 2)
+	ciCount(t, db, "SELECT count(*) FROM memory_embedding_indexes WHERE entry_id=1 AND status='ready'", 1)
+	ciCount(t, db, "SELECT count(*) FROM memory_embedding_indexes WHERE entry_id=2 AND status='pending' AND embedding IS NULL", 1)
+	ciMustExec(t, db, "UPDATE memory_entries SET summary=repeat('x',2048),body='' WHERE id=1")
+	if _, err := db.Exec("UPDATE memory_entries SET summary=repeat('x',2049) WHERE id=1"); err == nil {
+		t.Fatal("database accepted an oversized entry")
+	}
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+}

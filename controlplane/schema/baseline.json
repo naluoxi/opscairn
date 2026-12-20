@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 6,
-  "schema_sha256": "4eed14664c84cc926220057232b9fd43c3635b2c90ed126e625a4361f94011d2",
+  "version": 7,
+  "schema_sha256": "0a356b3a9c77ea87204812cf7a64d2aec0735183889ef71ea47f0f75a74c52a7",
   "migrations": [
     {
       "version": 0,
@@ -37,6 +37,11 @@
       "version": 6,
       "name": "006_transport_connection_counts",
       "sha256": "90c9d955d5d3a77a72ac39c03015ffdcb993f8a4d0c93fd94f4d91b39ff28c0a"
+    },
+    {
+      "version": 7,
+      "name": "007_memory_content",
+      "sha256": "baf66859d69b4af55f1207f1b6b58bc1ca27a542e095d17a1b6950e5a42d9874"
     }
   ]
 }

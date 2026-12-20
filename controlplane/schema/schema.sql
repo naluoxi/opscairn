@@ -637,7 +637,7 @@ CREATE TABLE memory_entries (
     CONSTRAINT memory_entries_fact_type_check CHECK ((fact_type = ANY (ARRAY['fact'::text, 'historical'::text, 'hypothesis'::text]))),
     CONSTRAINT memory_entries_kind_check CHECK ((kind = ANY (ARRAY['machine'::text, 'personal'::text, 'environment'::text]))),
     CONSTRAINT memory_entries_source_check CHECK ((jsonb_typeof(source) = 'object'::text)),
-    CONSTRAINT memory_entries_summary_check CHECK (((length(btrim(summary)) > 0) AND (octet_length(summary) <= 1024))),
+    CONSTRAINT memory_entries_summary_check CHECK (((length(btrim(summary)) > 0) AND (octet_length(summary) <= 2048))),
     CONSTRAINT memory_entries_version_check CHECK ((version > 0))
 );
 
