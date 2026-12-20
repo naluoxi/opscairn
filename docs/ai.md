@@ -66,9 +66,9 @@ The Agent file reader can open authorized application configuration files such a
 | Machine | Admins, and users who can view the host | Admins | Paths, services and notes about one host |
 | Environment | Admins, and the users an entry is shared with | Admins | Facts that span systems, such as which database a service reads from |
 
-Manage entries under **Memory**. The assistant can search and save entries within the same permissions. Each entry has a summary, an optional body and a nature: **Fact**, **Historical conclusion** or **Speculation pending verification**. Earlier versions are kept.
+Manage entries under **Memory**. The assistant can search and save entries within the same permissions. Each entry records a **Fact**, **Historical conclusion** or **Speculation pending verification**. New and edited entries are limited to 2,048 UTF-8 bytes. Older summaries and bodies appear together. You can still read and restore longer entries in full.
 
-Keyword search works out of the box. For semantic search, enable the `vector` extension in the Panel's database ([see Installation](install.md#next-steps)) and configure an OpenAI-compatible embedding model under **Settings → Memory vector model**. The embedding provider receives the memory text and your search queries.
+Keyword search works out of the box. For semantic search, enable the `vector` extension in the Panel's database ([see Installation](install.md#next-steps)) and configure an OpenAI-compatible embedding model under **Settings → Memory vector model**. The embedding provider receives the full memory text and your search queries. After upgrading, entries previously indexed only in part are queued for reindexing. Keyword search remains available if the provider rejects a long entry.
 
 ## Examples
 
