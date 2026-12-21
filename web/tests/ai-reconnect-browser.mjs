@@ -19,6 +19,7 @@ const responses = new Map([
     reasoning_summary: '', created_at: '2026-11-24T10:00:00Z', usage: {},
   }]],
   ['/api/ai/conversations/1/execution', { mode: 'request', mode_version: '1', operations: [] }],
+  ['/api/ai/conversations/1/execution/private-inputs', []],
   ['/api/ai/conversations/1/inputs', []],
 ])
 
@@ -262,6 +263,7 @@ try {
     const copilot = view === 'copilot'
     const firstIndex = streams.length
     const page = await browser.newPage({
+      locale: 'zh-CN',
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 850 },
       isMobile: mobile,
       hasTouch: mobile,
@@ -325,8 +327,8 @@ try {
     }
     await verifyPosition()
     assert.equal(await status.getByRole('button').count(), 0)
-    const spinner = pill.locator('.execution-reconnect-spinner')
-    assert.match(await spinner.evaluate(node => getComputedStyle(node).animationName), /^execution-reconnect-spin/)
+    const spinner = pill.locator('.execution-spinner')
+    assert.match(await spinner.evaluate(node => getComputedStyle(node).animationName), /^execution-spin/)
     assert.match(await spinner.evaluate(node => getComputedStyle(node).borderInlineEndColor), /transparent|rgba\(0, 0, 0, 0\)/)
     if (evidenceDir) {
       const target = copilot ? page.locator('.workspace-copilot') : page
