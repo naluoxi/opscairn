@@ -92,9 +92,9 @@ Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储�
 
 ## 截图
 
-![AI 助手核对销售简报与订单明细，找出漏计的两笔订单](docs/assets/zh-CN/ai-assistant.webp)
+![仪表盘展示资产状态、网络趋势、流量排名和监控告警](docs/assets/zh-CN/monitoring.webp)
 
-![监控总览，六台主机在线](docs/assets/zh-CN/monitoring.webp)
+![AI 助手核对销售简报与订单明细，找出漏计的两笔订单](docs/assets/zh-CN/ai-assistant.webp)
 
 <table>
   <tr>

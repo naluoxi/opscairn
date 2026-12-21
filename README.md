@@ -92,9 +92,9 @@ The Panel runs as a single container, serves the console and API, and stores its
 
 ## Screenshots
 
-![The AI assistant confirms two missing orders with a read-only SQL query](docs/assets/en/ai-assistant.webp)
+![Dashboard showing asset status, network traffic, traffic rankings and monitoring alerts](docs/assets/en/monitoring.webp)
 
-![Monitoring overview with six hosts](docs/assets/en/monitoring.webp)
+![The AI assistant confirms two missing orders with a read-only SQL query](docs/assets/en/ai-assistant.webp)
 
 <table>
   <tr>
