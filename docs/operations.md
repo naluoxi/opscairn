@@ -21,7 +21,7 @@ A complete backup has four parts:
 | `compose.yaml` and `config.yaml` | The deployment itself |
 | `.env` | `CREDENTIALS_MASTER_KEY` and the database password |
 
-`.env` does not change after installation. Store it once, apart from the regular backups, for example in a password manager. Anyone who has both the database dump and the key can decrypt every stored credential.
+Back up `.env` after each change. Store it separately from regular backups, for example in a password manager. Anyone who has both the database dump and the key can decrypt every stored credential.
 
 This script stops the Panel briefly so that the database dump and the volume archive match. PostgreSQL keeps running.
 
@@ -70,16 +70,26 @@ Test restores regularly on a separate machine to confirm that the backups are us
 
 ## Upgrade
 
-1. Back up.
-2. Change the tag in `OPSCAIRN_IMAGE` in `.env`, then pull the image and recreate the Panel:
+When upgrading from v0.1.1 to v0.2.0, update the Panel first, then the Agents. Keep the same Compose project, volumes, `config.yaml`, database password and credentials master key.
+
+If you use semantic search, the Panel queues active memories that were previously indexed only in part. Before upgrading, confirm that your embedding provider can receive the [full contents of those memories](ai.md#memory).
+
+1. [Back up the deployment](#back-up). The backup script above restarts the Panel on exit.
+2. Compare your configuration with the [v0.2.0 Compose template](https://github.com/naluoxi/opscairn/blob/v0.2.0/deploy/compose.yaml). Keep your custom ports and mounts and apply these changes.
+   - In `postgres.healthcheck`, set `interval` to `60s` and `retries` to `3`.
+   - Remove `platform: linux/amd64` from `controlplane` so Docker selects the host architecture.
+   - Set `controlplane.depends_on.postgres.condition` to `service_started` and add `stop_grace_period: 45s` under `controlplane`.
+3. Change the tag in `OPSCAIRN_IMAGE` in `.env` to `v0.2.0`. Check the configuration and pull the image before stopping the old Panel. The health check change recreates the PostgreSQL container using its existing volume.
 
    ```sh
+   docker compose config --quiet
    docker compose pull controlplane
+   docker compose stop controlplane
    docker compose up -d controlplane
    ```
 
-3. The Panel applies database migrations when it starts. Check `docker compose logs controlplane` and `/api/healthz`, then sign in.
-4. When a host's **Agent** tab offers **View update command**, run that command on the host.
+4. The Panel applies database migrations on startup. Check `docker compose logs controlplane` and confirm that `/api/healthz` returns `ok`. Sign in and check your assets and monitoring history.
+5. For each Agent that lacks remote update support, select **View update command** on the host’s **Agent** tab. Run the newly generated command on that host for the [first manual update](agents.md#manual-updates-and-migration).
 
 There is no downgrade. To go back, restore the pre-upgrade backup with the previous image.
 

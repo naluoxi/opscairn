@@ -21,7 +21,7 @@ Agent 每 3 秒采样，Panel 实时显示、每分钟保存。请用 `docker co
 | `compose.yaml` 和 `config.yaml` | 部署配置 |
 | `.env` | `CREDENTIALS_MASTER_KEY` 和数据库密码 |
 
-`.env` 在安装后不再变化，单独备份一次即可，例如保存在密码管理器中，并与日常备份分开存放。同时持有数据库备份和该密钥的人可以解密所有已保存的凭据。
+每次修改 `.env` 后请单独备份，例如保存在密码管理器中，与日常备份分开存放。同时持有数据库备份和该密钥的人可以解密所有已保存的凭据。
 
 以下脚本会短暂停止 Panel，使数据库备份与数据卷归档对应同一时间点。PostgreSQL 保持运行。
 
@@ -70,16 +70,26 @@ echo "Backup written to $dir"
 
 ## 升级
 
-1. 执行备份。
-2. 修改 `.env` 中 `OPSCAIRN_IMAGE` 的版本号，然后拉取镜像并重新创建 Panel 容器：
+从 v0.1.1 升级到 v0.2.0 时，先更新 Panel，再更新 Agent。请在原 Compose 项目中操作，保留原有数据卷、`config.yaml`、数据库密码和凭据主密钥。
+
+启用了记忆向量检索时，升级会让之前只索引了开头的有效记忆重新排队。嵌入服务将收到[完整记忆内容](ai.md#记忆)，请在升级前确认服务商可以处理这些数据。
+
+1. 完成[备份](#备份)。上面的备份脚本退出时会重新启动 Panel。
+2. 对照 [v0.2.0 的 Compose 模板](https://github.com/naluoxi/opscairn/blob/v0.2.0/deploy/compose.yaml) 合并以下改动，保留自定义端口和挂载。
+   - `postgres.healthcheck` 的 `interval` 改为 `60s`，`retries` 改为 `3`。
+   - 删除 `controlplane` 下的 `platform: linux/amd64`，让 Docker 选择主机架构。
+   - 将 `controlplane.depends_on.postgres.condition` 改为 `service_started`，并在 `controlplane` 下设置 `stop_grace_period: 45s`。
+3. 将 `.env` 中 `OPSCAIRN_IMAGE` 的标签改为 `v0.2.0`。先验证配置并拉取镜像，再停止旧 Panel 并应用变更。健康检查变更会重建 PostgreSQL 容器，数据仍在原卷中。
 
    ```sh
+   docker compose config --quiet
    docker compose pull controlplane
+   docker compose stop controlplane
    docker compose up -d controlplane
    ```
 
-3. Panel 启动时自动执行数据库迁移。检查 `docker compose logs controlplane` 和 `/api/healthz` 后登录确认。
-4. 主机的 **Agent** 页显示**查看更新命令**时，在该主机上执行此命令。
+4. Panel 启动时自动执行数据库迁移。检查 `docker compose logs controlplane`，确认 `/api/healthz` 返回 `ok`，再登录核对资产和监控历史。
+5. 对于不支持远程升级的旧 Agent，请在主机的 **Agent** 页点击**查看更新命令**，在目标主机上执行新生成的命令，[手动更新一次](agents.md#手动更新与旧版迁移)。
 
 升级不支持回退。如需恢复到旧版本，须使用旧镜像恢复升级前的备份。
 

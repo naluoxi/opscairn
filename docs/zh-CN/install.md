@@ -8,7 +8,7 @@
 
 | 位置 | 要求 |
 | --- | --- |
-| Panel 主机 | x86-64 Linux，安装 Docker Engine、Docker Compose v2、curl 和 OpenSSL，具有固定的局域网地址 |
+| Panel 主机 | x86-64 或 ARM64 Linux，安装 Docker Engine、Docker Compose v2 或更高版本、curl 和 OpenSSL，具有固定的局域网地址 |
 | 受管主机 | Linux、macOS 或 Windows，各平台的要求见 [Agent](agents.md) |
 | 网络 | 浏览器和受管主机可以访问 Panel 的 TCP 8080 端口，受管主机还需要能访问 TCP 9091 端口 |
 
@@ -19,7 +19,7 @@
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
 ```
 
 该文件定义了两个服务：`postgres`（包含 pgvector 扩展的 PostgreSQL 17）和 `controlplane`（Panel）。两个端口仅发布在下一步设置的地址上。
@@ -34,7 +34,7 @@ PANEL_IP=192.168.1.20
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -57,7 +57,7 @@ EOF
 
 `.env` 由 Docker Compose 读取：
 
-- `OPSCAIRN_IMAGE`：Panel 镜像。升级时修改此处的版本号。
+- `OPSCAIRN_IMAGE`：Panel 镜像。也可使用 Docker Hub 上的 `naluoxi/opscairn:v0.2.0`。已有部署请参阅[升级指南](operations.md#升级)。
 - `OPSCAIRN_LAN_IP`：8080 和 9091 端口的发布地址。
 - `DATABASE_PASSWORD`：Panel 数据库账号的密码。
 - `CREDENTIALS_MASTER_KEY`：加密 Panel 保存的全部机密，包括 SSH 和数据库密码、模型 API Key、TOTP 密钥等。**请将其备份到 Panel 主机以外的位置。** 缺少原密钥时，恢复后的 Panel 无法解密这些数据。
@@ -89,7 +89,7 @@ docker compose logs controlplane | grep -A1 admin
 ## 4. 接入第一台主机
 
 1. 打开**资产管理**，添加主机，进入该主机的 **Agent** 页。
-2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。脚本校验安装包的 SHA-256，然后通过 9091 端口完成注册。从 v0.2.0-rc.2 起，主机从 [GitHub Releases](agents.md#安装) 下载脚本和安装包。
+2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。脚本校验安装包的 SHA-256，然后通过 9091 端口完成注册。主机从 [GitHub Releases](agents.md#安装) 下载脚本和安装包。
 3. 数秒后主机显示为在线，**仪表盘**中开始显示其指标。
 
 如果安装文件可以下载但主机始终离线，请确认目标主机能够访问 `agent_endpoint`，且该地址已列入 `tls_sans`。在 Linux 上可通过 `sudo journalctl -u opscairn-agent -n 50` 查看 Agent 日志。
@@ -120,12 +120,12 @@ docker buildx build --load \
 
 ## 离线安装
 
-在可以联网的机器上拉取并导出两个镜像：
+在可以联网的机器上按目标主机的架构拉取并导出两个镜像。目标主机为 ARM64 时，将下面两处 `linux/amd64` 改为 `linux/arm64`。这一步只准备 Panel 和数据库，安装 Agent 仍需访问[发布文件](agents.md#安装)。
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.1.1
+docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.2.0
 docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
-docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.1.1 pgvector/pgvector:0.8.7-pg17-bookworm
+docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.2.0 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
 将 `opscairn-images.tar` 和 `compose.yaml` 复制到 Panel 主机，执行 `docker image load -i opscairn-images.tar`，然后按第 2、3 步操作，启动时使用 `docker compose up -d --pull never`。

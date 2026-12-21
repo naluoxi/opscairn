@@ -28,6 +28,14 @@ Monitor your servers, access remote terminals and desktops, manage files and con
 
 The built-in AI assistant works alongside you, using the same host and database tools to investigate issues and carry out operations. Bring your own AI models, stay in control of what the assistant can access and execute, and follow its actions directly in the conversation.
 
+## What’s new in v0.2.0
+
+- The [dashboard](docs/hosts.md#monitoring) shows live network rates, 24-hour traffic rankings and unresolved alerts.
+- [Agent updates](docs/agents.md#update) can wait for idle hosts or start immediately. You can control automatic updates per host.
+- [Private input](docs/ai.md#private-input) lets you pass credentials to a Linux or macOS Agent without sending their values to the models during delivery.
+
+Already running OpsCairn? Follow the [upgrade guide](docs/operations.md#upgrade) before updating your Agents.
+
 <a id="quick-start"></a>
 
 ## Installation
@@ -35,19 +43,19 @@ The built-in AI assistant works alongside you, using the same host and database 
 > [!WARNING]
 > OpsCairn is an early-stage project. Start in a homelab or an isolated test environment. We do not recommend using it in production or to manage critical systems without a thorough code review and deployment validation.
 
-You need a Linux x86-64 host with Docker Engine, Docker Compose v2, curl and OpenSSL. Run the following on that host, with `PANEL_IP` set to its LAN address:
+You need an x86-64 or ARM64 Linux host with Docker Engine, Docker Compose v2 or later, curl and OpenSSL. Run the following on that host, with `PANEL_IP` set to its LAN address:
 
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -80,7 +88,7 @@ The last command prints the initial password for `admin`. Open `http://<PANEL_IP
 
 Back up `.env` to a location outside the Panel host. Without the original `CREDENTIALS_MASTER_KEY`, the Panel cannot decrypt the credentials it stores. The [installation guide](docs/install.md) explains each step and covers building from source and offline installation.
 
-The Panel runs as a single container, serves the console and API, and stores its data in PostgreSQL. Agents connect out to the Panel over mutual TLS; hosts without an Agent can also be managed over SSH. The Panel runs in Docker on Linux x86-64; Agents support seven platform combinations, as described in the [Agent guide](docs/agents.md).
+The Panel runs as a single container, serves the console and API, and stores its data in PostgreSQL. Agents connect out to the Panel over mutual TLS; hosts without an Agent can also be managed over SSH. The [Agent guide](docs/agents.md) covers seven platform combinations across Linux, macOS and Windows.
 
 ## Screenshots
 
