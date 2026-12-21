@@ -35,6 +35,7 @@ function htmlText(html: string): string {
     ALLOWED_ATTR: [],
     RETURN_DOM_FRAGMENT: true,
   })
+  if (!fragment) return ''
   for (const br of fragment.querySelectorAll('br')) br.replaceWith(' ')
   const first = [...fragment.children].find(element => element.textContent?.trim())
   return (first ?? fragment).textContent ?? ''
