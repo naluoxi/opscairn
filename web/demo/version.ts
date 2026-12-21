@@ -1,1 +1,1 @@
-export const demoProductVersion = 'v0.1.1'
+export const demoProductVersion = 'v0.2.0'
