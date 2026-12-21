@@ -85,13 +85,15 @@ if (-not $EnrollmentToken -or $EnrollmentToken.Length -eq 0) {
     throw (Get-InstallText '请输入一次性注册令牌。' 'The one-time enrollment token is required.')
 }
 
-# Windows PowerShell treats native stderr as errors, even on successful enrollment.
 function Invoke-AgentEnrollment([string]$CaFile, [string]$Failure) {
     $extra = @()
     if ($ReplaceAgentId) { $extra = @('-replace-agent', $ReplaceAgentId) }
     $ErrorActionPreference = 'Continue'
+    # Redirected stderr can clear $? in Windows PowerShell 5.1. A failed launch
+    # can leave the previous native exit code intact, so require a fresh zero.
+    $global:LASTEXITCODE = $null
     $log = & $stage '-endpoint' $Endpoint '-ca' $CaFile '-state' $state '-token' $tokenText @extra '-enroll-only' 2>&1
-    if (-not $? -or $LASTEXITCODE -ne 0) {
+    if ($global:LASTEXITCODE -ne 0) {
         throw "$Failure $log"
     }
 }
