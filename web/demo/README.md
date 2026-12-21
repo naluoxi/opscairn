@@ -1,6 +1,6 @@
 # OpsCairn interactive demo
 
-The demo targets the published `v0.1.1` source at `d98bf79b618e77ee50710b17d2700f135406ca1e`. The separate Vite entry loads the Vue console from the same checkout. It installs a browser-local Axios adapter, Fetch responses for streaming APIs, and an in-memory WebSocket implementation before importing the console.
+The demo targets `v0.2.0`. The toolbar and simulated Agents share the release tag defined in [version.ts](version.ts). The separate Vite entry loads the Vue console from the same checkout. It installs a browser-local Axios adapter, Fetch responses for streaming APIs, and an in-memory WebSocket implementation before importing the console.
 
 The Demo Vite configuration substitutes `src/consoleRuntime.ts` and `src/utils/transportAdapter.ts`. The runtime substitution supplies the optional banner, suggestions and monitoring links, plus a route allowlist and presentation defaults. `ConsoleContextLink` and the host connection buttons use the runtime's navigation behavior so Demo workspaces and conversations keep their browser-local state. The regular configuration keeps the product's native new-tab behavior, Axios defaults and existing auth guards.
 

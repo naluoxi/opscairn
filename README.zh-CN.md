@@ -28,6 +28,14 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 
 内置 AI 助手能够调用主机与数据库工具，协助分析问题并执行运维操作。支持自主接入 AI 模型，灵活控制助手的资源访问与操作权限，整个执行过程在对话中清晰可见。
 
+## v0.2.0 新功能
+
+- 在[仪表盘](docs/zh-CN/hosts.md#监控)查看实时网络速率、过去 24 小时的流量排名和未恢复告警。
+- [Agent 升级](docs/zh-CN/agents.md#更新)可以等主机空闲时自动执行，也可以立即开始。每台主机都能单独开关自动升级。
+- 通过[私密输入](docs/zh-CN/ai.md#私密输入)向 Linux 或 macOS Agent 交付凭据，交付时主模型和审查模型都看不到凭据原值。
+
+已有部署请先按[升级指南](docs/zh-CN/operations.md#升级)更新 Panel，再更新 Agent。
+
 <a id="快速开始"></a>
 
 ## 安装
@@ -35,19 +43,19 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 > [!WARNING]
 > OpsCairn 目前处于早期阶段，建议先在 Homelab 或隔离测试环境中试用。在完成严格的代码审查和部署验证前，不建议将其用于生产环境或管理关键系统。
 
-准备一台安装了 Docker Engine、Docker Compose v2、curl 和 OpenSSL 的 x86-64 Linux 主机。将下面的 `PANEL_IP` 改为该主机的局域网地址，然后在该主机上执行：
+准备一台安装了 Docker Engine、Docker Compose v2 或更高版本、curl 和 OpenSSL 的 x86-64 或 ARM64 Linux 主机。将下面的 `PANEL_IP` 改为该主机的局域网地址，然后在该主机上执行：
 
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.1.1/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.1.1
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -80,13 +88,13 @@ docker compose logs controlplane | grep -A1 admin
 
 `CREDENTIALS_MASTER_KEY` 用于解密 Panel 保存的全部凭据，请将 `.env` 另行备份到 Panel 主机以外的位置。各步骤的说明，以及从源码构建和离线安装的方法，见[安装指南](docs/zh-CN/install.md)。
 
-Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储数据；Agent 通过双向 TLS 主动连接 Panel，也可以通过 SSH 管理没有 Agent 的主机。Panel 支持 Linux x86-64 Docker，Agent 支持七种平台组合，详见 [Agent 指南](docs/zh-CN/agents.md)。
+Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储数据；Agent 通过双向 TLS 主动连接 Panel，也可以通过 SSH 管理没有 Agent 的主机。Agent 支持 Linux、macOS 和 Windows 共七种平台组合，详见 [Agent 指南](docs/zh-CN/agents.md)。
 
 ## 截图
 
-![AI 助手核对销售简报与订单明细，找出漏计的两笔订单](docs/assets/zh-CN/ai-assistant.webp)
+![仪表盘展示资产状态、网络趋势、流量排名和监控告警](docs/assets/zh-CN/monitoring.webp)
 
-![监控总览，六台主机在线](docs/assets/zh-CN/monitoring.webp)
+![AI 助手核对销售简报与订单明细，找出漏计的两笔订单](docs/assets/zh-CN/ai-assistant.webp)
 
 <table>
   <tr>

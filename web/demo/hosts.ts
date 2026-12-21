@@ -110,20 +110,52 @@ export function setContainerState(container: DockerContainer, action: DockerActi
   }
 }
 
+// Interpolate repeatable values so overlapping history queries agree.
+function variation(seconds: number, period: number, seed: number) {
+  const position = seconds / period
+  const index = Math.floor(position)
+  const value = (i: number) => {
+    const n = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453
+    return 2 * (n - Math.floor(n)) - 1
+  }
+  const fraction = position - index
+  return value(index) * (1 - fraction) + value(index + 1) * fraction
+}
+
 function sample(asset: Asset, at: number) {
   const seconds = (at - started) / 1000
-  const shift = Math.sin(seconds / 8 + Number(asset.id)) * 5 + Math.sin(seconds / 3) * 2
-  const spike = asset.id === dockerHostID ? 44 * Math.exp(-Math.pow((seconds + 1080) / 160, 2)) : 0
-  const worker = asset.id === dockerHostID ? workerHistory.find(state => state.at <= at) : undefined
-  const workerLoad = worker?.state === 'exited' ? -10 : worker?.health === 'healthy' ? -4 : 0
+  const seed = Number(asset.id) * 10
+  const reports = asset.id === dockerHostID
+  // Report generation and image extraction add short bursts to the background work.
+  function demand(t: number) {
+    const worker = reports ? workerHistory.find(state => state.at <= started + t * 1000) : undefined
+    const workerLoad = worker?.state === 'exited' ? -10 : worker?.health === 'healthy' ? -4 : 0
+    const minutesAgo = -t / 60
+    const burst = (start: number, duration: number) => Math.max(0, Math.min(1,
+      (start - minutesAgo) * 2, (minutesAgo - start + duration) / 2))
+    const jobs = reports ? 21 * burst(275, 17) + 27 * burst(53, 17) + 42 * burst(16, 6) : 0
+    return asset.cpu + workerLoad + jobs + 10 * variation(t, 850, seed) + 9 * variation(t, 115, seed + 1)
+  }
+
+  const current = demand(seconds)
+  const cpu = Math.max(4, Math.min(97, current + 8 * variation(seconds, 9, seed + 2)))
+  // Approximate runnable work on four cores. Longer windows lag behind bursts.
+  const load1 = Math.max(0, current) / 25
+  let load5 = 0
+  let total = load1
+  for (let i = 1; i < 15; i++) {
+    total += Math.max(0, demand(seconds - i * 60)) / 25
+    if (i === 4) load5 = total / 5
+  }
+
+  const cache = reports && seconds >= -53 * 60 && seconds < -24 * 60 ? 5 : 0
+  const remainingImage = reports ? 4 * Math.max(0, Math.min(1, (-seconds / 60 - 10) / 6)) : 0
   return {
-    cpu: Math.max(4, Math.min(97, asset.cpu + shift + spike + workerLoad)),
-    memory: asset.memory + shift / 3,
-    disk: asset.disk + shift / 12,
-    swap: asset.id === dockerHostID ? 9 + shift / 3 : 0,
-    load1: (asset.cpu + shift + spike) / 20,
-    load5: asset.cpu / 23,
-    load15: asset.cpu / 27,
+    cpu,
+    memory: asset.memory + cache + 3 * variation(seconds, 1250, seed + 3) + variation(seconds, 200, seed + 4),
+    disk: asset.disk - remainingImage - Math.min(2, Math.max(0, Math.floor(-seconds / 3600)) * 0.1),
+    swap: reports ? 9 + variation(seconds, 4600, seed + 5) : 0,
+    load1, load5, load15: total / 15,
     tcp_connections: 11 + Number(asset.id) * 6,
     udp_connections: 2 + Number(asset.id),
     processes: 119 + Number(asset.id) * 9,

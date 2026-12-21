@@ -346,7 +346,7 @@ async function desktop() {
     assert.equal(await alerting.getAttribute('aria-pressed'), 'false')
     assert.equal(await page.locator('.monitor-card').count(), 6)
     assert.equal(await page.locator('html').getAttribute('lang'), 'en-US')
-    await text(page.locator('.demo-bar'), 'v0.1.1').waitFor()
+    await text(page.locator('.demo-bar'), 'v0.2.0').waitFor()
     await assertRegionTheme(page, false)
     await shot(page, 'demo-dashboard')
     await link(page, /bookshop-reports, Online, view monitoring details/).click()
@@ -489,13 +489,22 @@ async function desktop() {
       socket.onclose = event => resolve(event.code)
     })), 1008)
     const history = await page.evaluate(async () => {
-      const results = await Promise.all(['4', '5'].map(async host => {
+      const results = await Promise.all(['4', '5', '3'].map(async host => {
         const response = await fetch('/api/hosts/' + host + '/metrics')
         return response.json()
       }))
       const invalid = await fetch('/api/hosts/4/metrics?start=invalid')
-      return { storage: results[0], staging: results[1], invalid: invalid.status }
+      return { storage: results[0], staging: results[1], reports: results[2], invalid: invalid.status }
     })
+    const reports = history.reports.points.map(point => point.values)
+    for (const key of ['cpu', 'memory', 'disk', 'swap']) {
+      assert.ok(reports.every(point => point[key] >= 0 && point[key] <= 100))
+    }
+    for (const key of ['load1', 'load5', 'load15']) {
+      assert.ok(new Set(reports.map(point => point[key])).size > 1)
+    }
+    assert.ok(reports.some(point => point.disk < 80))
+    assert.ok(reports.at(-1).disk >= 80)
     assert.equal(history.invalid, 400)
     assert.equal(history.storage.max_retention_hours, 720)
     assert.ok(history.storage.points.length > 100 && history.storage.points.length <= 601)
