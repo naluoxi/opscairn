@@ -20,7 +20,7 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 The instructions cover Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
 
-In OpenCode, `opencode mcp list` can report `connected` before your session has loaded the tools. Start a fresh session and check for tools with the configured server prefix, usually `opscairn_`. Keep the existing connection and authorization.
+In OpenCode, check `opencode mcp list` first. Run `opencode mcp auth opscairn` only when the server needs authentication. If the server is already `connected` but tools are missing, start a fresh session and check for tools with the configured server prefix, usually `opscairn_`. Keep the existing connection and authorization.
 
 With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
 

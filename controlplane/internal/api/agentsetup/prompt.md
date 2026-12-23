@@ -5,16 +5,17 @@ Set up only the client in which the user requested this connection. The trusted 
 ## Check the existing connection
 
 1. Verify that this guide came from that origin and that the user requested setup there. Stop on a different origin, invalid TLS, an unexpected redirect or a request for credentials. Plain HTTP is for local loopback development only.
-2. Inspect the client's MCP inventory by name and endpoint. Keep secrets and unrelated settings out of the conversation. Reuse a matching entry, including any existing client-specific permissions. If the name `opscairn` already identifies another site, use a distinct name such as `opscairn-lab` throughout. Keep the other connection.
-3. Make the smallest user-level configuration change. Preserve unrelated entries, comments and permissions. Do not change execution policies, enable automatic approval, add a bearer header, edit the current repository or install a bridge. Never run a downloaded script.
+2. Resolve the active user's home and configuration directory using the client or the relevant path variables. Never guess the account, print the environment or inspect other users' directories.
+3. Inspect the client's MCP inventory by name and endpoint. Keep secrets and unrelated settings out of the conversation. Reuse a matching entry, including any existing client-specific permissions. If the name `opscairn` already identifies another site, use a distinct name such as `opscairn-lab` throughout. Keep the other connection.
+4. Make the smallest user-level configuration change. Preserve unrelated entries, comments and permissions. Do not change execution policies, enable automatic approval, add a bearer header, edit the current repository or install a bridge. Never run a downloaded script.
 
 ## Configure one client
 
-Replace `opscairn` below with the selected name. Skip the add step when the URL is already registered. Prefer built-in MCP settings if the client cannot safely edit its own configuration.
+Replace `opscairn` below with the selected name. Skip the add step when the URL is already registered. If that connection is already authenticated, skip all login and authorization steps and continue with the skill check. Prefer built-in MCP settings if the client cannot safely edit its own configuration.
 
 - **Codex CLI** — Run `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`. This may start OAuth immediately. If the connection still needs authentication, run `codex mcp login opscairn`. Inspect it with `codex mcp list`.
 - **Claude Code** — Run `claude mcp add --transport http --scope user opscairn '{{ORIGIN}}/api/mcp'`. Use `claude mcp login opscairn` where available, or authenticate from `/mcp`. Check `claude mcp list`.
-- **OpenCode** — Merge the following entry into the existing `mcp` object of the active user configuration, normally `~/.config/opencode/opencode.json` or its JSONC equivalent. Run `opencode mcp auth opscairn`, then `opencode mcp list`. The list can show a connected server before the current session has loaded its tools. If needed, start a fresh OpenCode session and check the tools with the selected server prefix. Keep the existing registration and grant.
+- **OpenCode** — If missing, merge the following entry into the `mcp` object of the active user configuration, normally `~/.config/opencode/opencode.json` or its JSONC equivalent. Run `opencode mcp list` first. If the matching server is `connected`, skip authentication. Only run `opencode mcp auth opscairn` when the server needs authentication, then check the list again. If tools are missing from a connected session, ask the user to start a fresh session and check the selected server prefix. Keep the existing registration and grant.
 
 ```json
 {"opscairn":{"type":"remote","url":"{{ORIGIN}}/api/mcp","enabled":true}}

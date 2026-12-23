@@ -22,7 +22,7 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 指引覆盖 Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
 
-在 OpenCode 里，`opencode mcp list` 显示 `connected` 时，当前会话可能还没加载工具。新开一个会话，检查是否出现带服务名前缀的工具，默认前缀为 `opscairn_`。保留原有连接和授权即可。
+在 OpenCode 里先运行 `opencode mcp list`，仅在提示需要认证时运行 `opencode mcp auth opscairn`。如果已显示 `connected` 但工具还没加载，保留现有连接和授权，新开一个会话，检查是否出现带服务名前缀的工具，默认前缀为 `opscairn_`。
 
 服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
 
