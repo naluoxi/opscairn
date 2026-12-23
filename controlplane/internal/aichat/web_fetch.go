@@ -57,9 +57,12 @@ func extractionURL(target string) (*url.URL, error) {
 	return address, err
 }
 
-func (t *tavilyClient) extract(ctx context.Context, key []byte, target string, address *url.URL) (webFetchResult, error) {
+func (t *tavilyClient) extract(ctx context.Context, key []byte, target string, address *url.URL, check func(context.Context) error) (webFetchResult, error) {
 	if address == nil {
 		return webFetchResult{}, errWebURL
+	}
+	if err := check(ctx); err != nil {
+		return webFetchResult{}, err
 	}
 	if err := t.checkPublicDNS(ctx, address.Hostname()); err != nil {
 		return webFetchResult{}, err
@@ -68,7 +71,7 @@ func (t *tavilyClient) extract(ctx context.Context, key []byte, target string, a
 	response, err := t.post(ctx, "/extract", key, map[string]any{
 		"urls": pageURL, "extract_depth": "basic", "format": "text", "timeout": 10,
 		"include_usage": true,
-	})
+	}, check)
 	if err != nil {
 		return webFetchResult{}, err
 	}
@@ -93,7 +96,7 @@ func (t *tavilyClient) extract(ctx context.Context, key []byte, target string, a
 	return webFetchResult{}, errWebExtraction
 }
 
-func (r *Run) executeWebFetch(call aitools.Call, emit func(Event) error) (aitools.Outcome, error) {
+func (w webRetrieval) fetch(ctx context.Context, call aitools.Call) (aitools.Outcome, error) {
 	var input struct {
 		URL string `json:"url"`
 	}
@@ -106,22 +109,22 @@ func (r *Run) executeWebFetch(call aitools.Call, emit func(Event) error) (aitool
 		return aitools.Outcome{}, err
 	}
 	// Fragments remain local for citations and are never sent to Extract.
-	if err := r.checkWebDisclosure(address.String()); err != nil {
+	if err := w.service.checkWebDisclosure(ctx, address.String(), w.history); err != nil {
 		return aitools.Outcome{}, err
 	}
-	key, _, err := r.service.settings.WebSearchConfig(r.ctx)
+	key, _, err := w.service.webConfig(ctx)
 	defer clear(key)
-	if err != nil || len(key) == 0 {
+	if err != nil {
 		return aitools.Outcome{}, errWebUnavailable
 	}
-	result, err := r.service.web.extract(r.ctx, key, target, address)
+	result, err := w.service.web.extract(ctx, key, target, address, w.check)
 	if err != nil {
 		return aitools.Outcome{}, err
 	}
-	if err := r.authorized(r.ctx); err != nil {
+	if err := w.check(ctx); err != nil {
 		return aitools.Outcome{}, err
 	}
-	sources, err := r.publishWebSources([]WebSource{result.Source}, emit)
+	sources, err := w.publish([]WebSource{result.Source})
 	if err != nil {
 		return aitools.Outcome{}, err
 	}

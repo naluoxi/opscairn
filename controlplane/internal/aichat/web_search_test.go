@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -130,7 +131,7 @@ func TestTavilySearchProviderBoundary(t *testing.T) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(
 					`{"results":[{"title":"Go spec","url":"https://go.dev/ref/spec#Types","content":"bounded excerpt","raw_content":"ignored"}],"usage":{"credits":0}}`))}, nil
 			})}}
-			result, err := client.search(ctx, key, "Go spec", 3)
+			result, err := client.search(ctx, key, "Go spec", 3, context.Context.Err)
 			if status != 200 {
 				if err != errWebProvider {
 					t.Fatal("unexpected provider HTTP error", err)

@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 10,
-  "schema_sha256": "2e6f24a5f9996954f0be78a209e4f8b392d9e89e0f95f08222416e1086c79880",
+  "version": 12,
+  "schema_sha256": "036107a76e46ab2bbd32fce2006498388e549706468d7d879c606c55f377824b",
   "migrations": [
     {
       "version": 0,
@@ -57,6 +57,16 @@
       "version": 10,
       "name": "010_direct_execution",
       "sha256": "c3c17700bb2a1882d8b7da5373653f86f1b00f7e013c047b5646ab8c4480b938"
+    },
+    {
+      "version": 11,
+      "name": "011_memory_mcp_source",
+      "sha256": "a680830865c0bb607298e37606988bcafe4ef8bb39da307696e445f67f08427b"
+    },
+    {
+      "version": 12,
+      "name": "012_mcp_web_context",
+      "sha256": "c304fcbc7cf9d29d11f2f5921287070b31bf0c198382f88f1ee14d127d97a2c7"
     }
   ]
 }

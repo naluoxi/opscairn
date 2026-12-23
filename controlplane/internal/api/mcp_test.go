@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -20,15 +21,18 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/mcpserver"
+	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
 
 type mcpFixture struct {
 	*oauthFixture
 	ids       *idgen.Generator
 	databases *dbworkspace.Service
+	settings  *systemsettings.Service
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -54,7 +58,13 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	reads := operation.NewReadService(manager, audit, databases).WithDocker(inv, hub)
 	alerts := monitoralerts.NewService(f.db, ids, manager, audit, nil).WithMetrics(inv)
 	registry := aitools.New(inv, manager, databases, reads, time.Minute).WithAlerts(alerts)
-	handler, err := mcpserver.New(f.db, ids, audit, manager, f.service, registry, executions)
+	settings := systemsettings.New(f.db, audit).WithVault(vault)
+	extensions := aichat.New(f.db, ids, vault, manager, audit).WithMemory(memory.New(f.db, ids, audit)).WithApprovalReview(settings).WithWebSearch()
+	t.Cleanup(extensions.Close)
+	handler, err := mcpserver.New(f.db, ids, mcpserver.Services{
+		Audit: audit, Access: manager, Grants: f.service, Registry: registry,
+		Executions: executions, Extensions: extensions, Vault: vault,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +80,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
  VALUES(602,601,101,'fixture-a','fixture-agent','cpu','firing','threshold_exceeded',93,90,80,60,1,now(),now())`); err != nil {
 		t.Fatal(err)
 	}
-	return &mcpFixture{f, ids, databases}
+	return &mcpFixture{f, ids, databases, settings}
 }
 
 func (f *mcpFixture) issue(t *testing.T, actor *auth.User, scopes, hosts string) string {
@@ -124,7 +134,11 @@ type mcpReply struct {
 		StructuredContent struct {
 			WorkID string `json:"work_id"`
 			Data   json.RawMessage
-			Error  *struct{ Code string }
+			Error  *struct {
+				Code     string
+				Reason   string `json:"reason_code"`
+				Category string `json:"category"`
+			}
 		}
 	}
 }

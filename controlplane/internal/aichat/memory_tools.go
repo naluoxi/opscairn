@@ -101,11 +101,15 @@ func memoryHostIDs(values []string) ([]idgen.ID, error) {
 // Keep complete entries together. Bound the escaped JSON, including metadata,
 // and advance only past entries actually returned to the model.
 func memoryListOutcome(page memory.Page, offset int) (aitools.Outcome, error) {
+	return memoryListOutcomeFor(page, offset, nil)
+}
+
+func memoryListOutcomeFor(page memory.Page, offset int, scope aitools.ResourceScope) (aitools.Outcome, error) {
 	const legacyBudget = 16 * 1024
 	remaining := legacyBudget
 	size := 64 // page envelope, next_offset and delimiters
 	for i, stored := range page.Items {
-		entry := stored.Unified()
+		entry := memoryProjection(stored, scope)
 		raw, err := json.Marshal(entry)
 		if err != nil {
 			return aitools.Outcome{}, err
@@ -134,10 +138,10 @@ func memoryListOutcome(page memory.Page, offset int) (aitools.Outcome, error) {
 		}
 		page.Items[i] = entry
 	}
-	return memoryOutcome(page, page.Items...)
+	return memoryOutcome(scope, page, page.Items...)
 }
 
-func memoryOutcome(value any, entries ...memory.Entry) (aitools.Outcome, error) {
+func memoryOutcome(scope aitools.ResourceScope, value any, entries ...memory.Entry) (aitools.Outcome, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return aitools.Outcome{}, err
@@ -145,10 +149,7 @@ func memoryOutcome(value any, entries ...memory.Entry) (aitools.Outcome, error) 
 	if len(raw) > aitools.MaxResultBytes {
 		return aitools.Outcome{}, aitools.ErrResultTooLarge
 	}
-	refs := make([]aitools.Ref, 0, len(entries))
-	for _, entry := range entries {
-		refs = append(refs, aitools.Ref{Kind: "memory", ID: entry.ID})
-	}
+	refs := memoryRefs(scope, entries...)
 	return aitools.Outcome{Data: raw, Refs: refs}, nil
 }
 
@@ -200,11 +201,24 @@ func (s *Service) checkRefs(ctx context.Context, actor *auth.User, refs []aitool
 }
 
 func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outcome, error) {
-	service := r.service.memory
+	source := memory.Source{Kind: "ai", ConversationID: r.conversation, TurnID: r.turn.ID, ToolCallID: fmt.Sprint(view.ID)}
+	return r.service.executeMemory(r.ctx, r.actor, call, source, nil)
+}
+
+// The argument contract, defaults and output bounds are shared by internal
+// runs and externally authorized calls. Only their trusted source differs.
+func (s *Service) executeMemory(ctx context.Context, actor *auth.User, call aitools.Call, source memory.Source, scope aitools.ResourceScope) (aitools.Outcome, error) {
+	service := s.memory
 	if service == nil {
 		return aitools.Outcome{}, ErrUnavailable
 	}
-	source := memory.Source{Kind: "ai", ConversationID: r.conversation, TurnID: r.turn.ID, ToolCallID: fmt.Sprint(view.ID)}
+	get := func(id idgen.ID) (memory.Entry, error) {
+		entry, err := service.Get(ctx, actor, id)
+		if err == nil && scope != nil {
+			err = s.CheckMemory(ctx, actor, memoryRefs(scope, entry), scope)
+		}
+		return entry, err
+	}
 	switch call.Name {
 	case "memory_list":
 		var args struct {
@@ -224,11 +238,11 @@ func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outco
 		if args.Limit == 0 {
 			args.Limit = 20
 		}
-		page, err := service.List(r.ctx, r.actor, memory.ListOptions{Kind: args.Kind, HostID: host, Query: args.Query, Offset: args.Offset, Limit: args.Limit, Hybrid: true})
+		page, err := service.List(ctx, actor, memory.ListOptions{Kind: args.Kind, HostID: host, Query: args.Query, Offset: args.Offset, Limit: args.Limit, Hybrid: true, Scope: scope})
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		return memoryListOutcome(page, args.Offset)
+		return memoryListOutcomeFor(page, args.Offset, scope)
 	case "memory_read":
 		var args struct {
 			ID string `json:"memory_id"`
@@ -240,11 +254,11 @@ func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outco
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		entry, err := service.Get(r.ctx, r.actor, id)
+		entry, err := get(id)
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		return memoryOutcome(entry.Unified(), entry)
+		return memoryOutcome(scope, memoryProjection(entry, scope), entry)
 	case "memory_delete":
 		var args struct {
 			ID      string `json:"memory_id"`
@@ -261,12 +275,12 @@ func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outco
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		result, err := service.Delete(r.ctx, r.actor, id, version, source)
+		result, err := service.Delete(ctx, actor, id, version, source)
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		result.Entry = result.Entry.Unified()
-		return memoryOutcome(result, result.Entry)
+		result.Entry = memoryProjection(result.Entry, scope)
+		return memoryOutcome(scope, result, result.Entry)
 	case "memory_save":
 		var args struct {
 			ID             string    `json:"memory_id"`
@@ -290,7 +304,7 @@ func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outco
 		}
 		input := memory.SaveInput{ID: id, Version: version, Kind: args.Kind, Content: args.Content}
 		if id != 0 {
-			current, err := service.Get(r.ctx, r.actor, id)
+			current, err := get(id)
 			if err != nil {
 				return aitools.Outcome{}, err
 			}
@@ -317,12 +331,12 @@ func (r *Run) executeMemoryTool(call aitools.Call, view ToolView) (aitools.Outco
 		if args.FactType != nil {
 			input.FactType = *args.FactType
 		}
-		result, err := service.Save(r.ctx, r.actor, input, source)
+		result, err := service.Save(ctx, actor, input, source)
 		if err != nil {
 			return aitools.Outcome{}, err
 		}
-		result.Entry = result.Entry.Unified()
-		return memoryOutcome(result, result.Entry)
+		result.Entry = memoryProjection(result.Entry, scope)
+		return memoryOutcome(scope, result, result.Entry)
 	}
 	return aitools.Outcome{}, aitools.ErrInvalid
 }

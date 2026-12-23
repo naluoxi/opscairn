@@ -321,7 +321,7 @@ func webText(text string, n int) string {
 	return string(runes[:min(len(runes), n)])
 }
 
-func (t *tavilyClient) post(ctx context.Context, path string, key []byte, payload any) (tavilyResponse, error) {
+func (t *tavilyClient) post(ctx context.Context, path string, key []byte, payload any, check func(context.Context) error) (tavilyResponse, error) {
 	var result tavilyResponse
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -333,6 +333,11 @@ func (t *tavilyClient) post(ctx context.Context, path string, key []byte, payloa
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+string(key))
+	// DNS validation and disclosure checks may take time. Recheck access
+	// immediately before disclosing the argument to the provider.
+	if err := check(ctx); err != nil {
+		return result, err
+	}
 	response, err := t.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -348,17 +353,26 @@ func (t *tavilyClient) post(ctx context.Context, path string, key []byte, payloa
 	if err != nil || len(raw) > webResponseLimit || json.Unmarshal(raw, &result) != nil {
 		return tavilyResponse{}, errWebProvider
 	}
+	// A provider response is untrusted even when it looks like a success.
+	// Check decoded values so an echoed key cannot hide in JSON escapes.
+	for _, item := range result.Results {
+		for _, value := range []string{item.Title, item.URL, item.Content, item.RawContent} {
+			if len(key) > 0 && strings.Contains(value, string(key)) {
+				return tavilyResponse{}, errWebProvider
+			}
+		}
+	}
 	if result.Usage.Credits != nil && *result.Usage.Credits < 0 {
 		result.Usage.Credits = nil
 	}
 	return result, nil
 }
 
-func (t *tavilyClient) search(ctx context.Context, key []byte, query string, limit int) (webResult, error) {
+func (t *tavilyClient) search(ctx context.Context, key []byte, query string, limit int, check func(context.Context) error) (webResult, error) {
 	response, err := t.post(ctx, "/search", key, map[string]any{
 		"query": query, "max_results": limit, "search_depth": "basic", "auto_parameters": false,
 		"include_usage": true, "include_raw_content": false, "include_answer": false,
-	})
+	}, check)
 	if err != nil {
 		return webResult{}, err
 	}
@@ -379,11 +393,8 @@ func (r *Run) prepareWeb(options *requestOptions, emit func(Event) error) error 
 	if r.turn.Source != "user" || r.toolVersion == aitools.AlertVersion || r.service.web == nil || r.service.settings == nil {
 		return nil
 	}
-	key, _, err := r.service.settings.WebSearchConfig(r.ctx)
-	configured := err == nil && len(key) != 0
-	clear(key)
-	r.webAvailable = configured
-	if configured {
+	r.webAvailable = r.service.WebAvailable(r.ctx)
+	if r.webAvailable {
 		options.definitions = append(options.definitions, aitools.WebDefinitions()...)
 	}
 	var candidates []WebSource
@@ -430,7 +441,7 @@ func (r *Run) prepareWeb(options *requestOptions, emit func(Event) error) error 
 	return nil
 }
 
-func (r *Run) executeWebSearch(call aitools.Call, emit func(Event) error) (aitools.Outcome, error) {
+func (w webRetrieval) search(ctx context.Context, call aitools.Call) (aitools.Outcome, error) {
 	var in struct {
 		Query string `json:"query"`
 	}
@@ -444,22 +455,22 @@ func (r *Run) executeWebSearch(call aitools.Call, emit func(Event) error) (aitoo
 	if err := checkSearchText(in.Query); err != nil {
 		return aitools.Outcome{}, err
 	}
-	if err := r.checkWebDisclosure(in.Query); err != nil {
+	if err := w.service.checkWebDisclosure(ctx, in.Query, w.history); err != nil {
 		return aitools.Outcome{}, err
 	}
-	key, limit, err := r.service.settings.WebSearchConfig(r.ctx)
+	key, limit, err := w.service.webConfig(ctx)
 	defer clear(key)
-	if err != nil || len(key) == 0 || limit < 1 || limit > 20 {
+	if err != nil {
 		return aitools.Outcome{}, errWebUnavailable
 	}
-	result, err := r.service.web.search(r.ctx, key, in.Query, limit)
+	result, err := w.service.web.search(ctx, key, in.Query, limit, w.check)
 	if err != nil {
 		return aitools.Outcome{}, err
 	}
-	if err := r.authorized(r.ctx); err != nil {
+	if err := w.check(ctx); err != nil {
 		return aitools.Outcome{}, err
 	}
-	sources, err := r.publishWebSources(result.Results, emit)
+	sources, err := w.publish(result.Results)
 	if err != nil {
 		return aitools.Outcome{}, err
 	}

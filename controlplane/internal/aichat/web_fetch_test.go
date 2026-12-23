@@ -62,7 +62,7 @@ func TestTavilyExtractBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := client.extract(t.Context(), []byte("fixture-only"), page, address)
+			got, err := client.extract(t.Context(), []byte("fixture-only"), page, address, context.Context.Err)
 			if !errors.Is(err, tc.want) {
 				t.Fatal("unexpected error", err)
 			}
@@ -76,7 +76,7 @@ func TestTavilyExtractBoundary(t *testing.T) {
 				t.Error("private destination forwarded to Tavily")
 				return nil, errWebRejected
 			})
-			if _, err := client.extract(t.Context(), []byte("fixture-only"), page, address); err != errWebNonPublic {
+			if _, err := client.extract(t.Context(), []byte("fixture-only"), page, address, context.Context.Err); err != errWebNonPublic {
 				t.Fatal(err)
 			}
 		})

@@ -306,7 +306,10 @@ func run(configPath, dotEnvPath string) (runErr error) {
 			return fmt.Errorf("restore execution records: %w", err)
 		}
 		defer executions.Close()
-		mcp, err := mcpserver.New(db, ids, authSvc, manager, mcpOAuth, registry, executions)
+		mcp, err := mcpserver.New(db, ids, mcpserver.Services{
+			Audit: authSvc, Access: manager, Grants: mcpOAuth, Registry: registry,
+			Executions: executions, Extensions: chat, Vault: vault,
+		})
 		if err != nil {
 			return err
 		}

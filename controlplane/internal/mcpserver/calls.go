@@ -10,10 +10,12 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
@@ -96,6 +98,9 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 	if _, err = tx.ExecContext(ctx, "UPDATE mcp_tool_calls SET status=$2,resource_refs=$3,finished_at=now() WHERE id=$1", c.id, status, string(refs)); err != nil {
 		return err
 	}
+	if err = s.remember(ctx, tx, c, refs, out.Data); err != nil {
+		return err
+	}
 	detail := c.audit(status, out.Refs)
 	if c.direct {
 		executionAudit(&detail, out.Data)
@@ -130,8 +135,13 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	scoped := s.registry.Scoped(g, check)
 	call := aitools.Call{ID: strconv.FormatInt(int64(c.id), 10), Name: t.action, Arguments: args}
 	c.direct = operation.IsExecutionTool(t.action)
+	isMemory := aitools.IsMemoryTool(aitools.LatestExecutionVersion, c.name)
 	var out aitools.Outcome
 	switch {
+	case isMemory:
+		out, err = s.extensions.ExecuteMemory(ctx, g.Actor, call, g, check)
+	case webCall(c.name):
+		out, err = s.extensions.ExecutePublicWeb(ctx, g.Actor, call, s.history(g.ID), check)
 	case c.direct:
 		out, err = s.direct(ctx, c, call)
 	default:
@@ -144,7 +154,7 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	switch {
 	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied):
 		status = "denied"
-	case out.Stop || errors.Is(err, operation.ErrOutcomeUnknown):
+	case out.Stop || errors.Is(err, memory.ErrOutcomeUnknown) || errors.Is(err, operation.ErrOutcomeUnknown):
 		status = "unknown"
 	case err != nil || out.Failed:
 		status = "failed"
@@ -155,14 +165,32 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	if err != nil {
 		return toolError(err)
 	}
-	if err = scoped.Check(ctx, g.Actor, out.Refs); err != nil {
+	if isMemory {
+		if check(ctx) != nil || s.extensions.CheckMemory(ctx, g.Actor, out.Refs, g) != nil {
+			return toolError(aitools.ErrContextRevoked)
+		}
+	} else if err = scoped.Check(ctx, g.Actor, out.Refs); err != nil {
 		return toolError(err)
 	}
 	return result(map[string]any{"work_id": c.handle, "data": out.Data}, out.Failed)
 }
 
 func toolError(err error) *sdk.CallToolResult {
+	if code, message, reason := aichat.PublicWebError(err); code != "" {
+		detail := map[string]string{"code": code, "message": message}
+		if reason != "" {
+			detail["reason_code"] = reason
+		}
+		if category := aichat.PublicWebErrorCategory(err); category != "" {
+			detail["category"] = category
+		}
+		return result(map[string]any{"error": detail}, true)
+	}
 	switch {
+	case errors.Is(err, memory.ErrConflict):
+		return failure("version_conflict", "Read the latest memory version and reconsider the change.")
+	case errors.Is(err, memory.ErrOutcomeUnknown):
+		return failure("outcome_unknown", "Verify the memory and its history before making another change.")
 	case errors.Is(err, aitools.ErrInvalid):
 		return failure("invalid_arguments", "Check the tool's input schema and required identifiers.")
 	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied), errors.Is(err, sql.ErrNoRows), errors.Is(err, authz.ErrNotFound):
