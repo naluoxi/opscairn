@@ -36,7 +36,11 @@ Use the client's native browser flow. The browser must be able to reach the clie
 
 ## Install the operations skill
 
-If this client supports Agent Skills, download only the Markdown files listed below from the same trusted origin. Check that they are Markdown and preserve their relative paths under a single user-level `opscairn` directory. The skill works across instances. Reuse an identical installation. Preserve local edits and stop before overwriting a different skill or following a symbolic link.
+If this client supports Agent Skills, install the seven Markdown files listed below under a single user-level `opscairn` directory. The skill works across instances.
+
+1. Use a file download tool or an HTTP client to save each response body directly to temporary storage. Require the same trusted origin, no redirects, HTTP 200 and Markdown content. Do not retype, reformat or reconstruct the files with generated patches.
+2. Preserve the relative paths. Check all destinations before writing. Reuse identical files. Stop if a path contains a symbolic link or an existing file differs. Preserve local edits.
+3. Copy missing files from the downloads and verify each installed file byte for byte against the original response before reporting success.
 
 | Client | Usual directory |
 | --- | --- |

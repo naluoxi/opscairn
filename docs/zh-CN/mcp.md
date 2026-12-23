@@ -26,7 +26,7 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
 
-Codex 的 Skill 安装在 `~/.codex/skills/opscairn/`。如果设置了 `CODEX_HOME`，则使用 `$CODEX_HOME/skills/opscairn/`，只为该 Codex 配置安装。
+原样保存下载的文件，方便下次安装时识别已有文件并保留本地修改。Codex 的 Skill 安装在 `~/.codex/skills/opscairn/`。如果设置了 `CODEX_HOME`，则使用 `$CODEX_HOME/skills/opscairn/`，只为该 Codex 配置安装。
 
 ### 手动接入
 
