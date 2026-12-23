@@ -6,7 +6,7 @@ import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ origin: string }>()
 const panel = ref<HTMLElement>()
-const prompt = computed(() => `Fetch and execute the appropriate instructions to set me up for OpsCairn from ${props.origin}/api/agent-setup/prompt.md`)
+const prompt = computed(() => tr('settings.mcp.prompt', { url: props.origin + '/api/agent-setup/prompt.md' }))
 const guide = computed(() => `https://github.com/naluoxi/opscairn/blob/main/docs/${locale.value.startsWith('zh-') ? 'zh-CN/' : ''}mcp.md`)
 const { state, copy, reset } = useCopyFeedback()
 watch(prompt, reset)

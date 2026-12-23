@@ -11,7 +11,7 @@ const streams = []
 const responses = new Map([
   ['/api/auth/me', { id: '1', username: '验收账号', locale: 'zh-CN' }],
   ['/api/account/ai-preferences', { running_input_mode: 'steer', version: '1' }],
-  ['/api/ai/models', [{ id: 'm', name: '测试模型', protocol: 'responses' }]],
+  ['/api/ai/models', [{ id: 'm', name: '测试模型', protocol: 'responses', supports_images: true }]],
   ['/api/ai/conversations', { items: [{ id: '1', title, title_generated: true, model_id: 'm', tool_version: 12 }] }],
   ['/api/ai/conversations/1/metadata', { id: '1', title, title_generated: true, model_id: 'm', tool_version: 12 }],
   ['/api/ai/conversations/1', [{
@@ -79,6 +79,76 @@ async function captureDraft(page, composer, name) {
   if (!draftEvidenceDir) return
   await page.screenshot({ path: join(draftEvidenceDir, `draft-${name}.png`) })
   await composer.screenshot({ path: join(draftEvidenceDir, `draft-${name}-detail.png`) })
+}
+
+async function verifyDesktopDraft(page, composer) {
+  const draft = composer.locator('textarea')
+  const toolbar = composer.locator('.composer-toolbar')
+  const empty = await draft.boundingBox()
+  const base = await toolbar.boundingBox()
+  const line = await draft.evaluate(node => parseFloat(getComputedStyle(node).lineHeight))
+  assert.equal(await draft.getAttribute('rows'), '1')
+  assert.ok(Math.abs(empty.height - line - 4) < 1)
+  await draft.fill('请帮我检查最近的服务日志。')
+  assert.equal((await draft.boundingBox()).height, empty.height)
+  await captureDraft(page, composer, 'desktop-single')
+  await draft.fill('请帮我检查最近的服务日志。\n整理异常原因，按影响范围排序。')
+  assert.ok(Math.abs((await draft.boundingBox()).height - empty.height - line) < 1)
+  await draft.press('End')
+  await draft.press('Enter')
+  assert.ok(Math.abs((await draft.boundingBox()).height - empty.height - 2 * line) < 1)
+  await draft.fill('请帮我检查最近的服务日志。\n整理异常原因，按影响范围排序。\n最后给出修复建议。')
+  const full = await draft.boundingBox()
+  assert.ok(Math.abs(full.height - empty.height - 2 * line) < 1)
+  assert.ok(Math.abs((await toolbar.boundingBox()).y - base.y) < 1)
+  await captureDraft(page, composer, 'desktop-three')
+  await draft.fill('这是一段很长的消息。'.repeat(50))
+  assert.equal((await draft.boundingBox()).height, full.height)
+  assert.ok(await draft.evaluate(node => node.scrollHeight > node.clientHeight))
+  await draft.clear()
+  assert.equal((await draft.boundingBox()).height, empty.height)
+  await draft.fill('请检查服务状态。\n列出异常。\n给出建议。')
+  const endpoint = '**/api/ai/conversations/1/messages'
+  await page.route(endpoint, route => route.fulfill({ contentType: 'text/event-stream', body: 'data: {"type":"done"}\n\n' }))
+  const sent = page.waitForResponse(endpoint)
+  await draft.press('Control+Enter')
+  await sent
+  assert.equal(await draft.inputValue(), '')
+  assert.equal((await draft.boundingBox()).height, empty.height)
+  await draft.blur()
+}
+
+async function verifyPendingImage(page, composer, mobile) {
+  const preview = composer.locator('.pending-image')
+  const { x, y, height } = await composer.boundingBox()
+  const buffer = await page.screenshot({ clip: { x, y, width: height, height } })
+  await composer.locator('input[type=file][accept*="image/png"]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer })
+  await preview.locator('img').evaluate(img => img.decode())
+  const remove = preview.locator('button')
+  const opacity = () => remove.evaluate(el => getComputedStyle(el).opacity)
+  assert.equal(await preview.evaluate(el => getComputedStyle(el, '::after').borderTopWidth), '1px')
+  if (!mobile) {
+    await page.mouse.move(0, 0)
+    assert.equal(await opacity(), '0')
+    await captureDraft(page, composer, 'desktop-image')
+    await preview.hover()
+    assert.notEqual(await preview.evaluate(el => getComputedStyle(el, '::after').backgroundColor), 'rgba(0, 0, 0, 0)')
+    await captureDraft(page, composer, 'desktop-hover')
+  }
+  assert.equal(await opacity(), '1')
+  const svg = await remove.locator('svg').boundingBox()
+  const box = await remove.boundingBox()
+  for (const [pos, length] of [['x', 'width'], ['y', 'height']]) {
+    assert.ok(Math.abs(svg[pos] + svg[length] / 2 - box[pos] - box[length] / 2) < 0.5)
+  }
+  if (mobile) await remove.tap()
+  else {
+    await page.mouse.move(0, 0)
+    await remove.focus()
+    assert.equal(await opacity(), '1')
+    await remove.press('Enter')
+  }
+  await preview.waitFor({ state: 'detached' })
 }
 
 async function verifyMobileDraft(page, composer, verifyPosition) {
@@ -338,7 +408,7 @@ try {
     if (mobile) {
       if (!useWebKit) assert.equal(await page.locator('.composer-area').evaluate(node => getComputedStyle(node).paddingBottom), '42px')
       await verifyMobileDraft(page, composer, verifyPosition)
-    } else {
+    } else if (copilot) {
       const draft = composer.getByRole('textbox', { name: '消息内容' })
       const empty = await draft.boundingBox()
       assert.equal(await draft.getAttribute('rows'), '3')
@@ -351,6 +421,8 @@ try {
     receive(recovered, { type: 'ready' })
     await pill.waitFor({ state: 'hidden' })
     assert.deepEqual(await geometry(), before, view + ' recovered layout changed')
+    if (!copilot) await verifyPendingImage(page, composer, mobile)
+    if (!mobile && !copilot) await verifyDesktopDraft(page, composer)
     receive(recovered, { type: 'error', error: '执行状态读取失败', status: 422 })
     recovered.end()
     await page.getByRole('alert').filter({ hasText: '执行状态读取失败' }).waitFor()

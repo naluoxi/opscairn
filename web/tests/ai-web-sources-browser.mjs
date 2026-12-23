@@ -127,6 +127,29 @@ try {
   )
   const citation = 'button[data-web-citation]'
   const prose = page.locator('.ai-prose')
+  const links = [
+    '[Internal](/linked-page)',
+    'https://example.org/auto',
+    '<a href="https://example.org/html" target="_self" rel="opener">HTML</a>',
+    '| Link |\n| --- |\n| [Table](https://example.org/table) |',
+    '[Unsafe](javascript:alert%281%29)',
+    '`https://example.org/inline`',
+  ].join('\n\n')
+  for (const streaming of [true, false]) {
+    await render(links + (streaming ? '' : '\n\nDone'), streaming)
+    assert.equal(await prose.locator('a[href]').count(), 4)
+    assert.equal(await prose.locator('a[href][target="_blank"][rel="noopener noreferrer"]').count(), 4)
+    assert.equal(await prose.locator('a[href^="javascript:"]').count(), 0)
+  }
+  await page.context().route(url + 'linked-page', route => route.fulfill({ contentType: 'text/html', body: 'Linked page' }))
+  const [linked] = await Promise.all([
+    page.waitForEvent('popup'),
+    prose.getByRole('link', { name: 'Internal' }).click(),
+  ])
+  await linked.waitForURL(url + 'linked-page')
+  assert.equal(await linked.evaluate(() => window.opener === null && !document.referrer), true)
+  assert.equal(page.url(), url)
+  await linked.close()
   const ids = container => container.locator(citation).evaluateAll(buttons => buttons.map(button => button.dataset.webCitation))
   const body = container => container.evaluate(element => {
     const copy = element.cloneNode(true)
@@ -142,6 +165,41 @@ try {
       assert.equal(await trailing.evaluate(button => button.nextSibling?.textContent.trim() ?? ''), '')
     }
   }
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const blocks = prose.locator('.ai-code-block')
+  const snippet = 'data, err := os.ReadFile(filepath.Join(dir, "calls"))\n\nif err != nil || string(data) != "x" {\n    t.Fatalf("command was replayed: %q %v", data, err)\n}'
+  const fence = (tag, text) => '```' + tag + '\n' + text + '\n```'
+  const go = fence('go title=example', snippet)
+  await render(go.slice(0, -4), true)
+  assert.equal(await blocks.locator('bdi').innerText(), 'Go')
+  assert.equal(await blocks.locator('code span').count(), 0)
+  await render(go)
+  await blocks.locator('.hljs-keyword').first().waitFor()
+  if (process.env.OPSCAIRN_CODE_SCREENSHOT) await blocks.screenshot({ path: process.env.OPSCAIRN_CODE_SCREENSHOT })
+  const literal = '  <img src=x onerror=alert(1)> &amp; \n    [[web:Wfixture.1]]'
+  await render([go, fence('', literal), fence('js', 'const x = 1'), 'Inline `foo`'].join('\n\n'))
+  assert.deepEqual(await blocks.locator('bdi').allTextContents(), ['Go', '纯文本', 'JavaScript'])
+  assert.equal(await blocks.locator('img, button[data-web-citation]').count(), 0)
+  const copyCode = async (index, text) => {
+    await blocks.nth(index).getByRole('button', { name: '复制代码' }).click()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text)
+  }
+  await copyCode(1, literal)
+  await copyCode(0, snippet)
+  await render(fence('other', 'first'), true)
+  await render(fence('other', 'second'), true)
+  await copyCode(0, 'second')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await render(fence('html', '<div>' + 'A'.repeat(150) + '</div>'))
+  await blocks.locator('.hljs-tag').first().waitFor()
+  assert.equal(await blocks.locator('bdi').innerText(), 'HTML')
+  assert.equal(await blocks.locator('code div').count(), 0)
+  assert.ok(await blocks.locator('pre').evaluate(el => el.scrollWidth > el.clientWidth))
+  assert.ok(await blocks.locator('button').evaluate(el => el.getBoundingClientRect().right <= innerWidth))
+  await page.setViewportSize({ width: 900, height: 720 })
+  await render('Only `inline`')
+  assert.equal(await blocks.count(), 0)
 
   const label = '**少算原因：**'
   await render('**少算原因：*', true)

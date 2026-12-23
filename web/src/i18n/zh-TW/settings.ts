@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "關閉 MCP 或變更位址會撤銷所有使用者的 MCP 授權，並取消待處理的請求。用戶端需要重新連線。",
   "settings.mcp.conflict": "其他管理員已變更設定，請重新載入後核對。",
   "settings.mcp.pending": "此伺服器支援 MCP 連線後，將在這裡顯示連線指引。",
+  "settings.mcp.prompt": "請從以下網址取得並執行適用於目前用戶端的 OpsCairn 連線指引：{url}",
   "settings.mcp.setup": "將以下提示詞傳給 AI 用戶端，再到瀏覽器完成授權。",
   "settings.mcp.copy": "複製提示詞",
   "settings.mcp.copyFailed": "複製失敗，請選取提示詞手動複製。",

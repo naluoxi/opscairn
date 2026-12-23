@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "Wenn Sie den Server deaktivieren oder die Adresse ändern, werden alle MCP-Freigaben widerrufen und offene Anfragen abgebrochen. Die Clients müssen sich erneut verbinden.",
   "settings.mcp.conflict": "Die Einstellungen wurden von einem anderen Administrator geändert. Laden Sie die aktuellen Werte neu.",
   "settings.mcp.pending": "Die Anleitung erscheint, sobald dieser Server MCP-Verbindungen unterstützt.",
+  "settings.mcp.prompt": "Rufe die passende Anleitung für diesen Client ab und führe sie aus, um OpsCairn einzurichten. Anleitung: {url}",
   "settings.mcp.setup": "Fügen Sie diese Anweisung in Ihren KI-Client ein und autorisieren Sie ihn im Browser.",
   "settings.mcp.copy": "Anweisung kopieren",
   "settings.mcp.copyFailed": "Kopieren fehlgeschlagen. Markieren und kopieren Sie die Anweisung manuell.",

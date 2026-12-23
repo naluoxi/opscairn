@@ -2555,14 +2555,14 @@ onBeforeUnmount(() => {
                 :aria-label="tr('ai.aiChatView.yiChuImage')"
                 @click="pendingImages.splice(index, 1)"
               >
-                ×
+                <AppIcon name="close" :size="12" />
               </button>
             </div>
           </div>
           <div
             class="composer-draft"
-            :class="{ 'auto-size': mobileComposer }"
-            :data-draft="mobileComposer ? input : undefined"
+            :class="{ 'auto-size': !embedded, 'mobile-draft': mobileComposer }"
+            :data-draft="embedded ? undefined : input"
             :style="mobileComposer ? { '--draft-viewport-limit': draftViewportLimit } : undefined"
           >
             <textarea
@@ -2577,7 +2577,7 @@ onBeforeUnmount(() => {
               @focus="draftFocused = true"
               @blur="draftFocused = false"
               maxlength="64000"
-              :rows="mobileComposer ? 1 : 3"
+              :rows="embedded ? 3 : 1"
               @keydown="keydown"
               @paste="pasteImages"
             />
@@ -2902,25 +2902,68 @@ onBeforeUnmount(() => {
   border-radius: 8px;
 }
 .pending-images {
-  padding: 12px 16px 0;
+  gap: 14px;
+  margin: 4px 2px 10px;
 }
 .pending-image {
   position: relative;
+  border-radius: 10px;
 }
 .pending-image img {
-  width: 72px;
-  height: 72px;
+  display: block;
+  width: 80px;
+  height: 80px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: inherit;
+}
+.pending-image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--oc-text) 18%, transparent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.pending-image:focus-within::after {
+  background: rgb(0 0 0 / 6%);
 }
 .pending-image button {
   position: absolute;
-  top: -7px;
-  right: -7px;
-  border: 1px solid var(--oc-border);
-  background: var(--oc-surface);
+  z-index: 1;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: #858585;
+  color: white;
   border-radius: 50%;
   cursor: pointer;
+}
+.pending-image button:hover {
+  background: #606060;
+}
+.pending-image button:focus-visible {
+  outline: 2px solid var(--oc-primary);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pending-image:not(:hover):not(:focus-within) button {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .pending-image:hover::after {
+    background: rgb(0 0 0 / 6%);
+  }
+}
+@media (any-pointer: coarse) {
+  .pending-image button {
+    width: 26px;
+    height: 26px;
+  }
 }
 .ai-workbench {
   position: relative;
@@ -3522,8 +3565,12 @@ html.personal-page-wallpaper .composer {
 .composer-draft.auto-size {
   display: grid;
   grid-template: minmax(0, auto) / minmax(0, 1fr);
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1.7;
+  max-height: calc(3lh + 4px);
+}
+.composer-draft.mobile-draft {
+  font-size: 16px;
   max-height: clamp(calc(1lh + 4px), min(25dvh, var(--draft-viewport-limit, 25dvh)), calc(5lh + 4px));
 }
 .composer-draft.auto-size > textarea,

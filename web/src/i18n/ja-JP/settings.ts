@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "サーバーを無効にするかアドレスを変更すると、全ユーザーの MCP 認可が取り消され、保留中のリクエストもキャンセルされます。クライアントは再接続が必要です。",
   "settings.mcp.conflict": "他の管理者が設定を変更しました。再読み込みして最新の値を確認してください。",
   "settings.mcp.pending": "このサーバーが MCP 接続に対応すると、ここに設定手順が表示されます。",
+  "settings.mcp.prompt": "次の URL からこのクライアントに適した OpsCairn の接続手順を取得し、実行してください。{url}",
   "settings.mcp.setup": "このプロンプトを AI クライアントに貼り付け、ブラウザーで認可してください。",
   "settings.mcp.copy": "プロンプトをコピー",
   "settings.mcp.copyFailed": "コピーできませんでした。プロンプトを選択して手動でコピーしてください。",
