@@ -62,6 +62,15 @@ func (t lostCommitTx) Commit() error {
 }
 
 func TestUnknownCommitUsesOriginalReceipt(t *testing.T) {
+	testUnknownCommitUsesOriginalReceipt(t, Source{Kind: "manual", RequestID: "original-unknown-commit"})
+}
+
+func TestScopedMemoryUnknownCommitUsesOriginalReceipt(t *testing.T) {
+	testUnknownCommitUsesOriginalReceipt(t, MCPSource("123", testHosts{}, func(context.Context) error { return nil }))
+}
+
+func testUnknownCommitUsesOriginalReceipt(t *testing.T, source Source) {
+	t.Helper()
 	f := newFixture(t)
 	cfg, err := pgx.ParseConfig(os.Getenv("OPSCAIRN_TEST_DSN"))
 	if err != nil {
@@ -76,7 +85,6 @@ func TestUnknownCommitUsesOriginalReceipt(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 	service := New(db, f.service.ids, f.service.audit)
 	input := SaveInput{Kind: Personal, Content: "committed despite lost reply\nprotected content"}
-	source := Source{Kind: "manual", RequestID: "original-unknown-commit"}
 	if _, err := service.Save(f.ctx, f.alice, input, source); !errors.Is(err, ErrOutcomeUnknown) {
 		t.Fatalf("unknown COMMIT was not preserved: %v", err)
 	}

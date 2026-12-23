@@ -79,6 +79,7 @@ export default {
   "memory.memoryEntryContent.liShiJieLun": "历史结论",
   "memory.memoryEntryContent.daiVerifyTuiCe": "待验证推测",
   "memory.memoryEntryContent.aiWeiHu": "AI 维护",
+  "memory.memoryEntryContent.mcpMaintained": "通过 MCP 维护",
   "memory.memoryEntryContent.renGongWeiHu": "人工维护",
   "memory.memoryEntryContent.version": "版本 {version}",
   "memory.memoryEntryContent.deleted": "已删除",

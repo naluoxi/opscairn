@@ -41,10 +41,11 @@ func searchTerms(query string) (terms, patterns []string, exactOnly bool) {
 	return terms, patterns, exactOnly
 }
 
-const searchVisible = `WITH visible AS MATERIALIZED (
+func searchVisible(filter string) string {
+	return `WITH visible AS MATERIALIZED (
  SELECT m.id,m.version,m.updated_at,lower(concat_ws(E'\n',m.summary,m.body,h.name,m.host_id::text)) AS content
  FROM memory_entries m JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id
- WHERE ` + readAccess + ` AND m.deleted_at IS NULL AND ($2='' OR m.kind=$2)
+ WHERE ` + readAccess + filter + ` AND m.deleted_at IS NULL AND ($2='' OR m.kind=$2)
  AND ($3::bigint=0 OR m.host_id=$3 OR EXISTS (
   SELECT 1 FROM memory_entry_hosts mh WHERE mh.entry_id=m.id AND mh.host_id=$3))
 ), keywords AS MATERIALIZED (
@@ -55,6 +56,7 @@ const searchVisible = `WITH visible AS MATERIALIZED (
   WHERE CASE WHEN t.pattern='' THEN strpos(v.content,t.term)>0 ELSE v.content ~ t.pattern END
  ) AS hit WHERE hit.total>0
 )`
+}
 
 func (s *Service) search(ctx context.Context, actor idgen.ID, opt ListOptions) (Page, error) {
 	terms, patterns, exactOnly := searchTerms(opt.Query)
@@ -77,11 +79,11 @@ func (s *Service) search(ctx context.Context, actor idgen.ID, opt ListOptions) (
 func (s *Service) rankSearch(ctx context.Context, actor idgen.ID, opt ListOptions, terms, patterns []string,
 	exactOnly bool, cfg systemsettings.MemoryEmbeddingConfig, vector embedding) (Page, error) {
 	args := []any{actor, opt.Kind, opt.HostID, terms, patterns, opt.Limit + 1, opt.Offset}
-	query := searchVisible
+	var semantic string
 	if vector.dim != 0 {
 		// The extension namespace is quoted by PostgreSQL. Materialize eligible
 		// rows before computing distances so no hidden or stale vector is ranked.
-		query += `, eligible AS MATERIALIZED (
+		semantic = `, eligible AS MATERIALIZED (
  SELECT v.id,v.updated_at,i.embedding FROM visible v
  JOIN memory_embedding_indexes i ON i.entry_id=v.id AND i.entry_version=v.version AND i.config_version=$9
  JOIN system_settings cfg ON cfg.key=$8 AND cfg.version=i.config_version AND cfg.value @> '{"enabled":true}'
@@ -92,11 +94,11 @@ func (s *Service) rankSearch(ctx context.Context, actor idgen.ID, opt ListOption
 )`
 		args = append(args, systemsettings.MemoryEmbeddingKey, cfg.Version, vector.literal, vector.dim, exactOnly)
 	} else {
-		query += `, semantic AS (SELECT NULL::bigint AS id,NULL::bigint AS rank WHERE false)`
+		semantic = `, semantic AS (SELECT NULL::bigint AS id,NULL::bigint AS rank WHERE false)`
 	}
 	// Reciprocal ranks keep keyword counts and vector distances on comparable
 	// scales, while exact structured terms always retain first priority.
-	query += `, fused AS (
+	query := searchVisible(opt.hostFilter(&args)) + semantic + `, fused AS (
  SELECT COALESCE(k.id,s.id) AS id,COALESCE(k.exact_count,0) AS exact_count,
    COALESCE(1.0/(20+k.rank),0)+COALESCE(1.0/(20+s.rank),0) AS score,
    CASE WHEN s.rank IS NULL THEN 'keyword' WHEN k.rank IS NULL THEN 'semantic' ELSE 'both' END AS match

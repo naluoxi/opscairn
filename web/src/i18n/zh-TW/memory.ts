@@ -85,6 +85,7 @@ export default {
   "memory.memoryEntryContent.geBuKeJianAsset": "{hiddenHostCount} 個不可見資產",
   "memory.memoryEntryContent.guanLianAsset": "關聯資產",
   "memory.memoryEntryContent.liShiJieLun": "歷史結論",
+  "memory.memoryEntryContent.mcpMaintained": "透過 MCP 維護",
   "memory.memoryEntryContent.renGongWeiHu": "人工維護",
   "memory.memoryEntryContent.shiShi": "事實",
   "memory.memoryEntryContent.updatedAt": "更新時間",

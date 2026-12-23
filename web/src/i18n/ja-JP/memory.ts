@@ -85,6 +85,7 @@ export default {
   "memory.memoryEntryContent.geBuKeJianAsset": "{hiddenHostCount} 件の非表示アセット",
   "memory.memoryEntryContent.guanLianAsset": "関連アセット",
   "memory.memoryEntryContent.liShiJieLun": "過去の結論",
+  "memory.memoryEntryContent.mcpMaintained": "MCP 経由で管理",
   "memory.memoryEntryContent.renGongWeiHu": "手動メンテナンス",
   "memory.memoryEntryContent.shiShi": "事実",
   "memory.memoryEntryContent.updatedAt": "更新日時",

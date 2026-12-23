@@ -36,6 +36,11 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("missing tool hints for %s", name)
 		}
 		switch name {
+		case "memory_save", "memory_delete":
+			if annotations.ReadOnlyHint || !*annotations.DestructiveHint || annotations.IdempotentHint {
+				t.Errorf("invalid memory hints for %s", name)
+			}
+			continue
 		case "asset_execute_shell", "asset_edit_file", "database_execute_sql", "database_begin_transaction", "database_commit_transaction", "database_rollback_transaction", "execution_close_session", "execution_cancel":
 			if annotations.ReadOnlyHint || annotations.IdempotentHint || !*annotations.OpenWorldHint || name != "database_begin_transaction" && !*annotations.DestructiveHint {
 				t.Errorf("incorrect mutation hints for %s", name)
@@ -46,7 +51,7 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("unsafe read hints for %s", name)
 		}
 	}
-	if len(seen) != 24 {
+	if len(seen) != 30 {
 		t.Fatalf("unexpected tools: %v", seen)
 	}
 	for _, name := range []string{"asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {

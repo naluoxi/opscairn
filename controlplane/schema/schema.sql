@@ -2072,3 +2072,23 @@ ALTER TABLE execution_operations
 CREATE INDEX execution_operations_direct_unresolved
     ON execution_operations(direct_work_id, execution_session_id)
     WHERE direct_work_id IS NOT NULL AND status IN ('running', 'unknown');
+
+-- MCP writes use the server-assigned tool call identifier and never reference
+-- a Panel conversation or AI turn. Preserve all existing source invariants.
+ALTER TABLE memory_entry_versions
+    DROP CONSTRAINT memory_entry_versions_check,
+    DROP CONSTRAINT memory_entry_versions_source_kind_check,
+    ADD CONSTRAINT memory_entry_versions_check CHECK (
+        (source_kind = 'manual' AND conversation_id IS NULL AND turn_id IS NULL AND tool_call_id = '')
+        OR (source_kind = 'ai' AND conversation_id IS NOT NULL AND turn_id IS NOT NULL AND tool_call_id <> '')
+        OR (source_kind = 'mcp' AND conversation_id IS NULL AND turn_id IS NULL AND tool_call_id ~ '^[1-9][0-9]{0,18}$')
+    );
+
+-- Protected terms are shared across a grant, including separate work IDs.
+-- A null envelope signals that the safe bound was exceeded. Never truncate
+-- disclosure history and silently allow a partial comparison.
+CREATE TABLE mcp_web_contexts (
+    grant_id bigint PRIMARY KEY REFERENCES mcp_grants(id) ON DELETE CASCADE,
+    encrypted_terms bytea,
+    CHECK (encrypted_terms IS NULL OR octet_length(encrypted_terms) BETWEEN 1 AND 4194368)
+);

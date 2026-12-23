@@ -44,6 +44,12 @@ var permissions = map[string][]string{
 	"asset_smart_read":              {"monitor"},
 	"asset_smart_history":           {"monitor"},
 	"alert_get_context":             {"alerts"},
+	"memory_list":                   {"memory"},
+	"memory_read":                   {"memory"},
+	"memory_save":                   {"memory"},
+	"memory_delete":                 {"memory"},
+	aitools.WebSearchTool:           {"web"},
+	aitools.WebFetchTool:            {"web"},
 }
 
 type tool struct {
@@ -62,6 +68,7 @@ func authorized(g oauth.Grant, name string) bool {
 func catalog() ([]tool, error) {
 	var tools []tool
 	definitions := append(aitools.LatestDefinitions(), aitools.AlertDefinitions()...)
+	definitions = append(definitions, aitools.WebDefinitions()...)
 	for _, def := range definitions {
 		if _, ok := permissions[def.Name]; !ok {
 			continue
@@ -71,6 +78,9 @@ func catalog() ([]tool, error) {
 			version = aitools.AlertVersion
 		}
 		action, ok := aitools.BackendAction(version, def.Name)
+		if webCall(def.Name) {
+			action, ok = def.Name, true
+		}
 		if !ok {
 			return nil, errors.New("missing tool action: " + def.Name)
 		}
@@ -144,6 +154,14 @@ func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool,
 				allow[name] = true
 			}
 		}
+	}
+	if g.HasScope("memory") && s.extensions.MemoryAvailable() {
+		for _, name := range []string{"memory_list", "memory_read", "memory_save", "memory_delete"} {
+			allow[name] = true
+		}
+	}
+	if g.HasScope("web") && s.extensions.WebAvailable(ctx) {
+		allow[aitools.WebSearchTool], allow[aitools.WebFetchTool] = true, true
 	}
 	return allow, nil
 }

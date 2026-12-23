@@ -133,6 +133,17 @@ func (s *Service) List(ctx context.Context, actor *auth.User, opt ListOptions) (
 	if err != nil {
 		return Page{}, err
 	}
+	if opt.Scope != nil {
+		if opt.HostID > 0 {
+			if err := checkHosts(ctx, s.db, current.ID, opt.Scope, map[idgen.ID]bool{opt.HostID: true}); err != nil {
+				return Page{}, err
+			}
+		}
+		opt.permitted, err = s.permittedHosts(ctx, current.ID, opt.Scope)
+		if err != nil {
+			return Page{}, err
+		}
+	}
 	if opt.Limit == 0 {
 		opt.Limit = 20
 	}
@@ -156,7 +167,7 @@ LEFT JOIN memory_embedding_indexes i ON i.entry_id=m.id AND i.entry_version=m.ve
 		args = append(args, systemsettings.MemoryEmbeddingKey)
 	}
 	query := `SELECT ` + entryColumns() + column + ` FROM memory_entries m
-JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id ` + join + ` WHERE ` + readAccess + `
+JOIN users u ON u.id=$1 LEFT JOIN hosts h ON h.id=m.host_id ` + join + ` WHERE ` + readAccess + opt.hostFilter(&args) + `
 AND ($2='' OR m.kind=$2) AND ($3::bigint=0 OR m.host_id=$3 OR EXISTS (
  SELECT 1 FROM memory_entry_hosts mh WHERE mh.entry_id=m.id AND mh.host_id=$3))
 AND ($4 OR m.deleted_at IS NULL) AND ($5='' OR m.summary ILIKE $6 ESCAPE '\' OR m.body ILIKE $6 ESCAPE '\')

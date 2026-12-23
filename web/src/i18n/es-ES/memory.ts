@@ -85,6 +85,7 @@ export default {
   "memory.memoryEntryContent.geBuKeJianAsset": "{hiddenHostCount} activos no visibles",
   "memory.memoryEntryContent.guanLianAsset": "Activo vinculado",
   "memory.memoryEntryContent.liShiJieLun": "Conclusión histórica",
+  "memory.memoryEntryContent.mcpMaintained": "Mantenimiento mediante MCP",
   "memory.memoryEntryContent.renGongWeiHu": "Mantenido manualmente",
   "memory.memoryEntryContent.shiShi": "Hecho",
   "memory.memoryEntryContent.updatedAt": "Fecha de actualización",

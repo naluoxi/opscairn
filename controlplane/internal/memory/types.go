@@ -39,6 +39,7 @@ type Source struct {
 	TurnID         idgen.ID `json:"turn_id,omitempty"`
 	ToolCallID     string   `json:"tool_call_id,omitempty"`
 	RequestID      string   `json:"-"`
+	grant          *mcpGrant
 }
 
 type Entry struct {
@@ -88,6 +89,8 @@ type ListOptions struct {
 	Offset         int
 	Limit          int
 	Hybrid         bool
+	Scope          HostScope
+	permitted      []int64
 }
 
 type Page struct {

@@ -151,6 +151,7 @@ WHERE tc.turn_id=ANY($1::bigint[]) ORDER BY tc.id`, turns)
 func safeToolError(err error) aitools.Outcome {
 	code, message := "unavailable", "工具不可用"
 	reasonCode, category := "", ""
+	webCode, webMessage, webReason := PublicWebError(err)
 	stop := false
 	switch {
 	case errors.Is(err, memory.ErrOutcomeUnknown):
@@ -165,24 +166,8 @@ func safeToolError(err error) aitools.Outcome {
 	case errors.Is(err, operation.ErrExecution), errors.Is(err, operation.ErrPending):
 		code, message = "execution_refused", operation.ExecutionErrorMessage(err)
 		reasonCode = operation.ExecutionErrorCode(err)
-	case errors.Is(err, errWebURL):
-		code, message, reasonCode = "public_input_required", "请提供格式正确且使用默认端口的 HTTP 或 HTTPS 网页地址", "web_invalid_url"
-	case errors.Is(err, errWebDNS):
-		code, message, reasonCode = "web_dns_failed", "网页域名解析失败", "web_dns_failed"
-	case errors.Is(err, errWebNonPublic):
-		code, message, reasonCode = "public_input_required", "网页域名解析到了非公网地址", "web_non_public_address"
-	case errors.Is(err, errWebRejected):
-		reasonCode = "web_disclosure_rejected"
-		code, message = "public_input_required", "只能向 Tavily 发送公开查询或公开网页地址，请勿发送资产资料、私有地址或凭据"
-		if rejection, ok := errors.AsType[*webRejection](err); ok {
-			category, message = rejection.category, rejection.message
-		}
-	case errors.Is(err, errWebUnavailable):
-		code, message = "web_unavailable", "网页工具需要管理员配置 Tavily"
-	case errors.Is(err, errWebExtraction):
-		code, message = "web_page_unavailable", "Tavily 未能提取指定网页，请核对原链接"
-	case errors.Is(err, errWebProvider):
-		code, message = "web_provider_failed", "Tavily 未返回有效结果"
+	case webCode != "":
+		code, message, reasonCode, category = webCode, webMessage, webReason, PublicWebErrorCategory(err)
 	case errors.Is(err, aitools.ErrInvalid):
 		code, message = "invalid_arguments", aitools.ErrInvalid.Error()
 	case errors.Is(err, aitools.ErrResultTooLarge):
@@ -270,10 +255,14 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 	if isWebTool(call.Name) {
 		if !r.webAvailable {
 			toolErr = errWebUnavailable
-		} else if call.Name == aitools.WebFetchTool {
-			outcome, toolErr = r.executeWebFetch(call, emit)
 		} else {
-			outcome, toolErr = r.executeWebSearch(call, emit)
+			web := webRetrieval{
+				service: s,
+				check:   r.authorized,
+				history: r.checkConversationDisclosure,
+				publish: func(items []WebSource) ([]WebSource, error) { return r.publishWebSources(items, emit) },
+			}
+			outcome, toolErr = web.execute(r.ctx, call)
 		}
 	} else if !declared || r.turn.Source != "user" && aitools.IsPersonalTool(call.Name) {
 		toolErr = aitools.ErrInvalid

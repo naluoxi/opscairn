@@ -18,9 +18,13 @@ try {
     hostNames: {},
   }))
   assert.match(await renderEntry(undefined), /完整记忆内容/)
-  assert.doesNotMatch(await renderEntry(undefined), /人工维护|AI 维护/)
+  assert.doesNotMatch(await renderEntry(undefined), /人工维护|AI 维护|MCP/)
+  assert.doesNotMatch(await renderEntry({ kind: 'unknown' }), /人工维护|AI 维护|MCP/)
   assert.match(await renderEntry({ kind: 'manual' }), /人工维护/)
   assert.match(await renderEntry({ kind: 'ai' }), /AI 维护/)
+  const mcpEntry = await renderEntry({ kind: 'mcp', tool_call_id: 'internal-call' })
+  assert.match(mcpEntry, /通过 MCP 维护/)
+  assert.doesNotMatch(mcpEntry, /人工维护|AI 维护|internal-call/)
   const created = { id: entry.id, kind: entry.kind, summary: entry.summary, action: 'created', version: '1', after: entry }
   const saved = Object.freeze([created])
   assert.deepEqual(turnMemoryChanges({ status: 'running', memory_changes: saved }), [])
@@ -125,6 +129,11 @@ try {
     await router.isReady()
     await renderToString(app)
     MemoryList.ssrRender = originalRender
+    assert.equal(state.sourceLabel({ kind: 'manual' }), '人工')
+    assert.equal(state.sourceLabel({ kind: 'ai' }), 'AI')
+    assert.equal(state.sourceLabel({ kind: 'mcp' }), 'MCP')
+    assert.equal(state.sourceLabel({ kind: 'unknown' }), '—')
+    assert.equal(state.sourceLabel(undefined), '—')
     state.selected = { ...current, version: '1' }
     await state.reloadReaders()
     assert.deepEqual(requests, ['entry', 'readers'])

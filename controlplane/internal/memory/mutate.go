@@ -24,6 +24,7 @@ type mutationTx struct {
 	tx      *sql.Tx
 	actor   *auth.User
 	source  Source
+	hosts   map[idgen.ID]bool
 	key     string
 	hash    string
 }
@@ -77,6 +78,16 @@ func sourceKey(ctx context.Context, tx *sql.Tx, actor *auth.User, source Source,
 			return "", nil
 		}
 		return "manual:" + source.RequestID, nil
+	}
+	if source.Kind == "mcp" {
+		id, err := strconv.ParseInt(source.ToolCallID, 10, 64)
+		if err != nil || id <= 0 || fmt.Sprint(id) != source.ToolCallID || source.RequestID != "" || source.ConversationID != 0 || source.TurnID != 0 || (action != "save" && action != "delete") {
+			return "", ErrInvalid
+		}
+		if source.grant == nil || source.grant.scope == nil || source.grant.check == nil || source.grant.check(ctx) != nil {
+			return "", ErrDenied
+		}
+		return "mcp:" + source.ToolCallID, nil
 	}
 	if source.Kind != "ai" || source.RequestID != "" || source.ConversationID <= 0 || source.TurnID <= 0 {
 		return "", ErrInvalid
@@ -161,6 +172,9 @@ func (s *Service) beginMutation(ctx context.Context, actor *auth.User, source So
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := m.checkGrant(ctx, visible, result.Entry); err != nil {
+		return nil, nil, err
+	}
 	result.Entry.CanWrite = visible.CanWrite
 	result.Replayed = true
 	return nil, &result, nil
@@ -212,6 +226,9 @@ func (m *mutationTx) finish(ctx context.Context, entry Entry, changed bool, acti
 VALUES($1,$2,$3,$4,$5::jsonb)`, m.actor.ID, m.key, m.hash, entry.ID, string(encoded)); err != nil {
 			return Mutation{}, err
 		}
+	}
+	if err := m.checkGrant(ctx, entry); err != nil {
+		return Mutation{}, err
 	}
 	if err := m.tx.Commit(); err != nil {
 		// A lost commit reply does not prove rollback. The original receipt key
@@ -293,6 +310,9 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, input SaveInput, s
 		if err != nil {
 			return Mutation{}, err
 		}
+		if err := m.checkGrant(ctx, before); err != nil {
+			return Mutation{}, err
+		}
 		if !before.CanWrite {
 			return Mutation{}, ErrDenied
 		}
@@ -315,6 +335,15 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, input SaveInput, s
 	}
 	if input.RelatedHostIDs == nil {
 		input.RelatedHostIDs = []idgen.ID{}
+	}
+	if source.Kind == "mcp" {
+		target := Entry{RelatedHostIDs: input.RelatedHostIDs}
+		if input.HostID > 0 {
+			target.HostID = &input.HostID
+		}
+		if err := m.checkGrant(ctx, target); err != nil {
+			return Mutation{}, err
+		}
 	}
 	if err := m.checkRelated(ctx, input.RelatedHostIDs, before.RelatedHostIDs); err != nil {
 		return Mutation{}, err
@@ -370,6 +399,9 @@ func (s *Service) Delete(ctx context.Context, actor *auth.User, id idgen.ID, ver
 	defer m.tx.Rollback()
 	entry, err := readEntry(ctx, m.tx, m.actor.ID, id, true)
 	if err != nil {
+		return Mutation{}, err
+	}
+	if err := m.checkGrant(ctx, entry); err != nil {
 		return Mutation{}, err
 	}
 	if !entry.CanWrite {
