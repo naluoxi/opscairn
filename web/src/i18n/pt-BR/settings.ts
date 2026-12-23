@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "Desativar o servidor ou alterar o endereço revoga as autorizações MCP de todos os usuários e cancela as solicitações pendentes. Os clientes precisarão se reconectar.",
   "settings.mcp.conflict": "Outro administrador alterou estas configurações. Recarregue para conferir os valores atuais.",
   "settings.mcp.pending": "As instruções serão exibidas quando o servidor aceitar conexões MCP.",
+  "settings.mcp.prompt": "Obtenha e siga as instruções para conectar este cliente ao OpsCairn em {url}",
   "settings.mcp.setup": "Cole este prompt no cliente de IA e autorize o acesso no navegador.",
   "settings.mcp.copy": "Copiar prompt",
   "settings.mcp.copyFailed": "Não foi possível copiar. Selecione o prompt e copie manualmente.",

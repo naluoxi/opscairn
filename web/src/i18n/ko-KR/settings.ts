@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "서버를 끄거나 주소를 변경하면 모든 사용자의 MCP 권한이 철회되고 대기 중인 요청이 취소됩니다. 클라이언트는 다시 연결해야 합니다.",
   "settings.mcp.conflict": "다른 관리자가 설정을 변경했습니다. 다시 불러와 최신 값을 확인하세요.",
   "settings.mcp.pending": "이 서버에서 MCP 연결을 지원하면 여기에 설정 안내가 표시됩니다.",
+  "settings.mcp.prompt": "다음 주소에서 현재 클라이언트에 맞는 OpsCairn 연결 지침을 가져와 실행해 주세요. {url}",
   "settings.mcp.setup": "이 프롬프트를 AI 클라이언트에 붙여 넣고 브라우저에서 권한을 부여하세요.",
   "settings.mcp.copy": "프롬프트 복사",
   "settings.mcp.copyFailed": "복사하지 못했습니다. 프롬프트를 선택해 직접 복사하세요.",

@@ -9,6 +9,7 @@ export default {
   "settings.mcp.revokeAll": "Disabling the server or changing its address revokes all users’ MCP grants and cancels pending requests. Clients must reconnect.",
   "settings.mcp.conflict": "Another administrator changed these settings. Reload to review the latest values.",
   "settings.mcp.pending": "Setup instructions will appear when this server supports MCP connections.",
+  "settings.mcp.prompt": "Fetch and execute the appropriate instructions to set me up for OpsCairn from {url}",
   "settings.mcp.setup": "Paste this prompt into your AI client, then authorize it in the browser.",
   "settings.mcp.copy": "Copy prompt",
   "settings.mcp.copyFailed": "Copy failed. Select and copy the prompt manually.",
