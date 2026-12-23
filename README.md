@@ -112,6 +112,7 @@ More features include alerts, access control and auditing, and nine interface la
 | [Installation](docs/install.md) | Docker Compose setup, the first host, building from source, offline installs |
 | [Agents](docs/agents.md) | Platforms, install, update, retire, uninstall, files and logs |
 | [AI assistant](docs/ai.md) | Models, what the provider receives, execution modes, memory |
+| [External AI clients](docs/mcp.md) | MCP setup prompt, OAuth, permissions and the operations Skill |
 | [Hosts and remote access](docs/hosts.md) | Monitoring, alerts, status page, terminals, files, desktops, Docker, gateways |
 | [Database workspace](docs/databases.md) | Connections, drivers, access levels, transactions |
 | [Configuration](docs/configuration.md) | Settings, secrets, [enabling personal space](docs/configuration.md#enable-personal-space), using an existing PostgreSQL server |

@@ -38,6 +38,8 @@ try {
     assert.equal(matchesCallback(callback, value), false, value)
   }
   assert.deepEqual(availableScopes(['shell', 'files.read', 'shell', 'unknown']), ['shell', 'files.read'])
+  assert.deepEqual(availableScopes(['files.write']), [])
+  assert.deepEqual(availableScopes(['files.read', 'files.write']), ['files.read', 'files.write'])
   const grant = { scopes: ['monitor'], all_resources: false, host_ids: ['1'], database_ids: ['2'] }
   assert.deepEqual(consentAccess(grant), { ...grant, database_ids: [] })
   assert.deepEqual(consentAccess({ ...grant, scopes: ['database.write'] }).host_ids, [])

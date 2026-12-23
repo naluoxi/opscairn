@@ -141,6 +141,9 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	authed := api.Group("", s.RequireAuth())
 	s.registerOAuthRoutes(r, api, authed)
 	if s.mcp != nil && !s.authDisabled {
+		if err := s.registerAgentSetup(api); err != nil {
+			return err
+		}
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
 			api.Handle(method, "/mcp", gin.WrapH(s.mcp))
 		}

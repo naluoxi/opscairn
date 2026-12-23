@@ -28,6 +28,9 @@ function disabledDate(value: Date) {
 }
 const grant = reactive<GrantAccess>({ scopes: [], all_resources: false, host_ids: [], database_ids: [] })
 const choices = computed(() => availableScopes(request.value?.scopes ?? []))
+watch(() => grant.scopes.includes('files.read'), readable => {
+  if (!readable) grant.scopes = grant.scopes.filter(scope => scope !== 'files.write')
+}, { flush: 'sync' })
 const selectedAll = computed(() => choices.value.length === grant.scopes.length)
 const targets = computed(() => scopeTargets(grant.scopes))
 const { hosts, databases } = useMCPResources()
@@ -152,7 +155,10 @@ onScopeDispose(() => {
           </div>
           <p>{{ tr('settings.mcp.choose') }}</p>
           <el-checkbox-group v-model="grant.scopes" class="scopes" :aria-label="tr('settings.mcp.scopes')" :disabled="!!submitting">
-            <el-checkbox v-for="scope in choices" :key="scope" :value="scope">{{ tr(scopeLabels[scope]) }}</el-checkbox>
+            <el-checkbox
+              v-for="scope in choices" :key="scope" :value="scope"
+              :disabled="scope === 'files.write' && !grant.scopes.includes('files.read')"
+            >{{ tr(scopeLabels[scope]) }}</el-checkbox>
           </el-checkbox-group>
           <p v-if="grant.scopes.includes('memory')">{{ tr('settings.mcp.memoryHint') }}</p>
         </section>

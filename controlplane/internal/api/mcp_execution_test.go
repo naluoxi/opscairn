@@ -88,6 +88,33 @@ func TestMCPDirectToolBoundaries(t *testing.T) {
 	}
 }
 
+func TestMCPShellArgumentGuidance(t *testing.T) {
+	f := newMCPFixture(t)
+	token := f.issue(t, f.admin, "shell", `["101"]`)
+	_, work := f.invoke(t, token, "asset_list", map[string]any{})
+	for _, tc := range []struct {
+		args map[string]any
+		code string
+	}{
+		{map[string]any{"work_id": work, "host_id": "101", "transport": "agent", "cwd": "/", "workdir": "/private"}, "invalid_arguments"},
+		{map[string]any{"work_id": work, "host_id": "101", "transport": "agent", "cwd": "/", "timeout": 120000}, "invalid_arguments"},
+		{map[string]any{"session_id": "42"}, "invalid_arguments"},
+		{map[string]any{"work_id": work, "session_id": "42", "cwd": "/private"}, "invalid_execution_arguments"},
+	} {
+		tc.args["command"] = "echo private-command"
+		reply := f.rpc(t, token, "asset_execute_shell", tc.args)
+		detail := reply.Result.StructuredContent.Error
+		if !reply.Result.IsError || detail == nil || detail.Code != tc.code || len(reply.Result.Content) != 1 {
+			t.Fatalf("expected Shell rejection with %s", tc.code)
+		}
+		message := reply.Result.Content[0].Text
+		if !strings.Contains(message, "work_id, session_id") || !strings.Contains(message, "cwd") ||
+			strings.Contains(message, "private") || strings.Contains(message, work) {
+			t.Error("Shell guidance missing or reflected private arguments")
+		}
+	}
+}
+
 func TestMCPTransactionBinding(t *testing.T) {
 	f := newMCPFixture(t)
 	database := f.addDatabase(t, "selected")

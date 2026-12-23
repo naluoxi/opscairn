@@ -6,7 +6,27 @@ OpsCairn can authorize a public MCP client to act on your behalf. Each app recei
 
 ## Enable access
 
+The v0.2.0 image predates MCP support. Use a Panel build that includes **Settings → MCP server**. You can also [build from source](install.md#build-the-image-from-source).
+
 An administrator opens **Settings → MCP server**, enters the public Panel origin (for example, `https://panel.example.com`) and enables the service. It starts off disabled. Use HTTPS with no path, credentials, query or fragment. HTTP is accepted on loopback for local development. Include a non-default port. Use the same address for the console, discovery and OAuth. See [reverse proxies](reverse-proxy.md) for split deployments.
+
+## Connect with a prompt
+
+In **Settings → MCP server**, copy the setup prompt for your instance. Non-administrators can find it under **Settings → Authorized apps**. Paste it into the client you want to connect. For example, a Panel at `https://panel.example.com` provides this prompt.
+
+```text
+Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
+```
+
+The instructions cover Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
+
+In OpenCode, use the `config` directory reported by `opencode debug paths` for the user configuration and its `skills/opscairn/` subdirectory for the skill. Check `opencode mcp list` and run `opencode mcp auth opscairn` only when the server needs authentication. If the server is already `connected` but tools are missing, start a fresh session and check for tools with the configured server prefix, usually `opscairn_`. Keep the existing connection and authorization.
+
+With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
+
+Keep the downloaded files byte-for-byte intact so later setup can recognize an existing installation and preserve local edits. Install the Codex skill in `~/.codex/skills/opscairn/`. If you set `CODEX_HOME`, use `$CODEX_HOME/skills/opscairn/` instead. This keeps the skill local to that Codex profile.
+
+### Manual connection
 
 Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP server, replacing the example origin with your own. Use the client's browser login. No OpsCairn model or API key is required. A console cookie cannot authenticate MCP calls.
 
@@ -20,7 +40,7 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 | --- | --- |
 | `monitor`, `alerts` | Host monitoring and alert diagnostics, respectively |
 | `shell` | Commands through authorized Agent or SSH sessions |
-| `files.read`, `files.write` | Host file snapshots and edits |
+| `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
 | `memory` | Authorized personal, machine and environment memories |
 | `web` | Public searches and page extraction via the configured Tavily account |
@@ -37,7 +57,7 @@ Your client can discover up to 30 tools, depending on the grant, your account pe
 
 ### Run commands and edit files
 
-Use `asset_list_execution_targets` to choose Agent or a specific saved SSH connection. For the first `asset_execute_shell` call, pass the host, transport and absolute working directory. SSH also needs a connection ID. Reuse the returned `session.id` as `session_id` with the original `work_id`. An Agent shell keeps its directory, variables and functions. SSH starts a fresh shell per command. An offline Agent never triggers an automatic switch to SSH.
+Use `asset_list_execution_targets` to choose Agent or a saved SSH connection. For the first `asset_execute_shell` call, pass the current `work_id`, `host_id`, `transport`, absolute `cwd` and `command`. Only SSH takes a `connection_id`. To continue the session, send exactly the original `work_id`, `session_id` from `data.session.id` and `command`. An Agent shell keeps its directory, variables and functions. SSH starts a fresh shell per command. An offline Agent never triggers an automatic switch to SSH.
 
 For files, start a separate Agent file session with `asset_read_file`. Edits require both file scopes and an exact snapshot from that session. `asset_edit_file` replaces matching text in an existing UTF-8 file. Read again after a conflict and check the change before resubmitting. A shell session cannot serve as a file snapshot.
 
@@ -47,7 +67,7 @@ For files, start a separate Agent file session with `asset_read_file`. Edits req
 
 ### Follow up on an operation
 
-A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. After `execution_cancel`, verify that the command stopped. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
+A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. Installers can run quietly for minutes. Keep following the original execution even when its output is empty. After `execution_cancel`, verify that the command stopped and check for partial changes. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
 
 ### Use long-term memory
 

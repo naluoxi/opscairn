@@ -64,6 +64,18 @@ func New(db *sql.DB, ids *idgen.Generator, services Services) (*Server, error) {
 		vault: services.Vault, tools: tools}, nil
 }
 
+// Clients fetch these public assets without the MCP bearer token. Advertise
+// only same-origin URLs derived from the trusted Panel settings.
+func serverInfo(origin string) *sdk.Implementation {
+	return &sdk.Implementation{
+		Name: "OpsCairn", Title: "OpsCairn", Version: "1.0.0", WebsiteURL: origin,
+		Icons: []sdk.Icon{
+			{Source: origin + "/api/agent-setup/icons/opscairn-light.png", MIMEType: "image/png", Sizes: []string{"128x128"}, Theme: sdk.IconThemeLight},
+			{Source: origin + "/api/agent-setup/icons/opscairn-dark.png", MIMEType: "image/png", Sizes: []string{"128x128"}, Theme: sdk.IconThemeDark},
+		},
+	}
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -107,7 +119,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Per-request catalogs prevent a connection, refresh or tools/list cache from
 	// transferring tools between clients. The SDK owns protocol negotiation.
 	logger := slog.New(slog.DiscardHandler)
-	server := sdk.NewServer(&sdk.Implementation{Name: "OpsCairn", Version: "1.0.0"}, &sdk.ServerOptions{Instructions: instructions, Logger: logger})
+	server := sdk.NewServer(serverInfo(v.Origin), &sdk.ServerOptions{Instructions: instructions, Logger: logger})
 	for _, t := range s.tools {
 		if !authorized(g, t.mcp.Name) || !allow[t.mcp.Name] {
 			continue

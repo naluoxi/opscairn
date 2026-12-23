@@ -122,14 +122,14 @@ func (s *Server) check(ctx context.Context, g oauth.Grant, name string) error {
 func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.RawMessage) *sdk.CallToolResult {
 	handle, args, err := t.arguments(raw)
 	if err != nil {
-		return toolError(err)
+		return t.toolError(err)
 	}
 	if err = s.check(ctx, g, t.mcp.Name); err != nil {
-		return toolError(err)
+		return t.toolError(err)
 	}
 	c, err := s.start(ctx, g, handle, t.mcp.Name)
 	if err != nil {
-		return toolError(err)
+		return t.toolError(err)
 	}
 	check := func(ctx context.Context) error { return s.check(ctx, g, c.name) }
 	scoped := s.registry.Scoped(g, check)
@@ -163,19 +163,19 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 		return failure("unknown_outcome", "Could not record the outcome. Verify state before repeating an operation.")
 	}
 	if err != nil {
-		return toolError(err)
+		return t.toolError(err)
 	}
 	if isMemory {
 		if check(ctx) != nil || s.extensions.CheckMemory(ctx, g.Actor, out.Refs, g) != nil {
-			return toolError(aitools.ErrContextRevoked)
+			return t.toolError(aitools.ErrContextRevoked)
 		}
 	} else if err = scoped.Check(ctx, g.Actor, out.Refs); err != nil {
-		return toolError(err)
+		return t.toolError(err)
 	}
 	return result(map[string]any{"work_id": c.handle, "data": out.Data}, out.Failed)
 }
 
-func toolError(err error) *sdk.CallToolResult {
+func (t tool) toolError(err error) *sdk.CallToolResult {
 	if code, message, reason := aichat.PublicWebError(err); code != "" {
 		detail := map[string]string{"code": code, "message": message}
 		if reason != "" {
@@ -192,6 +192,9 @@ func toolError(err error) *sdk.CallToolResult {
 	case errors.Is(err, memory.ErrOutcomeUnknown):
 		return failure("outcome_unknown", "Verify the memory and its history before making another change.")
 	case errors.Is(err, aitools.ErrInvalid):
+		if t.mcp.Name == "asset_execute_shell" {
+			return failure("invalid_arguments", shellArguments)
+		}
 		return failure("invalid_arguments", "Check the tool's input schema and required identifiers.")
 	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied), errors.Is(err, sql.ErrNoRows), errors.Is(err, authz.ErrNotFound):
 		return failure("access_denied", "This work or resource is unavailable to this client.")
@@ -201,6 +204,9 @@ func toolError(err error) *sdk.CallToolResult {
 		return failure("result_too_large", "Narrow the query or request a smaller page.")
 	default:
 		if code := operation.ExecutionErrorCode(err); code != "execution_failed" && code != "approval_required" {
+			if code == "invalid_execution_arguments" && t.mcp.Name == "asset_execute_shell" {
+				return failure(code, shellArguments)
+			}
 			if code == "execution_invalid" {
 				return failure(code, "Check the operation, original work_id and session_id.")
 			}

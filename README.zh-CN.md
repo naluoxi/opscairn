@@ -112,6 +112,7 @@ Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储�
 | [安装](docs/zh-CN/install.md) | Docker Compose 部署、接入第一台主机、从源码构建、离线安装 |
 | [Agent](docs/zh-CN/agents.md) | 支持的平台，安装、更新、退役、卸载，文件和日志位置 |
 | [AI 助手](docs/zh-CN/ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
+| [外部 AI 客户端](docs/zh-CN/mcp.md) | MCP 接入提示词、OAuth 授权、权限范围与运维 Skill |
 | [主机与远程访问](docs/zh-CN/hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关 |
 | [数据库工作区](docs/zh-CN/databases.md) | 连接与驱动、访问级别、事务 |
 | [配置](docs/zh-CN/configuration.md) | 配置项、密钥、[启用个人空间](docs/zh-CN/configuration.md#启用个人空间)、使用已有的 PostgreSQL |

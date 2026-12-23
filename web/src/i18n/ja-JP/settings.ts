@@ -33,7 +33,7 @@ export default {
   "settings.mcp.monitor": "資産とメトリクスの表示",
   "settings.mcp.shell": "シェルコマンドの実行",
   "settings.mcp.filesRead": "ホストのファイルの読み取り",
-  "settings.mcp.filesWrite": "ホストのファイルの変更",
+  "settings.mcp.filesWrite": "ホストのファイルの変更（読み取り必須）",
   "settings.mcp.databaseRead": "データベースの照会",
   "settings.mcp.databaseWrite": "データベースへの書き込みとトランザクション実行",
   "settings.mcp.memory": "長期記憶の読み書き",

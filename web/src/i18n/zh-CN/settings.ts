@@ -33,7 +33,7 @@ export default {
   "settings.mcp.monitor": "查看资产与监控",
   "settings.mcp.shell": "执行 Shell 命令",
   "settings.mcp.filesRead": "读取主机文件",
-  "settings.mcp.filesWrite": "修改主机文件",
+  "settings.mcp.filesWrite": "修改主机文件（需同时读取）",
   "settings.mcp.databaseRead": "查询数据库",
   "settings.mcp.databaseWrite": "写入数据库与执行事务",
   "settings.mcp.memory": "读写长期记忆",

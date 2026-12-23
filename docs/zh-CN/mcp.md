@@ -6,7 +6,29 @@
 
 ## 开启服务
 
+v0.2.0 镜像尚未包含 MCP 功能。请使用带有**设置 → MCP 服务**的 Panel 版本，也可以[从源码构建镜像](install.md#从源码构建镜像)。
+
 服务默认关闭。管理员打开**设置 → MCP 服务**，填写 Panel 对外地址（例如 `https://panel.example.com`）并启用。使用 HTTPS 地址，保留非默认端口，去掉路径、账号、密码、查询参数和片段。仅本机回环地址允许用 HTTP 调试。控制台、服务发现和 OAuth 使用同一地址。前后端分开部署时请参阅[反向代理](reverse-proxy.md)。
+
+## 使用提示词接入
+
+管理员在**设置 → MCP 服务**复制本实例的接入提示词。普通用户可在**设置 → 已授权应用**找到同一条提示词。把它粘贴到要接入的客户端。以 `https://panel.example.com` 为例，提示词如下。
+
+```text
+Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
+```
+
+![复制当前实例的 MCP 接入提示词](../assets/zh-CN/mcp-setup.png)
+
+指引覆盖 Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
+
+在 OpenCode 里先运行 `opencode debug paths`，在返回的 `config` 目录中查找用户配置，并把 Skill 安装到该目录下的 `skills/opscairn/`。运行 `opencode mcp list` 检查连接，仅在提示需要认证时运行 `opencode mcp auth opscairn`。如果已显示 `connected` 但工具还没加载，保留现有连接和授权，新开一个会话，检查是否出现带服务名前缀的工具，默认前缀为 `opscairn_`。
+
+服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
+
+原样保存下载的文件，方便下次安装时识别已有文件并保留本地修改。Codex 的 Skill 安装在 `~/.codex/skills/opscairn/`。如果设置了 `CODEX_HOME`，则使用 `$CODEX_HOME/skills/opscairn/`，只为该 Codex 配置安装。
+
+### 手动接入
 
 在客户端添加 Streamable HTTP 服务 `https://panel.example.com/api/mcp`，将示例域名换成你的 Panel 地址。通过客户端发起浏览器授权，无需为 OpsCairn 配置主模型或模型密钥。控制台登录 Cookie 不能用于调用 MCP。
 
@@ -22,7 +44,7 @@
 | --- | --- |
 | `monitor`、`alerts` | 分别用于主机监控和告警诊断 |
 | `shell` | 通过有权使用的 Agent 或 SSH 会话执行命令 |
-| `files.read`、`files.write` | 读取主机文件快照、修改文件 |
+| `files.read`、`files.write` | 主机文件读取和修改，修改还需同时授权读取 |
 | `database.read`、`database.write` | 数据库只读查询、可写会话及事务 |
 | `memory` | 使用有权访问的个人、机器和环境记忆 |
 | `web` | 使用已配置的 Tavily 账号搜索公开信息、提取网页正文 |
@@ -39,7 +61,7 @@ MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配
 
 ### 运行命令和编辑文件
 
-用 `asset_list_execution_targets` 查看可选的 Agent 和已保存的 SSH 连接。首次调用 `asset_execute_shell` 时传入主机、通道和绝对工作目录，SSH 还需指定连接 ID。后续将返回的 `session.id` 作为 `session_id`，与原来的 `work_id` 一起传入。Agent 会保留工作目录、变量和函数。SSH 每条命令都启动新 Shell。Agent 离线时不会自动改用 SSH。
+用 `asset_list_execution_targets` 查看可选的 Agent 和已保存的 SSH 连接。首次调用 `asset_execute_shell` 时传入当前 `work_id`、`host_id`、`transport`、绝对路径 `cwd` 和 `command`。仅 SSH 需要 `connection_id`。复用会话时只传原来的 `work_id`、取自 `data.session.id` 的 `session_id` 和新命令 `command`。Agent 会保留工作目录、变量和函数。SSH 每条命令都启动新 Shell。Agent 离线时不会自动改用 SSH。
 
 编辑文件前，通过 `asset_read_file` 单独开启 Agent 文件会话。编辑需要同时授权文件读写，并使用该会话返回的快照。`asset_edit_file` 在已有 UTF-8 文件中替换精确匹配的文本。发生冲突时，重新读取并核对改动后再提交。Shell 输出不能用作文件快照。
 
@@ -49,7 +71,7 @@ MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配
 
 ### 跟踪执行结果
 
-命令运行超过 10 秒会返回执行 ID。用 `execution_list` 列出运行中的后台命令，`execution_get_status` 查看会话，`execution_get_output` 获取指定任务的输出。调用 `execution_cancel` 后需确认任务是否已停止。用 `execution_close_session` 关闭闲置会话，未提交的事务将回滚。会话丢失或结果未知时，请先核实原操作，再继续更改。重新连接无法恢复已经丢失的事务。
+命令运行超过 10 秒会返回执行 ID。用 `execution_list` 列出运行中的后台命令，`execution_get_status` 查看会话，`execution_get_output` 获取指定任务的输出。安装程序可能连续几分钟没有新输出，此时应继续跟踪原任务。调用 `execution_cancel` 后需确认任务是否已停止，并检查已经生效的更改。用 `execution_close_session` 关闭闲置会话，未提交的事务将回滚。会话丢失或结果未知时，请先核实原操作，再继续更改。重新连接无法恢复已经丢失的事务。
 
 ### 使用长期记忆
 
