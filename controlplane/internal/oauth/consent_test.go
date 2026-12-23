@@ -17,3 +17,20 @@ func TestGrantCalendarYear(t *testing.T) {
 		}
 	}
 }
+func TestFileEditsRequireReadScope(t *testing.T) {
+	for _, raw := range []string{"files.write", "monitor files.write offline_access"} {
+		if _, err := requestedScopes(raw); err != ErrInvalidScope {
+			t.Errorf("accepted write-only scope %q: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"", "monitor", "files.read", "files.write files.read", "files.read files.write offline_access"} {
+		if _, err := requestedScopes(raw); err != nil {
+			t.Errorf("rejected grant %q: %v", raw, err)
+		}
+	}
+	svc := new(Service)
+	err := svc.checkSelection(t.Context(), nil, Decision{ExpiresAt: time.Now().Add(time.Hour), AllResources: true, Scopes: []string{"files.write"}})
+	if err != ErrInvalidScope {
+		t.Errorf("write-only consent: got %v", err)
+	}
+}

@@ -16,9 +16,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 )
 
-// Installation prompts are available only when the setup endpoint is wired.
-const mcpSetupReady = false
-
 func (s *Server) WithOAuth(service *oauth.Service) *Server {
 	s.oauth = service
 	return s
@@ -224,7 +221,7 @@ func (s *Server) mcpSettings(c *gin.Context) {
 		oauthError(c, err)
 		return
 	}
-	c.JSON(200, gin.H{"version": v.Version, "enabled": v.Enabled, "origin": v.Origin, "ready": mcpSetupReady})
+	c.JSON(200, gin.H{"version": v.Version, "enabled": v.Enabled, "origin": v.Origin, "ready": s.mcp != nil})
 }
 
 func (s *Server) mcpGrants(c *gin.Context) {
@@ -242,7 +239,7 @@ func (s *Server) mcpGrants(c *gin.Context) {
 	if !v.Enabled {
 		v.Origin = ""
 	}
-	c.JSON(200, gin.H{"items": items, "origin": v.Origin, "ready": v.Enabled && mcpSetupReady})
+	c.JSON(200, gin.H{"items": items, "origin": v.Origin, "ready": v.Enabled && s.mcp != nil})
 }
 
 func (s *Server) revokeGrant(c *gin.Context) {

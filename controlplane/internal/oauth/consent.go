@@ -49,6 +49,12 @@ func validParams(params url.Values) bool {
 	return true
 }
 
+// File edits need a snapshot read under the same grant. Never add read
+// access implicitly when a client asks only for writes.
+func validFileScopes(selected []string) bool {
+	return !slices.Contains(selected, "files.write") || slices.Contains(selected, "files.read")
+}
+
 func requestedScopes(raw string) ([]string, error) {
 	var result []string
 	for scope := range strings.FieldsSeq(raw) {
@@ -63,6 +69,9 @@ func requestedScopes(raw string) ([]string, error) {
 		if !slices.Contains(result, scope) {
 			result = append(result, scope)
 		}
+	}
+	if !validFileScopes(result) {
+		return nil, ErrInvalidScope
 	}
 	if len(result) == 0 {
 		return Scopes(), nil
@@ -156,7 +165,7 @@ func (s *Service) checkSelection(ctx context.Context, actor *auth.User, d Decisi
 	if !d.ExpiresAt.After(now) || d.ExpiresAt.After(maxGrantExpiry(now)) {
 		return ErrInvalid
 	}
-	if len(d.Scopes) == 0 || len(d.Scopes) > len(scopes) {
+	if len(d.Scopes) == 0 || len(d.Scopes) > len(scopes) || !validFileScopes(d.Scopes) {
 		return ErrInvalidScope
 	}
 	for i, scope := range d.Scopes {
