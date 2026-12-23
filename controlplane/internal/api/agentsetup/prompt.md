@@ -15,7 +15,7 @@ Replace `opscairn` below with the selected name. Skip the add step when the URL 
 
 - **Codex CLI** — Run `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`. This may start OAuth immediately. If the connection still needs authentication, run `codex mcp login opscairn`. Inspect it with `codex mcp list`.
 - **Claude Code** — Run `claude mcp add --transport http --scope user opscairn '{{ORIGIN}}/api/mcp'`. Use `claude mcp login opscairn` where available, or authenticate from `/mcp`. Check `claude mcp list`.
-- **OpenCode** — If missing, merge the following entry into the `mcp` object of the active `opencode.json` or `opencode.jsonc` in the reported config directory. Check `opencode mcp list`. If the matching server is `connected`, skip authentication. Only run `opencode mcp auth opscairn` when the server needs authentication, then check the list again. If tools are missing from a connected session, ask the user to start a fresh session and check the selected server prefix. Keep the existing registration and grant.
+- **OpenCode** — If missing, merge the following entry into the `mcp` object of the active `opencode.json` or `opencode.jsonc` in the reported config directory. Check `opencode mcp list`. If the matching server is `connected`, skip authentication. Only run `opencode mcp auth opscairn` when the server needs authentication, then check the list again. If the server is connected but its tools are missing, tell the user they may need to restart the OpenCode app. A new chat can still use the old configuration. Keep the existing registration and grant. After restarting, resume the conversation and check for tools with the selected server prefix.
 
 ```json
 {"opscairn":{"type":"remote","url":"{{ORIGIN}}/api/mcp","enabled":true}}
