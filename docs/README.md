@@ -9,6 +9,7 @@ For a first deployment, start with [Installation](install.md), which sets up the
 | [Installation](install.md) | Docker Compose setup, the first host, building from source, offline installs |
 | [Agents](agents.md) | Supported platforms, install, update, retire, uninstall, files and logs |
 | [AI assistant](ai.md) | Connecting models, what the provider receives, execution modes, memory |
+| [External AI clients](mcp.md) | MCP settings, OAuth grants, scopes and revocation |
 | [Hosts and remote access](hosts.md) | Monitoring, alerts, the public status page, terminals, files, desktops, Docker, gateways, personal space |
 | [Database workspace](databases.md) | Connections and drivers, access levels, transactions, the assistant and SQL |
 | [Configuration](configuration.md) | Settings and environment variables, secrets, using an existing PostgreSQL server |

@@ -264,6 +264,7 @@ watch(user, (current, previous) => {
   <div v-if="!ready" class="boot">{{ tr('navigation.app.loading') }}</div>
   <RouterView v-else-if="route.name === 'login'" />
   <div v-else-if="!user" class="boot">{{ tr('navigation.app.ongoingReturnSignInYe') }}</div>
+  <RouterView v-else-if="route.name === 'oauth-consent'" :key="route.fullPath" />
   <main v-else-if="isWorkspace" class="standalone-workspace" :style="workspaceWallpaper && {
     '--workspace-wallpaper-image': workspaceWallpaper.image,
     '--workspace-wallpaper-mask': workspaceWallpaper.shade,

@@ -58,6 +58,26 @@ server:
 
 The NGINX example overwrites `X-Forwarded-For` with the connecting client's address. List only proxy IPs or CIDRs you control. The Panel uses the TCP peer address when the peer is outside this list or supplies no usable forwarding address.
 
+## MCP discovery
+
+The whole-site proxy above already forwards [MCP authorization](mcp.md). When NGINX serves the console separately, keep the existing `/api/` proxy and add these two exact matches inside the same `server` block. Preserve the Host header including any port on all three routes. A generic SPA fallback would return HTML to the OAuth client. Leave other `/.well-known/` paths available for ACME and other services.
+
+```nginx
+location = /.well-known/oauth-protected-resource/api/mcp {
+    proxy_pass http://192.168.1.20:8080;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+
+location = /.well-known/oauth-authorization-server {
+    proxy_pass http://192.168.1.20:8080;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+When enabled, both endpoints should return JSON. Check that the resource ends in `/api/mcp` and the issuer matches the public Panel origin. OAuth operations use `/api/oauth/`. Omit query strings from proxy access logs to protect authorization requests.
+
 ## Passkeys and GitHub sign-in
 
 Both need HTTPS and `auth.cookie_secure: true`. An admin configures them under **Settings → Sign-in authentication configuration**.

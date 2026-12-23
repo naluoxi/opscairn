@@ -58,6 +58,26 @@ server:
 
 上面的 NGINX 示例会用连接它的客户端地址覆盖 `X-Forwarded-For`。列表只应包含由你管理的代理 IP 或代理专用 CIDR。对端不在列表内或未提供有效转发地址时，Panel 按 TCP 对端地址计数。
 
+## MCP 服务发现
+
+上面的整站反代已覆盖 [MCP 授权](mcp.md)。如果 NGINX 单独托管前端，请保留 `/api/` 反代，在同一个 `server` 块中加入以下两个精确匹配。三处均需原样保留 Host 及端口。避免发现请求落入前端路由回退而返回 HTML。其他 `/.well-known/` 路径仍可用于 ACME 等服务。
+
+```nginx
+location = /.well-known/oauth-protected-resource/api/mcp {
+    proxy_pass http://192.168.1.20:8080;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+
+location = /.well-known/oauth-authorization-server {
+    proxy_pass http://192.168.1.20:8080;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+启用后，两个路径都应返回 JSON。检查资源地址是否以 `/api/mcp` 结尾，签发方地址是否与 Panel 对外地址一致。所有 OAuth 业务接口均在 `/api/oauth/` 下。代理的访问日志应省略查询参数，避免记录授权请求。
+
 ## Passkey 与 GitHub 登录
 
 两者都需要 HTTPS 和 `auth.cookie_secure: true`，由管理员在**设置 → 登录认证配置**中设置。
