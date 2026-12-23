@@ -48,6 +48,27 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 		c.Header("Cache-Control", "private, no-store")
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	})
+	settings.GET("/mcp/cimd-proxy", func(c *gin.Context) {
+		item, err := s.settings.CIMDProxy(c.Request.Context(), actorFrom(c))
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
+	settings.PUT("/mcp/cimd-proxy", sameOriginMutation(), func(c *gin.Context) {
+		var in systemsettings.CIMDProxyInput
+		if c.ShouldBindJSON(&in) != nil {
+			settingError(c, systemsettings.ErrInvalid)
+			return
+		}
+		item, err := s.settings.SaveCIMDProxy(c.Request.Context(), actorFrom(c), in)
+		if err != nil {
+			settingError(c, err)
+			return
+		}
+		c.JSON(200, item)
+	})
 	settings.GET("/jdbc-download", func(c *gin.Context) {
 		item, err := s.settings.JDBCDownload(c.Request.Context(), actorFrom(c))
 		if err != nil {
@@ -224,7 +245,7 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 
 func (s *Server) agentCache(c *gin.Context) {
 	ctx, actor := c.Request.Context(), actorFrom(c)
-	if err := s.settings.CheckGitHubAdmin(ctx, actor); err != nil {
+	if err := s.settings.CheckAdmin(ctx, actor); err != nil {
 		settingError(c, err)
 		return
 	}
@@ -266,7 +287,7 @@ func (s *Server) agentCache(c *gin.Context) {
 
 func (s *Server) testGitHubDownload(c *gin.Context) {
 	ctx := c.Request.Context()
-	if err := s.settings.CheckGitHubAdmin(ctx, actorFrom(c)); err != nil {
+	if err := s.settings.CheckAdmin(ctx, actorFrom(c)); err != nil {
 		settingError(c, err)
 		return
 	}

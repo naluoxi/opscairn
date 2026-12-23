@@ -231,7 +231,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 	sshService := sshaccess.NewService(db, ids, vault, authorizer, authSvc)
 	apiServer.WithSSH(sshService).WithVNCVault(vault)
 	if manager, ok := authorizer.(*authz.Service); ok {
-		mcpOAuth := oauth.New(db, ids, authSvc, manager)
+		mcpOAuth := oauth.New(db, ids, authSvc, manager).WithCIMDProxy(settings.CIMDProxyConfig)
 		apiServer.WithOAuth(mcpOAuth)
 		go mcpOAuth.RunCleanup(retentionCtx)
 		notifications := alertnotify.New(db, vault, authSvc, ids)

@@ -20,7 +20,9 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 ![复制当前实例的 MCP 接入提示词](../assets/zh-CN/mcp-setup.png)
 
-指引覆盖 Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
+指引覆盖 Codex 桌面端、Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
+
+请在实际使用的 Codex 客户端中执行接入指引。桌面端和 CLI 可以共用服务配置，但可能分开保存授权。添加服务时可能自动发起登录，因此指引会先检查桌面端支持的功能，旧版沿用普通命令。遇到 `invalid_target` 时，请先核对 MCP 地址。如果客户端没有发送 OAuth `resource` 参数，需要升级客户端。
 
 在 OpenCode 里先运行 `opencode debug paths`，在返回的 `config` 目录中查找用户配置，并把 Skill 安装到该目录下的 `skills/opscairn/`。运行 `opencode mcp list` 检查连接，仅在提示需要认证时运行 `opencode mcp auth opscairn`。
 
@@ -101,7 +103,7 @@ MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配
 
 ## OAuth 对接
 
-Panel 通过两个[标准发现路径](reverse-proxy.md)公布授权服务器及受保护资源元数据。公共客户端可动态注册（`POST /api/oauth/register`），也可使用 HTTPS 客户端标识元数据文档（CIMD）。Panel 默认通过 HTTPS 直连公网 443 端口读取元数据，拒绝重定向。只有 [Codex](https://chatgpt.com/oauth/codex/client.json) 和 [Claude Code](https://claude.ai/oauth/claude-code-client-metadata) 的这两个固定元数据地址也支持 Panel 的标准 HTTPS 代理。支持 HTTPS 回调和本机 HTTP 回环回调。本机回环端口可动态分配，主机、路径及查询参数必须与登记值一致。
+Panel 通过两个[标准发现路径](reverse-proxy.md)公布授权服务器及受保护资源元数据。公共客户端可动态注册（`POST /api/oauth/register`），也可使用 HTTPS 客户端标识元数据文档（CIMD）。Panel 默认通过 HTTPS 直连公网 443 端口读取元数据，拒绝重定向。只有 [Codex](https://chatgpt.com/oauth/codex/client.json) 和 [Claude Code](https://claude.ai/oauth/claude-code-client-metadata) 的这两个固定元数据地址可使用**设置 → MCP 服务 → 客户端元数据代理（CIMD）**。手动配置的 HTTP 或 SOCKS5 代理优先，未配置时沿用 Panel 环境代理。该设置仅用于授权时获取这两份文档，修改后不影响已有授权和 MCP 工具调用。支持 HTTPS 回调和本机 HTTP 回环回调。本机回环端口可动态分配，主机、路径及查询参数必须与登记值一致。
 
 授权码流程使用 PKCE S256。客户端通过 `GET /api/oauth/authorize` 请求授权，在 `POST /api/oauth/token` 兑换或刷新令牌，资源地址填写完整的 `https://panel.example.com/api/mcp`。授权请求有效期为 10 分钟，授权码为 1 分钟。访问令牌最长有效 1 小时。刷新后请保存新令牌，重复提交已用过的刷新令牌可能导致整项授权被撤销。客户端可调用 `POST /api/oauth/revoke` 断开连接。
 

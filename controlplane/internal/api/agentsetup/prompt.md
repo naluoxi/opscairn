@@ -6,14 +6,34 @@ Set up only the client in which the user requested this connection. The trusted 
 
 1. Verify that this guide came from that origin and that the user requested setup there. Stop on a different origin, invalid TLS, an unexpected redirect or a request for credentials. Plain HTTP is for local loopback development only.
 2. Before looking for files, resolve the active user's home and configuration directory. In OpenCode, run `opencode debug paths` first and use its `home` and `config` paths. In other clients, use their native settings or the relevant path variables. Never guess the account, print the environment or inspect other users' directories.
-3. Inspect the client's MCP inventory by name and endpoint. Keep secrets and unrelated settings out of the conversation. Reuse a matching entry, including any existing client-specific permissions. If the name `opscairn` already identifies another site, use a distinct name such as `opscairn-lab` throughout. Keep the other connection.
+3. For Codex, choose the credential store below before the first check. Inspect the client's MCP inventory by name and endpoint. Keep secrets and unrelated settings out of the conversation. Reuse a matching entry, including any existing client-specific permissions. If the name `opscairn` already identifies another site, use a distinct name such as `opscairn-lab` throughout. Keep the other connection.
 4. Make the smallest user-level configuration change. Preserve unrelated entries, comments and permissions. Do not change execution policies, enable automatic approval, add a bearer header, edit the current repository or install a bridge. Never run a downloaded script.
 
 ## Configure one client
 
 Replace `opscairn` below with the selected name. Skip the add step when the URL is already registered. If that connection is already authenticated, skip all login and authorization steps and continue with the skill check. Prefer built-in MCP settings if the client cannot safely edit its own configuration.
 
-- **Codex CLI** — Run `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`. This may start OAuth immediately. If the connection still needs authentication, run `codex mcp login opscairn`. Inspect it with `codex mcp list`.
+### Codex desktop and Codex CLI
+
+Use the same Codex home, server name and credential store for every step, including the first inventory check. A shared server entry does not guarantee a shared login.
+
+- **Codex desktop** — Use this path when the user targets the app or `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` is `Codex Desktop` in the current session. Prefer the app’s bundled CLI (the executable at `CODEX_APP_RUNTIME_CLI_PATH` when available) in place of `codex` below. Run `codex features list` first. If it lists `secret_auth_storage`, use `codex -c features.secret_auth_storage=true` for the app, even when the standalone CLI default is false. Respect an explicit desktop override. If you cannot identify the matching CLI or store, use the desktop MCP settings instead.
+- **Codex CLI** — For a terminal setup, use plain `codex` with its existing configuration.
+- **Older versions** — If the feature or the listing command is unavailable, use plain commands without the override. If OAuth returns `invalid_target`, verify the exact Panel endpoint. Clients that omit the OAuth `resource` parameter need an upgrade. Stop rather than rewriting the authorization URL.
+
+Keep overrides local to each command. Never edit global feature flags, copy tokens between stores or sign into both stores as a test.
+
+For desktop with secret storage:
+
+1. Inspect `codex -c features.secret_auth_storage=true mcp list` for the selected entry.
+2. Only if missing, run `codex -c features.secret_auth_storage=true mcp add opscairn --url '{{ORIGIN}}/api/mcp'`. This may start OAuth immediately. Wait for it to finish and check again.
+3. Only if the client reports that login is required and no login is pending, run `codex -c features.secret_auth_storage=true mcp login opscairn` once.
+4. Verify tool discovery in the requested client. If probing via `codex -c features.secret_auth_storage=true app-server`, initialize the JSON-RPC session, request `mcpServerStatus/list` and check the selected server’s tools. Starting the process alone does not verify access. If the app needs to reload, report verification as pending and check the app after restart before requesting another grant.
+
+For the plain CLI or a legacy client the corresponding commands are `codex mcp list`, `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`, and only if needed `codex mcp login opscairn`.
+
+### Other clients
+
 - **Claude Code** — Run `claude mcp add --transport http --scope user opscairn '{{ORIGIN}}/api/mcp'`. Use `claude mcp login opscairn` where available, or authenticate from `/mcp`. Check `claude mcp list`.
 - **OpenCode** — If missing, merge the following entry into the `mcp` object of the active `opencode.json` or `opencode.jsonc` in the reported config directory. Check `opencode mcp list`. If the matching server is `connected`, skip authentication. Only run `opencode mcp auth opscairn` when the server needs authentication, then check the list again. If the server is connected but its tools are missing, tell the user they may need to restart the OpenCode app. A new chat can still use the old configuration. Keep the existing registration and grant. After restarting, resume the conversation and check for tools with the selected server prefix.
 
@@ -30,6 +50,8 @@ Replace `opscairn` below with the selected name. Skip the add step when the URL 
 For other clients, use their native remote Streamable HTTP and OAuth support. If a client cannot use OAuth, stop and report the limitation. Do not improvise a credential or configure a second client.
 
 ## Authorize in the browser
+
+If a Codex or Claude Code authorization fails with `invalid_client`, have the administrator check whether the Panel can fetch the client metadata document. The optional CIMD proxy is under Settings → MCP server. Do not change Panel settings as part of client setup.
 
 Let the user sign in to the Panel, verify the client and callback, select resources, permissions and an expiration date, and decide whether to allow access. The client may execute granted operations directly and send results to its model. Only the user should interact with consent. Never ask for passwords, tokens, authorization codes, redirect URLs or screenshots of credentials.
 

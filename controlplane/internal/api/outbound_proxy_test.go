@@ -258,9 +258,44 @@ FROM users WHERE username='proxy-admin'`); err != nil {
 	if cfg := readGitHub(); cfg.GHProxy != "" || cfg.Proxy != nil || cfg.Version != 4 {
 		t.Fatal("GitHub defaults not restored")
 	}
+	const cimd = "/api/settings/mcp/cimd-proxy"
+	request(user, "GET", cimd, nil, 403)
+	request(user, "PUT", cimd, map[string]string{"version": "0"}, 403)
+	readCIMD := func() systemsettings.CIMDProxyView {
+		var view systemsettings.CIMDProxyView
+		if err := json.Unmarshal(request(admin, "GET", cimd, nil, 200), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if v := readCIMD(); v.Proxy != nil || v.Version != 0 {
+		t.Fatal("unexpected default CIMD proxy")
+	}
+	request(admin, "PUT", cimd, map[string]any{"version": "0", "proxy": map[string]string{"type": "http"}}, 400)
+	cp := map[string]string{"type": "http", "address": "cimd.invalid:8080", "username": "qa", "password": proxyPassword}
+	update := map[string]any{"version": "0", "proxy": cp}
+	request(admin, "PUT", cimd, update, 200)
+	request(admin, "PUT", cimd, update, 409)
+	if v := readCIMD(); v.Proxy == nil || !v.Proxy.HasPassword || v.Version != 1 {
+		t.Fatal("CIMD proxy not saved")
+	}
+	if err := db.QueryRowContext(ctx, "SELECT value::text FROM system_settings WHERE key='mcp.cimd_proxy'").Scan(&stored); err != nil || bytes.Contains([]byte(stored), []byte(proxyPassword)) || bytes.Contains([]byte(stored), []byte(cp["address"])) {
+		t.Fatal("expected encrypted CIMD proxy")
+	}
+	delete(cp, "password")
+	cp["type"] = "socks5"
+	update["version"] = "1"
+	request(admin, "PUT", cimd, update, 200)
+	if v := readCIMD(); v.Proxy == nil || v.Proxy.HasPassword || v.Proxy.Type != "socks5" {
+		t.Fatal("CIMD proxy credential crossed protocols")
+	}
+	request(admin, "PUT", cimd, map[string]any{"version": "2", "proxy": map[string]string{"type": "none"}}, 200)
+	if v := readCIMD(); v.Proxy != nil || v.Version != 3 {
+		t.Fatal("CIMD proxy not reset")
+	}
 	var count, leaked int
 	if err := db.QueryRow(`SELECT count(*),count(*) FILTER (WHERE to_jsonb(a)::text LIKE '%fixture-proxy-secret-only%' OR to_jsonb(a)::text LIKE '%fixture-model-key-only%' OR to_jsonb(a)::text LIKE '%Proxy-Authorization%')
-FROM audit_logs a WHERE action IN ('ai.model.save','system.setting.update')`).Scan(&count, &leaked); err != nil || count != 13 || leaked != 0 {
+FROM audit_logs a WHERE action IN ('ai.model.save','system.setting.update')`).Scan(&count, &leaked); err != nil || count != 16 || leaked != 0 {
 		t.Fatal("unexpected audit count or secret in audit", count, err)
 	}
 }

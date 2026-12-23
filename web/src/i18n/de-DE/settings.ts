@@ -1,6 +1,7 @@
 export default {
   "settings.mcp.title": "MCP-Server",
   "settings.mcp.about": "Externe KI-Clients können sich per OAuth mit OpsCairn verbinden. Verwenden Sie für Panel und MCP dieselbe öffentliche Adresse.",
+  "settings.mcp.cimdProxy": "Proxy für Client-Metadaten (CIMD)",
   "settings.mcp.enable": "MCP-Server aktivieren",
   "settings.mcp.origin": "Öffentliche Adresse",
   "settings.mcp.invalidOrigin": "Geben Sie eine HTTPS-Adresse ohne Pfad, Abfrage, Anmeldedaten oder Fragment ein. HTTP ist nur für Loopback-Adressen zulässig.",

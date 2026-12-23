@@ -16,6 +16,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
 
 const ResourcePath = "/api/mcp"
@@ -37,10 +38,16 @@ var scopes = []string{"monitor", "shell", "files.read", "files.write", "database
 func Scopes() []string { return slices.Clone(scopes) }
 
 type Service struct {
-	db     *sql.DB
-	ids    *idgen.Generator
-	audit  *auth.Service
-	access *authz.Service
+	db        *sql.DB
+	ids       *idgen.Generator
+	audit     *auth.Service
+	access    *authz.Service
+	cimdProxy func(context.Context) (outboundproxy.Config, error)
+}
+
+func (s *Service) WithCIMDProxy(load func(context.Context) (outboundproxy.Config, error)) *Service {
+	s.cimdProxy = load
+	return s
 }
 
 func New(db *sql.DB, ids *idgen.Generator, audit *auth.Service, access *authz.Service) *Service {

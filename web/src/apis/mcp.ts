@@ -1,4 +1,10 @@
 import request from '@/utils/request'
+import type { ProxyInput, ProxyView } from '@/utils/outboundProxy'
+
+export interface CIMDProxySettings {
+  version: string
+  proxy?: ProxyView
+}
 
 export interface MCPSettings {
   enabled: boolean
@@ -47,6 +53,9 @@ export interface AuthorizedApps {
 }
 
 export const mcpApi = {
+  cimdProxy: () => request<CIMDProxySettings>({ url: '/api/settings/mcp/cimd-proxy' }),
+  saveCIMDProxy: (data: { version: string; proxy: ProxyInput }) =>
+    request<CIMDProxySettings>({ url: '/api/settings/mcp/cimd-proxy', method: 'PUT', data }),
   settings: () => request<MCPSettings>({ url: '/api/settings/mcp' }),
   save: (data: Omit<MCPSettings, 'ready'>) =>
     request<MCPSettings>({ url: '/api/settings/mcp', method: 'PUT', data }),

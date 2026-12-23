@@ -6,6 +6,7 @@ import { useSettingsDraft } from '@/settingsDrafts'
 import { confirmDialog } from '@/utils/dialogs'
 import { mcpOrigin } from '@/utils/mcp'
 import AppIcon from './AppIcon.vue'
+import MCPCIMDProxy from './MCPCIMDProxy.vue'
 import MCPSetup from './MCPSetup.vue'
 
 const saved = ref<MCPSettings>()
@@ -110,6 +111,7 @@ onMounted(load)
       <MCPSetup v-if="saved.ready" :origin="saved.origin" />
       <p v-else>{{ tr('settings.mcp.pending') }}</p>
     </template>
+    <MCPCIMDProxy v-if="saved" />
   </div>
 </template>
 

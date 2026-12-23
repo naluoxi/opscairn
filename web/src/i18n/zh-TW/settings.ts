@@ -1,6 +1,7 @@
 export default {
   "settings.mcp.title": "MCP 服務",
   "settings.mcp.about": "外部 AI 用戶端可透過 OAuth 連線至 OpsCairn。Panel 和 MCP 必須使用相同的對外存取位址。",
+  "settings.mcp.cimdProxy": "用戶端中繼資料代理（CIMD）",
   "settings.mcp.enable": "啟用 MCP 服務",
   "settings.mcp.origin": "對外存取位址",
   "settings.mcp.invalidOrigin": "請輸入 HTTPS 位址，不含路徑、查詢參數、憑證或片段。僅本機回送位址可使用 HTTP。",

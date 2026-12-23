@@ -1,6 +1,7 @@
 export default {
   "settings.mcp.title": "Servidor MCP",
   "settings.mcp.about": "Los clientes de IA externos pueden conectarse a OpsCairn mediante OAuth. Usa la misma dirección pública para el Panel y MCP.",
+  "settings.mcp.cimdProxy": "Proxy de metadatos del cliente (CIMD)",
   "settings.mcp.enable": "Activar servidor MCP",
   "settings.mcp.origin": "Dirección pública",
   "settings.mcp.invalidOrigin": "Indica una dirección HTTPS sin ruta, consulta, credenciales ni fragmento. HTTP solo se permite en direcciones de bucle local.",
