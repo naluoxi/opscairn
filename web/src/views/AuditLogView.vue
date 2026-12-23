@@ -9,15 +9,16 @@ import CollectionState from '@/components/CollectionState.vue'
 
 const { user } = useAuth()
 const storageKey = `opscairn:audit-filters:${user.value?.id}`
-const filterKeys = ['actor', 'action', 'resource_type', 'resource_name', 'start', 'end'] as const
+const filterKeys = ['actor', 'source', 'action', 'resource_type', 'resource_name', 'start', 'end'] as const
 const initial = restore()
 const draft = reactive({
   actor: initial?.filters.actor ?? '',
+  source: initial?.filters.source ?? '',
   action: initial?.filters.action ?? '',
   resource_type: initial?.filters.resource_type ?? '',
   resource_name: initial?.filters.resource_name ?? '',
 })
-const options = ref<AuditOptions>({ actions: [], resource_types: [] })
+const options = ref<AuditOptions>({ sources: [], actions: [], resource_types: [] })
 const optionsFailed = ref(false)
 const optionsLoading = ref(false)
 const technical = ref<string[]>([])
@@ -34,6 +35,10 @@ const selected = ref<AuditLog>()
 let request: AbortController | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
+const mcpOnly = computed({
+  get: () => draft.source === 'mcp',
+  set: enabled => { draft.source = enabled ? 'mcp' : '' },
+})
 const searching = computed(() => Object.values(filters.value).some(Boolean))
 const details = computed(() => selected.value ? auditBusinessDetails(selected.value) : [])
 
@@ -113,6 +118,7 @@ async function load() {
 function updateFilters() {
   const current: AuditFilters = {
     actor: draft.actor?.trim() || undefined,
+    source: draft.source || undefined,
     action: draft.action || undefined,
     resource_type: draft.resource_type || undefined,
     resource_name: draft.resource_name?.trim() || undefined,
@@ -150,7 +156,7 @@ function submitSearch(event: KeyboardEvent) {
 }
 
 function reset() {
-  Object.assign(draft, { actor: '', action: '', resource_type: '', resource_name: '' })
+  Object.assign(draft, { actor: '', source: '', action: '', resource_type: '', resource_name: '' })
   dates.value = null
   apply()
 }
@@ -214,6 +220,9 @@ onBeforeUnmount(() => {
           <el-input v-model="draft.resource_name" :placeholder="tr('audit.auditLogView.ziYuanName')" :aria-label="tr('audit.auditLogView.ziYuanName')" clearable @input="scheduleSearch" @keydown.enter="submitSearch" />
         </el-form-item>
         <div class="audit-filter-actions">
+          <el-checkbox v-if="mcpOnly || options.sources?.some(item => item.value === 'mcp')" v-model="mcpOnly" @change="apply">
+            {{ tr('audit.auditLogView.mcpOnly') }}
+          </el-checkbox>
           <el-button :disabled="!searching" @click="reset">{{ tr('audit.auditLogView.reset') }}</el-button>
         </div>
       </el-form>
@@ -330,7 +339,13 @@ onBeforeUnmount(() => {
 
 .audit-filter-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 14px;
+}
+
+.audit-filter-actions .el-checkbox {
+  margin: 0;
 }
 
 .audit-code {

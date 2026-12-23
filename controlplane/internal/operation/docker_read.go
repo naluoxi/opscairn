@@ -136,6 +136,17 @@ func (s *Service) DockerOverview(ctx context.Context, actor *auth.User, host inv
 // ReadDocker accepts only query with an exact optional container ID. It
 // shares human DockerView session admission, but cannot request logs or writes.
 func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string, host inventory.HostView, container string) (DockerFacts, error) {
+	return s.readDocker(ctx, actor, token, nil, host, container)
+}
+
+func (s *Service) ReadDockerWithGrant(ctx context.Context, actor *auth.User, check func(context.Context) error, host inventory.HostView, container string) (DockerFacts, error) {
+	if check == nil {
+		return DockerFacts{}, authz.ErrDenied
+	}
+	return s.readDocker(ctx, actor, "", check, host, container)
+}
+
+func (s *Service) readDocker(ctx context.Context, actor *auth.User, token string, check func(context.Context) error, host inventory.HostView, container string) (DockerFacts, error) {
 	result := DockerFacts{Code: "unavailable", Stale: true, Containers: []DockerContainerFact{}}
 	allowed, err := s.access.CanPerformHost(ctx, actor, host.HostID, authz.DockerView)
 	if err != nil {
@@ -180,10 +191,14 @@ func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string
 				outcome = "succeeded"
 			}
 		}
-		return s.audit.AuditEvent(auditCtx, actor.Username, "ai.docker.read."+phase, strconv.FormatInt(int64(host.HostID), 10), auth.AuditDetail{ActorID: actor.ID, ActorType: "user", HostID: host.HostID, ResourceType: "asset", Context: string(detail), Outcome: outcome})
+		source := "ai"
+		if check != nil {
+			source = "mcp"
+		}
+		return s.audit.AuditEvent(auditCtx, actor.Username, source+".docker.read."+phase, strconv.FormatInt(int64(host.HostID), 10), auth.AuditDetail{ActorID: actor.ID, ActorType: "user", HostID: host.HostID, ResourceType: "asset", Context: string(detail), Outcome: outcome})
 	}
 	var connection net.Conn
-	lease, release, err := s.access.BeginSession(ctx, actor, host.HostID, authz.DockerView, token, func(admitted context.Context) error {
+	start := func(admitted context.Context) error {
 		actual, e := s.docker.inventory.HostIDByAgent(admitted, *host.AgentID)
 		if e != nil || actual != host.HostID {
 			return authz.ErrDenied
@@ -197,7 +212,14 @@ func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string
 		}
 		_ = connection.SetDeadline(time.Now().Add(9 * time.Second))
 		return json.NewEncoder(connection).Encode(request)
-	})
+	}
+	var lease context.Context
+	var release func()
+	if check != nil {
+		lease, release, err = s.access.BeginGrantedSession(ctx, actor, host.HostID, authz.DockerView, 0, check, start)
+	} else {
+		lease, release, err = s.access.BeginSession(ctx, actor, host.HostID, authz.DockerView, token, start)
+	}
 	if connection != nil {
 		defer connection.Close()
 	}
@@ -270,7 +292,7 @@ func (s *Service) ReadDocker(ctx context.Context, actor *auth.User, token string
 	defer checkCancel()
 	allowed, err = s.access.CanPerformHost(checkCtx, actor, host.HostID, authz.DockerView)
 	actual, bindingErr := s.docker.inventory.HostIDByAgent(checkCtx, *host.AgentID)
-	if err != nil || !allowed || bindingErr != nil || actual != host.HostID || (lease.Err() != nil && ctx.Err() == nil) {
+	if err != nil || !allowed || check != nil && check(checkCtx) != nil || bindingErr != nil || actual != host.HostID || (lease.Err() != nil && ctx.Err() == nil) {
 		return DockerFacts{}, authz.ErrDenied
 	}
 	if err := record("completed", result.Code); err != nil {

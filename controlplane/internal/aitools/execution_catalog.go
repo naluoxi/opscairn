@@ -46,6 +46,16 @@ func executionDefinitions() []Definition {
 // ExecutionDefinitions builds fresh definitions for a versioned chat.
 // Transport-specific adapters may tailor their copy without changing persisted contracts.
 func ExecutionDefinitions(version int, mode operation.Mode) []Definition {
+	return buildCatalog(version, mode == operation.FullAccess)
+}
+
+// LatestDefinitions provides fresh schemas for adapters that manage their own
+// tool selection and authorization. It does not select an AI execution policy.
+func LatestDefinitions() []Definition {
+	return buildCatalog(LatestExecutionVersion, false)
+}
+
+func buildCatalog(version int, omitApprovalFields bool) []Definition {
 	if !IsExecutionVersion(version) {
 		return nil
 	}
@@ -143,7 +153,7 @@ func ExecutionDefinitions(version int, mode operation.Mode) []Definition {
 		)
 	}
 	if version == operation.InlineSessionToolVersion {
-		definitions = inlineSessionDefinitions(definitions, mode == operation.FullAccess)
+		definitions = inlineSessionDefinitions(definitions, omitApprovalFields)
 	}
 	return definitions
 }

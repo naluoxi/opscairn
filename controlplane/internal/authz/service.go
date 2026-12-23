@@ -38,6 +38,7 @@ type lease struct {
 	connection idgen.ID
 	action     Action
 	token      string
+	check      func(context.Context) error
 	ctx        context.Context
 	cancel     context.CancelFunc
 }
@@ -55,11 +56,36 @@ func (s *Service) IsAdmin(ctx context.Context, user *auth.User) (bool, error) {
 	return ok, err
 }
 
-const visibleHostQuery = `
-SELECT h.id FROM users u CROSS JOIN hosts h
+const visibleHosts = `
+FROM users u CROSS JOIN hosts h
 LEFT JOIN host_grants g ON g.user_id=u.id AND g.host_id=h.id
 WHERE u.id=$1 AND u.enabled AND h.removed_at IS NULL
 AND (u.role='admin' OR g.user_id IS NOT NULL)`
+
+const visibleHostQuery = "SELECT h.id " + visibleHosts
+
+// HostCapabilities is only a discovery hint. Operation admission must still
+// check the exact target and action with CanPerformHost/CanUseSSH.
+type HostCapabilities struct {
+	View, DockerView bool
+}
+
+// HostCapabilitiesFor returns the union of current rights on the selected
+// hosts in one read. An empty selection with all=false has no capabilities.
+func (s *Service) HostCapabilitiesFor(ctx context.Context, user *auth.User, all bool, hosts []idgen.ID) (HostCapabilities, error) {
+	var caps HostCapabilities
+	if user == nil || user.ID <= 0 || !all && len(hosts) == 0 {
+		return caps, nil
+	}
+	ids := make([]int64, len(hosts))
+	for i, id := range hosts {
+		ids[i] = int64(id)
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT count(*)>0,
+	COALESCE(bool_or(u.role='admin' OR g.docker_view),false) `+visibleHosts+`
+	AND ($2 OR h.id=ANY($3::bigint[]))`, user.ID, all, ids).Scan(&caps.View, &caps.DockerView)
+	return caps, err
+}
 
 func (s *Service) CanAccessHost(ctx context.Context, user *auth.User, host idgen.ID) (bool, error) {
 	if user == nil || user.ID <= 0 || host <= 0 {
@@ -164,7 +190,13 @@ func (s *Service) validLease(ctx context.Context, l *lease) bool {
 	} else {
 		ok, err = s.CanPerformHost(ctx, l.user, l.host, l.action)
 	}
-	if err != nil || !ok || l.token == "" {
+	if err != nil || !ok {
+		return false
+	}
+	if l.check != nil {
+		return l.check(ctx) == nil
+	}
+	if l.token == "" {
 		return false
 	}
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions
@@ -176,25 +208,34 @@ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now())`, secret
 // revocation cannot commit between the final check and dispatch. The caller must
 // stop its transport on context cancellation and invoke release on every exit.
 func (s *Service) BeginSession(ctx context.Context, user *auth.User, host idgen.ID, action Action, token string, start func(context.Context) error) (context.Context, func(), error) {
-	return s.beginSession(ctx, user, host, action, 0, token, start)
+	return s.beginSession(ctx, user, host, action, 0, token, nil, start)
 }
 
 func (s *Service) BeginSSHSession(ctx context.Context, user *auth.User, host, connection idgen.ID, token string, start func(context.Context) error) (context.Context, func(), error) {
-	return s.beginSession(ctx, user, host, SSHTerminal, connection, token, start)
+	return s.beginSession(ctx, user, host, SSHTerminal, connection, token, nil, start)
 }
 
 func (s *Service) BeginDesktopSession(ctx context.Context, user *auth.User, host, connection idgen.ID, action Action, token string, start func(context.Context) error) (context.Context, func(), error) {
 	if desktopProtocol(action) == "" || connection <= 0 {
 		return nil, nil, ErrDenied
 	}
-	return s.beginSession(ctx, user, host, action, connection, token, start)
+	return s.beginSession(ctx, user, host, action, connection, token, nil, start)
 }
 
-func (s *Service) beginSession(ctx context.Context, user *auth.User, host idgen.ID, action Action, connection idgen.ID, token string, start func(context.Context) error) (context.Context, func(), error) {
+// BeginGrantedSession applies the same host ACL and revocation monitoring to
+// an independently authenticated grant. An absent validator never grants access.
+func (s *Service) BeginGrantedSession(ctx context.Context, user *auth.User, host idgen.ID, action Action, connection idgen.ID, check func(context.Context) error, start func(context.Context) error) (context.Context, func(), error) {
+	if check == nil {
+		return nil, nil, ErrDenied
+	}
+	return s.beginSession(ctx, user, host, action, connection, "", check, start)
+}
+
+func (s *Service) beginSession(ctx context.Context, user *auth.User, host idgen.ID, action Action, connection idgen.ID, token string, check func(context.Context) error, start func(context.Context) error) (context.Context, func(), error) {
 	s.access.RLock()
 	defer s.access.RUnlock()
 	sessionCtx, cancel := context.WithCancel(ctx)
-	l := &lease{user: user, host: host, action: action, connection: connection, token: token, ctx: sessionCtx, cancel: cancel}
+	l := &lease{user: user, host: host, action: action, connection: connection, token: token, check: check, ctx: sessionCtx, cancel: cancel}
 	checkCtx, checkCancel := context.WithTimeout(sessionCtx, 3*time.Second)
 	valid := s.validLease(checkCtx, l)
 	checkCancel()

@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 8,
-  "schema_sha256": "d6e08da9ef457bba7ab2ef49d1b122ba6fe028a50b9e65d69013d78153631378",
+  "version": 9,
+  "schema_sha256": "9ad63c98f9ecb4e56c9a2c4fd80f27c63d428990453722d33d0b371730cdbed6",
   "migrations": [
     {
       "version": 0,
@@ -47,6 +47,11 @@
       "version": 8,
       "name": "008_mcp_oauth",
       "sha256": "ceed82678dce460dfd4e57d97560e02fdf3c6cc2fb5a40f57d658e40b4388361"
+    },
+    {
+      "version": 9,
+      "name": "009_mcp_tools",
+      "sha256": "4144d631aaf78aaa42af143163679de15d73d6fbbd935466d40ccc6b9cbb665b"
     }
   ]
 }

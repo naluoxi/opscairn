@@ -33,6 +33,9 @@ func (r *Registry) alertContext(ctx context.Context, actor *auth.User, call Call
 	if err != nil {
 		return nil, nil, err
 	}
+	if r.scope != nil && !r.scope.AllowsHost(event.HostID) {
+		return nil, nil, ErrContextRevoked
+	}
 	event.OccurredAt = event.OccurredAt.UTC()
 	if event.SampledAt != nil {
 		at := event.SampledAt.UTC()

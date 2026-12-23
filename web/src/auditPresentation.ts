@@ -110,6 +110,7 @@ export function auditResourceName(detail: AuditDetail) {
 export function auditSummary(detail: AuditDetail) {
   const reason = auditLabel('reasons', detail.reason_code ?? '')
   if (reason && detail.reason_code !== 'operation_failed') return reason
+  if (detail.resource_type === 'mcp_grant' && detail.execution_label) return detail.execution_label
   if (detail.change_kind === 'credential_replaced') {
     return detail.previous_credential_name && detail.credential_name
       ? auditMessage('nameChanged', { previous: detail.previous_credential_name, current: detail.credential_name })
@@ -135,7 +136,9 @@ export function auditBusinessDetails(item: AuditLog) {
     if (value) rows.push({ label, value })
   }
   if (detail.resource_type !== 'unknown') add(tr('audit.auditPresentation.ziYuanType'), auditResourceType(detail.resource_type))
-  add(detail.resource_type === 'agent' ? tr('audit.auditPresentation.agentSuoShuAsset') : tr('audit.auditPresentation.ziYuanName'), detail.resource_name)
+  const resourceLabel = detail.resource_type === 'agent' ? tr('audit.auditPresentation.agentSuoShuAsset')
+    : detail.resource_type === 'mcp_grant' ? tr('audit.auditPresentation.mcpClient') : tr('audit.auditPresentation.ziYuanName')
+  add(resourceLabel, detail.resource_name)
   if (detail.resource_context !== detail.host_name && detail.resource_context !== detail.connection_name
     && detail.resource_context !== detail.authentication_username && detail.resource_context !== legacyAssetContext) {
     const contextLabel = item.action === 'monitor.host_rule.update' ? tr('audit.auditPresentation.alertType') : detail.resource_context === legacyUserGrantContext ? tr('audit.auditPresentation.actionFanWei') : detail.resource_type === 'database_connection' ? tr('audit.auditPresentation.connectionShangXiaWen')
@@ -163,7 +166,7 @@ export function auditBusinessDetails(item: AuditLog) {
     add(tr('audit.auditPresentation.suoShuAsset'), detail.host_name)
   }
   if (detail.user_name && detail.resource_type !== 'user') add(tr('audit.auditPresentation.guanLianUser'), detail.user_name)
-  add(tr('audit.auditPresentation.guanLianExecute'), detail.execution_label)
+  add(item.action.startsWith('mcp.') ? tr('audit.auditPresentation.mcpTool') : tr('audit.auditPresentation.guanLianExecute'), detail.execution_label)
   detail.related_resources?.forEach((resource, index) => {
     const permissionLabels: Record<string, string> = {
       visible: resource.resource_type === 'asset' ? tr('audit.auditPresentation.viewAsset')

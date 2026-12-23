@@ -15,13 +15,30 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
+// ResourceScope narrows a user's existing permissions. Implementations must
+// never broaden them. Registry checks the user's ACL independently.
+type ResourceScope interface {
+	AllowsHost(idgen.ID) bool
+	AllowsDatabase(idgen.ID) bool
+}
+
 type Registry struct {
+	scope      ResourceScope
+	scoped     bool
+	checkGrant func(context.Context) error
 	inventory  *inventory.Store
 	access     *authz.Service
 	databases  *dbworkspace.Service
 	operations *operation.Service
 	threshold  time.Duration
 	alerts     *monitoralerts.Service
+}
+
+// Scoped returns a per-call view. Never change the shared registry's scope.
+func (r *Registry) Scoped(scope ResourceScope, check func(context.Context) error) *Registry {
+	c := *r
+	c.scope, c.checkGrant, c.scoped = scope, check, true
+	return &c
 }
 
 func (r *Registry) WithAlerts(alerts *monitoralerts.Service) *Registry {
@@ -34,7 +51,24 @@ func New(inv *inventory.Store, access *authz.Service, databases *dbworkspace.Ser
 }
 
 func (r *Registry) Check(ctx context.Context, actor *auth.User, refs []Ref) error {
+	if r.scoped {
+		if r.scope == nil || r.checkGrant == nil || r.checkGrant(ctx) != nil {
+			return ErrContextRevoked
+		}
+	}
 	for _, ref := range refs {
+		if r.scope != nil {
+			switch ref.Kind {
+			case "host", "docker_host":
+				if !r.scope.AllowsHost(ref.ID) {
+					return ErrContextRevoked
+				}
+			case "database":
+				if !r.scope.AllowsDatabase(ref.ID) {
+					return ErrContextRevoked
+				}
+			}
+		}
 		var allowed bool
 		var err error
 		switch ref.Kind {
@@ -66,6 +100,9 @@ func resourceID(value string) (idgen.ID, error) {
 }
 
 func (r *Registry) Execute(ctx context.Context, actor *auth.User, call Call) (Outcome, error) {
+	if r.scoped && (r.scope == nil || r.checkGrant == nil) {
+		return Outcome{}, ErrContextRevoked
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	data, refs, err := r.execute(ctx, actor, call)
@@ -105,6 +142,9 @@ func (r *Registry) execute(ctx context.Context, actor *auth.User, call Call) (an
 			}
 			visible := 0
 			for _, host := range hosts {
+				if r.scope != nil && !r.scope.AllowsHost(host.HostID) {
+					continue
+				}
 				allowed, err := r.access.CanAccessHost(ctx, actor, host.HostID)
 				if err != nil {
 					return nil, nil, err
@@ -144,8 +184,13 @@ func (r *Registry) execute(ctx context.Context, actor *auth.User, call Call) (an
 			if err != nil {
 				return nil, nil, err
 			}
-			for i, connection := range connections {
-				if i < args.Offset {
+			visible := 0
+			for _, connection := range connections {
+				if r.scope != nil && !r.scope.AllowsDatabase(connection.ID) {
+					continue
+				}
+				visible++
+				if visible <= args.Offset {
 					continue
 				}
 				if len(items) == 25 {
@@ -222,6 +267,9 @@ func (r *Registry) execute(ctx context.Context, actor *auth.User, call Call) (an
 		}
 		if args.Kind == "columns" && (args.Schema == "" || args.Table == "") {
 			return nil, nil, ErrInvalid
+		}
+		if r.scope != nil {
+			return nil, nil, ErrContextRevoked
 		}
 		result, err := r.operations.DatabaseMetadataForSession(ctx, actor, call.SessionToken, id, args.Kind, args.Schema, args.Table)
 		if err != nil {

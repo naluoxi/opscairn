@@ -7,8 +7,15 @@ type AuditChoice struct {
 }
 
 type AuditOptions struct {
+	Sources       []AuditChoice `json:"sources"`
 	Actions       []AuditChoice `json:"actions"`
 	ResourceTypes []AuditChoice `json:"resource_types"`
+}
+
+// A source is the first segment of a namespaced action, including historical
+// actions that do not appear in the current filter catalogue.
+var auditSourceCodes = []string{
+	"mcp",
 }
 
 var auditResourceCodes = []string{
@@ -292,12 +299,17 @@ var auditActionCodes = []string{
 	"gateway.close",
 	"gateway.open",
 	"gateway.probe",
+	"mcp.docker.read.completed",
+	"mcp.docker.read.failed",
+	"mcp.docker.read.requested",
 	"mcp.grant.create",
 	"mcp.grant.deny",
 	"mcp.grant.revoke",
 	"mcp.settings.update",
 	"mcp.token.issue",
 	"mcp.token.refresh",
+	"mcp.tool.finish",
+	"mcp.tool.start",
 	"memory.create",
 	"memory.delete",
 	"memory.embedding.rebuild",
@@ -398,6 +410,7 @@ func AuditQueryOptions() AuditOptions {
 		return options
 	}
 	return AuditOptions{
+		Sources:       choices(auditSourceCodes),
 		Actions:       choices(auditActionCodes),
 		ResourceTypes: choices(auditResourceCodes),
 	}

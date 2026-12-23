@@ -18,6 +18,7 @@ export async function auditCodeOptions() {
     return codes
   }
   return {
+    sources: readCodes('auditSourceCodes'),
     actions: readCodes('auditActionCodes'),
     resource_types: readCodes('auditResourceCodes'),
   }

@@ -3,6 +3,7 @@ import { auditCodeOptions, auditLabelPack, auditLocales } from './audit-code-fix
 import { createSSRTestServer } from './ssr-test-server.mjs'
 
 const optionCodes = await auditCodeOptions()
+assert.deepEqual(optionCodes.sources, [{ value: 'mcp' }])
 const packs = new Map(await Promise.all(auditLocales.map(async locale => [locale, await auditLabelPack(locale)])))
 const auditSource = packs.get('zh-CN')
 const placeholders = text => [...text.matchAll(/\{([A-Za-z_][A-Za-z_0-9]*)\}/g)].map(match => match[1]).sort()
@@ -43,6 +44,12 @@ try {
       assert.equal(auditAction(action, { outcome }), pack.operations['docker.restart'], locale)
       assert.ok(auditOutcome(action, { outcome }), locale)
     }
+    for (const [phase, outcome] of [['requested', 'requested'], ['completed', 'succeeded'], ['failed', 'failed']]) {
+      const action = 'mcp.docker.read.' + phase
+      assert.equal(auditAction(action), pack.actions[action], locale)
+      assert.equal(auditAction(action, { outcome }), pack.operations['mcp.docker.read'], locale)
+    }
+    assert.notEqual(pack.actions['mcp.tool.start'], pack.actions['mcp.tool.finish'], locale)
     assert.equal(auditAction('fixture.future.operation'), pack.messages.unidentifiedAction, locale)
     assert.equal(auditAction('terminal.open'), pack.actions['terminal.open'], locale)
     assert.equal(auditAction('agent.update', { change_kind: 'automatic' }), pack.messages.automaticAgentUpdate, locale)
@@ -80,6 +87,17 @@ try {
       actor_id: '5001', reason_code: 'access_denied', context: 'unparsed technical context',
     },
   }
+  const mcp = {
+    ...item, action: 'mcp.tool.finish',
+    detail: { version: 1, outcome: 'succeeded', resource_type: 'mcp_grant', resource_name: 'CLI client',
+      execution_label: 'asset_get_metrics', context: 'client_id=example grant_id=42 work_id=fixture' },
+  }
+  assert.equal(auditSummary(mcp.detail), 'asset_get_metrics')
+  const mcpDetails = auditBusinessDetails(mcp)
+  assert.equal(mcpDetails.find(row => row.label === 'MCP 客户端')?.value, 'CLI client')
+  assert.equal(mcpDetails.find(row => row.label === 'MCP 工具')?.value, 'asset_get_metrics')
+  assert.equal(JSON.stringify(mcpDetails).includes('grant_id'), false)
+  assert.equal(auditSummary({ ...mcp.detail, resource_type: 'asset' }), '')
   const details = auditBusinessDetails(item)
   const field = (label) => details.find((row) => row.label === label)?.value
   assert.equal(field('资源类型'), 'SSH 连接')

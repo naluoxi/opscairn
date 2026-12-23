@@ -46,6 +46,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/jdbcworker"
+	"github.com/naluoxi/opscairn/controlplane/internal/mcpserver"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
@@ -298,7 +299,13 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		defer databases.CloseTransactions()
 		apiServer.WithDatabase(databases)
 		reads := operation.NewReadService(manager, authSvc, databases).WithDocker(invStore, hub)
-		chat.WithTools(aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts))
+		registry := aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts)
+		chat.WithTools(registry)
+		mcp, err := mcpserver.New(db, ids, authSvc, manager, mcpOAuth, registry)
+		if err != nil {
+			return err
+		}
+		apiServer.WithMCP(mcp)
 		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer)
 		if err := executions.Recover(context.Background()); err != nil {
 			return fmt.Errorf("restore execution records: %w", err)
