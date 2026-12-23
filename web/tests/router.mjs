@@ -22,6 +22,9 @@ try {
   await at('/status', 'public-monitor')
   await at('/status/public-key', 'public-monitor')
   await at('/settings/public-monitor', 'login')
+  const consent = '/oauth/consent?request_id=opaque-request'
+  await at(consent, 'login')
+  assert.equal(router.currentRoute.value.query.redirect, consent)
   await at('/users', 'login')
   assert.equal(router.currentRoute.value.query.redirect, '/users')
   await at('/settings', 'login')
@@ -36,6 +39,10 @@ try {
   await at(vncPath, 'login')
   assert.equal(router.currentRoute.value.query.redirect, vncPath)
   user.value = { id: '1', username: 'operator', role: 'user', enabled: true }
+  await at('/login?redirect=' + encodeURIComponent(consent), 'oauth-consent')
+  assert.equal(router.currentRoute.value.fullPath, consent)
+  await at('/settings/authorized-apps', 'authorized-apps')
+  await at('/settings/mcp', 'forbidden')
   await at('/users', 'forbidden')
   await at('/?view=users', 'forbidden')
   await at('/', 'dashboard')
@@ -97,6 +104,7 @@ try {
   user.value = { ...user.value, role: 'admin' }
   await at('/ai/models', 'ai-models')
   await at('/credentials', 'credentials')
+  await at('/settings/mcp', 'mcp-settings')
   await at('/settings/models', 'ai-models')
   await at('/settings/github-download', 'github-download-settings')
   assert.equal(tr(router.currentRoute.value.meta.sectionKey), '设置')
@@ -131,6 +139,8 @@ try {
   await at('/assets', 'assets')
   await at('/users', 'forbidden')
   await at('/settings', 'forbidden')
+  await at(consent, 'forbidden')
+  await at('/settings/authorized-apps', 'forbidden')
   await at('/settings/alerts', 'forbidden')
   await at('/audit-logs', 'forbidden')
   user.value = null

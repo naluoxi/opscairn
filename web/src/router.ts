@@ -92,6 +92,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { titleKey: 'navigation.router.signIn' },
   },
   {
+    path: '/oauth/consent',
+    name: 'oauth-consent',
+    component: () => import('./views/OAuthConsentView.vue'),
+    meta: { titleKey: 'settings.mcp.authorize' },
+  },
+  {
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('./views/DashboardView.vue'),
@@ -252,7 +258,7 @@ export function createConsoleRouter(history: RouterHistory, auth: AuthState) {
       if (saved) sessionStorage.removeItem('opscairn:login-redirect')
       return loginDestination(saved ?? to.query.redirect)
     }
-    if (to.meta.settings && user?.id === '0') return { name: 'forbidden' }
+    if ((to.meta.settings || to.name === 'oauth-consent') && user?.id === '0') return { name: 'forbidden' }
     if (to.name === 'settings') return { name: 'account-security', query: to.query, hash: to.hash }
     if (to.meta.requiresAdmin && (user?.role !== 'admin' || user.id === '0')) {
       return { name: 'forbidden' }

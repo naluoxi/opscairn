@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { createSSRApp } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { renderToString } from '@vue/server-renderer'
 
 const server = await createSSRTestServer()
 const previousWindow = globalThis.window
 globalThis.window = new EventTarget()
 
-async function setup(Component, props = {}) {
+async function setup(Component, props = {}, route) {
   const originalRender = Component.ssrRender
   Component.ssrRender = () => {}
   let state
   try {
     const app = createSSRApp(Component, props)
+    if (route) app.provide(routeLocationKey, route)
     app.mixin({ created() { if (this.$options === Component || this.$options.__name === Component.__name) state = this.$.setupState } })
     await renderToString(app)
     return state
@@ -22,6 +24,29 @@ async function setup(Component, props = {}) {
 }
 
 try {
+  const { availableScopes, consentAccess, matchesCallback, mcpOrigin } = await server.ssrLoadModule('/src/utils/mcp.ts')
+  assert.equal(mcpOrigin(' https://OPS.example.com:443/ '), 'https://ops.example.com')
+  assert.equal(mcpOrigin('http://127.0.0.1:5555/'), 'http://127.0.0.1:5555')
+  for (const value of ['http://ops.example.com', 'https://user@ops.example.com',
+    'https://ops.example.com/path', 'https://ops.example.com?x', 'https://ops.example.com/#fragment']) {
+    assert.equal(mcpOrigin(value), '', value)
+  }
+  const callback = 'http://[::1]:8000/callback'
+  assert.equal(matchesCallback(callback, callback + '?code=test&state=nonce'), true)
+  for (const value of [callback + '/other', callback + '#fragment', 'http://[::1]:8001/callback',
+    'http://localhost:8000/callback', 'http://user@[::1]:8000/callback', 'file:///tmp/callback', 'invalid', undefined]) {
+    assert.equal(matchesCallback(callback, value), false, value)
+  }
+  assert.deepEqual(availableScopes(['shell', 'files.read', 'shell', 'unknown']), ['shell', 'files.read'])
+  const grant = { scopes: ['monitor'], all_resources: false, host_ids: ['1'], database_ids: ['2'] }
+  assert.deepEqual(consentAccess(grant), { ...grant, database_ids: [] })
+  assert.deepEqual(consentAccess({ ...grant, scopes: ['database.write'] }).host_ids, [])
+  assert.deepEqual(consentAccess({ ...grant, scopes: ['memory'] }).host_ids, ['1'])
+  assert.deepEqual(consentAccess({ ...grant, all_resources: true }),
+    { ...grant, all_resources: true, host_ids: [], database_ids: [] })
+  assert.deepEqual(consentAccess({ ...grant, scopes: ['web'], all_resources: true }),
+    { scopes: ['web'], all_resources: false, host_ids: [], database_ids: [] })
+
   const { passwordSizeError } = await server.ssrLoadModule('/src/password.ts')
   assert.equal(passwordSizeError('a'.repeat(12)), '')
   assert.equal(passwordSizeError('a'.repeat(72)), '')
@@ -37,6 +62,72 @@ try {
   const { authApi } = await server.ssrLoadModule('/src/apis/auth.ts')
   const auth = useAuth()
   await auth.adoptUser({ id: '1', username: 'ordinary', role: 'user', enabled: true, locale: 'zh-CN' })
+  const { default: Consent } = await server.ssrLoadModule('/src/views/OAuthConsentView.vue')
+  const { mcpApi } = await server.ssrLoadModule('/src/apis/mcp.ts')
+  const requestID = 'opaque-request'
+  const decisions = []
+  const consentRequest = {
+    user_id: '1', scopes: ['monitor', 'web'], redirect_uri: callback,
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    max_grant_expiry: new Date(Date.now() + 365 * 86400_000).toISOString(),
+  }
+  let reads = 0
+  mcpApi.consent = async id => {
+    assert.equal(id, requestID)
+    reads++
+    return consentRequest
+  }
+  mcpApi.decide = async (id, decision) => {
+    decisions.push({ id, decision })
+    if (decision.allow) throw new Error('lost response')
+    return { redirect_uri: 'https://wrong.example.com/callback' }
+  }
+  const openConsent = async () => {
+    const state = await setup(Consent, {}, { query: { request_id: requestID } })
+    await state.load()
+    return state
+  }
+  window.self = window
+  window.top = {}
+  assert.equal((await openConsent()).error, 'settings.mcp.invalid')
+  assert.equal(reads, 0, 'An embedded consent page must not bind the pending request')
+  window.top = window
+  consentRequest.user_id = '2'
+  assert.equal((await openConsent()).error, 'settings.mcp.invalid')
+  consentRequest.user_id = '1'
+  const consent = await openConsent()
+  assert.deepEqual(consent.choices, ['monitor', 'web'])
+  assert.deepEqual(consent.grant.scopes, [])
+  assert.equal(consent.canAllow, false)
+  consent.grant.scopes = ['monitor']
+  assert.equal(consent.canAllow, false)
+  consent.grant.host_ids = ['42']
+  assert.equal(consent.canAllow, true)
+  assert.equal(consent.grantExpiry.getHours(), 0)
+  assert.equal(consent.disabledDate(new Date(0)), true)
+  const limit = new Date(consentRequest.max_grant_expiry)
+  assert.equal(consent.disabledDate(limit), false)
+  assert.equal(consent.disabledDate(new Date(limit.getTime() + 1)), true)
+  consent.grantExpiry = new Date(limit.getTime() + 86400_000)
+  assert.equal(consent.canAllow, false)
+  await consent.decide(true)
+  assert.equal(decisions.length, 0)
+  const chosen = new Date(limit.getFullYear(), limit.getMonth(), limit.getDate() - 5)
+  consent.grantExpiry = chosen
+  assert.equal(consent.canAllow, true)
+  await Promise.all([consent.decide(true), consent.decide(true)])
+  assert.equal(consent.error, 'settings.mcp.unknown')
+  await consent.decide(true)
+  assert.deepEqual(decisions, [{ id: requestID, decision: {
+    allow: true, expires_at: chosen.toISOString(), scopes: ['monitor'], all_resources: false, host_ids: ['42'], database_ids: [],
+  } }], 'The decision is never retried on a lost response')
+  const declined = await openConsent()
+  await declined.decide(false)
+  assert.deepEqual(decisions[1], { id: requestID, decision: { allow: false } })
+  assert.equal(declined.error, 'settings.mcp.unknown', 'A mismatched callback must not be followed')
+  delete window.self
+  delete window.top
+
   const { default: Password } = await server.ssrLoadModule('/src/components/PasswordChange.vue')
   const password = await setup(Password, { modelValue: true })
   password.verification = { run: action => action({}) }

@@ -20,6 +20,12 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./views/AccountSecurityView.vue'),
   },
   {
+    name: 'authorized-apps',
+    path: 'authorized-apps',
+    titleKey: 'settings.mcp.apps',
+    load: () => import('./components/AuthorizedApps.vue'),
+  },
+  {
     name: 'appearance-settings',
     path: 'appearance',
     titleKey: 'navigation.settingsSections.appearance',
@@ -38,6 +44,13 @@ export const settingsSections: SettingsSection[] = [
     alias: '/ai/models',
     requiresAdmin: true,
     load: () => import('./views/AIModelsView.vue'),
+  },
+  {
+    name: 'mcp-settings',
+    path: 'mcp',
+    titleKey: 'settings.mcp.title',
+    requiresAdmin: true,
+    load: () => import('./components/MCPSettings.vue'),
   },
   {
     name: 'memory-embedding-settings',
