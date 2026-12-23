@@ -94,6 +94,12 @@ func windowsDiskPower(name string) string {
 		return "unknown"
 	}
 	defer windows.CloseHandle(h)
+	// PhysicalDrive numbers can be reused while discovery is cached.
+	var desc [1024]byte
+	n := diskProperty(h, storageDevice, desc[:])
+	if virtualWindowsDisk(desc[:n]) {
+		return "virtual"
+	}
 	return diskPower(h)
 }
 
@@ -121,25 +127,33 @@ func windowsDisks(ctx context.Context) ([]device, error) {
 		}
 		text := strconv.Itoa(number)
 		d := device{Name: "/dev/pd" + text, Type: "unknown", media: "unknown"}
-		if len(out) == diskhealth.MaxDevices {
-			// The collector owns the truncation flag. Do not probe an extra disk.
-			return append(out, d), nil
+		full := len(out) == diskhealth.MaxDevices
+		described, virtual := describeWindowsDisk(d, text, full)
+		if virtual {
+			continue
 		}
-		out = append(out, describeWindowsDisk(d, text))
+		out = append(out, described)
+		if full {
+			break // Return a sentinel for truncation without querying power.
+		}
 	}
 	return out, nil
 }
 
-func describeWindowsDisk(d device, number string) device {
+func describeWindowsDisk(d device, number string, full bool) (device, bool) {
 	h, err := openDiskQuery(number)
 	if err != nil {
-		return d
+		return d, false
 	}
 	defer windows.CloseHandle(h)
 	var desc [1024]byte
 	// BusType in STORAGE_DEVICE_DESCRIPTOR follows the four string offsets.
-	if diskProperty(h, storageDevice, desc[:]) < 32 {
-		return d
+	n := diskProperty(h, storageDevice, desc[:])
+	if virtualWindowsDisk(desc[:n]) {
+		return d, true
+	}
+	if full || n < 32 {
+		return d, false
 	}
 	switch binary.LittleEndian.Uint32(desc[28:32]) {
 	case busNVMe:
@@ -153,5 +167,5 @@ func describeWindowsDisk(d device, number string) device {
 			}
 		}
 	}
-	return d
+	return d, false
 }

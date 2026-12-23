@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -63,10 +64,29 @@ func TestATAAndStandby(t *testing.T) {
 func TestDiscoveryRawBindingAndCommandBounds(t *testing.T) {
 	directory := t.TempDir()
 	binary := filepath.Join(directory, "smartctl")
+	if runtime.GOOS == "windows" {
+		// Windows searches trusted installation directories, never PATH.
+		t.Setenv("ProgramW6432", directory)
+		binary = filepath.Join(directory, "smartmontools", "bin", "smartctl.exe")
+		if err := os.MkdirAll(filepath.Dir(binary), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(binary, []byte("fixture"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", directory)
+	if runtime.GOOS == "windows" {
+		// A bundled smartctl.exe takes precedence over ProgramW6432.
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundled := filepath.Join(filepath.Dir(executable), "smartctl.exe")
+		if info, err := os.Stat(bundled); err == nil && info.Mode().IsRegular() {
+			binary = bundled
+		}
+	}
 	var calls [][]string
 	collector := Collector{powerState: func(device) string { return "active" }, Run: func(ctx context.Context, path string, args ...string) ([]byte, int, bool) {
 		calls = append(calls, args)
@@ -77,6 +97,9 @@ func TestDiscoveryRawBindingAndCommandBounds(t *testing.T) {
 			return []byte("smartctl 7.5 test\n"), 0, false
 		}
 		if args[1] == "--scan" {
+			if runtime.GOOS == "windows" {
+				return []byte(`{"devices":[{"name":"/dev/pd0","type":"nvme","protocol":"NVMe"},{"name":"/dev/pd0","type":"nvme","protocol":"NVMe"},{"name":"/dev/nvme0","type":"nvme","protocol":"NVMe"}]}`), 0, false
+			}
 			return []byte(`{"devices":[{"name":"/dev/nvme0","type":"nvme","protocol":"NVMe"},{"name":"/dev/nvme0n2","type":"nvme","protocol":"NVMe"},{"name":"/etc/passwd","type":"auto"}]}`), 0, false
 		}
 		if args[0] == "--json=ov" {
