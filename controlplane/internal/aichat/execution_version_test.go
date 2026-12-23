@@ -11,12 +11,12 @@ import (
 )
 
 func TestExecutionToolVersionsPreserveLegacyCatalog(t *testing.T) {
-	if executionToolVersion != 3 || executionV4ToolVersion != 4 {
+	if aitools.FirstExecutionVersion != 3 || aitools.NamespacedVersion != 4 {
 		t.Fatal("execution tool versions changed without an explicit compatibility update")
 	}
-	legacy := executionDefinitionsForVersion(executionToolVersion)
-	current := executionDefinitionsForVersion(executionV4ToolVersion)
-	if len(legacy) != 14 || len(current) != 16 || !reflect.DeepEqual(legacy, executionDefinitions()) {
+	legacy := executionDefinitionsForVersion(aitools.FirstExecutionVersion)
+	current := executionDefinitionsForVersion(aitools.NamespacedVersion)
+	if len(legacy) != 14 || len(current) != 16 {
 		t.Fatal("legacy execution catalog changed")
 	}
 	if !reflect.DeepEqual(legacy[:5], aitools.Definitions()) {
@@ -55,21 +55,21 @@ func TestExecutionToolVersionsPreserveLegacyCatalog(t *testing.T) {
 	if len(schema.Properties) != 1 || schema.Properties["session_id"] == nil || !reflect.DeepEqual(schema.Required, []string{"session_id"}) || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
 		t.Fatal("database session context must take only the original session ID")
 	}
-	for _, version := range []int{0, aitools.Version, latestExecutionToolVersion + 1, -1} {
-		if isExecutionToolVersion(version) || executionDefinitionsForVersion(version) != nil || executionToolAllowed(version, "query_sql") || executionToolAllowed(version, "get_database_session_context") {
+	for _, version := range []int{0, aitools.Version, aitools.LatestExecutionVersion + 1, -1} {
+		if aitools.IsExecutionVersion(version) || executionDefinitionsForVersion(version) != nil || aitools.IsExecutionTool(version, "query_sql") || aitools.IsExecutionTool(version, "get_database_session_context") {
 			t.Fatalf("unsupported execution version %d accepted", version)
 		}
 	}
 	for _, name := range []string{"database_query_sql", "database_get_session_context"} {
-		if executionToolAllowed(executionToolVersion, name) || !executionToolAllowed(executionV4ToolVersion, name) {
+		if aitools.IsExecutionTool(aitools.FirstExecutionVersion, name) || !aitools.IsExecutionTool(aitools.NamespacedVersion, name) {
 			t.Fatalf("%s dispatch is not bound to V4", name)
 		}
 	}
-	if !executionToolAllowed(executionToolVersion, "execute_sql") || !executionToolAllowed(executionV4ToolVersion, "database_execute_sql") || executionToolAllowed(executionV4ToolVersion, "execute_sql") {
+	if !aitools.IsExecutionTool(aitools.FirstExecutionVersion, "execute_sql") || !aitools.IsExecutionTool(aitools.NamespacedVersion, "database_execute_sql") || aitools.IsExecutionTool(aitools.NamespacedVersion, "execute_sql") {
 		t.Fatal("execution dispatch ignored the declared versioned name")
 	}
 	for _, definition := range legacy {
-		if _, declared := toolBackendAction(executionV4ToolVersion, definition.Name); declared {
+		if _, declared := aitools.BackendAction(aitools.NamespacedVersion, definition.Name); declared {
 			t.Fatalf("V4 accepted undeclared legacy name %s", definition.Name)
 		}
 	}
@@ -82,8 +82,8 @@ func TestV4ToolNamesResolveOnlyDeclaredBackendActions(t *testing.T) {
 		"database_commit_transaction", "database_rollback_transaction", "execution_close_session", "asset_execute_shell",
 		"database_execute_sql", "database_query_sql", "database_get_session_context",
 	}
-	definitions := executionDefinitionsForVersion(executionV4ToolVersion)
-	legacy := executionDefinitions()
+	definitions := executionDefinitionsForVersion(aitools.NamespacedVersion)
+	legacy := executionDefinitionsForVersion(aitools.FirstExecutionVersion)
 	valid := regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	seen := map[string]bool{}
 	for index, name := range expected {
@@ -91,16 +91,16 @@ func TestV4ToolNamesResolveOnlyDeclaredBackendActions(t *testing.T) {
 			t.Fatalf("invalid V4 catalog name %q", definitions[index].Name)
 		}
 		seen[name] = true
-		action, declared := toolBackendAction(executionV4ToolVersion, name)
+		action, declared := aitools.BackendAction(aitools.NamespacedVersion, name)
 		if !declared || index < len(legacy) && action != legacy[index].Name {
 			t.Fatalf("%s resolved to the wrong backend action %q", name, action)
 		}
-		if index < len(legacy) && (!reflect.DeepEqual(definitions[index].Parameters, json.RawMessage(v4ToolText(string(legacy[index].Parameters)))) || definitions[index].Description != v4ToolText(legacy[index].Description)) {
+		if index < len(legacy) && (!reflect.DeepEqual(definitions[index].Parameters, json.RawMessage(aitools.NamespacedText(string(legacy[index].Parameters)))) || definitions[index].Description != aitools.NamespacedText(legacy[index].Description)) {
 			t.Fatalf("%s changed its contract beyond versioned tool references", name)
 		}
 	}
 	for _, name := range []string{"query_sql", "get_database_session_context", "database.query_sql", "asset_unknown", ""} {
-		if _, declared := toolBackendAction(executionV4ToolVersion, name); declared {
+		if _, declared := aitools.BackendAction(aitools.NamespacedVersion, name); declared {
 			t.Fatalf("undeclared name %q dispatched", name)
 		}
 	}
@@ -109,11 +109,11 @@ func TestV4ToolNamesResolveOnlyDeclaredBackendActions(t *testing.T) {
 func TestIndependentQueryPromptDoesNotChangeV3(t *testing.T) {
 	for _, prompt := range []string{DefaultPrompt, ToolPrompt, "Custom administrator instructions referencing execute_sql."} {
 		legacy := executionSystemPrompt(prompt)
-		if got := executionSystemPromptForVersion(prompt, executionToolVersion); got != legacy {
+		if got := executionSystemPromptForVersion(prompt, aitools.FirstExecutionVersion); got != legacy {
 			t.Fatal("V3 prompt changed")
 		}
-		current := executionSystemPromptForVersion(prompt, executionV4ToolVersion)
-		expected := v4ToolText(executionPrompt + "\n\n" + independentQueryPrompt + "\n\n" + databaseSessionContextPrompt)
+		current := executionSystemPromptForVersion(prompt, aitools.NamespacedVersion)
+		expected := aitools.NamespacedText(executionPrompt + "\n\n" + independentQueryPrompt + "\n\n" + databaseSessionContextPrompt)
 		if !isBuiltinPrompt(prompt) {
 			expected = prompt + "\n\nSession tool boundaries: " + expected
 		}
@@ -150,9 +150,9 @@ func TestExecutionToolVersionsKeepNativeSQLHistory(t *testing.T) {
 					json.RawMessage(`{"role":"user","content":[{"type":"tool_result","tool_use_id":"sql-call","content":"{\"transaction_state\":\"transaction\"}"}]}`),
 				}
 			}
-			for _, version := range []int{executionToolVersion, executionV4ToolVersion} {
+			for _, version := range []int{aitools.FirstExecutionVersion, aitools.NamespacedVersion} {
 				nativeItems := items
-				if version == executionV4ToolVersion {
+				if version == aitools.NamespacedVersion {
 					nativeItems = make([]json.RawMessage, len(items))
 					for index, item := range items {
 						nativeItems[index] = json.RawMessage(strings.ReplaceAll(string(item), "execute_sql", "database_execute_sql"))
@@ -182,7 +182,7 @@ func TestExecutionToolVersionsKeepNativeSQLHistory(t *testing.T) {
 				}
 				tools := string(mustJSON(body["tools"]))
 				for _, name := range []string{"database_query_sql", "database_get_session_context"} {
-					if strings.Contains(tools, `"`+name+`"`) != (version == executionV4ToolVersion) {
+					if strings.Contains(tools, `"`+name+`"`) != (version == aitools.NamespacedVersion) {
 						t.Fatalf("V%d declared the wrong SQL catalog for %s", version, protocol)
 					}
 				}
@@ -193,7 +193,7 @@ func TestExecutionToolVersionsKeepNativeSQLHistory(t *testing.T) {
 
 func TestPrivateInputToolUsesOnlyPublicMetadata(t *testing.T) {
 	const name = "asset_request_private_input"
-	if executionToolAllowed(11, name) || !executionToolAllowed(12, name) {
+	if aitools.IsExecutionTool(11, name) || !aitools.IsExecutionTool(12, name) {
 		t.Fatal("unexpected private input tool version")
 	}
 	for _, def := range executionDefinitionsForVersion(12) {

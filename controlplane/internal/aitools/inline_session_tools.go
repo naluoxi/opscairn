@@ -1,20 +1,18 @@
-package aichat
+package aitools
 
 import (
 	"encoding/json"
 	"slices"
 	"strings"
-
-	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
-const approvalReasonDescription = `Ask one short first-person permission question in the user's language. Begin with the local equivalent of "May I". Describe the action, the actual target asset and the purpose in plain language, for example "May I reload Nginx on the app server to apply the new site configuration?" The exact command or SQL is shown separately. Do not quote it or use its syntax as the reason.`
-const approvalActionDescription = "Brief action label in the user's language, naming the operation and target."
+const ApprovalReasonDescription = `Ask one short first-person permission question in the user's language. Begin with the local equivalent of "May I". Describe the action, the actual target asset and the purpose in plain language, for example "May I reload Nginx on the app server to apply the new site configuration?" The exact command or SQL is shown separately. Do not quote it or use its syntax as the reason.`
+const ApprovalActionDescription = "Brief action label in the user's language, naming the operation and target."
 
-const inlineShellTargetGuidance = "For a first Shell command, specify host_id from asset_list, transport (agent or ssh), and an absolute cwd. SSH also requires connection_id from asset_list_execution_targets. To reuse the session, pass the returned session.id as session_id and omit host_id, transport, connection_id, and cwd."
+const InlineShellTargetGuidance = "For a first Shell command, specify host_id from asset_list, transport (agent or ssh), and an absolute cwd. SSH also requires connection_id from asset_list_execution_targets. To reuse the session, pass the returned session.id as session_id and omit host_id, transport, connection_id, and cwd."
 
-func inlineSessionDefinitions(definitions []aitools.Definition, fullAccess bool) []aitools.Definition {
-	definitions = slices.DeleteFunc(definitions, func(tool aitools.Definition) bool {
+func inlineSessionDefinitions(definitions []Definition, fullAccess bool) []Definition {
+	definitions = slices.DeleteFunc(definitions, func(tool Definition) bool {
 		return tool.Name == "execution_open_session"
 	})
 	for i := range definitions {
@@ -23,7 +21,7 @@ func inlineSessionDefinitions(definitions []aitools.Definition, fullAccess bool)
 		switch tool.Name {
 		case "asset_execute_shell":
 			fields = []string{"transport", "host_id", "connection_id", "cwd"}
-			tool.Description = inlineShellTargetGuidance + " " + tool.Description
+			tool.Description = InlineShellTargetGuidance + " " + tool.Description
 		case "database_execute_sql", "database_begin_transaction":
 			fields = []string{"database_id"}
 			tool.Description = strings.Replace(tool.Description, "an open database execution session", "a retained database execution session", 1)
@@ -48,13 +46,13 @@ func inlineSessionDefinitions(definitions []aitools.Definition, fullAccess bool)
 			continue
 		}
 		if reason != nil {
-			reason["description"] = approvalReasonDescription
+			reason["description"] = ApprovalReasonDescription
 			if fullAccess && tool.Name == "asset_execute_shell" {
 				schema.Required = slices.DeleteFunc(schema.Required, func(field string) bool { return field == "reason" })
-				reason["description"] = "Omit for direct Full Access Shell execution. If the platform requires approval, provide the reason. " + approvalReasonDescription
+				reason["description"] = "Omit for direct Full Access Shell execution. If the platform requires approval, provide the reason. " + ApprovalReasonDescription
 			}
 			if label := schema.Properties["description"]; label != nil {
-				label["description"] = approvalActionDescription
+				label["description"] = ApprovalActionDescription
 			}
 		}
 		if len(fields) > 0 {

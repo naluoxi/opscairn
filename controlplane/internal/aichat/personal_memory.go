@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
@@ -86,7 +87,7 @@ func renderPersonalMemory(ctx context.Context, source personalMemoryReader, acto
 
 func (r *Run) personalMemorySnapshot(refresh bool) (string, error) {
 	source, ok := r.service.memory.(personalMemoryReader)
-	if !ok || r.toolVersion == alertDiagnosticToolVersion {
+	if !ok || r.toolVersion == aitools.AlertVersion {
 		return "", nil
 	}
 	db, vault := r.service.db, r.service.vault

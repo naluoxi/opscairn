@@ -468,14 +468,14 @@ func (s *Service) createConversation(ctx context.Context, actor *auth.User, mode
 	if s.tools != nil {
 		item.ToolVersion = aitools.Version
 		if s.execution != nil {
-			item.ToolVersion = latestExecutionToolVersion
+			item.ToolVersion = aitools.LatestExecutionVersion
 		}
 	}
 	if diagnostic {
 		if s.tools == nil {
 			return Conversation{}, ErrChanged
 		}
-		item.ToolVersion = alertDiagnosticToolVersion
+		item.ToolVersion = aitools.AlertVersion
 	}
 	err := s.db.QueryRowContext(ctx, `INSERT INTO ai_conversations (id,user_id,model_id,model_version,title,tool_version,reasoning,thinking_budget)
 SELECT $1,u.id,m.id,m.version,$4,$5,m.reasoning,m.thinking_budget FROM users u CROSS JOIN ai_models m WHERE u.id=$2 AND u.enabled AND m.id=$3 AND m.enabled
@@ -885,7 +885,7 @@ WHERE n.execution_id=$1 AND n.conversation_id=$2 AND n.user_id=$3 FOR UPDATE OF 
 	if err != nil {
 		return nil, err
 	}
-	if !model.Enabled || (opt.ModelID == 0 && model.Version != version) || (toolVersion != 0 && (s.tools == nil || (toolVersion != aitools.Version && toolVersion != alertDiagnosticToolVersion && (!isExecutionToolVersion(toolVersion) || s.execution == nil)))) {
+	if !model.Enabled || (opt.ModelID == 0 && model.Version != version) || (toolVersion != 0 && (s.tools == nil || (toolVersion != aitools.Version && toolVersion != aitools.AlertVersion && (!aitools.IsExecutionVersion(toolVersion) || s.execution == nil)))) {
 		return nil, ErrChanged
 	}
 
@@ -917,7 +917,7 @@ WHERE n.execution_id=$1 AND n.conversation_id=$2 AND n.user_id=$3 FOR UPDATE OF 
 		turn.Source, turn.TriggerExecutionID = "execution", opt.executionEvent.ExecutionID
 	}
 	model.SystemPrompt = conversationSystemPrompt(model.SystemPrompt, toolVersion, turn.Source) + "\n\n" + historyCheckpointInstructions
-	if isExecutionToolVersion(toolVersion) {
+	if aitools.IsExecutionVersion(toolVersion) {
 		turn.ExecutionMode, turn.ExecutionModeVersion = mode, modeVersion
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ai_turns

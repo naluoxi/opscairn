@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
@@ -30,11 +31,6 @@ func TestTavilyExtractBoundary(t *testing.T) {
 		"format":        "text",
 		"timeout":       float64(10),
 		"include_usage": true,
-	}
-	for _, addr := range []string{"10.0.0.2", "127.0.0.1", "::1", "::ffff:192.168.0.1", "100.64.1.1", "198.18.0.2", "2001:db8::4", "2001:2::d6", "fe80::1", "fd00::1"} {
-		if publicWebIP(netip.MustParseAddr(addr)) {
-			t.Errorf("private or reserved DNS address accepted: %s", addr)
-		}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -145,7 +141,7 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 	}
 	fixture := func(id, target string) map[string]string {
 		arguments, _ := json.Marshal(map[string]string{"url": target})
-		return map[string]string{"type": "function_call", "call_id": id, "name": webFetchTool, "arguments": string(arguments), "status": "completed"}
+		return map[string]string{"type": "function_call", "call_id": id, "name": aitools.WebFetchTool, "arguments": string(arguments), "status": "completed"}
 	}
 	reply := func(items ...map[string]string) {
 		req.reply <- fixtureSSE(map[string]any{"type": "response.completed", "response": map[string]any{"status": "completed", "output": items}})

@@ -148,7 +148,7 @@ func toolSearchFixture(names ...string) string {
 	items := make([]map[string]any, 0, len(names))
 	for i, query := range names {
 		args, _ := json.Marshal(map[string]string{"query": query})
-		items = append(items, map[string]any{"type": "function_call", "call_id": fmt.Sprintf("web-call-%d", i), "name": webSearchTool,
+		items = append(items, map[string]any{"type": "function_call", "call_id": fmt.Sprintf("web-call-%d", i), "name": aitools.WebSearchTool,
 			"arguments": string(args), "status": "completed"})
 	}
 	return fixtureSSE(map[string]any{"type": "response.completed", "response": map[string]any{"status": "completed", "output": items}})
@@ -240,7 +240,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	checkCall := func(tt webCase) {
 		t.Helper()
 		field := "query"
-		if tt.tool == webFetchTool {
+		if tt.tool == aitools.WebFetchTool {
 			field = "url"
 		}
 		replyCall(tt.id, tt.tool, map[string]string{field: tt.input})
@@ -280,7 +280,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 			}
 		}
 	}
-	beforeAssets := webCase{"first", webSearchTool, "PostgreSQL execution plan cache behavior", "/search", ""}
+	beforeAssets := webCase{"first", aitools.WebSearchTool, "PostgreSQL execution plan cache behavior", "/search", ""}
 	checkCall(beforeAssets)
 	replyCall("assets", "asset_list", map[string]string{})
 	if !strings.Contains(string(req.body), "background-test-host") {
@@ -306,29 +306,29 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []webCase{
-		{"fetch-after-root-shell", webFetchTool, forgejoGuide, "/extract", ""},
-		{"fetch-with-private-path", webFetchTool, forgejoGuide + "?source=%2Fprivate-fixture", "", "public_input_required"},
-		{"product", webSearchTool, "nginx docs", "/search", ""},
-		{"version", webSearchTool, "linux 6.6.1.2 changelog", "/search", ""},
-		{"asset-version", webSearchTool, "linux 6.7.8.9 changelog", "", "public_input_required"},
-		{"rewrite-chinese", webSearchTool, "查询计划", "/search", ""},
-		{"rewrite-english", webSearchTool, "PostgreSQL execution performance", "/search", ""},
-		{"site", webSearchTool, "site:docs.oracle.com Oracle JDBC", "/search", ""},
-		{"site-path", webSearchTool, publicSiteQuery, "/search", ""},
-		{"search-url", webSearchTool, publicURL, "/search", ""},
-		{"fetch-url", webFetchTool, publicURL, "/extract", ""},
-		{"unrelated", webSearchTool, "C++ std::filesystem and `path` documentation", "/search", ""},
-		{"over-300", webSearchTool, strings.Repeat("PostgreSQL query planning fundamentals ", 9) + "documentation", "/search", ""},
-		{"private-host", webSearchTool, "site:db.internal JDBC", "", "public_input_required"},
-		{"credential", webSearchTool, "https://docs.oracle.com/?(a)=1&%74oken=fixture-private", "", "public_input_required"},
-		{"userinfo", webSearchTool, "https://user:fixture-private@docs.oracle.com/", "", "public_input_required"},
-		{"provider-failure", webSearchTool, providerFailure, "/search", "web_provider_failed"},
-		{"private-asset-name", webSearchTool, "Search for background-test-host driver details", "", "public_input_required"},
-		{"private-excerpt", webSearchTool, excerpt, "", "public_input_required"},
-		{"private-memory", webSearchTool, privateMemory, "", "public_input_required"},
-		{"fetch-with-private-asset", webFetchTool, publicURL + "?source=background-test-host", "", "public_input_required"},
-		{"fetch-with-password", webFetchTool, publicURL + "?password=fixture-only", "", "public_input_required"},
-		{"fetch-internal", webFetchTool, "https://db.internal/index", "", "public_input_required"},
+		{"fetch-after-root-shell", aitools.WebFetchTool, forgejoGuide, "/extract", ""},
+		{"fetch-with-private-path", aitools.WebFetchTool, forgejoGuide + "?source=%2Fprivate-fixture", "", "public_input_required"},
+		{"product", aitools.WebSearchTool, "nginx docs", "/search", ""},
+		{"version", aitools.WebSearchTool, "linux 6.6.1.2 changelog", "/search", ""},
+		{"asset-version", aitools.WebSearchTool, "linux 6.7.8.9 changelog", "", "public_input_required"},
+		{"rewrite-chinese", aitools.WebSearchTool, "查询计划", "/search", ""},
+		{"rewrite-english", aitools.WebSearchTool, "PostgreSQL execution performance", "/search", ""},
+		{"site", aitools.WebSearchTool, "site:docs.oracle.com Oracle JDBC", "/search", ""},
+		{"site-path", aitools.WebSearchTool, publicSiteQuery, "/search", ""},
+		{"search-url", aitools.WebSearchTool, publicURL, "/search", ""},
+		{"fetch-url", aitools.WebFetchTool, publicURL, "/extract", ""},
+		{"unrelated", aitools.WebSearchTool, "C++ std::filesystem and `path` documentation", "/search", ""},
+		{"over-300", aitools.WebSearchTool, strings.Repeat("PostgreSQL query planning fundamentals ", 9) + "documentation", "/search", ""},
+		{"private-host", aitools.WebSearchTool, "site:db.internal JDBC", "", "public_input_required"},
+		{"credential", aitools.WebSearchTool, "https://docs.oracle.com/?(a)=1&%74oken=fixture-private", "", "public_input_required"},
+		{"userinfo", aitools.WebSearchTool, "https://user:fixture-private@docs.oracle.com/", "", "public_input_required"},
+		{"provider-failure", aitools.WebSearchTool, providerFailure, "/search", "web_provider_failed"},
+		{"private-asset-name", aitools.WebSearchTool, "Search for background-test-host driver details", "", "public_input_required"},
+		{"private-excerpt", aitools.WebSearchTool, excerpt, "", "public_input_required"},
+		{"private-memory", aitools.WebSearchTool, privateMemory, "", "public_input_required"},
+		{"fetch-with-private-asset", aitools.WebFetchTool, publicURL + "?source=background-test-host", "", "public_input_required"},
+		{"fetch-with-password", aitools.WebFetchTool, publicURL + "?password=fixture-only", "", "public_input_required"},
+		{"fetch-internal", aitools.WebFetchTool, "https://db.internal/index", "", "public_input_required"},
 	}
 	for _, tt := range tests {
 		checkCall(tt)
@@ -345,17 +345,17 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	go func() { finished <- second.Execute(func(Event) error { return nil }) }()
 	req = f.next(t)
 	crossTurn := []webCase{
-		{"cross-turn-search", webSearchTool, "site:go.dev Go specification", "/search", ""},
-		{"cross-turn-fetch", webFetchTool, "https://go.dev/ref/spec", "/extract", ""},
-		{"cross-turn-private", webSearchTool, "background-test-host configuration", "", "public_input_required"},
-		{"protected-site-host", webSearchTool, "site:managed-fixture.example.org/api/docs", "", "public_input_required"},
-		{"protected-site-path", webSearchTool, "site:github.com/background-test-host/docs", "", "public_input_required"},
-		{"protected-encoded-name", webSearchTool, "site:github.com/%62ackground-test-host/docs CPU 100%", "", "public_input_required"},
-		{"protected-shell-path", webSearchTool, "site:github.com/private-fixture/docs", "", "public_input_required"},
-		{"protected-outside", webSearchTool, "site:github.com/a/b " + privateMemory, "", "public_input_required"},
-		{"protected-id", webSearchTool, fmt.Sprintf("site:github.com/a/%d", f.host), "", "public_input_required"},
-		{"private-local-path", webSearchTool, "site:github.com/a/b /etc/passwd", "", "public_input_required"},
-		{"private-site-credential", webSearchTool, "site:github.com/a/b?%74oken=fixture-private", "", "public_input_required"},
+		{"cross-turn-search", aitools.WebSearchTool, "site:go.dev Go specification", "/search", ""},
+		{"cross-turn-fetch", aitools.WebFetchTool, "https://go.dev/ref/spec", "/extract", ""},
+		{"cross-turn-private", aitools.WebSearchTool, "background-test-host configuration", "", "public_input_required"},
+		{"protected-site-host", aitools.WebSearchTool, "site:managed-fixture.example.org/api/docs", "", "public_input_required"},
+		{"protected-site-path", aitools.WebSearchTool, "site:github.com/background-test-host/docs", "", "public_input_required"},
+		{"protected-encoded-name", aitools.WebSearchTool, "site:github.com/%62ackground-test-host/docs CPU 100%", "", "public_input_required"},
+		{"protected-shell-path", aitools.WebSearchTool, "site:github.com/private-fixture/docs", "", "public_input_required"},
+		{"protected-outside", aitools.WebSearchTool, "site:github.com/a/b " + privateMemory, "", "public_input_required"},
+		{"protected-id", aitools.WebSearchTool, fmt.Sprintf("site:github.com/a/%d", f.host), "", "public_input_required"},
+		{"private-local-path", aitools.WebSearchTool, "site:github.com/a/b /etc/passwd", "", "public_input_required"},
+		{"private-site-credential", aitools.WebSearchTool, "site:github.com/a/b?%74oken=fixture-private", "", "public_input_required"},
 	}
 	for _, tt := range crossTurn {
 		checkCall(tt)

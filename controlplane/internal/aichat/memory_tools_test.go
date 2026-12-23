@@ -18,24 +18,24 @@ import (
 func TestV8MemoryToolsPreservePreviousCatalogs(t *testing.T) {
 	previous := executionDefinitionsForVersion(7)
 	current := executionDefinitionsForVersion(8)
-	if memoryToolVersion != 8 || len(current) != 24 || !reflect.DeepEqual(previous, current[:20]) {
+	if aitools.MemoryVersion != 8 || len(current) != 24 || !reflect.DeepEqual(previous, current[:20]) {
 		t.Fatal("V8 must append memory tools without rewriting V7")
 	}
 	for _, name := range []string{"memory_list", "memory_read", "memory_save", "memory_delete"} {
-		for _, version := range []int{0, 2, 3, 4, 5, 6, 7, latestExecutionToolVersion + 1} {
-			if memoryToolAllowed(version, name) {
+		for _, version := range []int{0, 2, 3, 4, 5, 6, 7, aitools.LatestExecutionVersion + 1} {
+			if aitools.IsMemoryTool(version, name) {
 				t.Fatalf("version %d accepted %s", version, name)
 			}
-			if _, ok := toolBackendAction(version, name); ok {
+			if _, ok := aitools.BackendAction(version, name); ok {
 				t.Fatalf("version %d dispatched undeclared memory tool %s", version, name)
 			}
 		}
-		if action, ok := toolBackendAction(8, name); !ok || action != name || executionToolAllowed(8, name) {
+		if action, ok := aitools.BackendAction(8, name); !ok || action != name || aitools.IsExecutionTool(8, name) {
 			t.Fatalf("%s must dispatch independently of Operation approvals", name)
 		}
 	}
 	for _, name := range []string{"memory_grant", "memory_restore", "save_memory", ""} {
-		if _, ok := toolBackendAction(8, name); ok {
+		if _, ok := aitools.BackendAction(8, name); ok {
 			t.Fatalf("undeclared memory tool %s was accepted", name)
 		}
 	}

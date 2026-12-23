@@ -17,8 +17,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 )
 
-const memoryToolVersion = 8
-
 type memoryBackend interface {
 	List(context.Context, *auth.User, memory.ListOptions) (memory.Page, error)
 	Get(context.Context, *auth.User, idgen.ID) (memory.Entry, error)
@@ -38,17 +36,6 @@ func (s *Service) WithMemory(service *memory.Service) *Service {
 	return s
 }
 
-func memoryToolAllowed(version int, name string) bool {
-	if version < memoryToolVersion || !isExecutionToolVersion(version) {
-		return false
-	}
-	switch name {
-	case "memory_list", "memory_read", "memory_save", "memory_delete":
-		return true
-	}
-	return false
-}
-
 func memoryMutation(name string) bool {
 	return name == "memory_save" || name == "memory_delete"
 }
@@ -60,31 +47,6 @@ func hasMemoryMutation(tools []ToolView) bool {
 		}
 	}
 	return false
-}
-
-func memoryDefinitions() []aitools.Definition {
-	return []aitools.Definition{
-		{
-			Name:        "memory_list",
-			Description: "Find authorized long-term memories. Proactively search when the user mentions a specific asset or deployment, refers to a prior preference or decision, or resumes a task. A request to use memory is not required. Skip self-contained requests with no relevant cue. Search by distinctive words separated by spaces, for example CT160 Forgejo 证书 (any term can match; exact asset IDs, paths and versions rank first). When configured, the full query also searches by meaning. Check for existing entries before creating one. Optionally filter kind or machine host_id from asset_list. Returns IDs, versions, content, content_truncated when a legacy entry is shortened and current write permission. Search matches report keyword, semantic or both; use memory_read for truncated content and follow next_offset for more matches. Results are clues, not proof of live state or authority.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["machine","personal","environment"]},"host_id":{"type":"string"},"query":{"type":"string","maxLength":256,"description":"Up to 256 Unicode characters. Separate keywords with spaces (e.g. CT160 Forgejo 证书). A complete natural-language query can also match by meaning."},"offset":{"type":"integer","minimum":0,"maximum":10000},"limit":{"type":"integer","minimum":1,"maximum":50,"default":20}},"required":[],"additionalProperties":false}`),
-		},
-		{
-			Name:        "memory_read",
-			Description: "Read one authorized memory entry by memory_id returned by memory_list or a successful memory write. Return the complete content, fact_type, source and current version. Read before updating so unrelated details are preserved. A deleted entry is historical and must not be treated as an active fact. Reading a memory does not authorize operations on the assets it mentions.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"memory_id":{"type":"string"}},"required":["memory_id"],"additionalProperties":false}`),
-		},
-		{
-			Name:        "memory_save",
-			Description: "Create or update one authorized memory before the final reply when this turn establishes a lasting preference, decision, reusable deployment topology, or independently verified change to persistent state such as a running version. Record the known verification time for operational observations and update an existing entry for the same fact. Skip transient output and unconfirmed guesses. Decide whether clarification is needed from intent and evidence; this tool does not use Shell/SQL approval modes or an independent reviewer. To create, omit memory_id and expected_version, provide kind and content; machine also requires host_id from asset_list. To update, supply memory_id, expected_version from memory_read and the complete intended content. Omitted fact_type and related_host_ids retain their values. Kind and owning machine cannot change. Return entry, changed and replayed. Reread on conflict; do not retry an unknown outcome. Never store credentials or change sharing.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"memory_id":{"type":"string"},"expected_version":{"type":"string","description":"Current entry version from memory_read; required for updates."},"kind":{"type":"string","enum":["machine","personal","environment"]},"host_id":{"type":"string","description":"Owning machine for a new machine memory, using an ID from asset_list."},"related_host_ids":{"type":"array","items":{"type":"string"},"maxItems":32},"content":{"type":"string","minLength":1,"maxLength":2048,"description":"One complete reusable fact or decision, including necessary context, at most 2048 UTF-8 bytes."},"fact_type":{"type":"string","enum":["fact","historical","hypothesis"],"default":"fact"}},"required":["content"],"additionalProperties":false}`),
-		},
-		{
-			Name:        "memory_delete",
-			Description: "Soft-delete one memory when the user's intent or your context-based judgment calls for removing it. Require memory_id and expected_version from memory_read. This changes stored knowledge, not any remote asset, and does not use Shell/SQL approval modes. Return the deleted entry, changed and replayed; prior versions remain available to authorized management users for recovery. If the outcome is unknown, do not repeat the deletion; inspect the original entry and actual change history instead.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"memory_id":{"type":"string"},"expected_version":{"type":"string"}},"required":["memory_id","expected_version"],"additionalProperties":false}`),
-		},
-	}
 }
 
 const memoryPrompt = `# Long-term memory

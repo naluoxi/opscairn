@@ -12,18 +12,18 @@ import (
 )
 
 func executionDefinitionsForVersion(version int) []aitools.Definition {
-	return executionDefinitionsForMode(version, operation.RequestApproval)
+	return aitools.ExecutionDefinitions(version, operation.RequestApproval)
 }
 
 func TestFullAccessShellReasonKeepsOlderCatalogs(t *testing.T) {
 	for _, version := range []int{3, 4, 5, 6, 7, 8, 9, 11} {
-		if !reflect.DeepEqual(executionDefinitionsForVersion(version), executionDefinitionsForMode(version, operation.FullAccess)) {
+		if !reflect.DeepEqual(executionDefinitionsForVersion(version), aitools.ExecutionDefinitions(version, operation.FullAccess)) {
 			t.Errorf("Full Access changed the legacy V%d catalog", version)
 		}
 	}
-	version := latestExecutionToolVersion
+	version := aitools.LatestExecutionVersion
 	current := executionDefinitionsForVersion(version)
-	full := executionDefinitionsForMode(version, operation.FullAccess)
+	full := aitools.ExecutionDefinitions(version, operation.FullAccess)
 	if len(current) != len(full) {
 		t.Fatal("Full Access changed the tool count")
 	}
@@ -52,7 +52,7 @@ func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 	}
 	for _, d := range current {
 		if d.Name == "execution_list" || d.Name == "asset_request_private_input" {
-			if _, existed := byName[d.Name]; existed || !executionToolAllowed(12, d.Name) || executionToolAllowed(11, d.Name) || executionToolAllowed(alertDiagnosticToolVersion, d.Name) {
+			if _, existed := byName[d.Name]; existed || !aitools.IsExecutionTool(12, d.Name) || aitools.IsExecutionTool(11, d.Name) || aitools.IsExecutionTool(aitools.AlertVersion, d.Name) {
 				t.Fatalf("%s must appear only in the current ordinary catalog", d.Name)
 			}
 			continue
@@ -77,7 +77,7 @@ func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 			}
 		}
 		if before.Properties["reason"] != nil {
-			for key, expected := range map[string]string{"reason": approvalReasonDescription, "description": approvalActionDescription} {
+			for key, expected := range map[string]string{"reason": aitools.ApprovalReasonDescription, "description": aitools.ApprovalActionDescription} {
 				if now.Properties[key]["description"] != expected || before.Properties[key]["description"] == expected {
 					t.Fatalf("wrong %s guidance for %s", key, d.Name)
 				}
@@ -105,14 +105,14 @@ func TestInlineSessionCatalogPreservesV11(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := toolBackendAction(11, "execution_open_session"); !ok {
+	if _, ok := aitools.BackendAction(11, "execution_open_session"); !ok {
 		t.Fatal("V11 lost the opening tool")
 	}
-	if _, ok := toolBackendAction(12, "execution_open_session"); ok {
+	if _, ok := aitools.BackendAction(12, "execution_open_session"); ok {
 		t.Fatal("V12 accepts undeclared opening tool")
 	}
 	for _, v := range []int{11, 12} {
-		if _, ok := toolBackendAction(v, "personal_copy_file"); !ok {
+		if _, ok := aitools.BackendAction(v, "personal_copy_file"); !ok {
 			t.Fatalf("V%d lost copy tool", v)
 		}
 	}
@@ -126,13 +126,13 @@ func TestApprovalQuestionGuidanceIsLimitedToCurrentCatalog(t *testing.T) {
 			t.Fatalf("unexpected approval guidance in V%d", version)
 		}
 	}
-	if !strings.Contains(executionSystemPromptForVersion(DefaultPrompt, 12), "是否允许我") || !strings.Contains(approvalReasonDescription, "May I") {
+	if !strings.Contains(executionSystemPromptForVersion(DefaultPrompt, 12), "是否允许我") || !strings.Contains(aitools.ApprovalReasonDescription, "May I") {
 		t.Fatal("missing localized permission question examples")
 	}
 }
 
 func TestCurrentShellToolDistinguishesTransportState(t *testing.T) {
-	for _, definition := range executionDefinitionsForVersion(latestExecutionToolVersion) {
+	for _, definition := range executionDefinitionsForVersion(aitools.LatestExecutionVersion) {
 		if definition.Name != "asset_execute_shell" {
 			continue
 		}

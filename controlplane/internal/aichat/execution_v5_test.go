@@ -5,12 +5,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
 func TestV5ExecutionDescriptionsAndIdentityTools(t *testing.T) {
-	legacy := executionDefinitionsForVersion(executionV4ToolVersion)
-	current := executionDefinitionsForVersion(executionV5ToolVersion)
-	if executionV5ToolVersion != 5 || len(legacy) != 16 || len(current) != 18 {
+	legacy := executionDefinitionsForVersion(aitools.NamespacedVersion)
+	current := executionDefinitionsForVersion(aitools.BackgroundVersion)
+	if aitools.BackgroundVersion != 5 || len(legacy) != 16 || len(current) != 18 {
 		t.Fatal("unexpected versioned execution catalogs")
 	}
 	for index, definition := range current {
@@ -33,13 +35,13 @@ func TestV5ExecutionDescriptionsAndIdentityTools(t *testing.T) {
 			if len(schema.Properties) != 1 || schema.Properties["execution_id"] == nil || !reflect.DeepEqual(schema.Required, []string{"execution_id"}) {
 				t.Fatalf("%s is not bound to an exact execution ID", definition.Name)
 			}
-			if _, ok := toolBackendAction(executionV4ToolVersion, definition.Name); ok {
+			if _, ok := aitools.BackendAction(aitools.NamespacedVersion, definition.Name); ok {
 				t.Fatal("V4 gained an undeclared V5 tool")
 			}
 		}
 	}
 	for _, phrase := range []string{"execution_id from startup", "Five minutes is a synchronous waiting threshold", "not new user requests or approval", "description", "reason"} {
-		if !strings.Contains(executionSystemPromptForVersion(DefaultPrompt, executionV5ToolVersion), phrase) {
+		if !strings.Contains(executionSystemPromptForVersion(DefaultPrompt, aitools.BackgroundVersion), phrase) {
 			t.Fatalf("V5 prompt omitted %q", phrase)
 		}
 	}

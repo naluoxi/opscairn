@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
 func TestBuiltinPromptCompatibility(t *testing.T) {
@@ -55,11 +57,11 @@ func TestToolCommunicationPromptAppliesToOrdinaryToolTurns(t *testing.T) {
 		want    string
 	}{
 		{"read-only", legacyToolPrompt, 2, "user", ToolPrompt + userToolInstructions},
-		{"legacy execution", DefaultPrompt, executionToolVersion, "user", executionPrompt + userToolInstructions},
-		{"current execution with custom prompt", custom, latestExecutionToolVersion, "user", executionSystemPromptForVersion(custom, latestExecutionToolVersion) + userToolInstructions},
+		{"legacy execution", DefaultPrompt, aitools.FirstExecutionVersion, "user", executionPrompt + userToolInstructions},
+		{"current execution with custom prompt", custom, aitools.LatestExecutionVersion, "user", executionSystemPromptForVersion(custom, aitools.LatestExecutionVersion) + userToolInstructions},
 		{"conversation without tools", legacyDefaultPrompt, 0, "user", DefaultPrompt},
-		{"execution notification", custom, latestExecutionToolVersion, "execution", executionSystemPromptForVersion(custom, latestExecutionToolVersion)},
-		{"alert diagnosis", custom, alertDiagnosticToolVersion, "user", alertDiagnosticPrompt},
+		{"execution notification", custom, aitools.LatestExecutionVersion, "execution", executionSystemPromptForVersion(custom, aitools.LatestExecutionVersion)},
+		{"alert diagnosis", custom, aitools.AlertVersion, "user", alertDiagnosticPrompt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := conversationSystemPrompt(tc.prompt, tc.version, tc.source); got != tc.want {
@@ -87,7 +89,7 @@ func TestBuiltinPromptsAndToolDescriptionsAreEnglish(t *testing.T) {
 			t.Errorf("%s contains non-English built-in text", name)
 		}
 	}
-	for _, definition := range executionDefinitionsForVersion(latestExecutionToolVersion) {
+	for _, definition := range executionDefinitionsForVersion(aitools.LatestExecutionVersion) {
 		description, parameters := definition.Description, string(definition.Parameters)
 		if definition.Name == "memory_list" {
 			// These exact multilingual query examples are example data within English instructions.
@@ -154,7 +156,7 @@ func asciiText(value string) bool {
 }
 
 func TestCredentialGuidanceMatchesSessionCapabilities(t *testing.T) {
-	for _, version := range []int{0, 1, executionToolVersion, 5, 6, latestExecutionToolVersion} {
+	for _, version := range []int{0, 1, aitools.FirstExecutionVersion, 5, 6, aitools.LatestExecutionVersion} {
 		for _, base := range []string{DefaultPrompt, previousDefaultPrompt, previousToolPrompt} {
 			got := conversationSystemPrompt(base, version, "user")
 			if strings.Count(got, credentialUsePrompt) != 1 {
@@ -163,7 +165,7 @@ func TestCredentialGuidanceMatchesSessionCapabilities(t *testing.T) {
 			if strings.Contains(got, "private_output=true") != (version >= 6) {
 				t.Fatalf("version %d misrepresented private delivery", version)
 			}
-			if isExecutionToolVersion(version) && !strings.Contains(got, "If a web lookup fails") {
+			if aitools.IsExecutionVersion(version) && !strings.Contains(got, "If a web lookup fails") {
 				t.Fatalf("version %d conflated web and execution outcomes", version)
 			}
 		}

@@ -75,7 +75,7 @@ func TestThreeProtocolToolBatchLimits(t *testing.T) {
 				}))
 				defer server.Close()
 				model := Model{Protocol: protocol, BaseURL: server.URL, Model: "test", MaxOutputTokens: 4096}
-				options := requestOptions{definitions: executionDefinitionsForVersion(latestExecutionToolVersion)}
+				options := requestOptions{definitions: executionDefinitionsForVersion(aitools.LatestExecutionVersion)}
 				emit := func(Event) error { return nil }
 				first, err := callProvider(context.Background(), server.Client(), model, nil, "inspect assets", emit, options)
 				if count > 32 {

@@ -5,10 +5,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
 func TestV6AddsGenericFilesAndPrivateShellWithoutDatabaseAdapters(t *testing.T) {
-	previous := executionDefinitionsForVersion(executionV5ToolVersion)
+	previous := executionDefinitionsForVersion(aitools.BackgroundVersion)
 	current := executionDefinitionsForVersion(6)
 	if len(previous) != 18 || len(current) != 20 {
 		t.Fatal("unexpected versioned execution catalogs")
@@ -20,7 +22,7 @@ func TestV6AddsGenericFilesAndPrivateShellWithoutDatabaseAdapters(t *testing.T) 
 		if strings.Contains(definition.Name, "local_database") || strings.Contains(definition.Name, "database_account") {
 			t.Fatal("V6 added an application-specific database tool")
 		}
-		action, ok := toolBackendAction(6, definition.Name)
+		action, ok := aitools.BackendAction(6, definition.Name)
 		if !ok || action == "" {
 			t.Fatalf("undeclared tool %s", definition.Name)
 		}
@@ -59,7 +61,7 @@ func TestV6AddsGenericFilesAndPrivateShellWithoutDatabaseAdapters(t *testing.T) 
 			}
 		}
 		if index >= len(previous) {
-			if _, ok := toolBackendAction(5, definition.Name); ok || !executionToolAllowed(6, definition.Name) {
+			if _, ok := aitools.BackendAction(5, definition.Name); ok || !aitools.IsExecutionTool(6, definition.Name) {
 				t.Fatal("generic files escaped the V6 catalog boundary")
 			}
 		}
