@@ -14,7 +14,7 @@ Replace `opscairn` below with the selected name. Skip the add step when the URL 
 
 - **Codex CLI** — Run `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`. This may start OAuth immediately. If the connection still needs authentication, run `codex mcp login opscairn`. Inspect it with `codex mcp list`.
 - **Claude Code** — Run `claude mcp add --transport http --scope user opscairn '{{ORIGIN}}/api/mcp'`. Use `claude mcp login opscairn` where available, or authenticate from `/mcp`. Check `claude mcp list`.
-- **OpenCode** — Merge the following entry into the existing `mcp` object of the active user configuration, normally `~/.config/opencode/opencode.json` or its JSONC equivalent. Run `opencode mcp auth opscairn`, then `opencode mcp list`.
+- **OpenCode** — Merge the following entry into the existing `mcp` object of the active user configuration, normally `~/.config/opencode/opencode.json` or its JSONC equivalent. Run `opencode mcp auth opscairn`, then `opencode mcp list`. The list can show a connected server before the current session has loaded its tools. If needed, start a fresh OpenCode session and check the tools with the selected server prefix. Keep the existing registration and grant.
 
 ```json
 {"opscairn":{"type":"remote","url":"{{ORIGIN}}/api/mcp","enabled":true}}
@@ -55,4 +55,4 @@ If this client supports Agent Skills, download only the Markdown files listed be
 
 ## Verify without changing infrastructure
 
-Use native tool discovery (`tools/list`). A restricted account may see only a subset. Do not invoke operational tools, read assets or write memories during setup. If configuration or skill changes require a reload, tell the user exactly what remains pending. Report the connection name, Panel origin, authentication state, tool count and skill location in the user's language. Distinguish a saved entry from an authenticated, verified connection.
+Use native tool discovery (`tools/list`). A restricted account may see only a subset. Do not invoke operational tools, read assets or write memories during setup. Report the connection name, Panel origin, authentication state and skill location in the user's language. Count only tools actually visible to the client. If discovery needs a reload or the client only reports connection status, report tool verification as pending and explain the next check.

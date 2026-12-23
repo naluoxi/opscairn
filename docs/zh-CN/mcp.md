@@ -22,6 +22,8 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 指引覆盖 Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
 
+在 OpenCode 里，`opencode mcp list` 显示 `connected` 时，当前会话可能还没加载工具。新开一个会话，检查是否出现带服务名前缀的工具，默认前缀为 `opscairn_`。保留原有连接和授权即可。
+
 服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
 
 ### 手动接入
@@ -57,7 +59,7 @@ MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配
 
 ### 运行命令和编辑文件
 
-用 `asset_list_execution_targets` 查看可选的 Agent 和已保存的 SSH 连接。首次调用 `asset_execute_shell` 时传入主机、通道和绝对工作目录，SSH 还需指定连接 ID。后续将返回的 `session.id` 作为 `session_id`，与原来的 `work_id` 一起传入。Agent 会保留工作目录、变量和函数。SSH 每条命令都启动新 Shell。Agent 离线时不会自动改用 SSH。
+用 `asset_list_execution_targets` 查看可选的 Agent 和已保存的 SSH 连接。首次调用 `asset_execute_shell` 时传入当前 `work_id`、`host_id`、`transport`、绝对路径 `cwd` 和 `command`。仅 SSH 需要 `connection_id`。复用会话时只传原来的 `work_id`、取自 `data.session.id` 的 `session_id` 和新命令 `command`。Agent 会保留工作目录、变量和函数。SSH 每条命令都启动新 Shell。Agent 离线时不会自动改用 SSH。
 
 编辑文件前，通过 `asset_read_file` 单独开启 Agent 文件会话。编辑需要同时授权文件读写，并使用该会话返回的快照。`asset_edit_file` 在已有 UTF-8 文件中替换精确匹配的文本。发生冲突时，重新读取并核对改动后再提交。Shell 输出不能用作文件快照。
 

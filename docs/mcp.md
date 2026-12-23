@@ -20,6 +20,8 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 The instructions cover Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
 
+In OpenCode, `opencode mcp list` can report `connected` before your session has loaded the tools. Start a fresh session and check for tools with the configured server prefix, usually `opscairn_`. Keep the existing connection and authorization.
+
 With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
 
 ### Manual connection
@@ -53,7 +55,7 @@ Your client can discover up to 30 tools, depending on the grant, your account pe
 
 ### Run commands and edit files
 
-Use `asset_list_execution_targets` to choose Agent or a specific saved SSH connection. For the first `asset_execute_shell` call, pass the host, transport and absolute working directory. SSH also needs a connection ID. Reuse the returned `session.id` as `session_id` with the original `work_id`. An Agent shell keeps its directory, variables and functions. SSH starts a fresh shell per command. An offline Agent never triggers an automatic switch to SSH.
+Use `asset_list_execution_targets` to choose Agent or a saved SSH connection. For the first `asset_execute_shell` call, pass the current `work_id`, `host_id`, `transport`, absolute `cwd` and `command`. Only SSH takes a `connection_id`. To continue the session, send exactly the original `work_id`, `session_id` from `data.session.id` and `command`. An Agent shell keeps its directory, variables and functions. SSH starts a fresh shell per command. An offline Agent never triggers an automatic switch to SSH.
 
 For files, start a separate Agent file session with `asset_read_file`. Edits require both file scopes and an exact snapshot from that session. `asset_edit_file` replaces matching text in an existing UTF-8 file. Read again after a conflict and check the change before resubmitting. A shell session cannot serve as a file snapshot.
 
