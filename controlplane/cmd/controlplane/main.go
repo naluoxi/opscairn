@@ -48,6 +48,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/jdbcworker"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
+	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
@@ -229,6 +230,9 @@ func run(configPath, dotEnvPath string) (runErr error) {
 	sshService := sshaccess.NewService(db, ids, vault, authorizer, authSvc)
 	apiServer.WithSSH(sshService).WithVNCVault(vault)
 	if manager, ok := authorizer.(*authz.Service); ok {
+		mcpOAuth := oauth.New(db, ids, authSvc, manager)
+		apiServer.WithOAuth(mcpOAuth)
+		go mcpOAuth.RunCleanup(retentionCtx)
 		notifications := alertnotify.New(db, vault, authSvc, ids)
 		alerts := monitoralerts.NewService(db, ids, manager, authSvc, notifications).WithMetrics(invStore)
 		apiServer.WithMonitoringAlerts(alerts, notifications)

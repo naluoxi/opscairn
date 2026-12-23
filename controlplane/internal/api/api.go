@@ -29,6 +29,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
+	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
@@ -36,6 +37,7 @@ import (
 
 // Server 是 HTTP API 处理器集合。
 type Server struct {
+	oauth           *oauth.Service
 	enrollment      *enrollment.Service
 	installer       *agentinstall.Service
 	settings        *systemsettings.Service
@@ -131,6 +133,7 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 
 	// 受保护组：会话认证（或开发豁免）。
 	authed := api.Group("", s.RequireAuth())
+	s.registerOAuthRoutes(r, api, authed)
 	s.registerPublicMonitor(api, authed)
 	authed.GET("/hosts", s.handleHosts)
 	authed.GET("/ws/terminal", s.handleTerminalWS)
@@ -162,6 +165,11 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 
 	// API 未匹配时始终返回 JSON，不能落到后续页面的 History 回退。
 	r.NoRoute(func(c *gin.Context) {
+		if strings.EqualFold(strings.TrimRight(c.Request.URL.Path, "/"), "/oauth/consent") {
+			c.Header("Content-Security-Policy", "frame-ancestors 'none'")
+			c.Header("X-Frame-Options", "DENY")
+			c.Header("Referrer-Policy", "no-referrer")
+		}
 		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "API endpoint not found"})
 			return

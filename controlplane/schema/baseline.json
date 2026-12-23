@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 7,
-  "schema_sha256": "0a356b3a9c77ea87204812cf7a64d2aec0735183889ef71ea47f0f75a74c52a7",
+  "version": 8,
+  "schema_sha256": "d6e08da9ef457bba7ab2ef49d1b122ba6fe028a50b9e65d69013d78153631378",
   "migrations": [
     {
       "version": 0,
@@ -42,6 +42,11 @@
       "version": 7,
       "name": "007_memory_content",
       "sha256": "baf66859d69b4af55f1207f1b6b58bc1ca27a542e095d17a1b6950e5a42d9874"
+    },
+    {
+      "version": 8,
+      "name": "008_mcp_oauth",
+      "sha256": "ceed82678dce460dfd4e57d97560e02fdf3c6cc2fb5a40f57d658e40b4388361"
     }
   ]
 }

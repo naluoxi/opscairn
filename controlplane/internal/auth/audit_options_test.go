@@ -12,8 +12,8 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 346 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 346 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 352 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 352 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",
@@ -21,7 +21,7 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",
 		"files.remove.outcome_unknown", "rdp.space.detach", "terminal.open",
-		"user.remove",
+		"user.remove", "mcp.grant.create", "mcp.token.refresh",
 	} {
 		if !slices.Contains(actions, want) {
 			t.Errorf("missing current or compatibility action %q", want)
@@ -30,7 +30,7 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	if slices.Contains(actions, "future.internal.operation") {
 		t.Error("unregistered actions must still be queryable without becoming filter options")
 	}
-	if len(options.ResourceTypes) != 12 || !knownAuditResourceType("unknown") || !knownAuditResourceType("") || knownAuditResourceType("other") {
+	if len(options.ResourceTypes) != 13 || !knownAuditResourceType("mcp_grant") || !knownAuditResourceType("unknown") || !knownAuditResourceType("") || knownAuditResourceType("other") {
 		t.Fatal("resource type filtering is inconsistent with the catalogue")
 	}
 	encoded, err := json.Marshal(options)
