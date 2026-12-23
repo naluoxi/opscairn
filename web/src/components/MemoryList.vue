@@ -64,6 +64,13 @@ const actionLabels: Record<string, string> = {
   get created() { return tr('memory.memoryList.xinZeng') }, get updated() { return tr('memory.memoryList.update') }, get deleted() { return tr('memory.memoryList.delete') }, get restored() { return tr('memory.memoryList.restore') }, get readers_updated() { return tr('memory.memoryList.diaoZhengGongXiang') },
 }
 
+function sourceLabel(source?: MemoryEntry['source']) {
+  if (source?.kind === 'manual') return tr('memory.memoryList.renGong')
+  if (source?.kind === 'ai') return 'AI'
+  if (source?.kind === 'mcp') return 'MCP'
+  return '—'
+}
+
 function invalidate(error: unknown) {
   const status = (error as { response?: { status?: number } }).response?.status
   if (status === 401 || status === 403 || status === 404) {
@@ -419,7 +426,7 @@ async function restore(revision?: MemoryRevision) {
           <template #default="{ row }">{{ factLabels[row.fact_type as keyof typeof factLabels] }}</template>
         </el-table-column>
         <el-table-column :label="tr('memory.memoryList.laiYuan')" width="100">
-          <template #default="{ row }">{{ row.source?.kind === 'ai' ? 'AI' : row.source?.kind === 'manual' ? tr('memory.memoryList.renGong') : '—' }}</template>
+          <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
         </el-table-column>
         <el-table-column class-name="oc-mobile-full" :label="tr('memory.memoryList.updatedAt')" min-width="180">
           <template #default="{ row }">{{ new Date(row.updated_at).toLocaleString(locale) }}</template>

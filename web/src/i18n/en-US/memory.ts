@@ -79,6 +79,7 @@ export default {
   "memory.memoryEntryContent.liShiJieLun": "Historical conclusion",
   "memory.memoryEntryContent.daiVerifyTuiCe": "Speculation pending verification",
   "memory.memoryEntryContent.aiWeiHu": "AI-maintained",
+  "memory.memoryEntryContent.mcpMaintained": "Maintained via MCP",
   "memory.memoryEntryContent.renGongWeiHu": "Manually maintained",
   "memory.memoryEntryContent.version": "Version {version}",
   "memory.memoryEntryContent.deleted": "Deleted",

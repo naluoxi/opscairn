@@ -85,6 +85,7 @@ export default {
   "memory.memoryEntryContent.geBuKeJianAsset": "{hiddenHostCount}개의 볼 수 없는 자산",
   "memory.memoryEntryContent.guanLianAsset": "연결된 자산",
   "memory.memoryEntryContent.liShiJieLun": "과거 결론",
+  "memory.memoryEntryContent.mcpMaintained": "MCP를 통해 관리",
   "memory.memoryEntryContent.renGongWeiHu": "수동 유지 관리",
   "memory.memoryEntryContent.shiShi": "사실",
   "memory.memoryEntryContent.updatedAt": "업데이트 시간",

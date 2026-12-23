@@ -31,7 +31,7 @@ interface MemoryEmbeddingQueueReceipt {
 export type MemoryAction = 'created' | 'updated' | 'deleted' | 'restored'
 
 export interface MemorySource {
-  kind: 'manual' | 'ai'
+  kind: 'manual' | 'ai' | 'mcp'
   conversation_id?: string
   turn_id?: string
   tool_call_id?: string

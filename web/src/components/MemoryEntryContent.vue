@@ -19,6 +19,7 @@ const factLabels: Record<MemoryFactType, string> = {
     <div class="memory-meta">
       <span>{{ factLabels[entry.fact_type] }}</span>
       <span v-if="entry.source?.kind === 'ai'">{{ tr('memory.memoryEntryContent.aiWeiHu') }}</span>
+      <span v-else-if="entry.source?.kind === 'mcp'">{{ tr('memory.memoryEntryContent.mcpMaintained') }}</span>
       <span v-else-if="entry.source?.kind === 'manual'">{{ tr('memory.memoryEntryContent.renGongWeiHu') }}</span>
       <span>{{ tr('memory.memoryEntryContent.version', { version: entry.version }) }}</span>
       <span v-if="entry.deleted_at" class="deleted">{{ tr('memory.memoryEntryContent.deleted') }}</span>

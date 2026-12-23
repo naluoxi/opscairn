@@ -29,7 +29,7 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 
 ## Use the tools
 
-Your client discovers the tools available to your grant and account. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
+Your client can discover up to 30 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
 
 - Start with `asset_list`. Use the returned IDs as strings. Omit `work_id` for a new task and pass the returned `work_id` on subsequent calls. A new transport connection can continue the task under the same grant.
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
@@ -49,6 +49,18 @@ For files, start a separate Agent file session with `asset_read_file`. Edits req
 
 A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. After `execution_cancel`, verify that the command stopped. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
 
+### Use long-term memory
+
+Use `memory_list` to search and `memory_read` to verify a fact and its version. `memory_save` can create or update an entry. Pass the current `expected_version` when updating or soft-deleting with `memory_delete`. If someone else changed the entry, read it again before deciding how to proceed. The console labels changes made by external clients as **MCP**.
+
+The memory scope covers personal, machine and environment entries according to your account permissions. The grant must include the owning host and every linked host. Personal and environment memories with no linked hosts can still be available without selecting a host. Never store passwords or raw logs in memory.
+
+### Search the public web
+
+`web_search` and `web_fetch` send public queries and page URLs to Tavily using the Panel's configured account. Both tools are hidden when Tavily is unavailable. Calls can consume credits. Never include private data, credentials, signed URLs or internal addresses. Check the source and date before relying on a result.
+
+For grants that include web access, the Panel encrypts the terms used by its disclosure checks from earlier resource references and tool results. The checks span tasks and reconnects within the same grant. If the protected history becomes unreadable or exceeds 4 MiB, the Panel blocks web requests for that grant. Cleanup removes this history after revocation or expiry. These checks only cover requests sent through the Panel. An external client's own network tools are outside its control.
+
 ## Review and revoke
 
 In **Audit log**, select **MCP only** to review grants and tool calls. Match start and finish events by call ID. A request alone does not confirm completion. The MCP audit entries omit arguments, output and access tokens. The Panel cleans up task handles and the call ledger after a grant has been expired or revoked for a day.
@@ -61,4 +73,4 @@ The Panel publishes the authorization server and protected resource metadata at 
 
 Use the authorization code flow with PKCE S256 at `GET /api/oauth/authorize` and `POST /api/oauth/token`. Supply the full resource URL `https://panel.example.com/api/mcp`. A pending request lasts ten minutes and a code lasts one minute. Access tokens last at most one hour. Save the replacement refresh token after every refresh. Reusing a spent refresh token can revoke the grant. Clients can disconnect using `POST /api/oauth/revoke`.
 
-Back up PostgreSQL and the matching configuration before upgrading. The Panel applies migrations `008_mcp_oauth`, `009_mcp_tools` and `010_direct_execution` automatically. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.
+Back up PostgreSQL and the matching configuration before upgrading. The Panel applies migrations `008_mcp_oauth`, `009_mcp_tools`, `010_direct_execution`, `011_memory_mcp_source` and `012_mcp_web_context` automatically. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.
