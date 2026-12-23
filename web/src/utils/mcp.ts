@@ -14,7 +14,10 @@ export const scopeLabels: Record<MCPScope, MessageKey> = {
 }
 
 export function availableScopes(requested: MCPScope[]) {
-  return (Object.keys(scopeLabels) as MCPScope[]).filter(scope => requested.includes(scope))
+  // Editing requires a snapshot, so a write-only request cannot be used.
+  return (Object.keys(scopeLabels) as MCPScope[]).filter(scope =>
+    requested.includes(scope) && (scope !== 'files.write' || requested.includes('files.read')),
+  )
 }
 
 export function scopeTargets(scopes: MCPScope[]) {

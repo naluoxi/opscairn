@@ -6,7 +6,23 @@ OpsCairn can authorize a public MCP client to act on your behalf. Each app recei
 
 ## Enable access
 
+The v0.2.0 image predates MCP support. Use a Panel build that includes **Settings → MCP server**. You can also [build from source](install.md#build-the-image-from-source).
+
 An administrator opens **Settings → MCP server**, enters the public Panel origin (for example, `https://panel.example.com`) and enables the service. It starts off disabled. Use HTTPS with no path, credentials, query or fragment. HTTP is accepted on loopback for local development. Include a non-default port. Use the same address for the console, discovery and OAuth. See [reverse proxies](reverse-proxy.md) for split deployments.
+
+## Connect with a prompt
+
+In **Settings → MCP server**, copy the setup prompt for your instance. Non-administrators can find it under **Settings → Authorized apps**. Paste it into the client you want to connect. For example, a Panel at `https://panel.example.com` provides this prompt.
+
+```text
+Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
+```
+
+The instructions cover Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
+
+With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
+
+### Manual connection
 
 Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP server, replacing the example origin with your own. Use the client's browser login. No OpsCairn model or API key is required. A console cookie cannot authenticate MCP calls.
 
@@ -20,7 +36,7 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 | --- | --- |
 | `monitor`, `alerts` | Host monitoring and alert diagnostics, respectively |
 | `shell` | Commands through authorized Agent or SSH sessions |
-| `files.read`, `files.write` | Host file snapshots and edits |
+| `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
 | `memory` | Authorized personal, machine and environment memories |
 | `web` | Public searches and page extraction via the configured Tavily account |

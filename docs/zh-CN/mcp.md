@@ -6,7 +6,25 @@
 
 ## 开启服务
 
+v0.2.0 镜像尚未包含 MCP 功能。请使用带有**设置 → MCP 服务**的 Panel 版本，也可以[从源码构建镜像](install.md#从源码构建镜像)。
+
 服务默认关闭。管理员打开**设置 → MCP 服务**，填写 Panel 对外地址（例如 `https://panel.example.com`）并启用。使用 HTTPS 地址，保留非默认端口，去掉路径、账号、密码、查询参数和片段。仅本机回环地址允许用 HTTP 调试。控制台、服务发现和 OAuth 使用同一地址。前后端分开部署时请参阅[反向代理](reverse-proxy.md)。
+
+## 使用提示词接入
+
+管理员在**设置 → MCP 服务**复制本实例的接入提示词。普通用户可在**设置 → 已授权应用**找到同一条提示词。把它粘贴到要接入的客户端。以 `https://panel.example.com` 为例，提示词如下。
+
+```text
+Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
+```
+
+![复制当前实例的 MCP 接入提示词](../assets/zh-CN/mcp-setup.png)
+
+指引覆盖 Codex CLI、Claude Code、OpenCode 和 Cursor。客户端先检查已有连接，按需添加 Panel，发起浏览器登录并验证工具发现。由你在浏览器中选择权限，保留客户端原有的审批设置。部分客户端需要重载配置，重启后再核对连接状态。在无界面环境中，请使用客户端支持的远程登录流程，或让浏览器能访问客户端的本机回调地址。
+
+服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
+
+### 手动接入
 
 在客户端添加 Streamable HTTP 服务 `https://panel.example.com/api/mcp`，将示例域名换成你的 Panel 地址。通过客户端发起浏览器授权，无需为 OpsCairn 配置主模型或模型密钥。控制台登录 Cookie 不能用于调用 MCP。
 
@@ -22,7 +40,7 @@
 | --- | --- |
 | `monitor`、`alerts` | 分别用于主机监控和告警诊断 |
 | `shell` | 通过有权使用的 Agent 或 SSH 会话执行命令 |
-| `files.read`、`files.write` | 读取主机文件快照、修改文件 |
+| `files.read`、`files.write` | 主机文件读取和修改，修改还需同时授权读取 |
 | `database.read`、`database.write` | 数据库只读查询、可写会话及事务 |
 | `memory` | 使用有权访问的个人、机器和环境记忆 |
 | `web` | 使用已配置的 Tavily 账号搜索公开信息、提取网页正文 |

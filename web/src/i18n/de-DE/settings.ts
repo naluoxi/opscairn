@@ -33,7 +33,7 @@ export default {
   "settings.mcp.monitor": "Ressourcen und Messwerte ansehen",
   "settings.mcp.shell": "Shell-Befehle ausführen",
   "settings.mcp.filesRead": "Hostdateien lesen",
-  "settings.mcp.filesWrite": "Hostdateien ändern",
+  "settings.mcp.filesWrite": "Hostdateien ändern (Leserecht nötig)",
   "settings.mcp.databaseRead": "Datenbanken abfragen",
   "settings.mcp.databaseWrite": "Daten schreiben und Transaktionen ausführen",
   "settings.mcp.memory": "Langzeitgedächtnis lesen und ändern",
