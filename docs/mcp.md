@@ -67,7 +67,7 @@ For files, start a separate Agent file session with `asset_read_file`. Edits req
 
 ### Follow up on an operation
 
-A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. After `execution_cancel`, verify that the command stopped. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
+A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. Installers can run quietly for minutes. Keep following the original execution even when its output is empty. After `execution_cancel`, verify that the command stopped and check for partial changes. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
 
 ### Use long-term memory
 

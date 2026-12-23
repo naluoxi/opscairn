@@ -10,6 +10,8 @@
    | Continue either session | `work_id`, `session_id` from `data.session.id`, `command` |
 
 3. A persistent Agent shell retains its working directory, variables and functions. Use POSIX syntax on Linux and macOS, and PowerShell with an absolute drive or UNC path on Windows. Avoid terminating or replacing the outer shell. SSH runs a fresh POSIX shell per command, so keep dependent steps together.
-4. Check the exit code, output truncation, state preservation and whether the outcome is known. After ten seconds a running job may return its ID and partial output. Keep its session free until it finishes. Follow the original command with `execution_get_output` using `work_id` and `execution_id`.
+4. After ten seconds a running job may return its ID and partial output. Poll `execution_get_output` with the original `work_id` and `execution_id`. Wait for completion before starting another command on that resource. Check the exit code, output truncation, state preservation and whether the outcome is known.
 
-Use `execution_list` to recover active background commands within the same work and `execution_get_status` to inspect a session. Use `execution_cancel` only for the intended job, then verify the final status. A cancellation request can race with completion and cannot reverse prior effects. Close an idle session with `execution_close_session` when its state is no longer needed.
+Installers and commands that redirect logs can run quietly for minutes. Empty or unchanged output alone does not indicate a stall. Use `execution_list` to recover active commands within the same work and `execution_get_status` to inspect a session.
+
+Use `execution_cancel` for the intended job only when asked to stop or when a defined stop condition is met. Confirm the final status and inspect partial changes before planning recovery. Cancellation cannot undo completed steps. Close an idle session with `execution_close_session` when its state is no longer needed.

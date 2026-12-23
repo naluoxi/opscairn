@@ -71,7 +71,7 @@ MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配
 
 ### 跟踪执行结果
 
-命令运行超过 10 秒会返回执行 ID。用 `execution_list` 列出运行中的后台命令，`execution_get_status` 查看会话，`execution_get_output` 获取指定任务的输出。调用 `execution_cancel` 后需确认任务是否已停止。用 `execution_close_session` 关闭闲置会话，未提交的事务将回滚。会话丢失或结果未知时，请先核实原操作，再继续更改。重新连接无法恢复已经丢失的事务。
+命令运行超过 10 秒会返回执行 ID。用 `execution_list` 列出运行中的后台命令，`execution_get_status` 查看会话，`execution_get_output` 获取指定任务的输出。安装程序可能连续几分钟没有新输出，此时应继续跟踪原任务。调用 `execution_cancel` 后需确认任务是否已停止，并检查已经生效的更改。用 `execution_close_session` 关闭闲置会话，未提交的事务将回滚。会话丢失或结果未知时，请先核实原操作，再继续更改。重新连接无法恢复已经丢失的事务。
 
 ### 使用长期记忆
 

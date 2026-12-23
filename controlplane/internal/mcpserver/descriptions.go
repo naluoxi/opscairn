@@ -32,8 +32,8 @@ var descriptions = map[string]string{
 	"database_get_session_context":  "Inspect transaction state, isolation and read-only settings of the original session. Treat missing values as unknown. MySQL and MariaDB manual mode can outlive implicit commits.",
 	"execution_list":                "List active background shell jobs in the original work, including execution_id and session_id.",
 	"execution_get_status":          "Inspect an existing session and the status of its current operation. Do not rerun commands to check status.",
-	"execution_get_output":          "Read the original execution by execution_id. A running job may return partial output after 10 seconds. Check completion before using the result.",
-	"execution_cancel":              "Request cancellation of the original execution_id. Verify whether stopping was confirmed. Changes may already have occurred.",
+	"execution_get_output":          "Read the original execution using work_id and execution_id. While running, keep polling the same execution even if the output is empty or unchanged. A quiet command can still be making progress.",
+	"execution_cancel":              "Request cancellation of the original execution_id when the user asks to stop or a defined stop condition is met. Never cancel solely because output is quiet. Verify the final status and any partial changes.",
 	"execution_close_session":       "Close the original session. Shell state is lost and an uncommitted database transaction is rolled back.",
 }
 
