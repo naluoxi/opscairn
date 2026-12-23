@@ -21,13 +21,17 @@ const records = [
   ['docker.restart.completed', 'succeeded', 'asset', 'node-02', undefined],
   ['database.sql.cleanup', 'unknown', 'database_connection', 'reports-db', 'cleanup_pending'],
   ['authz.denied', 'unknown', 'credential', undefined, 'storage_error', 'credential_management'],
+  ['mcp.tool.finish', 'succeeded', 'mcp_grant', 'Example MCP client'],
 ].map(([action, outcome, resource_type, resource_name, reason_code, change_kind], i) => ({
   id: String(801 + i),
   actor: actor.username,
   action,
   target: `fixture-target-${i}`,
   created_at: `2026-11-28T02:${27 - i}:00Z`,
-  detail: { version: 1, outcome, resource_type, resource_name, reason_code, change_kind },
+  detail: {
+    version: 1, outcome, resource_type, resource_name, reason_code, change_kind,
+    execution_label: action === 'mcp.tool.finish' ? 'asset_get_metrics' : undefined,
+  },
 }))
 
 async function checkAuditPage(browser, viewport, locale, pack, tr) {
@@ -49,6 +53,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       if (url.pathname === '/api/audit-logs') {
         const params = url.searchParams
         const action = params.get('action')
+        const source = params.get('source')
         const resourceType = params.get('resource_type')
         filters.push(params)
         if (params.get('actor') === 'slow') {
@@ -63,6 +68,7 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
           } })
         }
         const items = records.filter(record => (!action || action === record.action)
+          && (!source || record.action.startsWith(source + '.'))
           && (!resourceType || resourceType === (record.detail.resource_type ?? 'unknown')))
         return route.fulfill({ json: { items, next_cursor: '' } })
       }
@@ -113,6 +119,25 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
       await page.screenshot({ path: join(evidence, `${locale}-${viewport.width}-${name}.png`), animations: 'disabled' })
     }
     await capture('list')
+
+    const mcp = page.getByRole('checkbox', { name: ui('mcpOnly'), exact: true })
+    assert.equal(await mcp.isChecked(), false)
+    assert.equal(filters.at(-1).has('source'), false)
+    await page.getByText(ui('mcpOnly'), { exact: true }).click()
+    await table.getByText(pack.messages.unidentifiedAction, { exact: true }).waitFor({ state: 'detached' })
+    assert.equal(filters.at(-1).get('source'), 'mcp')
+    await rowWith('Example MCP client').getByText('asset_get_metrics', { exact: true }).waitFor()
+    await capture('mcp-source')
+    if (!touch && locale === 'zh-CN') {
+      await page.reload()
+      await table.getByText('asset_get_metrics', { exact: true }).waitFor()
+      assert.equal(await mcp.isChecked(), true)
+      assert.equal(filters.at(-1).get('source'), 'mcp')
+    }
+    await page.getByRole('button', { name: ui('reset'), exact: true }).click()
+    await table.getByText(pack.messages.unidentifiedAction, { exact: true }).waitFor()
+    assert.equal(await mcp.isChecked(), false)
+    assert.equal(filters.at(-1).has('source'), false)
 
     const unknownRow = rowWith(pack.messages.unidentifiedAction)
     await unknownRow.getByRole('button', { name: ui('xiangQing'), exact: true }).click()

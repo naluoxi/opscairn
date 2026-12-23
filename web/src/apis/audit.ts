@@ -72,6 +72,7 @@ export interface AuditFilters {
   start?: string
   end?: string
   actor?: string
+  source?: string
   action?: string
   resource_type?: string
   resource_name?: string
@@ -83,6 +84,7 @@ export interface AuditPage {
 }
 
 export interface AuditOptions {
+  sources: Array<{ value: string }>
   actions: Array<{ value: string }>
   resource_types: Array<{ value: string }>
 }
