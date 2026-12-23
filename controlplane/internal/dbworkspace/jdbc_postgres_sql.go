@@ -36,7 +36,7 @@ func (jdbcSQLDriver) Open(string) (driver.Conn, error) { return nil, ErrInvalid 
 func (c *jdbcSQLConnector) Driver() driver.Driver      { return jdbcSQLDriver{} }
 
 func (s *Service) openJDBCSQL(ctx context.Context, c Connection) (*sql.DB, error) {
-	if c.Engine != "postgres" && !isMySQL(c.Engine) && c.Engine != "oracle" || !s.jdbcManualEnabled(c) || c.sessionHash == "" {
+	if c.Engine != "postgres" && !isMySQL(c.Engine) && c.Engine != "oracle" || !s.jdbcManualEnabled(c) || (c.sessionHash == "" && c.direct == nil) {
 		return nil, ErrJDBCAdmission
 	}
 	db := sql.OpenDB(&jdbcSQLConnector{service: s, resource: c, lifetime: ctx})

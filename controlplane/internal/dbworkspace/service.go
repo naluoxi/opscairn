@@ -60,6 +60,7 @@ type Connection struct {
 	credentialID  idgen.ID
 	actor         *auth.User
 	sessionHash   string
+	direct        *directGrant
 	executeAccess bool
 
 	Gateway gateway.Path `json:"gateway"`

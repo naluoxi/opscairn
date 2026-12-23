@@ -9,7 +9,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 const InlineSessionToolVersion = 12
@@ -73,6 +72,10 @@ func firstSessionTarget(version int, action string, raw json.RawMessage, r Execu
 }
 
 func (s *ExecutionService) insertSession(ctx context.Context, tx *sql.Tx, actor *auth.User, token string, conversation idgen.ID, b executionBinding) error {
+	return s.insertSessionFor(ctx, tx, panelOwner(actor, token, conversation), b)
+}
+
+func (s *ExecutionService) insertSessionFor(ctx context.Context, tx *sql.Tx, owner executionOwner, b executionBinding) error {
 	binding, err := json.Marshal(b)
 	if err != nil {
 		return err
@@ -80,7 +83,7 @@ func (s *ExecutionService) insertSession(ctx context.Context, tx *sql.Tx, actor 
 	defer clear(binding)
 	_, err = tx.ExecContext(ctx, `INSERT INTO execution_sessions
 (id,user_id,session_hash,conversation_id,transport,resource_kind,resource_id,encrypted_binding,state,revision)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, b.ID, actor.ID, secrets.Hash(token), conversation,
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, b.ID, owner.actor.ID, owner.login(), owner.conversationID(),
 		b.Transport, b.Resource.Kind, b.Resource.ID, s.vault.Seal("execution-session:"+fmt.Sprint(b.ID), binding), b.State, b.Revision)
 	return err
 }
@@ -113,7 +116,11 @@ func (s *ExecutionService) openFirstSession(ctx context.Context, actor *auth.Use
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	_, _, err = s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, nil, mode, 0)
+	return s.openTransport(ctx, actor, token, item, mode)
+}
+
+func (s *ExecutionService) openTransport(ctx context.Context, actor *auth.User, token string, item *managedExecution, mode Mode) error {
+	_, _, err := s.dispatch(ctx, actor, token, item, "open_execution_session", ExecutionRequest{}, nil, mode, 0)
 	if err != nil || item.binding.State != "active" {
 		// Even a lost open acknowledgement can have left an idle Agent session.
 		item.binding.State = "lost"

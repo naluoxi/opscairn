@@ -35,6 +35,20 @@ Your client discovers the tools available to your grant and account. Reconnect t
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
 - `asset_smart_read` and `asset_smart_history` use stored readings without waking disks. For an alert, supply its event ID to `alert_get_context` to inspect read-only diagnostic context.
 
+### Run commands and edit files
+
+Use `asset_list_execution_targets` to choose Agent or a specific saved SSH connection. For the first `asset_execute_shell` call, pass the host, transport and absolute working directory. SSH also needs a connection ID. Reuse the returned `session.id` as `session_id` with the original `work_id`. An Agent shell keeps its directory, variables and functions. SSH starts a fresh shell per command. An offline Agent never triggers an automatic switch to SSH.
+
+For files, start a separate Agent file session with `asset_read_file`. Edits require both file scopes and an exact snapshot from that session. `asset_edit_file` replaces matching text in an existing UTF-8 file. Read again after a conflict and check the change before resubmitting. A shell session cannot serve as a file snapshot.
+
+### Work with databases
+
+`database_list` and `database_get_schema` expose allowed connections and metadata. `database_query_sql` uses a separate read-only connection. For a write-capable session, pass a database ID to `database_execute_sql` or `database_begin_transaction`. Use the returned session for subsequent statements, `database_get_session_context`, `database_commit_transaction` or `database_rollback_transaction`. The server keeps the physical connection. An independent query cannot see pending changes.
+
+### Follow up on an operation
+
+A command still running after ten seconds returns an execution ID. Use `execution_list` for active background commands, `execution_get_status` for a session and `execution_get_output` for a specific execution. After `execution_cancel`, verify that the command stopped. Close idle sessions with `execution_close_session`. Closing rolls back pending transactions. If a session was lost or an outcome is unknown, check the original operation before making any further changes. Reconnecting does not recreate a lost transaction.
+
 ## Review and revoke
 
 In **Audit log**, select **MCP only** to review grants and tool calls. Match start and finish events by call ID. A request alone does not confirm completion. The MCP audit entries omit arguments, output and access tokens. The Panel cleans up task handles and the call ledger after a grant has been expired or revoked for a day.
@@ -47,4 +61,4 @@ The Panel publishes the authorization server and protected resource metadata at 
 
 Use the authorization code flow with PKCE S256 at `GET /api/oauth/authorize` and `POST /api/oauth/token`. Supply the full resource URL `https://panel.example.com/api/mcp`. A pending request lasts ten minutes and a code lasts one minute. Access tokens last at most one hour. Save the replacement refresh token after every refresh. Reusing a spent refresh token can revoke the grant. Clients can disconnect using `POST /api/oauth/revoke`.
 
-Back up PostgreSQL and the matching configuration before upgrading. The Panel applies migrations `008_mcp_oauth` and `009_mcp_tools` automatically. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.
+Back up PostgreSQL and the matching configuration before upgrading. The Panel applies migrations `008_mcp_oauth`, `009_mcp_tools` and `010_direct_execution` automatically. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.

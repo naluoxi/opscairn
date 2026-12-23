@@ -268,10 +268,15 @@ func (r *Registry) execute(ctx context.Context, actor *auth.User, call Call) (an
 		if args.Kind == "columns" && (args.Schema == "" || args.Table == "") {
 			return nil, nil, ErrInvalid
 		}
-		if r.scope != nil {
-			return nil, nil, ErrContextRevoked
+		var result dbworkspace.Result
+		if r.scoped {
+			check := func(ctx context.Context) error {
+				return r.Check(ctx, actor, []Ref{{"database", id}})
+			}
+			result, err = r.operations.DatabaseMetadataDirect(ctx, actor, check, id, args.Kind, args.Schema, args.Table)
+		} else {
+			result, err = r.operations.DatabaseMetadataForSession(ctx, actor, call.SessionToken, id, args.Kind, args.Schema, args.Table)
 		}
-		result, err := r.operations.DatabaseMetadataForSession(ctx, actor, call.SessionToken, id, args.Kind, args.Schema, args.Table)
 		if err != nil {
 			return nil, nil, err
 		}

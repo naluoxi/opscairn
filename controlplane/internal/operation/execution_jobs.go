@@ -135,26 +135,26 @@ func (s *ExecutionService) completeBackground(job *shellExecutionJob) {
 	}
 }
 
-func (s *ExecutionService) startShellExecution(item *managedExecution, actor *auth.User, token string, conversation idgen.ID, view ApprovalView, sealed sealedExecution) (*shellExecutionJob, error) {
+func (s *ExecutionService) startShellExecution(item *managedExecution, actor *auth.User, token string, conversation, operationID, toolID idgen.ID, sealed sealedExecution) (*shellExecutionJob, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.shellMaxDuration)
-	job := &shellExecutionJob{id: view.ID, toolID: view.ToolID, actor: *actor, token: token, conversation: conversation,
+	job := &shellExecutionJob{id: operationID, toolID: toolID, actor: *actor, token: token, conversation: conversation,
 		item: item, binding: item.binding, request: sealed.Request,
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		status: "running", active: true, result: execution.Result{ExitCode: -1}}
+		status: "running", active: true, suppressCompletion: item.direct != nil, result: execution.Result{ExitCode: -1}}
 
 	if job.request.PrivateOutput {
 		var err error
-		job.privateCipher, err = s.preparePrivateShell(ctx, actor, token, conversation, view.ID, sealed.Request, item.binding)
+		job.privateCipher, err = s.preparePrivateShell(ctx, actor, token, conversation, operationID, sealed.Request, item.binding)
 		if err != nil {
 			cancel()
 			job.active = false
-			_ = s.finish(actor, view.ID, "failed", []byte(`{"status":"failed","code":"private_execution_not_started"}`))
+			_ = s.finish(actor, operationID, "failed", []byte(`{"status":"failed","code":"private_execution_not_started"}`))
 			return nil, err
 		}
 	} else {
 		item.binding.Sequence++
 	}
-	item.binding.ExecutionID = view.ID
+	item.binding.ExecutionID = operationID
 	item.binding.Revision++
 	job.binding = item.binding
 	job.result.Sequence = job.binding.Sequence
@@ -166,7 +166,7 @@ func (s *ExecutionService) startShellExecution(item *managedExecution, actor *au
 		cancel()
 		item.binding.State = "lost"
 		job.active = false
-		_ = s.finish(actor, view.ID, "failed", []byte(`{"status":"failed","code":"execution_not_started"}`))
+		_ = s.finish(actor, operationID, "failed", []byte(`{"status":"failed","code":"execution_not_started"}`))
 		return nil, err
 	}
 	s.mu.Lock()
@@ -174,7 +174,7 @@ func (s *ExecutionService) startShellExecution(item *managedExecution, actor *au
 		s.mu.Unlock()
 		cancel()
 		job.active = false
-		_ = s.finish(actor, view.ID, "failed", []byte(`{"status":"failed","code":"execution_not_started"}`))
+		_ = s.finish(actor, operationID, "failed", []byte(`{"status":"failed","code":"execution_not_started"}`))
 		return nil, s.ctx.Err()
 	}
 	job.startedAt = time.Now().UTC()
@@ -188,7 +188,14 @@ func (s *ExecutionService) startShellExecution(item *managedExecution, actor *au
 func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 	defer s.workers.Done()
 	defer job.cancel()
-	go s.watch(job.ctx, job.cancel, &job.actor, job.token, job.binding)
+	owner := executionOwner{actor: &job.actor, token: job.token, conversation: job.conversation, direct: job.item.direct}
+	if owner.direct != nil {
+		if err := s.checkOwner(job.ctx, owner, job.binding); err != nil {
+			s.finishShellExecution(job, execution.Result{Sequence: job.binding.Sequence, OutcomeKnown: true, ExitCode: -1}, false, err)
+			return
+		}
+	}
+	go s.watchOwner(job.ctx, job.cancel, owner, job.binding)
 	var result execution.Result
 	var err error
 	var privateArtifact []byte
@@ -421,6 +428,10 @@ func (s *ExecutionService) persistJobSnapshot(job *shellExecutionJob, data []byt
 // Output reads wait for completion, rather than turning each log line into a
 // new model request. This context belongs only to the reader, never to the job.
 func (s *ExecutionService) waitExecutionOutput(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, binding executionBinding, job *shellExecutionJob, wait time.Duration) (BackgroundExecutionView, error) {
+	return s.waitExecutionOutputFor(ctx, panelOwner(actor, token, conversation), binding, job, wait)
+}
+
+func (s *ExecutionService) waitExecutionOutputFor(ctx context.Context, owner executionOwner, binding executionBinding, job *shellExecutionJob, wait time.Duration) (BackgroundExecutionView, error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	ticker := time.NewTicker(2 * time.Second)
@@ -428,10 +439,12 @@ func (s *ExecutionService) waitExecutionOutput(ctx context.Context, actor *auth.
 	check := func() error {
 		checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		if _, _, err := s.mode(checkCtx, actor, token, conversation); err != nil {
-			return err
+		if owner.direct == nil {
+			if _, _, err := s.mode(checkCtx, owner.actor, owner.token, owner.conversation); err != nil {
+				return err
+			}
 		}
-		return s.resource(checkCtx, actor, token, binding)
+		return s.checkOwner(checkCtx, owner, binding)
 	}
 	for {
 		select {
@@ -459,7 +472,7 @@ type BackgroundExecutionSummary struct {
 	ExecutionID idgen.ID `json:"execution_id"`
 	SessionID   idgen.ID `json:"session_id"`
 	Status      string   `json:"status"`
-	Description string   `json:"description"`
+	Description string   `json:"description,omitempty"`
 	resource    ResourceRef
 }
 
@@ -468,17 +481,26 @@ func (s *ExecutionService) BackgroundExecutions(ctx context.Context, actor *auth
 	if _, _, err := s.mode(ctx, actor, token, conversation); err != nil {
 		return nil, err
 	}
+	return s.backgroundExecutions(ctx, panelOwner(actor, token, conversation))
+}
+
+func (s *ExecutionService) backgroundExecutions(ctx context.Context, owner executionOwner) ([]BackgroundExecutionSummary, error) {
+	actor, token, conversation := owner.actor, owner.token, owner.conversation
 	s.mu.Lock()
 	jobs := make([]*shellExecutionJob, 0, len(s.jobs))
 	for _, job := range s.jobs {
-		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation {
+		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation && (owner.direct == nil || owner.owns(job.item)) {
 			jobs = append(jobs, job)
 		}
 	}
 	s.mu.Unlock()
 	views := []BackgroundExecutionSummary{}
 	for _, job := range jobs {
-		if allowed, err := s.canAccessBinding(ctx, actor, job.binding); err != nil {
+		if owner.direct != nil {
+			if err := s.checkOwner(ctx, owner, job.binding); err != nil {
+				return nil, err
+			}
+		} else if allowed, err := s.canAccessBinding(ctx, actor, job.binding); err != nil {
 			return nil, err
 		} else if !allowed {
 			continue
@@ -494,7 +516,7 @@ func (s *ExecutionService) BackgroundExecutions(ctx context.Context, actor *auth
 		view.Description = backgroundTaskText(view.Description)
 		views = append(views, view)
 	}
-	if len(views) > 0 {
+	if owner.direct == nil && len(views) > 0 {
 		if err := s.identity(ctx, actor, token); err != nil {
 			return nil, err
 		}
@@ -586,6 +608,10 @@ WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action
 }
 
 func (s *ExecutionService) authorizedShellRequest(ctx context.Context, actor *auth.User, token string, executionID idgen.ID, encrypted []byte) (sealedExecution, error) {
+	return s.authorizedShellRequestFor(ctx, panelOwner(actor, token, 0), executionID, encrypted)
+}
+
+func (s *ExecutionService) authorizedShellRequestFor(ctx context.Context, owner executionOwner, executionID idgen.ID, encrypted []byte) (sealedExecution, error) {
 	var sealed sealedExecution
 	plain, err := s.vault.Open(operationAAD(executionID), encrypted)
 	if err != nil {
@@ -596,10 +622,15 @@ func (s *ExecutionService) authorizedShellRequest(ctx context.Context, actor *au
 	if err != nil {
 		return sealed, err
 	}
-	return sealed, s.resource(ctx, actor, token, sealed.Binding)
+	return sealed, s.checkOwner(ctx, owner, sealed.Binding)
 }
 
 func (s *ExecutionService) executionOutput(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, request ExecutionRequest, cancel bool) (outcome ExecutionOutcome, outputErr error) {
+	return s.executionOutputFor(ctx, panelOwner(actor, token, conversation), request, cancel)
+}
+
+func (s *ExecutionService) executionOutputFor(ctx context.Context, owner executionOwner, request ExecutionRequest, cancel bool) (outcome ExecutionOutcome, outputErr error) {
+	actor := owner.actor
 	if request.ExecutionID <= 0 || request.SessionID != 0 || request.Command != "" || request.SQL != "" || request.Transport != "" || request.HostID != 0 || request.DatabaseID != 0 || request.ConnectionID != 0 || request.CWD != "" {
 		return ExecutionOutcome{}, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
@@ -608,19 +639,31 @@ func (s *ExecutionService) executionOutput(ctx context.Context, actor *auth.User
 	defer func() {
 		if outputErr == nil {
 			outcome.Data = shellStopResult(outcome.Data, stopSource)
+			if owner.direct != nil && outcome.Stop {
+				outcome.Failed = true
+			}
 		}
 	}()
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, conversation, actor.ID, secrets.Hash(token)).Scan(&encrypted, &result, &status, &stopSource)
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&encrypted, &result, &status, &stopSource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ExecutionOutcome{}, authz.ErrNotFound
 	}
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
-	sealed, err := s.authorizedShellRequest(ctx, actor, token, request.ExecutionID, encrypted)
+	sealed, err := s.authorizedShellRequestFor(ctx, owner, request.ExecutionID, encrypted)
 	if err != nil {
 		return ExecutionOutcome{}, err
+	}
+	if owner.direct != nil {
+		defer func() {
+			if outputErr == nil {
+				if err := s.checkOwner(ctx, owner, sealed.Binding); err != nil {
+					outcome, outputErr = ExecutionOutcome{}, err
+				}
+			}
+		}()
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, map[bool]string{true: "execution.cancel.requested", false: "execution.output.read"}[cancel], fmt.Sprint(request.ExecutionID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return ExecutionOutcome{}, err
@@ -639,7 +682,11 @@ WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action
 			requested = err == nil
 			view = job.snapshot()
 		} else {
-			view, err = s.waitExecutionOutput(ctx, actor, token, conversation, sealed.Binding, job, shellForegroundWait)
+			wait := shellForegroundWait
+			if owner.direct != nil {
+				wait = directForegroundWait
+			}
+			view, err = s.waitExecutionOutputFor(ctx, owner, sealed.Binding, job, wait)
 			if err != nil {
 				return ExecutionOutcome{}, err
 			}
@@ -657,7 +704,7 @@ WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action
 		// Completion may have committed and removed the job after the first
 		// ledger read. Return that final fact instead of a stale running result.
 		if err := s.db.QueryRowContext(ctx, `SELECT encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, conversation, actor.ID, secrets.Hash(token)).Scan(&result, &status, &stopSource); err != nil {
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&result, &status, &stopSource); err != nil {
 			return ExecutionOutcome{}, err
 		}
 	}

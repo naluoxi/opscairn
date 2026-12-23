@@ -22,7 +22,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/fileaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -48,6 +47,11 @@ func decodeExecution(raw json.RawMessage) (ExecutionRequest, error) {
 // reserveSession returns with item.op locked. Its creator owns the initial
 // action before the session can be observed by other calls or the reaper.
 func (s *ExecutionService) reserveSession(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, request ExecutionRequest) (*managedExecution, error) {
+	return s.reserveSessionFor(ctx, panelOwner(actor, token, conversation), request)
+}
+
+func (s *ExecutionService) reserveSessionFor(ctx context.Context, owner executionOwner, request ExecutionRequest) (*managedExecution, error) {
+	actor := owner.actor
 	if request.SessionID != 0 || request.Command != "" || request.SQL != "" {
 		return nil, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
@@ -58,7 +62,7 @@ func (s *ExecutionService) reserveSession(ctx context.Context, actor *auth.User,
 			return nil, executionFailure("invalid_execution_arguments", "执行参数无效")
 		}
 		b.Resource = ResourceRef{Kind: "host", ID: request.HostID}
-		if err := s.resource(ctx, actor, token, b); err != nil {
+		if err := s.checkOwner(ctx, owner, b); err != nil {
 			return nil, err
 		}
 		if err := s.db.QueryRowContext(ctx, "SELECT name FROM hosts WHERE id=$1", request.HostID).Scan(&b.Name); err != nil {
@@ -96,7 +100,7 @@ func (s *ExecutionService) reserveSession(ctx context.Context, actor *auth.User,
 		}
 		b.Resource = ResourceRef{Kind: "database", ID: request.DatabaseID}
 		b.DatabaseWrite = true
-		if err := s.resource(ctx, actor, token, b); err != nil {
+		if err := s.checkOwner(ctx, owner, b); err != nil {
 			return nil, err
 		}
 		if err := s.db.QueryRowContext(ctx, "SELECT name,version,engine,jdbc_driver_id FROM database_connections WHERE id=$1 AND NOT archived", request.DatabaseID).Scan(&b.Name, &b.DatabaseVersion, &b.DatabaseEngine, &b.DatabaseJDBCDriverID); err != nil {
@@ -105,7 +109,7 @@ func (s *ExecutionService) reserveSession(ctx context.Context, actor *auth.User,
 	default:
 		return nil, executionFailure("unsupported_transport", "不支持的连接方式")
 	}
-	item := &managedExecution{owner: actor.ID, login: secrets.Hash(token), conversation: conversation, binding: b, touched: time.Now()}
+	item := &managedExecution{owner: actor.ID, login: owner.login(), conversation: owner.conversation, direct: owner.direct, binding: b, touched: time.Now()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ctx.Err(); err != nil {
@@ -143,10 +147,14 @@ func shellDirectoryAbsolute(shell, cwd string) bool {
 }
 
 func (s *ExecutionService) lockSession(actor *auth.User, token string, conversation, id idgen.ID) (*managedExecution, error) {
+	return s.lockSessionFor(panelOwner(actor, token, conversation), id)
+}
+
+func (s *ExecutionService) lockSessionFor(owner executionOwner, id idgen.ID) (*managedExecution, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item := s.sessions[id]
-	if item == nil || item.owner != actor.ID || item.login != secrets.Hash(token) || item.conversation != conversation {
+	if !owner.owns(item) {
 		return nil, authz.ErrNotFound
 	}
 	// Serialize admission with the idle snapshot, never with its database queries.
@@ -266,7 +274,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, executionFailure(code, "此操作包含凭据，需要受控秘密通道")
 	}
 	if action == "list_execution_targets" {
-		return s.listTargets(ctx, actor, token, conversation, request)
+		return s.listTargets(ctx, panelOwner(actor, token, conversation), request)
 	}
 	if action == "get_execution_output" || action == "cancel_execution" {
 		if action == "cancel_execution" {
@@ -318,7 +326,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if action == "personal_copy_file" {
 		item, err = s.personalCopySession(ctx, actor, conversation, tool, &request)
 	} else if action == "query_sql" {
-		item, err = s.newQuerySession(ctx, actor, token, conversation, request)
+		item, err = s.newQuerySession(ctx, panelOwner(actor, token, conversation), request)
 	} else if first {
 		item, err = s.reserveSession(ctx, actor, token, conversation, target)
 	} else if newSession {
@@ -511,7 +519,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	dispatched = true
 	if action == "execute_shell" {
-		job, err := s.startShellExecution(item, actor, token, conversation, view, sealed)
+		job, err := s.startShellExecution(item, actor, token, conversation, view.ID, view.ToolID, sealed)
 		if err != nil {
 			if first {
 				dispatched = false
@@ -527,6 +535,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if newSession && action != "query_sql" && action != "personal_copy_file" && dispatchErr != nil {
 		item.binding.State = "lost"
 	}
+	return s.completeExecution(actor, view.ID, item, action, data, unknown, dispatchErr)
+}
+
+func (s *ExecutionService) completeExecution(actor *auth.User, operationID idgen.ID, item *managedExecution, action string, data any, unknown bool, dispatchErr error) (ExecutionOutcome, error) {
+	outcome := ExecutionOutcome{Refs: []ResourceRef{item.binding.Resource}}
 	item.touched = time.Now()
 	item.binding.Revision++
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -567,11 +580,14 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 		status = "unknown"
 	}
-	if err := s.finish(actor, view.ID, status, encoded); err != nil {
+	if err := s.finish(actor, operationID, status, encoded); err != nil {
 		unknown = true
 		if action == "personal_copy_file" {
 			encoded = []byte(unknownCopy)
 		}
+	}
+	if item.direct != nil && unknown {
+		return directUnknown(operationID, item.binding), nil
 	}
 	modelResult := currentResultVersion.project(encoded, false)
 	outcome.Data = modelResult
@@ -587,6 +603,10 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 }
 
 func (s *ExecutionService) watch(ctx context.Context, cancel context.CancelFunc, actor *auth.User, token string, binding executionBinding) {
+	s.watchOwner(ctx, cancel, panelOwner(actor, token, 0), binding)
+}
+
+func (s *ExecutionService) watchOwner(ctx context.Context, cancel context.CancelFunc, owner executionOwner, binding executionBinding) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -595,9 +615,9 @@ func (s *ExecutionService) watch(ctx context.Context, cancel context.CancelFunc,
 			return
 		case <-ticker.C:
 			check, stop := context.WithTimeout(ctx, 3*time.Second)
-			err := s.resource(check, actor, token, binding)
-			if err == nil && binding.Transport == "ssh" {
-				target, targetErr := s.ssh.ExecutionTarget(check, actor, binding.Resource.ID, binding.SSH.ID)
+			err := s.checkOwner(check, owner, binding)
+			if owner.direct == nil && err == nil && binding.Transport == "ssh" {
+				target, targetErr := s.ssh.ExecutionTarget(check, owner.actor, binding.Resource.ID, binding.SSH.ID)
 				if targetErr != nil || target.Fingerprint != binding.SSH.Fingerprint {
 					err = ErrExecution
 				}
@@ -611,12 +631,13 @@ func (s *ExecutionService) watch(ctx context.Context, cancel context.CancelFunc,
 	}
 }
 
-func (s *ExecutionService) listTargets(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, request ExecutionRequest) (ExecutionOutcome, error) {
+func (s *ExecutionService) listTargets(ctx context.Context, owner executionOwner, request ExecutionRequest) (ExecutionOutcome, error) {
+	actor := owner.actor
 	if request.SessionID != 0 || request.Transport != "" || request.ConnectionID != 0 || request.DatabaseID != 0 || request.CWD != "" || request.Command != "" || request.SQL != "" {
 		return ExecutionOutcome{}, ErrExecution
 	}
 	b := executionBinding{ExecutionSessionView: ExecutionSessionView{Resource: ResourceRef{Kind: "host", ID: request.HostID}}}
-	if err := s.resource(ctx, actor, token, b); err != nil {
+	if err := s.checkOwner(ctx, owner, b); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.targets.read", fmt.Sprint(request.HostID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
@@ -641,11 +662,17 @@ func (s *ExecutionService) listTargets(ctx context.Context, actor *auth.User, to
 	if ok, err := s.access.CanPerformHost(ctx, actor, request.HostID, authz.AgentTerminal); err != nil {
 		return ExecutionOutcome{}, err
 	} else if ok {
-		err = s.db.QueryRowContext(ctx, `SELECT id FROM agents WHERE host_id=$1 AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM ai_conversations WHERE id=$2 AND tool_version IN ($3,$4)) ORDER BY created_at DESC,id LIMIT 1`, request.HostID, conversation, PersonalCopyToolVersion, InlineSessionToolVersion).Scan(&agent)
+		if owner.direct != nil {
+			err = s.db.QueryRowContext(ctx, `SELECT id FROM agents WHERE host_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC,id LIMIT 1`, request.HostID).Scan(&agent)
+		} else {
+			err = s.db.QueryRowContext(ctx, `SELECT id FROM agents WHERE host_id=$1 AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM ai_conversations WHERE id=$2 AND tool_version IN ($3,$4)) ORDER BY created_at DESC,id LIMIT 1`, request.HostID, owner.conversation, PersonalCopyToolVersion, InlineSessionToolVersion).Scan(&agent)
+		}
 		if err == nil {
 			result["agent_id"] = agent
-			if _, shell, err := s.hub.ExecutionProfile(agent); err == nil && shell != "" {
-				result["agent_shell"] = shell
+			if s.hub != nil {
+				if _, shell, err := s.hub.ExecutionProfile(agent); err == nil && shell != "" {
+					result["agent_shell"] = shell
+				}
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return ExecutionOutcome{}, err
@@ -678,7 +705,13 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		return result, result.Unknown, err
 	}
 	if action == "query_sql" {
-		result, err := s.databases.QueryReadOnly(ctx, actor, token, b.Resource.ID, b.DatabaseVersion, request.SQL)
+		var result dbworkspace.Result
+		var err error
+		if item.direct != nil {
+			result, err = s.databases.QueryReadOnlyDirect(ctx, actor, item.direct.databaseCheck(b.Resource), b.Resource.ID, b.DatabaseVersion, request.SQL)
+		} else {
+			result, err = s.databases.QueryReadOnly(ctx, actor, token, b.Resource.ID, b.DatabaseVersion, request.SQL)
+		}
 		b.State = "closed"
 		if errors.Is(err, dbworkspace.ErrInvalid) {
 			err = executionFailure("invalid_query_sql", "只读查询需要单条 SELECT 或 SHOW")
@@ -776,7 +809,11 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			contextView := dbworkspace.ExecutionSessionContext{State: "lost", TransactionState: "unknown"}
 			var err error
 			if b.State == "active" && item.database != nil {
-				contextView, err = s.databases.GetExecutionSessionContext(ctx, actor, token, item.database.ID)
+				if item.direct != nil {
+					contextView, err = item.database.DirectContext(ctx)
+				} else {
+					contextView, err = s.databases.GetExecutionSessionContext(ctx, actor, token, item.database.ID)
+				}
 				if errors.Is(err, authz.ErrNotFound) {
 					err = nil
 				}
@@ -795,7 +832,13 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			}, false, err
 		}
 		if action == "open_execution_session" {
-			handle, err := s.databases.OpenExecutionSessionAtVersion(ctx, actor, token, b.Resource.ID, b.DatabaseVersion)
+			var handle *dbworkspace.ExecutionSession
+			var err error
+			if item.direct != nil {
+				handle, err = s.databases.OpenDirectExecutionSession(ctx, actor, item.direct.databaseCheck(b.Resource), b.Resource.ID, b.DatabaseVersion)
+			} else {
+				handle, err = s.databases.OpenExecutionSessionAtVersion(ctx, actor, token, b.Resource.ID, b.DatabaseVersion)
+			}
 			if err != nil {
 				return nil, false, err
 			}
@@ -822,7 +865,9 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 		var revision uint64
 		var state string
 		var err error
-		if action == "execute_sql" && mode == FullAccess {
+		if item.direct != nil {
+			result, revision, state, err = item.database.ApplyDirect(ctx, verb, request.SQL, b.DatabaseRevision)
+		} else if action == "execute_sql" && mode == FullAccess {
 			result, revision, state, err = item.database.ApplyFullAccessSQL(ctx, actor, token, request.SQL, b.DatabaseRevision)
 		} else {
 			result, revision, state, err = item.database.ApplyWithSQLFacts(ctx, actor, token, verb, request.SQL, b.DatabaseRevision, fingerprint)

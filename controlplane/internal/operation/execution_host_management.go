@@ -12,7 +12,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -134,7 +133,12 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 		return outcome, err
 	}
 	dispatched = true
-	data, unknown, dispatchErr := s.dispatchHostManagement(ctx, actor, token, item, view.ID, sealed)
+	return s.runHostManagement(ctx, actor, token, item, view.ID, sealed, first)
+}
+
+func (s *ExecutionService) runHostManagement(ctx context.Context, actor *auth.User, token string, item *managedExecution, operationID idgen.ID, sealed sealedExecution, first bool) (ExecutionOutcome, error) {
+	var outcome ExecutionOutcome
+	data, unknown, dispatchErr := s.dispatchHostManagement(ctx, actor, token, item, operationID, sealed)
 	if first && data != nil {
 		data["session"] = item.binding.ExecutionSessionView
 	}
@@ -157,7 +161,10 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 		return outcome, err
 	}
 	defer clear(encoded)
-	if err := s.finish(actor, view.ID, status, encoded); err != nil {
+	if err := s.finish(actor, operationID, status, encoded); err != nil {
+		if item.direct != nil {
+			return directUnknown(operationID, item.binding), nil
+		}
 		return outcome, ErrOutcomeUnknown
 	}
 	outcome.Data = currentResultVersion.project(encoded, false)
@@ -172,8 +179,9 @@ func (s *ExecutionService) managementSnapshot(ctx context.Context, actor *auth.U
 	if id <= 0 {
 		return sealed, nil, ErrExecution
 	}
+	owner := executionOwner{actor: actor, token: token, conversation: conversation, direct: item.direct}
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,encrypted_result FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 AND (action='read_file' OR ($5 AND action='edit_file')) AND status='completed'`, id, actor.ID, secrets.Hash(token), conversation, allowEdit).Scan(&request, &result)
+WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4 AND (action='read_file' OR ($5 AND action='edit_file')) AND status='completed'`, id, actor.ID, owner.login(), owner.conversationID(), allowEdit).Scan(&request, &result)
 	if err != nil {
 		return sealed, nil, authz.ErrNotFound
 	}
@@ -205,14 +213,18 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 AND (actio
 // A transport failure is never permission to resend the original mutation.
 // This endpoint can only ask the same Agent process for its retained receipt.
 func (s *ExecutionService) hostManagementOutput(ctx context.Context, actor *auth.User, token string, conversation, id idgen.ID) (ExecutionOutcome, bool, error) {
-	var outcome ExecutionOutcome
+	return s.hostManagementOutputFor(ctx, panelOwner(actor, token, conversation), id)
+}
+
+func (s *ExecutionService) hostManagementOutputFor(ctx context.Context, owner executionOwner, id idgen.ID) (outcome ExecutionOutcome, handled bool, outputErr error) {
+	actor := owner.actor
 	if id <= 0 {
 		return outcome, false, nil
 	}
 	var action, status string
 	var encryptedRequest, encryptedResult []byte
 	err := s.db.QueryRowContext(ctx, `SELECT action,status,encrypted_request,encrypted_result FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, actor.ID, secrets.Hash(token), conversation).Scan(&action, &status, &encryptedRequest, &encryptedResult)
+WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encryptedRequest, &encryptedResult)
 	if err != nil || !hostManagementAction(action) {
 		return outcome, false, nil
 	}
@@ -225,8 +237,18 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, acto
 	if json.Unmarshal(plain, &sealed) != nil {
 		return outcome, true, ErrExecution
 	}
-	if err := s.resource(ctx, actor, token, sealed.Binding); err != nil {
+	owner = owner.withScope(directScope(action))
+	if err := s.checkOwner(ctx, owner, sealed.Binding); err != nil {
 		return outcome, true, err
+	}
+	if owner.direct != nil {
+		defer func() {
+			if outputErr == nil {
+				if err := s.checkOwner(ctx, owner, sealed.Binding); err != nil {
+					outcome, outputErr = ExecutionOutcome{}, err
+				}
+			}
+		}()
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
 		return outcome, true, err
@@ -247,6 +269,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4`, id, acto
 		response, err := s.hub.ExchangeExecution(ctx, sealed.Binding.AgentID, execution.Request{Action: "manage_result", Instance: sealed.Binding.Instance, Session: sealed.Binding.RemoteID, Management: &execution.ManagementRequest{ID: fmt.Sprint(id)}})
 		if err != nil || response.Management == nil || !response.Management.OutcomeKnown {
 			outcome.Data = sealed.ResultVersion.project(result, false)
+			outcome.Refs = []ResourceRef{sealed.Binding.Resource}
 			outcome.Failed, outcome.Stop = true, true
 			return outcome, true, nil
 		}

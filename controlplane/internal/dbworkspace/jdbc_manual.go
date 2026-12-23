@@ -39,14 +39,14 @@ func (s *Service) WithJDBCRuntime(runtime *jdbcworker.Runtime) *Service {
 }
 
 func (g *gatewayJDBCManualConnector) OpenManual(ctx, lifetime context.Context, actor *auth.User, c Connection, password string) (*jdbcworker.Session, error) {
-	if actor == nil || c.ID <= 0 || c.Version <= 0 || c.sessionHash == "" || !g.service.jdbcManualEnabled(c) {
+	if actor == nil || c.ID <= 0 || c.Version <= 0 || (c.sessionHash == "" && c.direct == nil) || !g.service.jdbcManualEnabled(c) {
 		return nil, ErrJDBCAdmission
 	}
 	// The JDBC bridge closes its socket on dial failure. Keep the original
 	// denial for this open only, never for errors on an established session.
 	var updating atomic.Bool
 	dial := func(flow context.Context) (net.Conn, error) {
-		if !g.service.valid(flow, actor, c.ID, c.Version, c.sessionHash, c.executeAccess) {
+		if !g.service.validConnection(flow, actor, c) {
 			return nil, ErrConflict
 		}
 		conn, err := g.service.gateway.Dial(flow, actor, "database", c.ID, c.Address, c.Port)
@@ -56,7 +56,7 @@ func (g *gatewayJDBCManualConnector) OpenManual(ctx, lifetime context.Context, a
 			}
 			return nil, err
 		}
-		if !g.service.valid(flow, actor, c.ID, c.Version, c.sessionHash, c.executeAccess) || flow.Err() != nil {
+		if !g.service.validConnection(flow, actor, c) || flow.Err() != nil {
 			conn.Close()
 			return nil, ErrConflict
 		}

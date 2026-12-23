@@ -7,7 +7,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 // Metadata executes only fixed catalog reads, never user SQL.
@@ -16,6 +15,14 @@ func (s *Service) Metadata(ctx context.Context, actor *auth.User, id idgen.ID, k
 }
 
 func (s *Service) MetadataForSession(ctx context.Context, actor *auth.User, token string, id idgen.ID, kind, schema, table string) (Result, error) {
+	return s.metadata(ctx, actor, token, nil, id, kind, schema, table)
+}
+
+func (s *Service) MetadataDirect(ctx context.Context, actor *auth.User, check func(context.Context) error, id idgen.ID, kind, schema, table string) (Result, error) {
+	return s.metadata(ctx, actor, "", &directGrant{check}, id, kind, schema, table)
+}
+
+func (s *Service) metadata(ctx context.Context, actor *auth.User, token string, grant *directGrant, id idgen.ID, kind, schema, table string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 	c, err := s.connection(ctx, actor, id, false)
@@ -25,8 +32,8 @@ func (s *Service) MetadataForSession(ctx context.Context, actor *auth.User, toke
 	if c.JDBCDriverID != "" && c.Engine != "postgres" && !isMySQL(c.Engine) && !(c.Engine == "oracle" && c.OracleMode == "thin") {
 		return Result{}, ErrJDBCAdmission
 	}
-	c.sessionHash = secrets.Hash(token)
-	if c.JDBCDriverID != "" && (token == "" || !s.valid(ctx, actor, id, c.Version, c.sessionHash, false)) {
+	c.bindExecution(token, grant, false)
+	if (grant != nil || c.JDBCDriverID != "") && !s.validConnection(ctx, actor, c) {
 		return Result{}, ErrConflict
 	}
 	query := ""
@@ -84,7 +91,7 @@ func (s *Service) MetadataForSession(ctx context.Context, actor *auth.User, toke
 		if err != nil {
 			return Result{}, err
 		}
-		if !s.valid(ctx, actor, id, c.Version, c.sessionHash, false) {
+		if !s.validConnection(ctx, actor, c) {
 			return Result{}, ErrConflict
 		}
 		return result, nil
@@ -126,7 +133,7 @@ func (s *Service) MetadataForSession(ctx context.Context, actor *auth.User, toke
 	if err != nil {
 		return Result{}, err
 	}
-	if latest.Version != c.Version {
+	if latest.Version != c.Version || grant != nil && !s.validConnection(ctx, actor, c) {
 		return Result{}, ErrConflict
 	}
 	return result, nil

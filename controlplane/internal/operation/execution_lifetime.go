@@ -69,7 +69,12 @@ func (s *ExecutionService) reviewIdleSession(id idgen.ID, now time.Time) {
 	}
 	if now.Sub(touched) < executionIdleLease {
 		check, cancel := context.WithTimeout(s.ctx, 3*time.Second)
-		valid := s.validIdleSession(check, item.owner, item.login, binding)
+		var valid bool
+		if item.direct != nil {
+			valid = s.checkOwner(check, executionOwner{actor: item.direct.Actor, direct: item.direct}, binding) == nil
+		} else {
+			valid = s.validIdleSession(check, item.owner, item.login, binding)
+		}
 		cancel()
 		if valid {
 			return

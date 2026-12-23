@@ -3,17 +3,23 @@ package dbworkspace
 // The transport comes from the saved database configuration, never tool input.
 // Legacy bindings keep the native temporary gate; query admission is separate.
 func ExecutionSQLAdmissionForTransport(engine, jdbcDriverID, statement string, full bool) string {
+	if full {
+		return DirectSQLAdmissionForTransport(engine, jdbcDriverID, statement)
+	}
 	if (engine == "" || engine == "postgres") && jdbcDriverID != "" {
-		if full {
-			_, code := fullAccessSQLStatementsForJDBC(statement, true)
-			return code
-		}
 		return executionSQLAdmission(statement, true)
 	}
-	if full {
-		return FullAccessSQLAdmissionForEngine(engine, statement)
-	}
 	return ExecutionSQLAdmissionForEngine(engine, statement)
+}
+
+// DirectSQLAdmissionForTransport enforces driver capabilities and managed
+// transaction boundaries. Authorization is provided by the saved database role.
+func DirectSQLAdmissionForTransport(engine, jdbcDriverID, statement string) string {
+	if (engine == "" || engine == "postgres") && jdbcDriverID != "" {
+		_, code := fullAccessSQLStatementsForJDBC(statement, true)
+		return code
+	}
+	return FullAccessSQLAdmissionForEngine(engine, statement)
 }
 
 // An empty engine is the historical PostgreSQL binding stored by older tools.

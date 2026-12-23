@@ -1,0 +1,40 @@
+package mcpserver
+
+import (
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
+)
+
+// Keep assistant-specific approval or delivery instructions out of the
+// client-facing catalog. A task may span multiple HTTP connections.
+var descriptions = map[string]string{
+	"asset_list":                    "List available host IDs, names and Agent status. Additional inventory summaries require the monitor scope. Use next_offset to page.",
+	"asset_list_execution_targets":  "List the Agent and saved SSH connections available for a host from asset_list. Select one transport explicitly. Never fall back to another account automatically.",
+	"asset_execute_shell":           aitools.InlineShellTargetGuidance + " Start one command. If still running after 10 seconds, use execution_get_output with its execution_id. Check the exit code. Never replay a command with an unknown outcome. " + aitools.ShellContinuityGuidance + " " + aitools.AgentShellProbeGuidance,
+	"asset_read_file":               "Read an existing UTF-8 file by absolute path through the Agent. Provide host_id and absolute cwd for a new file session or reuse its session_id. Retain the returned session.id and snapshot_id before editing.",
+	"asset_edit_file":               "In the same file session, replace an exact nonempty old_string in the snapshot with new_string. Preserve line endings and BOM. Require exactly one match unless replace_all is true. Re-read on conflict. Never retry an unknown outcome.",
+	"database_query_sql":            "Run a single supported read-only SELECT or SHOW in an isolated connection. Use database_id from database_list. Cannot see another session's uncommitted changes.",
+	"database_execute_sql":          "Run SQL on a write-capable connection. Specify database_id for a new connection or session_id for the original one. Use dedicated transaction tools. Check each result and the transaction state. Never infer commit from statement success.",
+	"database_begin_transaction":    "Begin a transaction with database_id for a new physical connection or session_id to reuse an existing one. Keep the returned session.id and work_id for all further operations.",
+	"database_commit_transaction":   "Commit the current transaction on its original database session. Never repeat a commit with unknown outcome.",
+	"database_rollback_transaction": "Roll back the current transaction on its original database session. A lost session cannot be recreated by opening another.",
+	"database_get_session_context":  "Inspect transaction state, isolation and read-only settings of the original session. Treat missing values as unknown. MySQL and MariaDB manual mode can outlive implicit commits.",
+	"execution_list":                "List active background shell jobs in the original work, including execution_id and session_id.",
+	"execution_get_status":          "Inspect an existing session and the status of its current operation. Do not rerun commands to check status.",
+	"execution_get_output":          "Read the original execution by execution_id. A running job may return partial output after 10 seconds. Check completion before using the result.",
+	"execution_cancel":              "Request cancellation of the original execution_id. Verify whether stopping was confirmed. Changes may already have occurred.",
+	"execution_close_session":       "Close the original session. Shell state is lost and an uncommitted database transaction is rolled back.",
+}
+
+func annotations(name string) *sdk.ToolAnnotations {
+	readOnly, destructive, open := true, false, false
+	switch name {
+	case "asset_execute_shell", "asset_edit_file", "database_execute_sql", "database_commit_transaction", "database_rollback_transaction", "execution_cancel", "execution_close_session":
+		readOnly, destructive, open = false, true, true
+	case "database_begin_transaction":
+		readOnly, open = false, true
+	case "asset_docker_read", "asset_read_file", "database_get_schema", "database_query_sql", "database_get_session_context", "execution_get_status", "execution_get_output":
+		open = true
+	}
+	return &sdk.ToolAnnotations{ReadOnlyHint: readOnly, IdempotentHint: readOnly, DestructiveHint: &destructive, OpenWorldHint: &open}
+}

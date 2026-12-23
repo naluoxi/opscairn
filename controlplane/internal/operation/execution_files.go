@@ -88,6 +88,9 @@ func (s *ExecutionService) prepareHostManagement(ctx context.Context, actor *aut
 		}
 		plan.After = &content
 	}
+	if item.direct != nil {
+		return plan, Risk{}, nil
+	}
 	return plan, fileEditRisk(mode, snapshot, content), nil
 }
 

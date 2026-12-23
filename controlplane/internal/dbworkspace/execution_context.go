@@ -37,11 +37,24 @@ func (s *Service) GetExecutionSessionContext(ctx context.Context, actor *auth.Us
 	s.mu.Lock()
 	item := s.executionSessions[id]
 	s.mu.Unlock()
-	if item == nil || item.actor.ID != actor.ID || item.login != secrets.Hash(token) {
+	if item == nil || item.connection.direct != nil || item.actor.ID != actor.ID || item.login != secrets.Hash(token) {
 		return unknown, authz.ErrNotFound
 	}
+	return item.observeContext(ctx, actor)
+}
+
+func (item *ExecutionSession) DirectContext(ctx context.Context) (ExecutionSessionContext, error) {
+	if item.connection.direct == nil || !item.service.Enabled() {
+		return unknownExecutionSessionContext(), authz.ErrDenied
+	}
+	return item.observeContext(ctx, item.actor)
+}
+
+func (item *ExecutionSession) observeContext(ctx context.Context, actor *auth.User) (ExecutionSessionContext, error) {
+	s, id := item.service, item.ID
+	unknown := unknownExecutionSessionContext()
 	valid := func() bool {
-		return s.valid(ctx, actor, item.connection.ID, item.connection.Version, item.login, true)
+		return item.live.Load() && s.validConnection(ctx, actor, item.connection)
 	}
 	if !valid() {
 		item.Close()

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
+	"github.com/naluoxi/opscairn/controlplane/internal/credential"
+	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/mcpserver"
@@ -24,7 +27,8 @@ import (
 
 type mcpFixture struct {
 	*oauthFixture
-	ids *idgen.Generator
+	ids       *idgen.Generator
+	databases *dbworkspace.Service
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -39,10 +43,18 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	manager := authz.NewService(f.db, audit, ids)
 	inv := inventory.NewStore(f.db, ids)
 	hub := agentapi.NewHub()
-	reads := operation.NewReadService(manager, audit, nil).WithDocker(inv, hub)
+	vault, err := credential.New(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	databases := dbworkspace.New(f.db, ids, vault, manager, audit)
+	t.Cleanup(databases.CloseTransactions)
+	executions := operation.NewExecutionService(f.db, ids, vault, manager, audit, hub, nil, databases)
+	t.Cleanup(executions.Close)
+	reads := operation.NewReadService(manager, audit, databases).WithDocker(inv, hub)
 	alerts := monitoralerts.NewService(f.db, ids, manager, audit, nil).WithMetrics(inv)
-	registry := aitools.New(inv, manager, nil, reads, time.Minute).WithAlerts(alerts)
-	handler, err := mcpserver.New(f.db, ids, audit, manager, f.service, registry)
+	registry := aitools.New(inv, manager, databases, reads, time.Minute).WithAlerts(alerts)
+	handler, err := mcpserver.New(f.db, ids, audit, manager, f.service, registry, executions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +70,19 @@ func newMCPFixture(t *testing.T) *mcpFixture {
  VALUES(602,601,101,'fixture-a','fixture-agent','cpu','firing','threshold_exceeded',93,90,80,60,1,now(),now())`); err != nil {
 		t.Fatal(err)
 	}
-	return &mcpFixture{f, ids}
+	return &mcpFixture{f, ids, databases}
 }
 
 func (f *mcpFixture) issue(t *testing.T, actor *auth.User, scopes, hosts string) string {
 	t.Helper()
+	return f.issueWithDatabases(t, actor, scopes, hosts, "[]")
+}
+
+func (f *mcpFixture) issueWithDatabases(t *testing.T, actor *auth.User, scopes, hosts, databases string) string {
+	t.Helper()
 	id := f.ids.NewID()
 	if _, err := f.db.Exec(`INSERT INTO mcp_grants(id,user_id,security_version,client_id,client_name,scopes,all_resources,host_ids,database_ids,issued_at,expires_at)
- SELECT $1,id,security_version,$3,'MCP fixture',$4,false,$5,'[]',now(),now()+interval '1 day' FROM users WHERE id=$2`, id, actor.ID, f.client, scopes, hosts); err != nil {
+ SELECT $1,id,security_version,$3,'MCP fixture',$4,false,$5,$6,now(),now()+interval '1 day' FROM users WHERE id=$2`, id, actor.ID, f.client, scopes, hosts, databases); err != nil {
 		t.Fatal(err)
 	}
 	token := secrets.RandomHex(32)

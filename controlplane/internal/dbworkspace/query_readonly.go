@@ -13,7 +13,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 var ErrReadOnlySQL = errors.New("only supported read-only queries are allowed")
@@ -22,6 +21,14 @@ var ErrReadOnlySQL = errors.New("only supported read-only queries are allowed")
 // version. It never borrows an execution or manual workspace transaction. The
 // caller still owns operation admission, auditing and AI result limits.
 func (s *Service) QueryReadOnly(ctx context.Context, actor *auth.User, token string, connection idgen.ID, expectedVersion idgen.Long, statement string) (Result, error) {
+	return s.queryReadOnly(ctx, actor, token, nil, connection, expectedVersion, statement)
+}
+
+func (s *Service) QueryReadOnlyDirect(ctx context.Context, actor *auth.User, check func(context.Context) error, connection idgen.ID, expectedVersion idgen.Long, statement string) (Result, error) {
+	return s.queryReadOnly(ctx, actor, "", &directGrant{check}, connection, expectedVersion, statement)
+}
+
+func (s *Service) queryReadOnly(ctx context.Context, actor *auth.User, token string, grant *directGrant, connection idgen.ID, expectedVersion idgen.Long, statement string) (Result, error) {
 	if expectedVersion <= 0 {
 		return Result{}, ErrInvalid
 	}
@@ -37,10 +44,9 @@ func (s *Service) QueryReadOnly(ctx context.Context, actor *auth.User, token str
 	if c.Version != expectedVersion {
 		return Result{}, ErrConflict
 	}
-	login := secrets.Hash(token)
-	c.sessionHash = login
+	c.bindExecution(token, grant, false)
 	check := func(ctx context.Context) error {
-		if token == "" || !s.valid(ctx, actor, connection, expectedVersion, login, false) {
+		if !s.validConnection(ctx, actor, c) {
 			return authz.ErrDenied
 		}
 		return nil

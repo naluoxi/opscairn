@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 9,
-  "schema_sha256": "9ad63c98f9ecb4e56c9a2c4fd80f27c63d428990453722d33d0b371730cdbed6",
+  "version": 10,
+  "schema_sha256": "2e6f24a5f9996954f0be78a209e4f8b392d9e89e0f95f08222416e1086c79880",
   "migrations": [
     {
       "version": 0,
@@ -52,6 +52,11 @@
       "version": 9,
       "name": "009_mcp_tools",
       "sha256": "4144d631aaf78aaa42af143163679de15d73d6fbbd935466d40ccc6b9cbb665b"
+    },
+    {
+      "version": 10,
+      "name": "010_direct_execution",
+      "sha256": "c3c17700bb2a1882d8b7da5373653f86f1b00f7e013c047b5646ab8c4480b938"
     }
   ]
 }

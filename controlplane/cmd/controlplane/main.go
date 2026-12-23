@@ -301,16 +301,16 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		reads := operation.NewReadService(manager, authSvc, databases).WithDocker(invStore, hub)
 		registry := aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts)
 		chat.WithTools(registry)
-		mcp, err := mcpserver.New(db, ids, authSvc, manager, mcpOAuth, registry)
-		if err != nil {
-			return err
-		}
-		apiServer.WithMCP(mcp)
 		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer)
 		if err := executions.Recover(context.Background()); err != nil {
 			return fmt.Errorf("restore execution records: %w", err)
 		}
 		defer executions.Close()
+		mcp, err := mcpserver.New(db, ids, authSvc, manager, mcpOAuth, registry, executions)
+		if err != nil {
+			return err
+		}
+		apiServer.WithMCP(mcp)
 		chat.WithExecution(executions)
 	}
 

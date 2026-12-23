@@ -19,17 +19,36 @@ const (
 	DatabaseReadWrite DatabaseAccess = "read_write"
 )
 
+const databaseAccess = `SELECT CASE WHEN u.role='admin' OR g.execute_sql THEN 'read_write'
+        WHEN g.user_id IS NOT NULL AND c.engine<>'oracle' THEN 'read_only' ELSE 'none' END AS access_level
+        FROM users u CROSS JOIN database_connections c
+        LEFT JOIN database_grants g ON g.user_id=u.id AND g.connection_id=c.id
+        WHERE u.id=$1 AND u.enabled AND NOT c.archived`
+
+// DatabaseCapabilitiesFor is a discovery hint over the selected connections.
+// Commands still require an independent check on their exact target.
+func (s *Service) DatabaseCapabilitiesFor(ctx context.Context, user *auth.User, all bool, connections []idgen.ID) (DatabaseAccess, error) {
+	if user == nil || user.ID <= 0 || !all && len(connections) == 0 {
+		return DatabaseNone, nil
+	}
+	ids := make([]int64, len(connections))
+	for i, id := range connections {
+		ids[i] = int64(id)
+	}
+	var level DatabaseAccess
+	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(access_level='read_write') THEN 'read_write'
+     WHEN bool_or(access_level='read_only') THEN 'read_only' ELSE 'none' END FROM (`+databaseAccess+
+		` AND ($2 OR c.id=ANY($3::bigint[]))) AS available`, user.ID, all, ids).Scan(&level)
+	return level, err
+}
+
 // A grant delegates use of the connection, independently of Host grants.
 func (s *Service) DatabaseAccess(ctx context.Context, user *auth.User, connection idgen.ID) (DatabaseAccess, error) {
 	if user == nil || user.ID <= 0 || connection <= 0 {
 		return DatabaseNone, nil
 	}
 	var level DatabaseAccess
-	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN u.role='admin' OR g.execute_sql THEN 'read_write'
-        WHEN g.user_id IS NOT NULL AND c.engine<>'oracle' THEN 'read_only' ELSE 'none' END
-        FROM users u CROSS JOIN database_connections c
-        LEFT JOIN database_grants g ON g.user_id=u.id AND g.connection_id=c.id
-        WHERE u.id=$1 AND u.enabled AND c.id=$2 AND NOT c.archived`, user.ID, connection).Scan(&level)
+	err := s.db.QueryRowContext(ctx, databaseAccess+` AND c.id=$2`, user.ID, connection).Scan(&level)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DatabaseNone, nil
 	}
