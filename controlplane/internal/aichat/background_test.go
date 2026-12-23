@@ -158,7 +158,7 @@ func newBackgroundFixture(t *testing.T) *backgroundFixture {
 		t.Fatal(err)
 	}
 	conversation, err := service.Create(ctx, actor, model)
-	if err != nil || conversation.ToolVersion != latestExecutionToolVersion {
+	if err != nil || conversation.ToolVersion != aitools.LatestExecutionVersion {
 		t.Fatal("create current execution continuation conversation", err)
 	}
 	f.conversation = conversation.ID

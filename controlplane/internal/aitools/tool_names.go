@@ -1,9 +1,8 @@
-package aichat
+package aitools
 
 import (
 	"strings"
 
-	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
@@ -37,7 +36,7 @@ func v4ToolName(action string) string {
 
 // Only platform-owned definitions and boundaries pass through this replacement.
 // Administrator prompts and provider-native history retain their original text.
-func v4ToolText(text string) string {
+func NamespacedText(text string) string {
 	pairs := make([]string, 0, len(executionV4ToolNames)*2)
 	for _, item := range executionV4ToolNames {
 		pairs = append(pairs, item.action, item.name)
@@ -45,23 +44,25 @@ func v4ToolText(text string) string {
 	return strings.NewReplacer(pairs...).Replace(text)
 }
 
-func toolBackendAction(version int, name string) (string, bool) {
+// BackendAction translates a declared tool name into the internal operation.
+// Web tools are configured separately and are never dispatched by this mapping.
+func BackendAction(version int, name string) (string, bool) {
 	if version == operation.InlineSessionToolVersion && name == "asset_request_private_input" {
 		return name, true
 	}
 	if version == operation.InlineSessionToolVersion && name == "execution_open_session" {
 		return "", false
 	}
-	if operation.SupportsPersonalCopy(version) && interactiveCopyTool(name) {
+	if operation.SupportsPersonalCopy(version) && IsPersonalTool(name) {
 		return name, true
 	}
 	if version == operation.InlineSessionToolVersion && name == "execution_list" {
 		return "list_background_executions", true
 	}
-	if version == alertDiagnosticToolVersion {
+	if version == AlertVersion {
 		return name, name == "alert_get_context"
 	}
-	if version >= inventoryToolVersion && version <= latestExecutionToolVersion {
+	if version >= InventoryVersion && version <= LatestExecutionVersion {
 		switch name {
 		case "asset_docker_read", "asset_smart_read", "asset_smart_history":
 			return name, true
@@ -69,17 +70,17 @@ func toolBackendAction(version int, name string) (string, bool) {
 			return "list_assets_inventory", true
 		}
 	}
-	if memoryToolAllowed(version, name) {
+	if IsMemoryTool(version, name) {
 		return name, true
 	}
-	if version >= 6 && version <= latestExecutionToolVersion {
+	if version >= 6 && version <= LatestExecutionVersion {
 		for _, item := range hostManagementToolNames {
 			if item.name == name {
 				return item.action, true
 			}
 		}
 	}
-	if version >= executionV5ToolVersion && version <= latestExecutionToolVersion {
+	if version >= BackgroundVersion && version <= LatestExecutionVersion {
 		switch name {
 		case "execution_get_output":
 			return "get_execution_output", true
@@ -87,7 +88,7 @@ func toolBackendAction(version int, name string) (string, bool) {
 			return "cancel_execution", true
 		}
 	}
-	if version >= executionV4ToolVersion && version <= latestExecutionToolVersion {
+	if version >= NamespacedVersion && version <= LatestExecutionVersion {
 		for _, item := range executionV4ToolNames {
 			if item.name == name {
 				return item.action, true
@@ -95,11 +96,11 @@ func toolBackendAction(version int, name string) (string, bool) {
 		}
 		return "", false
 	}
-	var definitions []aitools.Definition
+	var definitions []Definition
 	switch version {
-	case aitools.Version:
-		definitions = aitools.Definitions()
-	case executionToolVersion:
+	case Version:
+		definitions = Definitions()
+	case FirstExecutionVersion:
 		definitions = executionDefinitions()
 	default:
 		return "", false
@@ -110,4 +111,36 @@ func toolBackendAction(version int, name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var hostManagementToolNames = []struct{ action, name string }{
+	{"read_file", "asset_read_file"},
+	{"edit_file", "asset_edit_file"},
+}
+
+func IsExecutionVersion(version int) bool {
+	return version != AlertVersion && version >= FirstExecutionVersion && version <= LatestExecutionVersion
+}
+
+func IsExecutionTool(version int, name string) bool {
+	if !IsExecutionVersion(version) {
+		return false
+	}
+	action, declared := BackendAction(version, name)
+	return declared && operation.IsExecutionTool(action)
+}
+
+func IsMemoryTool(version int, name string) bool {
+	if version < MemoryVersion || !IsExecutionVersion(version) {
+		return false
+	}
+	switch name {
+	case "memory_list", "memory_read", "memory_save", "memory_delete":
+		return true
+	}
+	return false
+}
+
+func IsPersonalTool(name string) bool {
+	return name == "personal_copy_file" || name == "personal_copy_list" || name == "personal_request_access" || name == "personal_read_file"
 }

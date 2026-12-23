@@ -1,16 +1,6 @@
 package aichat
 
-import (
-	"encoding/json"
-	"strings"
-
-	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
-)
-
-var hostManagementToolNames = []struct{ action, name string }{
-	{"read_file", "asset_read_file"},
-	{"edit_file", "asset_edit_file"},
-}
+import "strings"
 
 func hasFileEdit(tools []ToolView) bool {
 	for _, tool := range tools {
@@ -19,34 +9,6 @@ func hasFileEdit(tools []ToolView) bool {
 		}
 	}
 	return false
-}
-
-func hostManagementDefinitions() []aitools.Definition {
-	items := []struct {
-		name, description, properties string
-		required                      []string
-	}{
-		{"asset_read_file", "Read one small UTF-8 configuration file through the original root Agent session. Provide its absolute path. Return path, exists, content and a backend snapshot_id, including a snapshot for an absent file. Use this before asset_edit_file; never invent a snapshot. Symlinks, hard links, special files and protected targets are unsupported. This does not execute Shell or alter the file.", `"path":{"type":"string","minLength":1,"maxLength":4096}`, []string{"path"}},
-		{"asset_edit_file", "Replace or create one small UTF-8 configuration file using snapshot_id returned by asset_read_file in this same execution session. Provide the complete intended content, not a patch or Shell command. Optional path must be the same absolute path as that snapshot; the snapshot always selects the target. The backend seals the full before/after change, applies the selected approval mode and checks the original file and directory again before atomic replacement. A stale snapshot requires a fresh read and approval; never force an old edit. Preserve unrelated settings. This does not create missing directories or change ownership/permissions.", `"snapshot_id":{"type":"string"},"path":{"type":"string","minLength":1,"maxLength":4096,"description":"Optional absolute path matching the file read for snapshot_id. It cannot select a different target."},"content":{"type":"string","maxLength":16384}`, []string{"snapshot_id", "content"}},
-	}
-	definitions := make([]aitools.Definition, 0, len(items))
-	for _, item := range items {
-		properties := `{"session_id":{"type":"string"},"description":{"type":"string","minLength":1,"maxLength":256},"reason":{"type":"string","minLength":1,"maxLength":1024},` + item.properties + `}`
-		required, _ := json.Marshal(append([]string{"session_id", "description", "reason"}, item.required...))
-		definitions = append(definitions, aitools.Definition{Name: item.name, Description: item.description, Parameters: json.RawMessage(`{"type":"object","properties":` + properties + `,"required":` + string(required) + `,"additionalProperties":false}`)})
-	}
-	return definitions
-}
-
-func hostManagementDefinitionsForVersion(version int) []aitools.Definition {
-	definitions := hostManagementDefinitions()
-	if version < 7 {
-		return definitions
-	}
-	definitions[0].Description = "Read one small UTF-8 file through the original root Agent session. Provide its absolute path. Return path, exists, exact content and a backend snapshot_id. Read before the first asset_edit_file; Shell output is not an edit baseline. A missing file cannot be edited. Preserve the actual BOM and line endings when matching text. Symlinks, hard links, special files and protected targets are unsupported."
-	definitions[1].Description = "Replace exact old_string with new_string in one existing UTF-8 file using snapshot_id from asset_read_file or the last successful asset_edit_file in this same execution session. old_string must be nonempty. Omitted or false replace_all requires exactly one match; true replaces every non-overlapping match. Zero or ambiguous matches do not write. new_string may be empty to delete the matched text. Preserve the BOM, line endings and unrelated content. Return the confirmed replacement count, changed status and a new snapshot_id for the next edit. A stale baseline requires a fresh dedicated Read and a newly approved edit; never retry an unknown edit, fall back to full-file writing or switch transport. The backend seals the complete intended change and applies the selected approval mode. This does not create files or directories, change permissions, or accept complete content."
-	definitions[1].Parameters = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string"},"description":{"type":"string","minLength":1,"maxLength":256},"reason":{"type":"string","minLength":1,"maxLength":1024},"snapshot_id":{"type":"string"},"path":{"type":"string","minLength":1,"maxLength":4096,"description":"Optional absolute path matching snapshot_id; it cannot select another target."},"old_string":{"type":"string","minLength":1,"maxLength":16384},"new_string":{"type":"string","maxLength":16384},"replace_all":{"type":"boolean","default":false}},"required":["session_id","description","reason","snapshot_id","old_string","new_string"],"additionalProperties":false}`)
-	return definitions
 }
 
 func hostManagementPromptForVersion(version int) string {

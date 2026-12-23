@@ -76,9 +76,9 @@ func toolSystemPrompt(prompt string) string {
 func conversationSystemPrompt(prompt string, toolVersion int, source string) string {
 	prompt = canonicalBuiltinPrompt(prompt)
 	switch {
-	case toolVersion == alertDiagnosticToolVersion:
+	case toolVersion == aitools.AlertVersion:
 		return alertDiagnosticPrompt
-	case isExecutionToolVersion(toolVersion):
+	case aitools.IsExecutionVersion(toolVersion):
 		prompt = executionSystemPromptForVersion(prompt, toolVersion)
 	case toolVersion > 0:
 		prompt = toolSystemPrompt(prompt)
@@ -220,18 +220,14 @@ func safeToolError(err error) aitools.Outcome {
 	return aitools.Outcome{Data: raw, Failed: true, Stop: stop}
 }
 
-func interactiveCopyTool(name string) bool {
-	return name == "personal_copy_file" || name == "personal_copy_list" || name == "personal_request_access" || name == "personal_read_file"
-}
-
 func copyWorkflowTool(name string) bool {
-	return interactiveCopyTool(name) || name == "asset_list" || name == "asset_list_execution_targets"
+	return aitools.IsPersonalTool(name) || name == "asset_list" || name == "asset_list_execution_targets"
 }
 
 func (r *Run) executionDefinitions() []aitools.Definition {
-	definitions := executionDefinitionsForMode(r.toolVersion, r.turn.ExecutionMode)
+	definitions := aitools.ExecutionDefinitions(r.toolVersion, r.turn.ExecutionMode)
 	if r.turn.Source != "user" {
-		definitions = slices.DeleteFunc(definitions, func(d aitools.Definition) bool { return interactiveCopyTool(d.Name) })
+		definitions = slices.DeleteFunc(definitions, func(d aitools.Definition) bool { return aitools.IsPersonalTool(d.Name) })
 	}
 	return definitions
 }
@@ -270,20 +266,20 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 	}
 	var outcome aitools.Outcome
 	var toolErr error
-	action, declared := toolBackendAction(r.toolVersion, call.Name)
+	action, declared := aitools.BackendAction(r.toolVersion, call.Name)
 	if isWebTool(call.Name) {
 		if !r.webAvailable {
 			toolErr = errWebUnavailable
-		} else if call.Name == webFetchTool {
+		} else if call.Name == aitools.WebFetchTool {
 			outcome, toolErr = r.executeWebFetch(call, emit)
 		} else {
 			outcome, toolErr = r.executeWebSearch(call, emit)
 		}
-	} else if !declared || r.turn.Source != "user" && interactiveCopyTool(call.Name) {
+	} else if !declared || r.turn.Source != "user" && aitools.IsPersonalTool(call.Name) {
 		toolErr = aitools.ErrInvalid
-	} else if memoryToolAllowed(r.toolVersion, call.Name) {
+	} else if aitools.IsMemoryTool(r.toolVersion, call.Name) {
 		outcome, toolErr = r.executeMemoryTool(call, view)
-	} else if s.execution != nil && executionToolAllowed(r.toolVersion, call.Name) {
+	} else if s.execution != nil && aitools.IsExecutionTool(r.toolVersion, call.Name) {
 		result, err := s.execution.Execute(r.ctx, r.actor, r.token, r.conversation, view.ID, action, call.Arguments, func(approval operation.ApprovalView) error {
 			return emit(Event{Type: "approval", Approval: &approval})
 		})
@@ -413,10 +409,10 @@ func (r *Run) initialOptions() requestOptions {
 	if r.toolVersion > 0 {
 		options.definitions = aitools.Definitions()
 	}
-	if isExecutionToolVersion(r.toolVersion) {
+	if aitools.IsExecutionVersion(r.toolVersion) {
 		options.definitions = r.executionDefinitions()
 	}
-	if r.toolVersion == alertDiagnosticToolVersion {
+	if r.toolVersion == aitools.AlertVersion {
 		options.definitions = aitools.AlertDefinitions()
 	}
 	return options
@@ -526,10 +522,10 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		readSlots := make(chan struct{}, maxConcurrentReadTools)
 		hasExecution := false
 		for _, call := range next.calls {
-			if operation.SupportsPersonalCopy(r.toolVersion) && interactiveCopyTool(call.Name) {
+			if operation.SupportsPersonalCopy(r.toolVersion) && aitools.IsPersonalTool(call.Name) {
 				copyWorkflow = true
 			}
-			hasExecution = hasExecution || executionToolAllowed(r.toolVersion, call.Name) || memoryMutation(call.Name)
+			hasExecution = hasExecution || aitools.IsExecutionTool(r.toolVersion, call.Name) || memoryMutation(call.Name)
 		}
 		for index, call := range next.calls {
 			if copyWorkflow && (!copyWorkflowTool(call.Name) || finalResponseOnly) {

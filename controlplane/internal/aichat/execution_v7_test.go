@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
 func TestV7LocalEditsPreserveOlderCatalogs(t *testing.T) {
@@ -13,7 +15,8 @@ func TestV7LocalEditsPreserveOlderCatalogs(t *testing.T) {
 	if len(current) != 20 || !reflect.DeepEqual(current[:18], legacy[:18]) {
 		t.Fatal("V7 changed unrelated execution tools")
 	}
-	if !reflect.DeepEqual(legacy[18:], hostManagementDefinitions()) {
+	if len(legacy) != 20 || legacy[18].Name != "asset_read_file" || legacy[19].Name != "asset_edit_file" ||
+		!strings.Contains(string(legacy[19].Parameters), `"content"`) || strings.Contains(string(legacy[19].Parameters), `"old_string"`) {
 		t.Fatal("V6 file tools changed")
 	}
 	var schema struct {
@@ -31,7 +34,7 @@ func TestV7LocalEditsPreserveOlderCatalogs(t *testing.T) {
 		t.Fatal("V7 must require both strings while allowing an empty replacement")
 	}
 	for _, name := range []string{"asset_read_file", "asset_edit_file"} {
-		if !executionToolAllowed(6, name) || !executionToolAllowed(7, name) || executionToolAllowed(5, name) {
+		if !aitools.IsExecutionTool(6, name) || !aitools.IsExecutionTool(7, name) || aitools.IsExecutionTool(5, name) {
 			t.Fatal("file tool version routing changed")
 		}
 	}

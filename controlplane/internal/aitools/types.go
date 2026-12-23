@@ -1,5 +1,5 @@
-// Package aitools exposes a bounded, read-only registry. Model arguments never
-// provide an Actor, credential, SQL statement or network destination.
+// Package aitools defines versioned tool contracts and a bounded read-only
+// registry. Execution and web access are handled by separate services.
 package aitools
 
 import (

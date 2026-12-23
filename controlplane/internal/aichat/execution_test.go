@@ -3,6 +3,8 @@ package aichat
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 )
 
 func TestExecutionToolResultOmitsLegacyPolicyReason(t *testing.T) {
@@ -38,12 +40,12 @@ func TestCopyCatalogIsInteractive(t *testing.T) {
 		source  string
 		want    bool
 	}{
-		{latestExecutionToolVersion, "user", true}, {latestExecutionToolVersion, "execution", false}, {9, "user", false},
+		{aitools.LatestExecutionVersion, "user", true}, {aitools.LatestExecutionVersion, "execution", false}, {9, "user", false},
 	} {
 		run := Run{toolVersion: tc.version, turn: Turn{Source: tc.source, Input: "把今天的报表复制到测试机"}}
 		found := 0
 		for _, def := range run.executionDefinitions() {
-			if interactiveCopyTool(def.Name) {
+			if aitools.IsPersonalTool(def.Name) {
 				found++
 			}
 		}

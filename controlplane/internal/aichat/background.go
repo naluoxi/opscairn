@@ -281,7 +281,7 @@ ON CONFLICT(execution_id) DO NOTHING`, result.ExecutionID, r.conversation, r.act
 
 func (r *Run) backgroundReminder(options *requestOptions) ([]operation.UserShellStopNotice, error) {
 	options.background = nil
-	if r.service.execution == nil || !isExecutionToolVersion(r.toolVersion) {
+	if r.service.execution == nil || !aitools.IsExecutionVersion(r.toolVersion) {
 		return nil, nil
 	}
 	items, err := r.service.execution.BackgroundExecutions(r.ctx, r.actor, r.token, r.conversation)

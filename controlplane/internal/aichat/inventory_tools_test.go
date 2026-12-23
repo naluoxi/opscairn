@@ -26,13 +26,13 @@ func TestV9InventoryCatalogPreservesOlderTools(t *testing.T) {
 			t.Fatalf("V8 tool changed: %s", previous[i].Name)
 		}
 	}
-	for _, definition := range inventoryDefinitions() {
+	for _, definition := range aitools.InventoryDefinitions() {
 		for version := 0; version < 9; version++ {
-			if _, ok := toolBackendAction(version, definition.Name); ok {
+			if _, ok := aitools.BackendAction(version, definition.Name); ok {
 				t.Fatal("inventory tool leaked into old catalog", version, definition.Name)
 			}
 		}
-		if action, ok := toolBackendAction(9, definition.Name); !ok || action != definition.Name || executionToolAllowed(9, definition.Name) {
+		if action, ok := aitools.BackendAction(9, definition.Name); !ok || action != definition.Name || aitools.IsExecutionTool(9, definition.Name) {
 			t.Fatal("read-only tool routed into execution approvals")
 		}
 	}

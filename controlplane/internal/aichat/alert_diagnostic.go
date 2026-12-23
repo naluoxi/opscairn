@@ -1,9 +1,5 @@
 package aichat
 
-// V10 is an explicitly requested read-only alert conversation. Ordinary new
-// conversations keep V9; old catalogs and persisted native history are unchanged.
-const alertDiagnosticToolVersion = 10
-
 const alertDiagnosticPrompt = ToolPrompt + `
 
 # Alert diagnosis
