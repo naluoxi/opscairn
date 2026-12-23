@@ -37,6 +37,20 @@
 - 用 `asset_get_metrics` 和 `asset_get_metric_history` 查看主机指标。判断状态前请核对采样时间与 Agent 在线状态。`asset_docker_read` 还需要 Docker 查看权限。
 - `asset_smart_read` 和 `asset_smart_history` 只查询已保存的读数，不唤醒磁盘。诊断告警时，将告警事件 ID 传给 `alert_get_context`，读取相关上下文。
 
+### 运行命令和编辑文件
+
+用 `asset_list_execution_targets` 查看可选的 Agent 和已保存的 SSH 连接。首次调用 `asset_execute_shell` 时传入主机、通道和绝对工作目录，SSH 还需指定连接 ID。后续将返回的 `session.id` 作为 `session_id`，与原来的 `work_id` 一起传入。Agent 会保留工作目录、变量和函数。SSH 每条命令都启动新 Shell。Agent 离线时不会自动改用 SSH。
+
+编辑文件前，通过 `asset_read_file` 单独开启 Agent 文件会话。编辑需要同时授权文件读写，并使用该会话返回的快照。`asset_edit_file` 在已有 UTF-8 文件中替换精确匹配的文本。发生冲突时，重新读取并核对改动后再提交。Shell 输出不能用作文件快照。
+
+### 使用数据库
+
+用 `database_list` 和 `database_get_schema` 查看可用连接和结构。`database_query_sql` 使用独立的只读连接。要使用可写会话，先向 `database_execute_sql` 或 `database_begin_transaction` 传入数据库 ID。后续语句及 `database_get_session_context`、`database_commit_transaction`、`database_rollback_transaction` 都要使用返回的会话。服务端保留同一物理连接，独立查询看不到未提交的修改。
+
+### 跟踪执行结果
+
+命令运行超过 10 秒会返回执行 ID。用 `execution_list` 列出运行中的后台命令，`execution_get_status` 查看会话，`execution_get_output` 获取指定任务的输出。调用 `execution_cancel` 后需确认任务是否已停止。用 `execution_close_session` 关闭闲置会话，未提交的事务将回滚。会话丢失或结果未知时，请先核实原操作，再继续更改。重新连接无法恢复已经丢失的事务。
+
 ## 查看与撤销
 
 在**操作审计**中选择**仅 MCP**，查看授权和工具调用。按调用 ID 关联开始与结束记录，只有请求记录时无法确认操作已完成。MCP 审计不记录参数、输出或访问令牌。授权过期或撤销满一天后，Panel 会清理相关的任务标识和调用台账。
@@ -53,4 +67,4 @@ Panel 通过两个[标准发现路径](reverse-proxy.md)公布授权服务器及
 
 授权码流程使用 PKCE S256。客户端通过 `GET /api/oauth/authorize` 请求授权，在 `POST /api/oauth/token` 兑换或刷新令牌，资源地址填写完整的 `https://panel.example.com/api/mcp`。授权请求有效期为 10 分钟，授权码为 1 分钟。访问令牌最长有效 1 小时。刷新后请保存新令牌，重复提交已用过的刷新令牌可能导致整项授权被撤销。客户端可调用 `POST /api/oauth/revoke` 断开连接。
 
-升级前备份 PostgreSQL 及对应配置。Panel 启动时自动应用迁移 `008_mcp_oauth` 和 `009_mcp_tools`。如需回退，先停止 Panel，再恢复升级前的数据库、程序及配置。备份可能包含当时有效的授权记录。恢复后先关闭 MCP 并检查授权，再重新开放访问。
+升级前备份 PostgreSQL 及对应配置。Panel 启动时自动应用迁移 `008_mcp_oauth`、`009_mcp_tools` 和 `010_direct_execution`。如需回退，先停止 Panel，再恢复升级前的数据库、程序及配置。备份可能包含当时有效的授权记录。恢复后先关闭 MCP 并检查授权，再重新开放访问。

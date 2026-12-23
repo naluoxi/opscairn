@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 )
 
@@ -34,11 +35,18 @@ func TestExplicitExternalCatalog(t *testing.T) {
 		if annotations == nil || annotations.OpenWorldHint == nil || annotations.DestructiveHint == nil {
 			t.Fatalf("missing tool hints for %s", name)
 		}
+		switch name {
+		case "asset_execute_shell", "asset_edit_file", "database_execute_sql", "database_begin_transaction", "database_commit_transaction", "database_rollback_transaction", "execution_close_session", "execution_cancel":
+			if annotations.ReadOnlyHint || annotations.IdempotentHint || !*annotations.OpenWorldHint || name != "database_begin_transaction" && !*annotations.DestructiveHint {
+				t.Errorf("incorrect mutation hints for %s", name)
+			}
+			continue
+		}
 		if !annotations.ReadOnlyHint || !annotations.IdempotentHint || *annotations.DestructiveHint {
 			t.Fatalf("unsafe read hints for %s", name)
 		}
 	}
-	if len(seen) != 7 {
+	if len(seen) != 24 {
 		t.Fatalf("unexpected tools: %v", seen)
 	}
 	for _, name := range []string{"asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {
@@ -68,5 +76,20 @@ func TestArgumentsFailClosed(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"work_id": handle, "offset": 2})
 	if got, body, err := list.arguments(raw); err != nil || got != handle || string(body) != `{"offset":2}` {
 		t.Fatal("transport metadata reached the backend")
+	}
+}
+
+func TestExecutionAudit(t *testing.T) {
+	for _, check := range []struct{ raw, outcome, change string }{
+		{`{"execution_id":"72","running":true,"session":{"id":"98"},"cancel_requested":true}`, "dispatched", ""},
+		{`{"execution_id":"72","status":"completed","session":{"id":"98"}}`, "succeeded", ""},
+		{`{"execution_id":"72","status":"cancelled","session":{"id":"98"}}`, "unknown", "cancelled"},
+		{`{"execution_id":"72","status":"unknown","session":{"id":"98"}}`, "unknown", ""},
+	} {
+		detail := auth.AuditDetail{Outcome: "succeeded"}
+		executionAudit(&detail, json.RawMessage(check.raw))
+		if detail.ExecutionID != 72 || detail.SessionID != "98" || detail.Outcome != check.outcome || detail.ChangeKind != check.change {
+			t.Fatalf("incorrect audit receipt %v", detail)
+		}
 	}
 }

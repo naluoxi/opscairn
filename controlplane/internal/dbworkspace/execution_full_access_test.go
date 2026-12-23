@@ -39,7 +39,7 @@ func TestExecutionDatabaseFullAccessKeepsConnectionAndTransactions(t *testing.T)
 	ctx := context.Background()
 	run := func(statement string) Result {
 		t.Helper()
-		result, _, err := s.executeFullAccess(ctx, statement, s.revision)
+		result, _, err := s.executeWithDatabaseRole(ctx, statement, s.revision)
 		if err != nil {
 			t.Fatalf("Full execution failed: %v", err)
 		}
@@ -55,7 +55,7 @@ BEGIN INSERT INTO full_access_effects VALUES(7); RETURN 7; END $$`)
 	if count := executionScalar(t, s, "SELECT count(*) FROM full_access_effects"); count != "1" {
 		t.Fatal("Full did not execute the original function exactly once", count)
 	}
-	if _, _, err := s.executeFullAccess(ctx, "INSERT INTO full_access_effects VALUES(99)", s.revision-1); !errors.Is(err, ErrConflict) {
+	if _, _, err := s.executeWithDatabaseRole(ctx, "INSERT INTO full_access_effects VALUES(99)", s.revision-1); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale revision changed the original connection", err)
 	}
 	if _, err := s.begin(ctx); err != nil {
@@ -81,13 +81,13 @@ BEGIN INSERT INTO full_access_effects VALUES(7); RETURN 7; END $$`)
 	if count := executionScalar(t, s, "SELECT count(*) FROM full_access_effects"); count != "2" {
 		t.Fatal("commit did not retain the Full write", count)
 	}
-	if _, _, err := s.executeFullAccess(ctx, "BEGIN", s.revision); !errors.Is(err, ErrInvalid) || s.tx != nil {
+	if _, _, err := s.executeWithDatabaseRole(ctx, "BEGIN", s.revision); !errors.Is(err, ErrInvalid) || s.tx != nil {
 		t.Fatal("Full bypassed the managed transaction tools", err)
 	}
 	if _, err := s.begin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.executeFullAccess(ctx, "SELECT 1/0", s.revision); err == nil || !s.failed {
+	if _, _, err := s.executeWithDatabaseRole(ctx, "SELECT 1/0", s.revision); err == nil || !s.failed {
 		t.Fatal("native SQL failure did not preserve failed transaction state", err)
 	}
 	if _, err := s.end(ctx, s.revision, true); !errors.Is(err, ErrConflict) {

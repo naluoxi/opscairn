@@ -15,6 +15,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
+	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
@@ -23,6 +24,7 @@ type invocation struct {
 	work, id     idgen.ID
 	handle, name string
 	started      time.Time
+	direct       bool
 }
 
 func (c *invocation) audit(outcome string, refs []aitools.Ref) auth.AuditDetail {
@@ -94,7 +96,11 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 	if _, err = tx.ExecContext(ctx, "UPDATE mcp_tool_calls SET status=$2,resource_refs=$3,finished_at=now() WHERE id=$1", c.id, status, string(refs)); err != nil {
 		return err
 	}
-	if err = s.audit.AuditEventInTx(ctx, tx, c.grant.Actor.Username, "mcp.tool.finish", fmt.Sprint(c.grant.ID), c.audit(status, out.Refs)); err != nil {
+	detail := c.audit(status, out.Refs)
+	if c.direct {
+		executionAudit(&detail, out.Data)
+	}
+	if err = s.audit.AuditEventInTx(ctx, tx, c.grant.Actor.Username, "mcp.tool.finish", fmt.Sprint(c.grant.ID), detail); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -123,11 +129,23 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	check := func(ctx context.Context) error { return s.check(ctx, g, c.name) }
 	scoped := s.registry.Scoped(g, check)
 	call := aitools.Call{ID: strconv.FormatInt(int64(c.id), 10), Name: t.action, Arguments: args}
-	out, err := scoped.Execute(ctx, g.Actor, call)
+	c.direct = operation.IsExecutionTool(t.action)
+	var out aitools.Outcome
+	switch {
+	case c.direct:
+		out, err = s.direct(ctx, c, call)
+	default:
+		if call.Name == "list_assets_inventory" && !g.HasScope("monitor") {
+			call.Name = "list_assets"
+		}
+		out, err = scoped.Execute(ctx, g.Actor, call)
+	}
 	status := "succeeded"
 	switch {
 	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied):
 		status = "denied"
+	case out.Stop || errors.Is(err, operation.ErrOutcomeUnknown):
+		status = "unknown"
 	case err != nil || out.Failed:
 		status = "failed"
 	}
@@ -147,11 +165,19 @@ func toolError(err error) *sdk.CallToolResult {
 	switch {
 	case errors.Is(err, aitools.ErrInvalid):
 		return failure("invalid_arguments", "Check the tool's input schema and required identifiers.")
-	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied), errors.Is(err, sql.ErrNoRows), errors.Is(err, authz.ErrNotFound):
 		return failure("access_denied", "This work or resource is unavailable to this client.")
+	case errors.Is(err, operation.ErrOutcomeUnknown):
+		return failure("outcome_unknown", "Outcome unknown. Check the original execution before taking further action.")
 	case errors.Is(err, aitools.ErrResultTooLarge):
 		return failure("result_too_large", "Narrow the query or request a smaller page.")
 	default:
+		if code := operation.ExecutionErrorCode(err); code != "execution_failed" && code != "approval_required" {
+			if code == "execution_invalid" {
+				return failure(code, "Check the operation, original work_id and session_id.")
+			}
+			return failure(code, operation.ExecutionErrorMessage(err))
+		}
 		return failure("unavailable", "The operation could not be completed. Check the resource and grant.")
 	}
 }

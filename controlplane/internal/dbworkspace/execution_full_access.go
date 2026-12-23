@@ -40,10 +40,10 @@ func fullAccessSQLStatementsForJDBC(statement string, jdbc bool) ([]string, stri
 	return parts, ""
 }
 
-// executeFullAccess uses the existing connection and its actual database role.
+// executeWithDatabaseRole uses the existing connection and its actual database role.
 // It neither inspects catalog effects nor wraps nominal reads in READ ONLY.
-// The caller has already consumed a server-owned Full access Operation.
-func (s *executionDatabaseSession) executeFullAccess(ctx context.Context, statement string, revision uint64) (Result, uint64, error) {
+// The caller must already have admitted the operation.
+func (s *executionDatabaseSession) executeWithDatabaseRole(ctx context.Context, statement string, revision uint64) (Result, uint64, error) {
 	if s.oracle != nil {
 		return s.executeOracle(ctx, statement, revision, "", true)
 	}

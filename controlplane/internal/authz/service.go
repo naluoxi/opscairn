@@ -67,7 +67,7 @@ const visibleHostQuery = "SELECT h.id " + visibleHosts
 // HostCapabilities is only a discovery hint. Operation admission must still
 // check the exact target and action with CanPerformHost/CanUseSSH.
 type HostCapabilities struct {
-	View, DockerView bool
+	View, DockerView, AgentTerminal, SSHTerminal bool
 }
 
 // HostCapabilitiesFor returns the union of current rights on the selected
@@ -82,8 +82,12 @@ func (s *Service) HostCapabilitiesFor(ctx context.Context, user *auth.User, all 
 		ids[i] = int64(id)
 	}
 	err := s.db.QueryRowContext(ctx, `SELECT count(*)>0,
-	COALESCE(bool_or(u.role='admin' OR g.docker_view),false) `+visibleHosts+`
-	AND ($2 OR h.id=ANY($3::bigint[]))`, user.ID, all, ids).Scan(&caps.View, &caps.DockerView)
+	COALESCE(bool_or(u.role='admin' OR g.docker_view),false),
+    COALESCE(bool_or(u.role='admin' OR g.agent_terminal),false),
+    COALESCE(bool_or(u.role='admin' OR EXISTS (
+       SELECT 1 FROM ssh_connection_grants sg WHERE sg.user_id=u.id AND sg.host_id=h.id
+    )),false) `+visibleHosts+`
+	AND ($2 OR h.id=ANY($3::bigint[]))`, user.ID, all, ids).Scan(&caps.View, &caps.DockerView, &caps.AgentTerminal, &caps.SSHTerminal)
 	return caps, err
 }
 

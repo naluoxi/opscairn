@@ -7,24 +7,43 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
+	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 )
 
 // Only these names can be exported. Adding an internal assistant tool never
 // grants it to existing external clients.
 var permissions = map[string][]string{
-	"asset_list":               {"monitor"},
-	"asset_get_metrics":        {"monitor"},
-	"asset_get_metric_history": {"monitor"},
-	"asset_docker_read":        {"monitor"},
-	"asset_smart_read":         {"monitor"},
-	"asset_smart_history":      {"monitor"},
-	"alert_get_context":        {"alerts"},
+	"asset_list":                    {"monitor", "shell", "files.read"},
+	"asset_list_execution_targets":  {"shell"},
+	"asset_execute_shell":           {"shell"},
+	"asset_read_file":               {"files.read"},
+	"asset_edit_file":               {"files.write"},
+	"database_list":                 {"database.read", "database.write"},
+	"database_get_schema":           {"database.read", "database.write"},
+	"database_query_sql":            {"database.read"},
+	"database_execute_sql":          {"database.write"},
+	"database_begin_transaction":    {"database.write"},
+	"database_commit_transaction":   {"database.write"},
+	"database_rollback_transaction": {"database.write"},
+	"database_get_session_context":  {"database.write"},
+	"execution_list":                {"shell"},
+	"execution_get_status":          {"shell", "files.read", "database.write"},
+	"execution_get_output":          {"shell", "files.read"},
+	"execution_cancel":              {"shell", "files.read"},
+	"execution_close_session":       {"shell", "files.read", "database.write"},
+	"asset_get_metrics":             {"monitor"},
+	"asset_get_metric_history":      {"monitor"},
+	"asset_docker_read":             {"monitor"},
+	"asset_smart_read":              {"monitor"},
+	"asset_smart_history":           {"monitor"},
+	"alert_get_context":             {"alerts"},
 }
 
 type tool struct {
@@ -34,6 +53,9 @@ type tool struct {
 }
 
 func authorized(g oauth.Grant, name string) bool {
+	if name == "asset_edit_file" && !g.HasScope("files.read") {
+		return false
+	}
 	return slices.ContainsFunc(permissions[name], g.HasScope)
 }
 
@@ -56,15 +78,27 @@ func catalog() ([]tool, error) {
 		if err := json.Unmarshal(def.Parameters, &schema); err != nil {
 			return nil, err
 		}
+		// Approval prompts belong to the client. Private channels are specific
+		// to the built-in assistant and have no MCP representation.
+		for _, key := range []string{"description", "reason", "private_output", "private_input_ref", "input_purpose", "credential_ref"} {
+			delete(schema.Properties, key)
+			schema.Required = slices.DeleteFunc(schema.Required, func(prop string) bool { return prop == key })
+		}
 		schema.Properties["work_id"] = &jsonschema.Schema{Type: "string", Pattern: "^[a-f0-9]{48}$", Description: "Reuse the work_id returned by the previous tool in this task. Omit to start separate work."}
+		if strings.HasPrefix(def.Name, "execution_") || slices.Contains(schema.Required, "session_id") {
+			schema.Required = append(schema.Required, "work_id")
+			schema.Properties["work_id"].Description = "Use the work_id that created the session or execution."
+		}
 		resolved, err := schema.Resolve(nil)
 		if err != nil {
 			return nil, err
 		}
-		destructive, open := false, def.Name == "asset_docker_read"
+		if description := descriptions[def.Name]; description != "" {
+			def.Description = description
+		}
 		tools = append(tools, tool{
 			mcp: sdk.Tool{Name: def.Name, Description: def.Description, InputSchema: &schema,
-				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &destructive, OpenWorldHint: &open}},
+				Annotations: annotations(def.Name)},
 			action: action, schema: resolved,
 		})
 	}
@@ -78,20 +112,38 @@ func catalog() ([]tool, error) {
 // each requested resource at dispatch and again at delivery.
 func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool, error) {
 	allow := make(map[string]bool)
-	if g.HasScope("monitor") {
+	if authorized(g, "asset_list") || g.HasScope("alerts") {
+		hosts, err := s.access.HostCapabilitiesFor(ctx, g.Actor, g.AllResources, g.HostIDs)
+		if err != nil {
+			return nil, err
+		}
 		allow["asset_list"] = true
+		allow["alert_get_context"] = hosts.View
+		allow["asset_docker_read"] = hosts.DockerView
+		for _, name := range []string{"asset_get_metrics", "asset_get_metric_history", "asset_smart_read", "asset_smart_history"} {
+			allow[name] = hosts.View
+		}
+		shell := g.HasScope("shell") && (hosts.AgentTerminal || hosts.SSHTerminal)
+		files := g.HasScope("files.read") && hosts.AgentTerminal
+		for _, name := range []string{"asset_list_execution_targets", "asset_execute_shell", "execution_list"} {
+			allow[name] = shell
+		}
+		allow["asset_read_file"], allow["asset_edit_file"] = files, files
+		allow["execution_get_output"], allow["execution_cancel"] = shell || files, shell || files
+		allow["execution_get_status"], allow["execution_close_session"] = shell || files, shell || files
 	}
-	if !g.HasScope("monitor") && !g.HasScope("alerts") {
-		return allow, nil
-	}
-	hosts, err := s.access.HostCapabilitiesFor(ctx, g.Actor, g.AllResources, g.HostIDs)
-	if err != nil {
-		return nil, err
-	}
-	allow["alert_get_context"] = hosts.View
-	allow["asset_docker_read"] = hosts.DockerView
-	for _, name := range []string{"asset_get_metrics", "asset_get_metric_history", "asset_smart_read", "asset_smart_history"} {
-		allow[name] = hosts.View
+	if authorized(g, "database_list") {
+		level, err := s.access.DatabaseCapabilitiesFor(ctx, g.Actor, g.AllResources, g.DatabaseIDs)
+		if err != nil {
+			return nil, err
+		}
+		allow["database_list"] = true
+		allow["database_get_schema"], allow["database_query_sql"] = level != authz.DatabaseNone, level != authz.DatabaseNone
+		if level == authz.DatabaseReadWrite && g.HasScope("database.write") {
+			for _, name := range []string{"database_execute_sql", "database_begin_transaction", "database_commit_transaction", "database_rollback_transaction", "database_get_session_context", "execution_get_status", "execution_close_session"} {
+				allow[name] = true
+			}
+		}
 	}
 	return allow, nil
 }
@@ -110,15 +162,17 @@ func (t tool) arguments(raw json.RawMessage) (string, json.RawMessage, error) {
 		return "", nil, aitools.ErrInvalid
 	}
 	args := map[string]any{}
+	fields := map[string]json.RawMessage{}
 	for dec.More() {
 		key, err := dec.Token()
 		name, ok := key.(string)
 		_, seen := args[name]
 		var value any
-		if err != nil || !ok || seen || dec.Decode(&value) != nil || value == nil {
+		var field json.RawMessage
+		if err != nil || !ok || seen || dec.Decode(&field) != nil || json.Unmarshal(field, &value) != nil || value == nil {
 			return "", nil, aitools.ErrInvalid
 		}
-		args[name] = value
+		args[name], fields[name] = value, field
 	}
 	if _, err := dec.Token(); err != nil {
 		return "", nil, aitools.ErrInvalid
@@ -127,7 +181,12 @@ func (t tool) arguments(raw json.RawMessage) (string, json.RawMessage, error) {
 		return "", nil, aitools.ErrInvalid
 	}
 	handle, _ := args["work_id"].(string)
-	delete(args, "work_id")
-	body, err := json.Marshal(args)
+	if handle == "" && (args["session_id"] != nil || args["execution_id"] != nil || args["snapshot_id"] != nil) {
+		return "", nil, aitools.ErrInvalid
+	}
+	delete(fields, "work_id")
+	// Keep the original string escapes so the execution decoder can reject
+	// unpaired UTF-16 surrogates instead of silently changing a command or edit.
+	body, err := json.Marshal(fields)
 	return handle, body, err
 }

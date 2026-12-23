@@ -12,10 +12,15 @@ import (
 )
 
 func (s *ExecutionService) cancelHostManagement(ctx context.Context, actor *auth.User, token string, conversation, id idgen.ID) (bool, error) {
+	return s.cancelHostManagementFor(ctx, panelOwner(actor, token, conversation), id)
+}
+
+func (s *ExecutionService) cancelHostManagementFor(ctx context.Context, owner executionOwner, id idgen.ID) (bool, error) {
+	actor := owner.actor
 	var action, status string
 	var encrypted []byte
 	err := s.db.QueryRowContext(ctx, `SELECT action,status,encrypted_request FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 AND undo_of_operation_id IS NULL`, id, actor.ID, secrets.Hash(token), conversation).Scan(&action, &status, &encrypted)
+WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4 AND undo_of_operation_id IS NULL`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encrypted)
 	if err != nil || !hostManagementAction(action) {
 		return false, nil
 	}
@@ -28,7 +33,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 AND undo_o
 	if json.Unmarshal(plain, &sealed) != nil {
 		return true, ErrExecution
 	}
-	if err := s.resource(ctx, actor, token, sealed.Binding); err != nil {
+	if err := s.checkOwner(ctx, owner.withScope(directScope(action)), sealed.Binding); err != nil {
 		return true, err
 	}
 	if status != "running" && status != "unknown" {

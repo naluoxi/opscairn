@@ -29,6 +29,19 @@ func (s *Service) DatabaseMetadata(ctx context.Context, actor *auth.User, id idg
 }
 
 func (s *Service) DatabaseMetadataForSession(ctx context.Context, actor *auth.User, token string, id idgen.ID, kind, schema, table string) (dbworkspace.Result, error) {
+	return s.databaseMetadata(ctx, actor, token, nil, id, kind, schema, table)
+}
+
+// DatabaseMetadataDirect uses the same fixed catalog reads under a live
+// resource-bound grant. The caller supplies no browser session credentials.
+func (s *Service) DatabaseMetadataDirect(ctx context.Context, actor *auth.User, check func(context.Context) error, id idgen.ID, kind, schema, table string) (dbworkspace.Result, error) {
+	if actor == nil || check == nil || check(ctx) != nil {
+		return dbworkspace.Result{}, authz.ErrDenied
+	}
+	return s.databaseMetadata(ctx, actor, "", check, id, kind, schema, table)
+}
+
+func (s *Service) databaseMetadata(ctx context.Context, actor *auth.User, token string, check func(context.Context) error, id idgen.ID, kind, schema, table string) (dbworkspace.Result, error) {
 	allowed, err := s.access.CanAccessDatabase(ctx, actor, id, false)
 	if err != nil {
 		return dbworkspace.Result{}, err
@@ -44,5 +57,8 @@ func (s *Service) DatabaseMetadataForSession(ctx context.Context, actor *auth.Us
 	}
 	// Database Workspace owns credentials, gateways, fixed statements,
 	// read-only transaction, quotas and its final permission recheck.
+	if check != nil {
+		return s.database.MetadataDirect(ctx, actor, check, id, kind, schema, table)
+	}
 	return s.database.MetadataForSession(ctx, actor, token, id, kind, schema, table)
 }

@@ -28,7 +28,8 @@ func (s *ExecutionService) dispatchHostManagement(ctx context.Context, actor *au
 	default:
 		return nil, false, ErrExecution
 	}
-	if err := s.resource(ctx, actor, token, item.binding); err != nil {
+	owner := executionOwner{actor: actor, token: token, conversation: item.conversation, direct: item.direct}
+	if err := s.checkOwner(ctx, owner.withScope(directScope(sealed.Action)), item.binding); err != nil {
 		return map[string]any{"code": "access_denied"}, false, err
 	}
 	if len(pending) == 0 {

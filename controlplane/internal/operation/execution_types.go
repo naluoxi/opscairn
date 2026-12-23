@@ -17,6 +17,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/fileaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
+	"github.com/naluoxi/opscairn/proto/execution"
 )
 
 var ErrOutcomeUnknown = errors.New("未取得执行结果")
@@ -133,12 +134,22 @@ type managedExecution struct {
 	owner        idgen.ID
 	login        string
 	conversation idgen.ID
+	direct       *directAccess
 	binding      executionBinding
 	database     *dbworkspace.ExecutionSession
 	touched      time.Time
 	job          *shellExecutionJob
 	// fileUndoActive is protected by ExecutionService.mu, including admission.
 	fileUndoActive bool
+}
+
+type executionHub interface {
+	Updating(string) bool
+	ExecutionProfile(string) (string, string, error)
+	PrivateInputInstance(string) (string, error)
+	ManagementExecutionInstance(string) (string, error)
+	BackgroundExecutionInstance(string) (string, error)
+	ExchangeExecution(context.Context, string, execution.Request) (execution.Response, error)
 }
 
 type ExecutionService struct {
@@ -150,7 +161,7 @@ type ExecutionService struct {
 	vault              *credential.Vault
 	access             *authz.Service
 	audit              *auth.Service
-	hub                *agentapi.Hub
+	hub                executionHub
 	ssh                *sshaccess.Service
 	databases          *dbworkspace.Service
 	mu                 sync.Mutex
@@ -176,7 +187,10 @@ func (s *ExecutionService) WithShellMaxDuration(duration time.Duration) *Executi
 
 func NewExecutionService(db *sql.DB, ids *idgen.Generator, vault *credential.Vault, access *authz.Service, audit *auth.Service, hub *agentapi.Hub, ssh *sshaccess.Service, databases *dbworkspace.Service) *ExecutionService {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &ExecutionService{db: db, ids: ids, vault: vault, access: access, audit: audit, hub: hub, ssh: ssh, databases: databases, sessions: map[idgen.ID]*managedExecution{}, jobs: map[idgen.ID]*shellExecutionJob{}, shellMaxDuration: config.DefaultShellMaxDuration, ctx: ctx, cancel: cancel}
+	s := &ExecutionService{db: db, ids: ids, vault: vault, access: access, audit: audit, ssh: ssh, databases: databases, sessions: map[idgen.ID]*managedExecution{}, jobs: map[idgen.ID]*shellExecutionJob{}, shellMaxDuration: config.DefaultShellMaxDuration, ctx: ctx, cancel: cancel}
+	if hub != nil {
+		s.hub = hub
+	}
 	s.workers.Add(1)
 	go s.maintain()
 	return s

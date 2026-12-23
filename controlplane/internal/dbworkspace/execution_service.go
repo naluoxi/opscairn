@@ -14,7 +14,7 @@ import (
 )
 
 // ExecutionSession is separate from browser-owned workspace transactions.
-// Operation owns the handle; each action still needs its sealed policy decision.
+// Operation owns the handle and admits each action for the original owner.
 type ExecutionSession struct {
 	ID         idgen.ID
 	service    *Service
@@ -37,6 +37,19 @@ func (s *Service) OpenExecutionSession(ctx context.Context, actor *auth.User, to
 // OpenExecutionSessionAtVersion binds an Operation's saved engine and target to
 // the exact connection version sealed before its open approval/dispatch.
 func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth.User, token string, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
+	return s.openExecutionSession(ctx, actor, token, nil, connection, expectedVersion)
+}
+
+// OpenDirectExecutionSession retains a live grant with the pinned connection.
+// Only callers holding the returned handle can operate this session.
+func (s *Service) OpenDirectExecutionSession(ctx context.Context, actor *auth.User, check func(context.Context) error, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
+	if expectedVersion <= 0 {
+		return nil, ErrInvalid
+	}
+	return s.openExecutionSession(ctx, actor, "", &directGrant{check}, connection, expectedVersion)
+}
+
+func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, token string, grant *directGrant, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
 	// The persistent session can execute writes and own a read-write transaction.
 	// Standalone reads run through QueryReadOnly.
 	c, err := s.connection(ctx, actor, connection, true)
@@ -52,9 +65,8 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 	if c.Engine != "postgres" && !((isMySQL(c.Engine) || c.Engine == "oracle") && c.JDBCDriverID != "") {
 		return nil, ErrQueryCapability
 	}
-	login := secrets.Hash(token)
-	c.sessionHash = login
-	if token == "" || !s.valid(ctx, actor, connection, c.Version, login, true) {
+	c.bindExecution(token, grant, true)
+	if !s.validConnection(ctx, actor, c) {
 		return nil, authz.ErrDenied
 	}
 	release, err := s.slot(ctx)
@@ -62,7 +74,7 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	item := &ExecutionSession{ID: s.ids.NewID(), service: s, actor: actor, login: login, connection: c, ctx: lifetime, cancel: cancel, release: release}
+	item := &ExecutionSession{ID: s.ids.NewID(), service: s, actor: actor, login: c.sessionHash, connection: c, ctx: lifetime, cancel: cancel, release: release}
 	item.live.Store(true)
 	item.initialize.Lock()
 	s.mu.Lock()
@@ -82,6 +94,9 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 	}
 	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), auth.UserAudit(actor.ID, "requested", fmt.Sprint(connection))); err != nil {
 		return fail(err)
+	}
+	if grant != nil && !s.validConnection(ctx, actor, c) {
+		return fail(authz.ErrDenied)
 	}
 	db, err := s.open(lifetime, c)
 	if err != nil {
@@ -104,7 +119,7 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 				return
 			case <-ticker.C:
 				checkCtx, stop := context.WithTimeout(lifetime, 3*time.Second)
-				valid := item.valid(checkCtx, actor, token)
+				valid := item.live.Load() && s.validConnection(checkCtx, actor, c)
 				stop()
 				if !valid {
 					return
@@ -116,7 +131,7 @@ func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth
 }
 
 func (s *ExecutionSession) valid(ctx context.Context, actor *auth.User, token string) bool {
-	return s.live.Load() && actor != nil && s.actor.ID == actor.ID && secrets.Hash(token) == s.login && s.service.valid(ctx, actor, s.connection.ID, s.connection.Version, s.login, true)
+	return s.connection.direct == nil && s.live.Load() && actor != nil && s.actor.ID == actor.ID && secrets.Hash(token) == s.login && s.service.validConnection(ctx, actor, s.connection)
 }
 
 func (s *ExecutionSession) Snapshot() (uint64, string) {
@@ -154,11 +169,23 @@ func (s *ExecutionSession) ApplyWithSQLFacts(ctx context.Context, actor *auth.Us
 }
 
 func (s *ExecutionSession) applyWithSQLFacts(ctx context.Context, actor *auth.User, token, action, statement string, revision uint64, fingerprint string, fullAccess bool) (Result, uint64, string, error) {
-	var result Result
 	if !s.valid(ctx, actor, token) {
 		s.Close()
-		return result, 0, "lost", authz.ErrDenied
+		return Result{}, 0, "lost", authz.ErrDenied
 	}
+	return s.apply(ctx, actor, action, statement, revision, fingerprint, fullAccess)
+}
+
+func (s *ExecutionSession) ApplyDirect(ctx context.Context, action, statement string, revision uint64) (Result, uint64, string, error) {
+	if s.connection.direct == nil || !s.live.Load() || !s.service.validConnection(ctx, s.actor, s.connection) {
+		s.Close()
+		return Result{}, 0, "lost", authz.ErrDenied
+	}
+	return s.apply(ctx, s.actor, action, statement, revision, "", true)
+}
+
+func (s *ExecutionSession) apply(ctx context.Context, actor *auth.User, action, statement string, revision uint64, fingerprint string, useDatabaseRole bool) (Result, uint64, string, error) {
+	var result Result
 	if action == "execute" && s.connection.Engine == "postgres" {
 		if err := postgresWorkspaceAdmission(s.connection, statement); err != nil {
 			revision, state := s.Snapshot()
@@ -174,12 +201,16 @@ func (s *ExecutionSession) applyWithSQLFacts(ctx context.Context, actor *auth.Us
 			return result, revision, state, err
 		}
 	}
+	if s.connection.direct != nil && !s.service.validConnection(ctx, actor, s.connection) {
+		s.Close()
+		return result, 0, "lost", authz.ErrDenied
+	}
 	var err error
 	var state string
 	switch action {
 	case "execute":
-		if fullAccess {
-			result, revision, err = s.core.executeFullAccess(ctx, statement, revision)
+		if useDatabaseRole {
+			result, revision, err = s.core.executeWithDatabaseRole(ctx, statement, revision)
 		} else if fingerprint != "" {
 			result, revision, err = s.core.executeWithSQLFacts(ctx, statement, fingerprint)
 		} else {
