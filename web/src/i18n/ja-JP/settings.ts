@@ -1,6 +1,7 @@
 export default {
   "settings.mcp.title": "MCP サーバー",
   "settings.mcp.about": "外部 AI クライアントは OAuth で OpsCairn に接続できます。Panel と MCP には同じ公開アドレスを使用してください。",
+  "settings.mcp.cimdProxy": "クライアントメタデータ用プロキシ（CIMD）",
   "settings.mcp.enable": "MCP サーバーを有効にする",
   "settings.mcp.origin": "公開アドレス",
   "settings.mcp.invalidOrigin": "パス、クエリ、認証情報、フラグメントのない HTTPS アドレスを入力してください。HTTP はループバックアドレスでのみ使用できます。",

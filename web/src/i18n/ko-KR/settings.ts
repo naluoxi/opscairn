@@ -1,6 +1,7 @@
 export default {
   "settings.mcp.title": "MCP 서버",
   "settings.mcp.about": "외부 AI 클라이언트는 OAuth로 OpsCairn에 연결할 수 있습니다. Panel과 MCP에 동일한 공개 주소를 사용하세요.",
+  "settings.mcp.cimdProxy": "클라이언트 메타데이터 프록시(CIMD)",
   "settings.mcp.enable": "MCP 서버 사용",
   "settings.mcp.origin": "공개 주소",
   "settings.mcp.invalidOrigin": "경로, 쿼리, 인증 정보, 프래그먼트가 없는 HTTPS 주소를 입력하세요. HTTP는 루프백 주소에서만 허용됩니다.",
