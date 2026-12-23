@@ -20,6 +20,17 @@ func TestAPINamespace(t *testing.T) {
 		if route.Path == "/" && route.Method == http.MethodGet {
 			continue // Existing development HTML shell, not an API.
 		}
+		// RFC 8414 and RFC 9728 reserve these exact GET paths at the origin.
+		// Registration, authorization and token exchange stay under /api/.
+		if route.Method == http.MethodGet && (route.Path == "/.well-known/oauth-authorization-server" ||
+			route.Path == "/.well-known/oauth-protected-resource/api/mcp") {
+			response := httptest.NewRecorder()
+			r.ServeHTTP(response, httptest.NewRequest(route.Method, route.Path, nil))
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("disabled discovery returned %d for %s", response.Code, route.Path)
+			}
+			continue
+		}
 		if !strings.HasPrefix(route.Path, "/api/") {
 			t.Fatalf("backend route escaped API namespace: %s %s", route.Method, route.Path)
 		}
