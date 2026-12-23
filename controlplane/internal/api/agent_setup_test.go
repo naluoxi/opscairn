@@ -39,6 +39,18 @@ func TestAgentSetupDocuments(t *testing.T) {
 			t.Fatalf("setup prompt missing %q", term)
 		}
 	}
+	for _, prefix := range []string{"codex ", "codex -c features.secret_auth_storage=true "} {
+		for _, command := range []string{"mcp list", "mcp add opscairn --url '" + testResource + "'", "mcp login opscairn"} {
+			if !strings.Contains(prompt, prefix+command) {
+				t.Errorf("missing setup command %s%s", prefix, command)
+			}
+		}
+	}
+	for _, term := range []string{"CODEX_APP_RUNTIME_CLI_PATH", "codex features list", "codex -c features.secret_auth_storage=true app-server", "mcpServerStatus/list", "invalid_target", "CIMD proxy"} {
+		if !strings.Contains(prompt, term) {
+			t.Errorf("missing Codex setup guidance for %s", term)
+		}
+	}
 	skill := get(root + "SKILL.md")
 	if !strings.HasPrefix(skill, "---\nname: opscairn\ndescription: ") {
 		t.Fatal("missing skill metadata")
