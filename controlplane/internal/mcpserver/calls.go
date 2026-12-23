@@ -1,0 +1,157 @@
+package mcpserver
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/authz"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
+	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+)
+
+type invocation struct {
+	grant        oauth.Grant
+	work, id     idgen.ID
+	handle, name string
+	started      time.Time
+}
+
+func (c *invocation) audit(outcome string, refs []aitools.Ref) auth.AuditDetail {
+	g := c.grant
+	detail := auth.UserAudit(g.Actor.ID, outcome, fmt.Sprintf("client_id=%s grant_id=%d work_id=%d call_id=%d duration_ms=%d", g.ClientID, g.ID, c.work, c.id, time.Since(c.started).Milliseconds()))
+	detail.ResourceType, detail.ResourceName, detail.ExecutionLabel = "mcp_grant", g.ClientName, c.name
+	for _, ref := range refs {
+		switch ref.Kind {
+		case "host", "docker_host":
+			if detail.HostID != 0 && detail.HostID != ref.ID {
+				detail.HostID = 0
+				return detail
+			}
+			detail.HostID = ref.ID
+		case "database":
+			if detail.ConnectionID != 0 && detail.ConnectionID != ref.ID {
+				detail.ConnectionID = 0
+				return detail
+			}
+			detail.ConnectionID = ref.ID
+		}
+	}
+	return detail
+}
+
+func (s *Server) start(ctx context.Context, g oauth.Grant, handle, name string) (invocation, error) {
+	c := invocation{grant: g, handle: handle, name: name, id: s.ids.NewID(), started: time.Now()}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	if handle == "" {
+		c.handle, c.work = secrets.RandomHex(24), s.ids.NewID()
+		_, err = tx.ExecContext(ctx, "INSERT INTO mcp_workspaces(id,grant_id,work_hash) VALUES($1,$2,$3)", c.work, g.ID, secrets.Hash(c.handle))
+	} else {
+		err = tx.QueryRowContext(ctx, "UPDATE mcp_workspaces SET touched_at=now() WHERE grant_id=$1 AND work_hash=$2 RETURNING id", g.ID, secrets.Hash(handle)).Scan(&c.work)
+		if errors.Is(err, sql.ErrNoRows) {
+			return c, aitools.ErrContextRevoked
+		}
+	}
+	if err != nil {
+		return c, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO mcp_tool_calls(id,work_id,tool,status) VALUES($1,$2,$3,'requested')", c.id, c.work, name); err != nil {
+		return c, err
+	}
+	if err = s.audit.AuditEventInTx(ctx, tx, g.Actor.Username, "mcp.tool.start", fmt.Sprint(g.ID), c.audit("requested", nil)); err != nil {
+		return c, err
+	}
+	return c, tx.Commit()
+}
+
+func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, status string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if out.Refs == nil {
+		out.Refs = []aitools.Ref{}
+	}
+	refs, err := json.Marshal(out.Refs)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "UPDATE mcp_tool_calls SET status=$2,resource_refs=$3,finished_at=now() WHERE id=$1", c.id, status, string(refs)); err != nil {
+		return err
+	}
+	if err = s.audit.AuditEventInTx(ctx, tx, c.grant.Actor.Username, "mcp.tool.finish", fmt.Sprint(c.grant.ID), c.audit(status, out.Refs)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Server) check(ctx context.Context, g oauth.Grant, name string) error {
+	live, err := s.grants.Check(ctx, g.ID)
+	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) {
+		return aitools.ErrContextRevoked
+	}
+	return nil
+}
+
+func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.RawMessage) *sdk.CallToolResult {
+	handle, args, err := t.arguments(raw)
+	if err != nil {
+		return toolError(err)
+	}
+	if err = s.check(ctx, g, t.mcp.Name); err != nil {
+		return toolError(err)
+	}
+	c, err := s.start(ctx, g, handle, t.mcp.Name)
+	if err != nil {
+		return toolError(err)
+	}
+	check := func(ctx context.Context) error { return s.check(ctx, g, c.name) }
+	scoped := s.registry.Scoped(g, check)
+	call := aitools.Call{ID: strconv.FormatInt(int64(c.id), 10), Name: t.action, Arguments: args}
+	out, err := scoped.Execute(ctx, g.Actor, call)
+	status := "succeeded"
+	switch {
+	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied):
+		status = "denied"
+	case err != nil || out.Failed:
+		status = "failed"
+	}
+	if s.finish(ctx, c, out, status) != nil {
+		return failure("unknown_outcome", "Could not record the outcome. Verify state before repeating an operation.")
+	}
+	if err != nil {
+		return toolError(err)
+	}
+	if err = scoped.Check(ctx, g.Actor, out.Refs); err != nil {
+		return toolError(err)
+	}
+	return result(map[string]any{"work_id": c.handle, "data": out.Data}, out.Failed)
+}
+
+func toolError(err error) *sdk.CallToolResult {
+	switch {
+	case errors.Is(err, aitools.ErrInvalid):
+		return failure("invalid_arguments", "Check the tool's input schema and required identifiers.")
+	case errors.Is(err, aitools.ErrContextRevoked), errors.Is(err, authz.ErrDenied), errors.Is(err, sql.ErrNoRows):
+		return failure("access_denied", "This work or resource is unavailable to this client.")
+	case errors.Is(err, aitools.ErrResultTooLarge):
+		return failure("result_too_large", "Narrow the query or request a smaller page.")
+	default:
+		return failure("unavailable", "The operation could not be completed. Check the resource and grant.")
+	}
+}

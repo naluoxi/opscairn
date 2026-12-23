@@ -16,7 +16,11 @@ func (s *Server) registerAuditRoutes(group *gin.RouterGroup) {
 	})
 	group.GET("/audit-logs", s.requireUserAdmin(), func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		filter := auth.AuditFilter{Actor: c.Query("actor"), Action: c.Query("action"), Target: c.Query("target"), Cursor: c.Query("cursor"), ResourceType: c.Query("resource_type"), ResourceName: c.Query("resource_name")}
+		filter := auth.AuditFilter{
+			Actor: c.Query("actor"), Source: c.Query("source"), Action: c.Query("action"),
+			Target: c.Query("target"), Cursor: c.Query("cursor"),
+			ResourceType: c.Query("resource_type"), ResourceName: c.Query("resource_name"),
+		}
 		for _, parameter := range []struct {
 			name string
 			dest **time.Time

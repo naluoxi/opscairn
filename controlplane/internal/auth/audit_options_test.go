@@ -12,8 +12,8 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 352 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 352 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 357 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 357 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",
@@ -21,7 +21,8 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",
 		"files.remove.outcome_unknown", "rdp.space.detach", "terminal.open",
-		"user.remove", "mcp.grant.create", "mcp.token.refresh",
+		"user.remove", "mcp.grant.create", "mcp.token.refresh", "mcp.tool.start", "mcp.tool.finish",
+		"mcp.docker.read.requested", "mcp.docker.read.completed", "mcp.docker.read.failed",
 	} {
 		if !slices.Contains(actions, want) {
 			t.Errorf("missing current or compatibility action %q", want)
@@ -29,6 +30,9 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	}
 	if slices.Contains(actions, "future.internal.operation") {
 		t.Error("unregistered actions must still be queryable without becoming filter options")
+	}
+	if !slices.Equal(options.Sources, []AuditChoice{{Value: "mcp"}}) {
+		t.Fatalf("unexpected audit sources: %+v", options.Sources)
 	}
 	if len(options.ResourceTypes) != 13 || !knownAuditResourceType("mcp_grant") || !knownAuditResourceType("unknown") || !knownAuditResourceType("") || knownAuditResourceType("other") {
 		t.Fatal("resource type filtering is inconsistent with the catalogue")
@@ -41,7 +45,7 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	if err := json.Unmarshal(encoded, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, group := range []string{"actions", "resource_types"} {
+	for _, group := range []string{"sources", "actions", "resource_types"} {
 		for _, choice := range fields[group] {
 			if len(choice) != 1 || choice["value"] == "" {
 				t.Fatalf("%s choice must expose only the code: %v", group, choice)

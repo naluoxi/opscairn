@@ -76,6 +76,7 @@ func TestAuditHTTPFiltersPaginationAndAuthorization(t *testing.T) {
 	}
 	get("", "", 401)
 	get(userToken, "", 403)
+	get(userToken, "source=mcp", 403)
 	optionsRequest, _ := http.NewRequest("GET", server.URL+"/api/audit-logs/options", nil)
 	optionsRequest.AddCookie(&http.Cookie{Name: sessionCookie, Value: adminToken})
 	optionsResponse, err := server.Client().Do(optionsRequest)
@@ -87,6 +88,9 @@ func TestAuditHTTPFiltersPaginationAndAuthorization(t *testing.T) {
 		t.Fatal("missing audit code choices")
 	}
 	optionsResponse.Body.Close()
+	if len(options.Sources) != 1 || options.Sources[0].Value != "mcp" {
+		t.Fatalf("unexpected source options: %+v", options.Sources)
+	}
 	if options.Actions[0].Value == "" || options.ResourceTypes[0].Value == "" {
 		t.Fatal("empty audit option code")
 	}
@@ -170,6 +174,37 @@ func TestAuditHTTPFiltersPaginationAndAuthorization(t *testing.T) {
 		t.Fatalf("exact action query rejected an unlisted code: %+v", unlisted)
 	}
 	get(adminToken, "resource_type=not_registered", 400)
+	// Include every MCP event (even unknown historical codes), never similarly
+	// named actions or unrelated events against the same resource type.
+	for _, action := range []string{"mcp.tool.start", "mcp.tool.finish", "mcp.future.action", "mcp2.start", "mcp", "system.mcp.test"} {
+		if err := audit.AuditEvent(ctx, admin.Username, action, "fixture-mcp", auth.AuditDetail{
+			Outcome: "succeeded", ResourceType: "mcp_grant", ResourceName: "Example client",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if all := get(adminToken, "target=fixture-mcp", 200); len(all.Items) != 6 {
+		t.Fatal("unfiltered queries must still include all action namespaces")
+	}
+	mcp := get(adminToken, "source=mcp&limit=2", 200)
+	if len(mcp.Items) != 2 || mcp.Items[0].Action != "mcp.future.action" || mcp.Items[1].Action != "mcp.tool.finish" || mcp.NextCursor == "" {
+		t.Fatalf("unexpected MCP page: %+v", mcp)
+	}
+	next := "limit=2&cursor=" + url.QueryEscape(mcp.NextCursor)
+	get(adminToken, next, 400)
+	if last := get(adminToken, next+"&source=mcp", 200); len(last.Items) != 1 || last.Items[0].Action != "mcp.tool.start" || last.NextCursor != "" {
+		t.Fatalf("unexpected final MCP page: %+v", last)
+	}
+	narrow := get(adminToken, "source=mcp&resource_type=mcp_grant&resource_name=client&action=mcp.tool.finish", 200)
+	if len(narrow.Items) != 1 || narrow.Items[0].Action != "mcp.tool.finish" {
+		t.Fatal("MCP source must compose with exact action and resource filters")
+	}
+	if other := get(adminToken, "source=mcp&action=credential.rename", 200); len(other.Items) != 0 {
+		t.Fatal("exact actions cannot override a source filter")
+	}
+	for _, query := range []string{"source=other", "source=mcp.", "source=mcp%25", "source=mcp%00"} {
+		get(adminToken, query, 400)
+	}
 	if _, err := db.Exec("UPDATE users SET role='user' WHERE id=$1", admin.ID); err != nil {
 		t.Fatal(err)
 	}

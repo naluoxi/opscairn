@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type AuditFilter struct {
 	Start        *time.Time
 	End          *time.Time
 	Actor        string
+	Source       string
 	Action       string
 	Target       string
 	Limit        int
@@ -59,7 +61,8 @@ func auditFilterHash(filter AuditFilter) string {
 		Actor, Action, Target      string
 		ResourceType, ResourceName string
 		Limit                      int
-	}{filter.Start, filter.End, filter.Actor, filter.Action, filter.Target, filter.ResourceType, filter.ResourceName, filter.Limit})
+		Source                     string `json:",omitempty"` // Preserve existing cursors without a source.
+	}{filter.Start, filter.End, filter.Actor, filter.Action, filter.Target, filter.ResourceType, filter.ResourceName, filter.Limit, filter.Source})
 	digest := sha256.Sum256(value)
 	return hex.EncodeToString(digest[:])
 }
@@ -83,6 +86,9 @@ func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFil
 		filter.Limit = 50
 	}
 	if strings.ContainsRune(filter.Actor+filter.Action+filter.Target+filter.ResourceName, 0) {
+		return page, ErrAuditQuery
+	}
+	if filter.Source != "" && !slices.Contains(auditSourceCodes, filter.Source) {
 		return page, ErrAuditQuery
 	}
 	if !knownAuditResourceType(filter.ResourceType) || len(filter.ResourceName) > 256 {
@@ -112,6 +118,9 @@ func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFil
 	}
 	if filter.Actor != "" {
 		add("actor=", filter.Actor)
+	}
+	if filter.Source != "" {
+		add("action LIKE ", filter.Source+".%")
 	}
 	if filter.Action != "" {
 		add("action=", filter.Action)

@@ -38,6 +38,7 @@ import (
 // Server 是 HTTP API 处理器集合。
 type Server struct {
 	oauth           *oauth.Service
+	mcp             http.Handler
 	enrollment      *enrollment.Service
 	installer       *agentinstall.Service
 	settings        *systemsettings.Service
@@ -92,6 +93,11 @@ func NewServer(inv *inventory.Store, onlineThreshold time.Duration, hub *agentap
 }
 
 // WithSSH 在启动装配阶段注入 SSH 服务，不影响已有 Agent 路径。
+func (s *Server) WithMCP(handler http.Handler) *Server {
+	s.mcp = handler
+	return s
+}
+
 func (s *Server) WithSSH(service *sshaccess.Service) *Server {
 	s.ssh = service
 	return s
@@ -134,6 +140,11 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	// 受保护组：会话认证（或开发豁免）。
 	authed := api.Group("", s.RequireAuth())
 	s.registerOAuthRoutes(r, api, authed)
+	if s.mcp != nil && !s.authDisabled {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+			api.Handle(method, "/mcp", gin.WrapH(s.mcp))
+		}
+	}
 	s.registerPublicMonitor(api, authed)
 	authed.GET("/hosts", s.handleHosts)
 	authed.GET("/ws/terminal", s.handleTerminalWS)

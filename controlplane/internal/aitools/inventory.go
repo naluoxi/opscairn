@@ -9,6 +9,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
+	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/proto/diskhealth"
 	"github.com/naluoxi/opscairn/proto/dockermanagement"
 )
@@ -127,7 +128,12 @@ func (r *Registry) readInventory(ctx context.Context, actor *auth.User, call Cal
 		if args.Limit < 1 || args.Limit > 50 {
 			return nil, nil, ErrInvalid
 		}
-		facts, err := r.operations.ReadDocker(ctx, actor, call.SessionToken, *host, args.ContainerID)
+		var facts operation.DockerFacts
+		if r.scope != nil {
+			facts, err = r.operations.ReadDockerWithGrant(ctx, actor, r.checkGrant, *host, args.ContainerID)
+		} else {
+			facts, err = r.operations.ReadDocker(ctx, actor, call.SessionToken, *host, args.ContainerID)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
