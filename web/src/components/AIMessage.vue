@@ -3,12 +3,20 @@ import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import type { AIWebSource } from '@/apis/ai'
 import { renderAnswer, renderWebToolCitations } from '@/ai/webSources'
 import { mountWebSiteIcon } from '@/ai/webSiteIcons'
+import AICodeBlock from './AICodeBlock.vue'
 import AIWebSourceCard from './AIWebSourceCard.vue'
 
 const props = defineProps<{ content?: string; sources?: readonly AIWebSource[]; streaming?: boolean; citationsOnly?: boolean }>()
-const html = computed(() => props.citationsOnly
-  ? renderWebToolCitations(props.sources ?? [])
-  : renderAnswer(props.content ?? '', props.sources ?? [], props.streaming).html)
+const answer = computed(() => props.citationsOnly
+  ? { html: renderWebToolCitations(props.sources ?? []), blocks: [] }
+  : renderAnswer(props.content ?? '', props.sources ?? [], props.streaming))
+const html = computed(() => answer.value.html)
+const slots = shallowRef<HTMLElement[]>([])
+const codeBlocks = computed(() => slots.value.flatMap(target => {
+  const index = Number(target.dataset.codeBlock)
+  const block = answer.value.blocks[index]
+  return block ? [{ target, index, block }] : []
+}))
 const prose = ref<HTMLElement>()
 const cardId = useId()
 const anchor = shallowRef<HTMLElement>()
@@ -55,6 +63,7 @@ watch([prose, html], ([element], _, cleanup) => {
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
   })
+  slots.value = Array.from(element?.querySelectorAll<HTMLElement>('div[data-code-block]') ?? [])
   const icons = element?.querySelectorAll<HTMLElement>('button[data-web-citation] > .ai-site-icon[data-web-icon]') ?? []
   const unmount = Array.from(icons, icon => mountWebSiteIcon(icon, icon.dataset.webIcon!))
   cleanup(() => unmount.forEach(remove => remove()))
@@ -79,6 +88,9 @@ onBeforeUnmount(() => clearTimeout(closeTimer))
     @mouseover="enter($event)"
     @mouseout="leaveTrigger"
   />
+  <Teleport v-for="{ target, index, block } in codeBlocks" :key="index" :to="target">
+    <AICodeBlock v-bind="block" :streaming="streaming" />
+  </Teleport>
   <AIWebSourceCard
     :id="cardId"
     :anchor="anchor"
@@ -122,13 +134,16 @@ onBeforeUnmount(() => clearTimeout(closeTimer))
   margin: 18px 0 10px;
   line-height: 1.45;
 }
+.ai-prose :deep(.ai-code-block) {
+  margin: 12px 0;
+}
 .ai-prose :deep(> :first-child) {
   margin-top: 0;
 }
 .ai-prose :deep(> :last-child) {
   margin-bottom: 0;
 }
-.ai-prose :deep(pre) {
+.ai-prose :deep(pre:not(.code-body)) {
   padding: 16px 18px;
   overflow-x: auto;
   border: 1px solid var(--oc-border);

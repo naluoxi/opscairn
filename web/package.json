@@ -46,6 +46,7 @@
     "dayjs": "1.11.23",
     "dompurify": "^3.5.2",
     "element-plus": "^2.9.0",
+    "highlight.js": "^11.13.0",
     "marked": "^18.1.1",
     "monaco-editor": "^0.52.2",
     "sql-formatter": "15.9.0",

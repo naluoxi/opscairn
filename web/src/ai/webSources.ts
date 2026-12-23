@@ -104,6 +104,7 @@ export function turnWebSources(turn: AITurn): AIWebSource[] {
 export function renderAnswer(content: string, sources: readonly AIWebSource[], streaming = false) {
   const catalog = new Map(sources.filter(source => sourceSite(source)).map(source => [source.id, source]))
   const used = new Map<string, AIWebSource>()
+  const blocks: { language: string; text: string }[] = []
   const markdown = new Marked(cjkStrong, {
     breaks: true,
     walkTokens(token) {
@@ -116,6 +117,12 @@ export function renderAnswer(content: string, sources: readonly AIWebSource[], s
       // Only extension-generated controls carry source IDs. Neutralize model HTML
       // before the final sanitizer permits the extension's button attribute.
       image() { return '' },
+      code(token) {
+        // Only the generated slot goes through v-html. Vue renders the original code as text.
+        const index = blocks.length
+        blocks.push({ language: token.lang?.split(/\s+/, 1)[0] ?? '', text: token.text })
+        return '<div class="ai-code-block" data-code-block="' + index + '"></div>'
+      },
       table(token) {
         return '<div class="ai-markdown-table">' + Renderer.prototype.table.call(this, token) + '</div>'
       },
@@ -150,9 +157,10 @@ export function renderAnswer(content: string, sources: readonly AIWebSource[], s
   return {
     html: DOMPurify.sanitize(markdown.parse(content, { async: false }), {
       ALLOWED_TAGS: [...tags, 'button', 'span', 'div'],
-      ALLOWED_ATTR: [...attrs, 'type', 'data-web-citation', 'data-web-icon', 'aria-haspopup', 'aria-expanded', 'aria-hidden'],
+      ALLOWED_ATTR: [...attrs, 'type', 'data-code-block', 'data-web-citation', 'data-web-icon', 'aria-haspopup', 'aria-expanded', 'aria-hidden'],
       ALLOW_DATA_ATTR: false,
     }),
+    blocks,
     cited: [...used.values()],
   }
 }
