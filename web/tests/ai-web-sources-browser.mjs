@@ -127,6 +127,29 @@ try {
   )
   const citation = 'button[data-web-citation]'
   const prose = page.locator('.ai-prose')
+  const links = [
+    '[Internal](/linked-page)',
+    'https://example.org/auto',
+    '<a href="https://example.org/html" target="_self" rel="opener">HTML</a>',
+    '| Link |\n| --- |\n| [Table](https://example.org/table) |',
+    '[Unsafe](javascript:alert%281%29)',
+    '`https://example.org/inline`',
+  ].join('\n\n')
+  for (const streaming of [true, false]) {
+    await render(links + (streaming ? '' : '\n\nDone'), streaming)
+    assert.equal(await prose.locator('a[href]').count(), 4)
+    assert.equal(await prose.locator('a[href][target="_blank"][rel="noopener noreferrer"]').count(), 4)
+    assert.equal(await prose.locator('a[href^="javascript:"]').count(), 0)
+  }
+  await page.context().route(url + 'linked-page', route => route.fulfill({ contentType: 'text/html', body: 'Linked page' }))
+  const [linked] = await Promise.all([
+    page.waitForEvent('popup'),
+    prose.getByRole('link', { name: 'Internal' }).click(),
+  ])
+  await linked.waitForURL(url + 'linked-page')
+  assert.equal(await linked.evaluate(() => window.opener === null && !document.referrer), true)
+  assert.equal(page.url(), url)
+  await linked.close()
   const ids = container => container.locator(citation).evaluateAll(buttons => buttons.map(button => button.dataset.webCitation))
   const body = container => container.evaluate(element => {
     const copy = element.cloneNode(true)

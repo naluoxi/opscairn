@@ -50,6 +50,11 @@ function leaveTrigger(event: MouseEvent) {
     leave()
 }
 watch([prose, html], ([element], _, cleanup) => {
+  // Apply the same policy to Markdown, autolinks and HTML after sanitization.
+  element?.querySelectorAll('a[href]').forEach(link => {
+    link.setAttribute('target', '_blank')
+    link.setAttribute('rel', 'noopener noreferrer')
+  })
   const icons = element?.querySelectorAll<HTMLElement>('button[data-web-citation] > .ai-site-icon[data-web-icon]') ?? []
   const unmount = Array.from(icons, icon => mountWebSiteIcon(icon, icon.dataset.webIcon!))
   cleanup(() => unmount.forEach(remove => remove()))
