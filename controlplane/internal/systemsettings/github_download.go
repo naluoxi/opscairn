@@ -55,23 +55,8 @@ func (s *Service) gitHubDownloadConfig(ctx context.Context) (string, outboundpro
 	return entry.GHProxy, proxy, version, err
 }
 
-func (s *Service) CheckGitHubAdmin(ctx context.Context, actor *auth.User) error {
-	if actor == nil {
-		return authz.ErrDenied
-	}
-	var admin bool
-	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND enabled AND role='admin')", actor.ID).Scan(&admin)
-	if err != nil {
-		return err
-	}
-	if !admin {
-		return authz.ErrDenied
-	}
-	return nil
-}
-
 func (s *Service) GitHubDownload(ctx context.Context, actor *auth.User) (GitHubDownloadView, error) {
-	if err := s.CheckGitHubAdmin(ctx, actor); err != nil {
+	if err := s.CheckAdmin(ctx, actor); err != nil {
 		return GitHubDownloadView{}, err
 	}
 	prefix, proxy, version, err := s.gitHubDownloadConfig(ctx)

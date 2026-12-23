@@ -52,20 +52,25 @@ func New(db *sql.DB, audit Auditor) *Service {
 	return &Service{db: db, audit: audit, personalSpaceDefaultBytes: 10 << 30, embeddingChanged: make(chan struct{}, 1)}
 }
 
-// List includes registered defaults; arbitrary database keys are never exposed.
-func (s *Service) List(ctx context.Context, actor *auth.User) ([]Setting, error) {
+func (s *Service) CheckAdmin(ctx context.Context, actor *auth.User) error {
 	if actor == nil || actor.ID <= 0 {
-		return nil, authz.ErrDenied
+		return authz.ErrDenied
 	}
 	var admin bool
-	if err := s.db.QueryRowContext(ctx, "SELECT enabled AND role='admin' FROM users WHERE id=$1", actor.ID).Scan(&admin); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, authz.ErrDenied
-		}
-		return nil, err
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND enabled AND role='admin')", actor.ID).Scan(&admin)
+	if err != nil {
+		return err
 	}
 	if !admin {
-		return nil, authz.ErrDenied
+		return authz.ErrDenied
+	}
+	return nil
+}
+
+// List includes registered defaults; arbitrary database keys are never exposed.
+func (s *Service) List(ctx context.Context, actor *auth.User) ([]Setting, error) {
+	if err := s.CheckAdmin(ctx, actor); err != nil {
+		return nil, err
 	}
 	settings := make([]Setting, 0, 3)
 	for _, key := range []string{ApprovalReviewModelID, PersonalSpaceDefaultCapacityBytes, Watermark} {
@@ -88,6 +93,12 @@ func (s *Service) Put(ctx context.Context, actor *auth.User, key string, value j
 	if err != nil || expectedVersion < 0 {
 		return Setting{}, ErrInvalid
 	}
+	return s.putValidated(ctx, actor, key, value, expectedVersion, modelID)
+}
+
+// putValidated commits an already validated setting with a live admin check,
+// optimistic concurrency control and an audit record in the same transaction.
+func (s *Service) putValidated(ctx context.Context, actor *auth.User, key string, value json.RawMessage, expectedVersion idgen.Long, modelID idgen.ID) (Setting, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Setting{}, err
@@ -138,6 +149,8 @@ RETURNING key,value,version,updated_by,updated_at`, key, string(value), actor.ID
 		name = "个人空间默认额度"
 	} else if key == Watermark {
 		name = "全局水印"
+	} else if key == cimdProxyKey {
+		name = "MCP CIMD 代理"
 	}
 	detail := auth.AuditDetail{
 		ActorType: "user", ActorID: actor.ID, Outcome: "succeeded",

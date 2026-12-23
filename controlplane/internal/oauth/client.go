@@ -148,7 +148,7 @@ VALUES ($1,$2,$3,now()+interval '24 hours')`, c.ID, c.Name, string(uris)); err !
 
 func (s *Service) client(ctx context.Context, id string) (Client, error) {
 	if registration(id) == "cimd" {
-		return fetchMetadata(ctx, id)
+		return s.fetchMetadata(ctx, id)
 	}
 	c := Client{ID: id}
 	var uris []byte
@@ -197,7 +197,7 @@ func proxyMetadataURL(id string) string {
 
 // Do not forward cookies or bearer credentials. For arbitrary client IDs,
 // validate every DNS answer and pin the public addresses on the direct dial.
-func fetchMetadata(ctx context.Context, id string) (Client, error) {
+func (s *Service) fetchMetadata(ctx context.Context, id string) (Client, error) {
 	original, err := metadataURL(id)
 	if err != nil {
 		return Client{}, err
@@ -209,12 +209,27 @@ func fetchMetadata(ctx context.Context, id string) (Client, error) {
 		if err != nil {
 			return Client{}, ErrInvalidClient
 		}
+		transport := &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10}
+		if s.cimdProxy != nil {
+			cfg, err := s.cimdProxy(ctx)
+			if err != nil {
+				return Client{}, err
+			}
+			if cfg.Configured() {
+				client, closeIdle, err := cfg.Client(&http.Client{Transport: transport})
+				if err != nil {
+					return Client{}, err
+				}
+				defer closeIdle()
+				return readMetadata(req, fixed, client.Transport)
+			}
+		}
 		proxy, err := http.ProxyFromEnvironment(req)
 		if err != nil {
 			return Client{}, ErrInvalidClient
 		}
 		if proxy != nil {
-			transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10}
+			transport.Proxy = http.ProxyURL(proxy)
 			return readMetadata(req, fixed, transport)
 		}
 	}

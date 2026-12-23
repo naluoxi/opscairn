@@ -1,13 +1,19 @@
 package oauth
 
 import (
+	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/naluoxi/opscairn/controlplane/internal/credential"
+	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
 
 func TestOAuthTrustedOrigin(t *testing.T) {
@@ -203,5 +209,55 @@ func TestPinnedMetadataAuthority(t *testing.T) {
 	original, _ := metadataURL("https://example.com/id")
 	if _, _, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{netip.MustParseAddr("127.0.0.1")}); err == nil {
 		t.Fatal("loopback address accepted")
+	}
+}
+
+func TestCIMDProxyScope(t *testing.T) {
+	ctx := context.Background()
+	vault, err := credential.New(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := make(chan string, 2)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("qa:fixture")) {
+			t.Error("expected authenticated CONNECT")
+		}
+		hits <- r.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	password := "fixture"
+	raw, err := outboundproxy.Update(vault, "test", nil, &outboundproxy.Input{Type: "http", Address: strings.TrimPrefix(proxy.URL, "http://"), Username: "qa", Password: &password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	svc := (&Service{}).WithCIMDProxy(func(context.Context) (outboundproxy.Config, error) {
+		calls++
+		return outboundproxy.Open(vault, "test", raw)
+	})
+	for id, host := range map[string]string{"https://chatgpt.com/oauth/codex/client.json": "chatgpt.com:443", "https://claude.ai/oauth/claude-code-client-metadata": "claude.ai:443"} {
+		if _, err := svc.fetchMetadata(ctx, id); !errors.Is(err, ErrInvalidClient) {
+			t.Fatalf("proxy rejection: %v", err)
+		}
+		select {
+		case got := <-hits:
+			if got != host {
+				t.Errorf("unexpected destination %q", got)
+			}
+		default:
+			t.Error("configured proxy skipped")
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, id := range []string{"https://chatgpt.com/oauth/codex/client.json?x=1", "https://other.example/client.json"} {
+		if _, err := svc.fetchMetadata(canceled, id); err == nil {
+			t.Error("unexpected metadata")
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("proxy settings loaded %d times", calls)
 	}
 }
