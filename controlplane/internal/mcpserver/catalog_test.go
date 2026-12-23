@@ -80,15 +80,15 @@ func TestArgumentsFailClosed(t *testing.T) {
 }
 
 func TestExecutionAudit(t *testing.T) {
-	for _, check := range []struct{ raw, want string }{
-		{`{"execution_id":"72","running":true,"session":{"id":"98"},"cancel_requested":true}`, "dispatched"},
-		{`{"execution_id":"72","status":"completed","session":{"id":"98"}}`, "succeeded"},
-		{`{"execution_id":"72","status":"cancelled","session":{"id":"98"}}`, "cancelled"},
-		{`{"execution_id":"72","status":"unknown","session":{"id":"98"}}`, "unknown"},
+	for _, check := range []struct{ raw, outcome, change string }{
+		{`{"execution_id":"72","running":true,"session":{"id":"98"},"cancel_requested":true}`, "dispatched", ""},
+		{`{"execution_id":"72","status":"completed","session":{"id":"98"}}`, "succeeded", ""},
+		{`{"execution_id":"72","status":"cancelled","session":{"id":"98"}}`, "unknown", "cancelled"},
+		{`{"execution_id":"72","status":"unknown","session":{"id":"98"}}`, "unknown", ""},
 	} {
 		detail := auth.AuditDetail{Outcome: "succeeded"}
 		executionAudit(&detail, json.RawMessage(check.raw))
-		if detail.ExecutionID != 72 || detail.SessionID != "98" || detail.Outcome != check.want {
+		if detail.ExecutionID != 72 || detail.SessionID != "98" || detail.Outcome != check.outcome || detail.ChangeKind != check.change {
 			t.Fatalf("incorrect audit receipt %v", detail)
 		}
 	}

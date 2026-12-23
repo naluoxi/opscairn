@@ -66,10 +66,10 @@ func executionAudit(detail *auth.AuditDetail, data json.RawMessage) {
 		switch {
 		case receipt.Running:
 			detail.Outcome = "dispatched"
-		case receipt.Status == "cancelled":
-			detail.Outcome = "cancelled"
-		case receipt.Status == "unknown":
-			detail.Outcome = "unknown"
+		case receipt.Status == "cancelled", receipt.Status == "unknown":
+			// Cancellation confirms that execution stopped, not which effects took place.
+			state := auth.CompletionAudit(detail.ActorID, receipt.Status, detail.Context)
+			detail.Outcome, detail.ChangeKind = state.Outcome, state.ChangeKind
 		}
 		if receipt.ExecutionID > 0 {
 			detail.ExecutionID = receipt.ExecutionID
