@@ -30,6 +30,10 @@ func TestAgentSetupDocuments(t *testing.T) {
 		return body
 	}
 	prompt := get(start)
+	if !strings.Contains(prompt, "~/.codex/skills/opscairn/") || !strings.Contains(prompt, "$CODEX_HOME/skills/opscairn/") ||
+		strings.Contains(prompt, ".agents/skills/") {
+		t.Fatal("Codex must install the skill in its own home directory")
+	}
 	for _, term := range []string{testResource, "Codex CLI", "Claude Code", "OpenCode", "Cursor", testIssuer + root + "SKILL.md"} {
 		if !strings.Contains(prompt, term) {
 			t.Fatalf("setup prompt missing %q", term)

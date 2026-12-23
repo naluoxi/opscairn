@@ -24,6 +24,8 @@ In OpenCode, `opencode mcp list` can report `connected` before your session has 
 
 With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
 
+Install the Codex skill in `~/.codex/skills/opscairn/`. If you set `CODEX_HOME`, use `$CODEX_HOME/skills/opscairn/` instead. This keeps the skill local to that Codex profile.
+
 ### Manual connection
 
 Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP server, replacing the example origin with your own. Use the client's browser login. No OpsCairn model or API key is required. A console cookie cannot authenticate MCP calls.

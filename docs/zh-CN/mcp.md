@@ -26,6 +26,8 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
 
+Codex 的 Skill 安装在 `~/.codex/skills/opscairn/`。如果设置了 `CODEX_HOME`，则使用 `$CODEX_HOME/skills/opscairn/`，只为该 Codex 配置安装。
+
 ### 手动接入
 
 在客户端添加 Streamable HTTP 服务 `https://panel.example.com/api/mcp`，将示例域名换成你的 Panel 地址。通过客户端发起浏览器授权，无需为 OpsCairn 配置主模型或模型密钥。控制台登录 Cookie 不能用于调用 MCP。

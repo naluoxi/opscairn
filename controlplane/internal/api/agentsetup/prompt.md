@@ -40,7 +40,7 @@ If this client supports Agent Skills, download only the Markdown files listed be
 
 | Client | Usual directory |
 | --- | --- |
-| Codex | `~/.agents/skills/opscairn/` |
+| Codex | `~/.codex/skills/opscairn/` (use `$CODEX_HOME/skills/opscairn/` if set) |
 | Claude Code | `~/.claude/skills/opscairn/` |
 | OpenCode | `~/.config/opencode/skills/opscairn/` |
 | Cursor | `~/.cursor/skills/opscairn/` |
