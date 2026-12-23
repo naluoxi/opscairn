@@ -178,10 +178,13 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 	if result.Status != "completed" || !strings.Contains(result.Output, candidates[0].ID) {
 		t.Fatal("extracted source was not citable", result.Status)
 	}
-	for id, reason := range map[string]string{
-		"broken": "web_dns_failed", "invalid": "web_invalid_url", "private-dns": "web_non_public_address",
-		"private": "web_disclosure_rejected", "asset": "web_disclosure_rejected", "userinfo": "web_disclosure_rejected",
-		"encoded-token": "web_disclosure_rejected", "signed": "web_disclosure_rejected",
+	for id, want := range map[string]struct{ reason, category string }{
+		"broken": {"web_dns_failed", ""}, "invalid": {"web_invalid_url", ""}, "private-dns": {"web_non_public_address", ""},
+		"private":       {"web_disclosure_rejected", "non_public_address"},
+		"asset":         {"web_disclosure_rejected", "protected_context"},
+		"userinfo":      {"web_disclosure_rejected", "credential"},
+		"encoded-token": {"web_disclosure_rejected", "credential"},
+		"signed":        {"web_disclosure_rejected", "credential"},
 	} {
 		index := slices.IndexFunc(result.Tools, func(tool ToolView) bool { return tool.CallID == id })
 		if index < 0 || result.Tools[index].Status != "failed" {
@@ -189,8 +192,9 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 		}
 		var outcome struct {
 			Error struct {
-				Code   string
-				Reason string `json:"reason_code"`
+				Code     string
+				Reason   string `json:"reason_code"`
+				Category string `json:"category"`
 			}
 		}
 		raw := result.Tools[index].Result
@@ -198,7 +202,8 @@ func TestWebFetchPublicURLTurn(t *testing.T) {
 		if id == "broken" {
 			code = "web_dns_failed"
 		}
-		if err := json.Unmarshal(raw, &outcome); err != nil || outcome.Error.Code != code || outcome.Error.Reason != reason || strings.Contains(string(raw), "internal resolver detail") {
+		if err := json.Unmarshal(raw, &outcome); err != nil || outcome.Error.Code != code || outcome.Error.Reason != want.reason ||
+			outcome.Error.Category != want.category || strings.Contains(string(raw), "internal resolver detail") || strings.Contains(string(raw), managedHost) {
 			t.Errorf("unexpected failure for %s: %s", id, raw)
 		}
 	}

@@ -14,15 +14,47 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
-var webValueToken = regexp.MustCompile(`[\pL\pN_.-]+`)
+// Only static categories and guidance may cross the tool boundary. Keep
+// configured targets and conversation matches indistinguishable.
+type webRejection struct {
+	category, message string
+}
+
+func (e *webRejection) Error() string { return errWebRejected.Error() }
+func (e *webRejection) Unwrap() error { return errWebRejected }
+
+var (
+	errWebLocalPath  = &webRejection{"local_path", "搜索内容疑似包含本地文件路径，请仅提供公开查询或公开网页地址"}
+	errWebAddress    = &webRejection{"non_public_address", "请移除非公开地址或个人联系方式，仅使用公开域名"}
+	errWebCredential = &webRejection{"credential", "内容疑似包含凭据或签名参数，请勿向 Tavily 发送此类信息"}
+	errWebContext    = &webRejection{"protected_context", "内容可能涉及受保护的资产或会话信息，请仅使用公开资料"}
+	errWebSite       = &webRejection{"invalid_site", "请在 site: 后紧跟公开域名和可选的网页路径"}
+)
+
+var (
+	webValueToken = regexp.MustCompile(`[\pL\pN_.-]+`)
+	webEscapes    = regexp.MustCompile(`(?:%[0-9a-fA-F]{2}|\+)+`)
+)
+
+// Search text can contain literal percent signs alongside encoded URLs.
+// A single literal percent must not disable decoding in the rest of the query.
+func decodeWebText(text string) string {
+	if !strings.ContainsAny(text, "%+") {
+		return text
+	}
+	return webEscapes.ReplaceAllStringFunc(text, func(escapes string) string {
+		decoded, _ := url.QueryUnescape(escapes)
+		return decoded
+	})
+}
 
 // Check only data in the proposed outbound argument. Conversation metadata
 // identifies which local values to compare, without making the turn private.
 func (r *Run) checkWebDisclosure(argument string) error {
 	text := disclosureText(argument)
-	if decoded, err := url.QueryUnescape(argument); err == nil && decoded != argument {
+	if decoded := decodeWebText(argument); decoded != argument {
 		if webSecrets.MatchString(decoded) {
-			return errWebRejected
+			return errWebCredential
 		}
 		text += "\n" + disclosureText(decoded)
 	}
@@ -47,7 +79,7 @@ func (r *Run) checkWebDisclosure(argument string) error {
 		return err
 	}
 	if privateAddress {
-		return errWebRejected
+		return errWebContext
 	}
 
 	rows, err := r.service.db.QueryContext(r.ctx, `WITH turns AS (
@@ -69,7 +101,7 @@ func (r *Run) checkWebDisclosure(argument string) error {
 			return err
 		}
 		if matchesDisclosureJSON(text, refs) {
-			return errWebRejected
+			return errWebContext
 		}
 		if toolID == 0 {
 			continue
@@ -81,7 +113,7 @@ func (r *Run) checkWebDisclosure(argument string) error {
 		matching := matchesDisclosureJSON(text, raw)
 		clear(raw)
 		if matching {
-			return errWebRejected
+			return errWebContext
 		}
 	}
 	return rows.Err()
@@ -104,7 +136,8 @@ func containsDisclosureValue(text, value string) bool {
 		left, _ := utf8.DecodeLastRuneInString(text[:index])
 		end := index + len(value)
 		right, _ := utf8.DecodeRuneInString(text[end:])
-		if !word(left) && !word(right) {
+		// An absolute path can immediately follow the host in a URL or site filter.
+		if (!word(left) || strings.HasPrefix(value, "/")) && !word(right) {
 			return true
 		}
 		text = text[end:]

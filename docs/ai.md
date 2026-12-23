@@ -16,6 +16,8 @@ An administrator adds models under **Settings → AI model**. Each model needs:
 
 Choose a model that supports tool calls. Users pick the model, and the reasoning effort where the model offers one, in the message box. The same settings page has a **Review model** card for the **Approve for me** mode, and a field for a Tavily API key that turns on web search.
 
+Web search accepts `site:` filters for a public website or directory, such as `site:github.com/RROrg/rr DSM`. The Panel checks the full query, including the site and path, before sending it to Tavily. If it blocks the query, the tool can report a broad category such as a local path, a non-public address, credentials or protected context without echoing the matched content.
+
 ## What the provider receives
 
 The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Ordinary tool results can include sensitive values. OpsCairn does not mask them based on column names or text patterns. Choose a provider permitted to process this data. Store connection passwords in credentials or database connections.
