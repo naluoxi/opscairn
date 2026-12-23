@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -165,18 +166,18 @@ WHERE client_id=$1 AND expires_at>now()`, id).Scan(&c.Name, &uris)
 	return c, nil
 }
 
-func metadataHost(id string) (string, error) {
+func metadataURL(id string) (*url.URL, error) {
 	u, err := config.ParseInstallationWebURL(id)
 	if err != nil || u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") ||
 		!strings.HasPrefix(id, "https://") || u.Path == "" || u.Path == "/" || strings.ContainsAny(id, " \r\n\t") {
-		return "", ErrInvalidClient
+		return nil, ErrInvalidClient
 	}
 	host := strings.ToLower(u.Hostname())
 	_, icann := publicsuffix.PublicSuffix(host[strings.LastIndexByte(host, '.')+1:])
 	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil || !icann || net.ParseIP(host) != nil {
-		return "", ErrInvalidClient
+		return nil, ErrInvalidClient
 	}
-	return host, nil
+	return u, nil
 }
 
 // Only these exact, public client documents can go through an operator's
@@ -197,35 +198,54 @@ func proxyMetadataURL(id string) string {
 // Do not forward cookies or bearer credentials. For arbitrary client IDs,
 // validate every DNS answer and pin the public addresses on the direct dial.
 func fetchMetadata(ctx context.Context, id string) (Client, error) {
-	host, err := metadataHost(id)
+	original, err := metadataURL(id)
 	if err != nil {
 		return Client{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	if fixed := proxyMetadataURL(id); fixed != "" {
-		target, err := url.Parse(fixed)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixed, nil)
 		if err != nil {
 			return Client{}, ErrInvalidClient
 		}
-		proxy, err := http.ProxyFromEnvironment(&http.Request{URL: target})
+		proxy, err := http.ProxyFromEnvironment(req)
 		if err != nil {
 			return Client{}, ErrInvalidClient
 		}
 		if proxy != nil {
 			transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10}
-			return readMetadata(ctx, fixed, transport)
+			return readMetadata(req, fixed, transport)
 		}
 	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", original.Hostname()+".")
 	if err != nil {
 		return Client{}, ErrInvalidClient
 	}
-	transport, err := metadataTransport(ips)
+	req, transport, err := pinnedMetadataRequest(ctx, original, ips)
 	if err != nil {
 		return Client{}, err
 	}
-	return readMetadata(ctx, id, transport)
+	return readMetadata(req, id, transport)
+}
+
+// Construct the connection authority exclusively from a validated IP. Keep
+// the original DNS name for HTTP virtual hosting and certificate validation.
+// Even a path starting with two slashes cannot replace the authority.
+func pinnedMetadataRequest(ctx context.Context, original *url.URL, ips []netip.Addr) (*http.Request, *http.Transport, error) {
+	transport, err := metadataTransport(ips)
+	if err != nil {
+		return nil, nil, err
+	}
+	transport.TLSClientConfig = &tls.Config{ServerName: original.Hostname(), MinVersion: tls.VersionTLS12}
+	authority := net.JoinHostPort(ips[0].String(), "443")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+authority, nil)
+	if err != nil {
+		return nil, nil, ErrInvalidClient
+	}
+	req.Host = original.Host
+	req.URL.Path, req.URL.RawPath = original.Path, original.RawPath
+	return req, transport, nil
 }
 
 func metadataTransport(ips []netip.Addr) (*http.Transport, error) {
@@ -252,12 +272,8 @@ func metadataTransport(ips []netip.Addr) (*http.Transport, error) {
 	}, nil
 }
 
-func readMetadata(ctx context.Context, id string, transport http.RoundTripper) (Client, error) {
+func readMetadata(req *http.Request, id string, transport http.RoundTripper) (Client, error) {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, id, nil)
-	if err != nil {
-		return Client{}, ErrInvalidClient
-	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

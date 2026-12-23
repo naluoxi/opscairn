@@ -86,13 +86,14 @@ func (f metadataResponse) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 func TestOAuthClientMetadata(t *testing.T) {
 	const id = "https://client.example.com/oauth/client.json"
-	if host, err := metadataHost(id); err != nil || host != "client.example.com" {
+	original, err := metadataURL(id)
+	if err != nil || original.Hostname() != "client.example.com" {
 		t.Fatal("invalid metadata host")
 	}
 	for _, target := range []string{"http://client.example.com/id", "https://localhost/id", "https://intranet.local/id", "https://client.example.com",
 		"https://example.com/", "https://example.com:8080/client", "https://client.example.com/?query=1", "https://example.com/id#test",
 		"https://user:secret@example.com/id", "https://127.0.0.1/id", "https://8.8.8.8/client", "https://[::1]/client", "https://169.254.169.254/metadata"} {
-		if _, err := metadataHost(target); err == nil {
+		if _, err := metadataURL(target); err == nil {
 			t.Errorf("accepted metadata target %q", target)
 		}
 	}
@@ -127,9 +128,13 @@ func TestOAuthClientMetadata(t *testing.T) {
 		{200, "application/json", strings.Replace(doc, "127.0.0.1", "example.org", 1), false},
 	} {
 		calls := 0
-		c, err := readMetadata(t.Context(), id, metadataResponse(func(r *http.Request) (*http.Response, error) {
+		req, pinned, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{ip})
+		if err != nil || pinned.TLSClientConfig.ServerName != "client.example.com" || pinned.TLSClientConfig.InsecureSkipVerify {
+			t.Fatal("expected TLS verification against client hostname")
+		}
+		c, err := readMetadata(req, id, metadataResponse(func(r *http.Request) (*http.Response, error) {
 			calls++
-			if r.Method != "GET" || r.URL.String() != id || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			if r.Method != "GET" || r.URL.String() != "https://1.1.1.1:443/oauth/client.json" || r.Host != "client.example.com" || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 				t.Error("unsafe metadata request")
 			}
 			return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": {tc.mime}, "Location": {"https://localhost/"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
@@ -179,5 +184,24 @@ func TestMetadataProxyRestrictedToFixedDocuments(t *testing.T) {
 				t.Fatal("non-canonical client routed through proxy")
 			}
 		}
+	}
+}
+
+func TestPinnedMetadataAuthority(t *testing.T) {
+	for _, ip := range []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("2606:4700:4700::1111")} {
+		for _, path := range []string{"/a%2Fb", "//localhost/admin", "/%2f%2f127.0.0.1", "/x/../a"} {
+			original, err := metadataURL("https://example.com" + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, tr, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{ip})
+			if err != nil || req.URL.Hostname() != ip.String() || req.URL.Port() != "443" || req.Host != "example.com" || req.URL.EscapedPath() != path || tr.Proxy != nil || tr.TLSClientConfig.ServerName != "example.com" {
+				t.Fatal("client document changed the validated connection authority or request path")
+			}
+		}
+	}
+	original, _ := metadataURL("https://example.com/id")
+	if _, _, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{netip.MustParseAddr("127.0.0.1")}); err == nil {
+		t.Fatal("loopback address accepted")
 	}
 }
