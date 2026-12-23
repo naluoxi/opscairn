@@ -57,8 +57,20 @@ func hostManagementDefinitions() []Definition {
 	definitions := make([]Definition, 0, len(items))
 	for _, item := range items {
 		properties := `{"session_id":{"type":"string"},"description":{"type":"string","minLength":1,"maxLength":256},"reason":{"type":"string","minLength":1,"maxLength":1024},` + item.properties + `}`
-		required, _ := json.Marshal(append([]string{"session_id", "description", "reason"}, item.required...))
-		definitions = append(definitions, Definition{Name: item.name, Description: item.description, Parameters: json.RawMessage(`{"type":"object","properties":` + properties + `,"required":` + string(required) + `,"additionalProperties":false}`)})
+		parameters, err := json.Marshal(struct {
+			Type                 string          `json:"type"`
+			Properties           json.RawMessage `json:"properties"`
+			Required             []string        `json:"required"`
+			AdditionalProperties bool            `json:"additionalProperties"`
+		}{
+			Type:       "object",
+			Properties: json.RawMessage(properties),
+			Required:   append([]string{"session_id", "description", "reason"}, item.required...),
+		})
+		if err != nil {
+			panic(err) // A malformed built-in schema is a programming error.
+		}
+		definitions = append(definitions, Definition{Name: item.name, Description: item.description, Parameters: parameters})
 	}
 	return definitions
 }
