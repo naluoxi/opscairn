@@ -2,6 +2,7 @@ package aichat
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,8 @@ import (
 type webTransport func(*http.Request) (*http.Response, error)
 
 func (f webTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+const publicSiteQuery = "site:github.com/RROrg/rr SATA boot disk synoboot sata dom hide RR loader DSM satadom 静态 SATA 引导盘 隐藏"
 
 func TestPublicWebInput(t *testing.T) {
 	for _, dest := range []string{
@@ -42,8 +45,13 @@ func TestPublicWebInput(t *testing.T) {
 			t.Errorf("unexpectedly rejected %s", dest)
 		}
 	}
-	for _, query := range []string{"linux 6.6.1.2 changelog", "Go HTTPS client", "See https://go.dev/ref/spec.", "C++ std::filesystem", "Go `http.Client` docs"} {
-		if privateSearchText(query) {
+	for _, query := range []string{
+		"linux 6.6.1.2 changelog", "Go HTTPS client", "See https://go.dev/ref/spec.", "C++ std::filesystem", "Go `http.Client` docs",
+		publicSiteQuery, "site:github.com/torvalds/linux NVMe", "storage SITE:docs.docker.com/engine/",
+		"site:learn.microsoft.com/en-us/windows/ Hyper-V", "site:go.dev/ref/spec OR site:github.com/golang/go",
+		"site:https://github.com/RROrg/rr DSM", "文档　site:docs.example.org/中文/目录",
+	} {
+		if checkSearchText(query) != nil {
 			t.Errorf("public query rejected: %s", query)
 		}
 	}
@@ -51,8 +59,54 @@ func TestPublicWebInput(t *testing.T) {
 		"10.0.0.1 changelog", "127.0.0.1 release notes", "server 6.6.1.2", "linux 6.6.1.2 changelog 10.0.0.2",
 		"password=fixture-private", "Go at https://db.internal/server", "Go at https://example.org/?%74oken=fixture-private", "server ::1",
 	} {
-		if !privateSearchText(query) {
+		if checkSearchText(query) == nil {
 			t.Errorf("private query accepted: %s", query)
+		}
+	}
+}
+
+func TestSearchDisclosureCategories(t *testing.T) {
+	for _, tt := range []struct{ query, category string }{
+		{"site:db.internal/admin", "non_public_address"},
+		{"site:localhost", "non_public_address"},
+		{"site:192.168.1.100/admin", "non_public_address"},
+		{"site:[::1]/admin", "non_public_address"},
+		{"site:github.com/a/b site:db.internal/path", "non_public_address"},
+		{"site:github.com/a/10.0.0.1", "non_public_address"},
+		{"site:github.com/a/db%2Einternal", "non_public_address"},
+		{"site:github.com/a/b 10.0.0.2", "non_public_address"},
+		{"site:github.com/a/b https://db.internal/query", "non_public_address"},
+		{"site:github.com/a/b /etc/passwd", "local_path"},
+		{"site:github.com/a/b %2Fetc%2Fpasswd", "local_path"},
+		{"site:github.com/a/b，/etc/passwd", "local_path"},
+		{"website:github.com/a/b", "local_path"},
+		{"site:github.com/a/b C:\\Users\\private", "local_path"},
+		{"site:github.com/a/b token=fixture-private", "credential"},
+		{"site:github.com/a/b?%74oken=fixture-private", "credential"},
+		{"site:github.com/a/b?X-Amz-Signature=fixture-private", "credential"},
+		{"site:github.com/a/b?lang=en,zh&sig=fixture-private", "credential"},
+		{"site:github.com/a/b?source=%2Fetc%2Fpasswd", "local_path"},
+		{"site:user:fixture-private@github.com/a/b", "credential"},
+		{"site:", "invalid_site"},
+		{"site:github.com:8443/a/b", "invalid_site"},
+		{"site:/etc/passwd", "invalid_site"},
+		{"site:github.com/a/%2e%2e/b", "invalid_site"},
+		{"site:github.com/a/%2Fb", "invalid_site"},
+		{"site:github.com/a/%255Cb", "invalid_site"},
+		{"site:github.com/a/%xx", "invalid_site"},
+		{"site:github.com/a/b?%2574oken=fixture-private", "invalid_site"},
+	} {
+		err := checkSearchText(tt.query)
+		if !errors.Is(err, errWebRejected) {
+			t.Errorf("%q: expected a disclosure rejection, got %v", tt.query, err)
+			continue
+		}
+		out := safeToolError(fmt.Errorf("fixture-private: %w", err))
+		var envelope struct{ Error map[string]string }
+		if json.Unmarshal(out.Data, &envelope) != nil || !out.Failed || out.Stop ||
+			envelope.Error["code"] != "public_input_required" || envelope.Error["reason_code"] != "web_disclosure_rejected" ||
+			envelope.Error["category"] != tt.category || envelope.Error["message"] == "" || strings.Contains(string(out.Data), "fixture-private") {
+			t.Errorf("%q: want %s without matched values, got %s", tt.query, tt.category, out.Data)
 		}
 	}
 }
@@ -214,9 +268,15 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 			if index < 0 {
 				t.Fatalf("%s missing recorded tool call", tt.id)
 			}
-			var outcome struct{ Error struct{ Code string } }
+			var outcome struct {
+				Error struct{ Code, Category string }
+			}
 			if err := json.Unmarshal(result.Tools[index].Result, &outcome); err != nil || outcome.Error.Code != tt.code {
 				t.Fatalf("%s recorded error code %q, want %q (decode error: %v)", tt.id, outcome.Error.Code, tt.code, err)
+			}
+			if strings.HasPrefix(tt.id, "protected-") && (outcome.Error.Category != "protected_context" ||
+				strings.Contains(string(result.Tools[index].Result), "fixture") || strings.Contains(string(result.Tools[index].Result), "background-test-host")) {
+				t.Errorf("%s: expected a generic protected context error, got %s", tt.id, result.Tools[index].Result)
 			}
 		}
 	}
@@ -233,7 +293,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	const forgejoGuide = "https://forgejo.org/docs/latest/admin/upgrade/"
 	toolID := f.service.ids.NewID()
 	args := f.service.vault.Seal(fmt.Sprintf("ai-tool-args:%d", toolID), []byte(`{}`))
-	result := f.service.vault.Seal(fmt.Sprintf("ai-tool-result:%d", toolID), []byte(`{"hostname":"nginx","address":"6.7.8.9","session":{"cwd":"/"},"file":{"path":"/private-fixture"}}`))
+	result := f.service.vault.Seal(fmt.Sprintf("ai-tool-result:%d", toolID), []byte(`{"hostname":"nginx","name":"DSM","address":"6.7.8.9","session":{"cwd":"/"},"file":{"path":"/private-fixture"}}`))
 	refs, err := json.Marshal([]aitools.Ref{{Kind: "host", ID: f.host}})
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +314,7 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 		{"rewrite-chinese", webSearchTool, "查询计划", "/search", ""},
 		{"rewrite-english", webSearchTool, "PostgreSQL execution performance", "/search", ""},
 		{"site", webSearchTool, "site:docs.oracle.com Oracle JDBC", "/search", ""},
+		{"site-path", webSearchTool, publicSiteQuery, "/search", ""},
 		{"search-url", webSearchTool, publicURL, "/search", ""},
 		{"fetch-url", webFetchTool, publicURL, "/extract", ""},
 		{"unrelated", webSearchTool, "C++ std::filesystem and `path` documentation", "/search", ""},
@@ -274,6 +335,9 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 	}
 	finish(append([]webCase{beforeAssets}, tests...), 3)
 
+	if _, err := f.db.ExecContext(ctx, "UPDATE hosts SET address=$1 WHERE id=$2", "managed-fixture.example.org", f.host); err != nil {
+		t.Fatal(err)
+	}
 	second, err := f.service.Start(ctx, f.actor, f.token, f.conversation, "再查一个公开主题。")
 	if err != nil {
 		t.Fatal(err)
@@ -284,6 +348,14 @@ func TestWebSearchForwardsPublicRewrites(t *testing.T) {
 		{"cross-turn-search", webSearchTool, "site:go.dev Go specification", "/search", ""},
 		{"cross-turn-fetch", webFetchTool, "https://go.dev/ref/spec", "/extract", ""},
 		{"cross-turn-private", webSearchTool, "background-test-host configuration", "", "public_input_required"},
+		{"protected-site-host", webSearchTool, "site:managed-fixture.example.org/api/docs", "", "public_input_required"},
+		{"protected-site-path", webSearchTool, "site:github.com/background-test-host/docs", "", "public_input_required"},
+		{"protected-encoded-name", webSearchTool, "site:github.com/%62ackground-test-host/docs CPU 100%", "", "public_input_required"},
+		{"protected-shell-path", webSearchTool, "site:github.com/private-fixture/docs", "", "public_input_required"},
+		{"protected-outside", webSearchTool, "site:github.com/a/b " + privateMemory, "", "public_input_required"},
+		{"protected-id", webSearchTool, fmt.Sprintf("site:github.com/a/%d", f.host), "", "public_input_required"},
+		{"private-local-path", webSearchTool, "site:github.com/a/b /etc/passwd", "", "public_input_required"},
+		{"private-site-credential", webSearchTool, "site:github.com/a/b?%74oken=fixture-private", "", "public_input_required"},
 	}
 	for _, tt := range crossTurn {
 		checkCall(tt)
@@ -493,7 +565,7 @@ func TestPublicHostingDomains(t *testing.T) {
 		page := "https://" + host + "/project/docs"
 		catalog := webCatalog{byURL: make(map[string]WebSource)}
 		sources, _ := catalog.register("W1", []WebSource{{URL: page}})
-		if _, err := extractionURL(page); err != nil || privateSearchText("See "+page) || len(sources) != 1 || faviconHostname(page) != host {
+		if _, err := extractionURL(page); err != nil || checkSearchText("See "+page) != nil || len(sources) != 1 || faviconHostname(page) != host {
 			t.Errorf("expected public hosting domain across all web paths: %s", host)
 		}
 	}

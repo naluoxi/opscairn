@@ -150,7 +150,7 @@ WHERE tc.turn_id=ANY($1::bigint[]) ORDER BY tc.id`, turns)
 
 func safeToolError(err error) aitools.Outcome {
 	code, message := "unavailable", "工具不可用"
-	reasonCode := ""
+	reasonCode, category := "", ""
 	stop := false
 	switch {
 	case errors.Is(err, memory.ErrOutcomeUnknown):
@@ -174,6 +174,9 @@ func safeToolError(err error) aitools.Outcome {
 	case errors.Is(err, errWebRejected):
 		reasonCode = "web_disclosure_rejected"
 		code, message = "public_input_required", "只能向 Tavily 发送公开查询或公开网页地址，请勿发送资产资料、私有地址或凭据"
+		if rejection, ok := errors.AsType[*webRejection](err); ok {
+			category, message = rejection.category, rejection.message
+		}
 	case errors.Is(err, errWebUnavailable):
 		code, message = "web_unavailable", "网页工具需要管理员配置 Tavily"
 	case errors.Is(err, errWebExtraction):
@@ -209,6 +212,9 @@ func safeToolError(err error) aitools.Outcome {
 	detail := map[string]string{"code": code, "message": message}
 	if reasonCode != "" {
 		detail["reason_code"] = reasonCode
+	}
+	if category != "" {
+		detail["category"] = category
 	}
 	raw, _ := json.Marshal(map[string]any{"error": detail})
 	return aitools.Outcome{Data: raw, Failed: true, Stop: stop}
