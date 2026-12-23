@@ -48,7 +48,6 @@ type Collector struct {
 	guard       bool
 	Run         Runner
 	powerState  func(device) string
-	mu          sync.RWMutex
 	devices     map[string]device
 	binary      string
 }
@@ -209,18 +208,20 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 	if c.entries == nil {
 		c.entries = map[string]*sampleState{}
 	}
-	for index, d := range c.scan {
+	for _, d := range c.scan {
 		if ctx.Err() != nil {
 			snapshot.Status = "partial"
 			snapshot.Code = "cancelled"
 			break
 		}
-		if index >= diskhealth.MaxDevices {
-			snapshot.Truncated = true
-			break
-		}
 		if !validDevice(d) {
 			snapshot.Status = "partial"
+			continue
+		}
+		// Recheck even on cached scans: a device node can be reused between
+		// discoveries. Excluded disks must not use a sample slot or trigger I/O.
+		if c.virtualDisk(d) {
+			delete(c.entries, controllerKey(d))
 			continue
 		}
 		// Controller-wide health must not accidentally become namespace-only
@@ -240,6 +241,10 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 		key := controllerKey(d)
 		if seenPaths[key] {
 			continue
+		}
+		if len(seenPaths) >= diskhealth.MaxDevices {
+			snapshot.Truncated = true
+			break
 		}
 		seenPaths[key] = true
 		state := c.entries[key]
@@ -279,6 +284,11 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 			continue
 		}
 		if power := c.power(d); power != "active" {
+			if power == "virtual" {
+				delete(c.entries, key)
+				delete(seenPaths, key)
+				continue
+			}
 			parsed, _ := Parse([]byte(`{}`), d.Name, d.Type, d.Protocol, 0)
 			parsed.Status = "unknown"
 			parsed.Code = "power_state_unavailable"
@@ -423,23 +433,43 @@ func (c *Collector) refresh(ctx context.Context, force bool) diskhealth.Snapshot
 			snapshot.Status = "partial"
 		}
 	}
-	c.mu.Lock()
+	// A complete scan retires samples for disappeared or excluded disks.
+	if !snapshot.Truncated && ctx.Err() == nil {
+		for key := range c.entries {
+			if !seenPaths[key] {
+				delete(c.entries, key)
+			}
+		}
+	}
 	c.devices = discovered
 	c.binary = binary
-	c.mu.Unlock()
 	return snapshot
 }
+
 func (c *Collector) Raw(ctx context.Context, id string) diskhealth.RawResponse {
 	response := diskhealth.RawResponse{Code: "device_unavailable"}
 	if !diskhealth.ValidID(id) {
 		response.Code = "invalid_device"
 		return response
 	}
-	c.mu.RLock()
+	// Resolve the ID after waiting for any in-flight discovery. It may have
+	// dropped this disk or replaced its device node.
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if ctx.Err() != nil {
+		response.Code = "cancelled"
+		return response
+	}
 	d, ok := c.devices[id]
-	binary := c.binary
-	c.mu.RUnlock()
 	if !ok || !validDevice(d) {
+		return response
+	}
+	retire := func() {
+		delete(c.devices, id)
+		delete(c.entries, controllerKey(d))
+	}
+	if c.virtualDisk(d) {
+		retire()
 		return response
 	}
 	if !readOnlyProtocol(d) {
@@ -447,23 +477,14 @@ func (c *Collector) Raw(ctx context.Context, id string) diskhealth.RawResponse {
 		return response
 	}
 	if power := c.power(d); power != "active" {
+		if power == "virtual" {
+			retire()
+			return response
+		}
 		response.Code = "power_state_unavailable"
 		if power == "suspended" {
 			response.Code = "standby"
 		}
-		return response
-	}
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	if ctx.Err() != nil {
-		response.Code = "cancelled"
-		return response
-	}
-	if binary != c.binary {
-		return response
-	}
-	if power := c.power(d); power != "active" {
-		response.Code = "power_state_unavailable"
 		return response
 	}
 	if !c.guard && !strings.EqualFold(d.Protocol, "NVMe") {
@@ -480,7 +501,7 @@ func (c *Collector) Raw(ctx context.Context, id string) diskhealth.RawResponse {
 		args = append(args, "-n", "standby,3,5")
 	}
 	args = append(args, "-d", d.Type, d.Name)
-	data, status, large := c.runner()(ctx, binary, args...)
+	data, status, large := c.runner()(ctx, c.binary, args...)
 	observed, err := Parse(data, d.Name, d.Type, d.Protocol, status)
 	if err != nil || large {
 		return response

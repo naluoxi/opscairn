@@ -23,6 +23,8 @@ Network charts on host and public node detail pages show upload and download rat
 
 **Disk health.** Turn on **Collect disk health** when editing the host. The Agent reads SMART data with smartmontools 7 or later (7.3 or later for ATA disks) on Linux, Windows and macOS. On macOS it can only read built-in NVMe drives.
 
+On Linux and Windows, the Agent checks each device and skips SMART collection for disks it can identify as virtual. Physical drives passed through to a virtual machine remain eligible. Filesystem capacity and usage monitoring continue as usual. If the Agent skips every disk, the disk health list is empty.
+
 ![Disk health table with the health, temperature and reference lifespan of three disks](assets/en/smart.webp)
 
 **Alerts.** Admins enable rules under **Settings → Alert settings**: Agent data timeout, CPU, memory and root disk usage, and SMART health. Every rule starts disabled, and each one can be overridden per host. Notifications go to a webhook with a JSON body you define and a shared token in the `X-OpsCairn-Token` header. A failed delivery is retried twice. Before planned work, put the host into **Maintenance** for 30 minutes, an hour or until a time you choose. Alerts are still recorded, but no notifications are sent.
