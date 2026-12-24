@@ -42,6 +42,7 @@ const (
 	AgentChannel_Execution_FullMethodName        = "/opscairn.agent.v1.AgentChannel/Execution"
 	AgentChannel_SpaceTunnel_FullMethodName      = "/opscairn.agent.v1.AgentChannel/SpaceTunnel"
 	AgentChannel_FetchAgentUpdate_FullMethodName = "/opscairn.agent.v1.AgentChannel/FetchAgentUpdate"
+	AgentChannel_ReverseListen_FullMethodName    = "/opscairn.agent.v1.AgentChannel/ReverseListen"
 )
 
 // AgentChannelClient is the client API for AgentChannel service.
@@ -75,6 +76,8 @@ type AgentChannelClient interface {
 	SpaceTunnel(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[TunnelFrame, TunnelFrame], error)
 	// Only the current authenticated Agent may fetch its assigned archive.
 	FetchAgentUpdate(ctx context.Context, in *UpdateFetch, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error)
+	// Lease control only. Each accepted socket uses its own Tunnel stream.
+	ReverseListen(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ReverseListenRequest, ReverseListenResponse], error)
 }
 
 type agentChannelClient struct {
@@ -215,6 +218,19 @@ func (c *agentChannelClient) FetchAgentUpdate(ctx context.Context, in *UpdateFet
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentChannel_FetchAgentUpdateClient = grpc.ServerStreamingClient[UpdateChunk]
 
+func (c *agentChannelClient) ReverseListen(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ReverseListenRequest, ReverseListenResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentChannel_ServiceDesc.Streams[8], AgentChannel_ReverseListen_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReverseListenRequest, ReverseListenResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentChannel_ReverseListenClient = grpc.BidiStreamingClient[ReverseListenRequest, ReverseListenResponse]
+
 // AgentChannelServer is the server API for AgentChannel service.
 // All implementations must embed UnimplementedAgentChannelServer
 // for forward compatibility.
@@ -246,6 +262,8 @@ type AgentChannelServer interface {
 	SpaceTunnel(grpc.BidiStreamingServer[TunnelFrame, TunnelFrame]) error
 	// Only the current authenticated Agent may fetch its assigned archive.
 	FetchAgentUpdate(*UpdateFetch, grpc.ServerStreamingServer[UpdateChunk]) error
+	// Lease control only. Each accepted socket uses its own Tunnel stream.
+	ReverseListen(grpc.BidiStreamingServer[ReverseListenRequest, ReverseListenResponse]) error
 	mustEmbedUnimplementedAgentChannelServer()
 }
 
@@ -285,6 +303,9 @@ func (UnimplementedAgentChannelServer) SpaceTunnel(grpc.BidiStreamingServer[Tunn
 }
 func (UnimplementedAgentChannelServer) FetchAgentUpdate(*UpdateFetch, grpc.ServerStreamingServer[UpdateChunk]) error {
 	return status.Error(codes.Unimplemented, "method FetchAgentUpdate not implemented")
+}
+func (UnimplementedAgentChannelServer) ReverseListen(grpc.BidiStreamingServer[ReverseListenRequest, ReverseListenResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReverseListen not implemented")
 }
 func (UnimplementedAgentChannelServer) mustEmbedUnimplementedAgentChannelServer() {}
 func (UnimplementedAgentChannelServer) testEmbeddedByValue()                      {}
@@ -403,6 +424,13 @@ func _AgentChannel_FetchAgentUpdate_Handler(srv interface{}, stream grpc.ServerS
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type AgentChannel_FetchAgentUpdateServer = grpc.ServerStreamingServer[UpdateChunk]
 
+func _AgentChannel_ReverseListen_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(AgentChannelServer).ReverseListen(&grpc.GenericServerStream[ReverseListenRequest, ReverseListenResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentChannel_ReverseListenServer = grpc.BidiStreamingServer[ReverseListenRequest, ReverseListenResponse]
+
 // AgentChannel_ServiceDesc is the grpc.ServiceDesc for AgentChannel service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -466,6 +494,12 @@ var AgentChannel_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "FetchAgentUpdate",
 			Handler:       _AgentChannel_FetchAgentUpdate_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "ReverseListen",
+			Handler:       _AgentChannel_ReverseListen_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "agent/v1/agent.proto",

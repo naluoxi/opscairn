@@ -365,6 +365,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}()
 
 	welcome := serverHello()
+	reverse := conn.tunnelCapable && conn.halfCloseCapable && slices.Contains(hello.Capabilities, tcpstream.ReverseCapability)
+	if reverse {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, tcpstream.ReverseCapability)
+	}
 	syncSnapshots := conn.smartCapable && smartLeaseCapable && smartSequenced && slices.Contains(hello.Capabilities, diskhealth.SnapshotSyncCapability)
 	if syncSnapshots {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, diskhealth.SnapshotSyncCapability)
@@ -388,6 +392,12 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}:
 	case <-lifetime.Done():
 		return status.Error(codes.Unauthenticated, "Agent 连接已失效")
+	}
+	if reverse {
+		// Never dispatch a listener ticket ahead of the negotiated capability.
+		s.hub.mu.Lock()
+		conn.reverseCapable = true
+		s.hub.mu.Unlock()
 	}
 	persistCtx, cancelPersistence := context.WithCancel(lifetime)
 	defer cancelPersistence()

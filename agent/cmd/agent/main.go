@@ -475,7 +475,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", tcpstream.HalfCloseCapability, "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", tcpstream.HalfCloseCapability, tcpstream.ReverseCapability, "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。
@@ -516,12 +516,17 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		return err
 	}
 
+	// A reverse listener must stop on loss of either Connect pump even
+	// if the main loop has not observed the transport error yet.
+	reverseCtx, closeListeners := context.WithCancel(streamCtx)
+	defer closeListeners()
 	outCh := make(chan *agentv1.AgentMessage, 8)
 	var compressMonitoring atomic.Bool
 	errCh := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
+		defer closeListeners()
 		for {
 			select {
 			case msg := <-outCh:
@@ -543,6 +548,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 
 	msgCh := make(chan *agentv1.ControlMessage, 16)
 	go func() {
+		defer closeListeners()
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -598,6 +604,8 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		}
 	}
 	var allowUpdates bool
+	var listeners reverseControlLease
+	defer listeners.close()
 	var receiptTimeout <-chan time.Time
 	update := &updateSession{
 		downloads: make(chan downloadEvent, 2),
@@ -689,6 +697,11 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				}
 			case *agentv1.ControlMessage_ServerHello:
 				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
+				if slices.Contains(payload.ServerHello.GetAllowedCapabilities(), tcpstream.ReverseCapability) {
+					listeners.renew(reverseCtx)
+				} else {
+					listeners.close()
+				}
 				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
 				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
@@ -699,6 +712,9 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
+				if ack.GetAccepted() && listeners.ctx != nil {
+					listeners.renew(reverseCtx)
+				}
 				pendingSmart.confirm(msg)
 				systemInfo.confirm(msg)
 				if !ack.GetAccepted() {
@@ -754,6 +770,19 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					}(payload.ExecutionOpen)
 				default:
 					log.Print("Execution channel concurrency limit reached")
+				}
+			case *agentv1.ControlMessage_ReverseListen:
+				if listeners.ctx == nil || listeners.ctx.Err() != nil {
+					continue
+				}
+				select {
+				case tunnelSlots <- struct{}{}:
+					go func(ctx context.Context, ticket *agentv1.ReverseTicket) {
+						defer func() { <-tunnelSlots }()
+						runReverseListener(ctx, client, ticket, tunnelSlots)
+					}(listeners.ctx, payload.ReverseListen)
+				default:
+					log.Print("TCP listener concurrency limit reached")
 				}
 			case *agentv1.ControlMessage_TunnelOpen:
 				select {

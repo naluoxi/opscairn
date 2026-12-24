@@ -14,7 +14,7 @@ import (
 
 func TestUpdateDuringAuthorization(t *testing.T) {
 	for _, mode := range []string{"manual", "reconnect_auto", "offline_reconnect_auto", "reconnect_only"} {
-		for _, kind := range []string{"terminal", "tunnel", "file", "docker", "smart", "execution", "mount"} {
+		for _, kind := range []string{"terminal", "tunnel", "reverse", "file", "docker", "smart", "execution", "mount"} {
 			if mode == "offline_reconnect_auto" && kind == "mount" {
 				// Mounts require a connected generation before entering the guard.
 				continue
@@ -22,7 +22,7 @@ func TestUpdateDuringAuthorization(t *testing.T) {
 			t.Run(mode+"/"+kind, func(t *testing.T) {
 				newConn := func() *agentConn {
 					return &agentConn{
-						agentID: "agent", tunnelCapable: true, filesCapable: true, personalMountCapable: true,
+						agentID: "agent", tunnelCapable: true, reverseCapable: true, filesCapable: true, personalMountCapable: true,
 						dockerCapable: true, smartCapable: true, smartPolicyCapable: true, smartEnabled: true, executionCapable: true,
 						outCh: make(chan *agentv1.ControlMessage, 4), stop: make(chan struct{}),
 					}
@@ -65,6 +65,8 @@ func TestUpdateDuringAuthorization(t *testing.T) {
 					err = h.OpenTerminal("agent", "term", "", 80, 24, false)
 				case "tunnel":
 					_, err = h.DialTCP(ctx, "agent", "127.0.0.1", 22)
+				case "reverse":
+					_, err = h.ListenTCP(ctx, "agent", "127.0.0.1", 8080)
 				case "file":
 					_, err = h.OpenFiles(ctx, "agent")
 				case "docker":

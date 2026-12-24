@@ -144,6 +144,110 @@ func (PersonalMountAction) EnumDescriptor() ([]byte, []int) {
 	return file_agent_v1_agent_proto_rawDescGZIP(), []int{1}
 }
 
+type ReverseListenRequest_Signal int32
+
+const (
+	ReverseListenRequest_SIGNAL_UNSPECIFIED ReverseListenRequest_Signal = 0
+	ReverseListenRequest_SIGNAL_READY       ReverseListenRequest_Signal = 1
+	ReverseListenRequest_SIGNAL_RENEW       ReverseListenRequest_Signal = 2
+	ReverseListenRequest_SIGNAL_CLOSED      ReverseListenRequest_Signal = 6
+)
+
+// Enum value maps for ReverseListenRequest_Signal.
+var (
+	ReverseListenRequest_Signal_name = map[int32]string{
+		0: "SIGNAL_UNSPECIFIED",
+		1: "SIGNAL_READY",
+		2: "SIGNAL_RENEW",
+		6: "SIGNAL_CLOSED",
+	}
+	ReverseListenRequest_Signal_value = map[string]int32{
+		"SIGNAL_UNSPECIFIED": 0,
+		"SIGNAL_READY":       1,
+		"SIGNAL_RENEW":       2,
+		"SIGNAL_CLOSED":      6,
+	}
+)
+
+func (x ReverseListenRequest_Signal) Enum() *ReverseListenRequest_Signal {
+	p := new(ReverseListenRequest_Signal)
+	*p = x
+	return p
+}
+
+func (x ReverseListenRequest_Signal) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReverseListenRequest_Signal) Descriptor() protoreflect.EnumDescriptor {
+	return file_agent_v1_agent_proto_enumTypes[2].Descriptor()
+}
+
+func (ReverseListenRequest_Signal) Type() protoreflect.EnumType {
+	return &file_agent_v1_agent_proto_enumTypes[2]
+}
+
+func (x ReverseListenRequest_Signal) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReverseListenRequest_Signal.Descriptor instead.
+func (ReverseListenRequest_Signal) EnumDescriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{40, 0}
+}
+
+type ReverseListenResponse_Signal int32
+
+const (
+	ReverseListenResponse_SIGNAL_UNSPECIFIED ReverseListenResponse_Signal = 0
+	ReverseListenResponse_SIGNAL_ACTIVE      ReverseListenResponse_Signal = 3
+	ReverseListenResponse_SIGNAL_BUSY        ReverseListenResponse_Signal = 4
+	ReverseListenResponse_SIGNAL_STOP        ReverseListenResponse_Signal = 5
+)
+
+// Enum value maps for ReverseListenResponse_Signal.
+var (
+	ReverseListenResponse_Signal_name = map[int32]string{
+		0: "SIGNAL_UNSPECIFIED",
+		3: "SIGNAL_ACTIVE",
+		4: "SIGNAL_BUSY",
+		5: "SIGNAL_STOP",
+	}
+	ReverseListenResponse_Signal_value = map[string]int32{
+		"SIGNAL_UNSPECIFIED": 0,
+		"SIGNAL_ACTIVE":      3,
+		"SIGNAL_BUSY":        4,
+		"SIGNAL_STOP":        5,
+	}
+)
+
+func (x ReverseListenResponse_Signal) Enum() *ReverseListenResponse_Signal {
+	p := new(ReverseListenResponse_Signal)
+	*p = x
+	return p
+}
+
+func (x ReverseListenResponse_Signal) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReverseListenResponse_Signal) Descriptor() protoreflect.EnumDescriptor {
+	return file_agent_v1_agent_proto_enumTypes[3].Descriptor()
+}
+
+func (ReverseListenResponse_Signal) Type() protoreflect.EnumType {
+	return &file_agent_v1_agent_proto_enumTypes[3]
+}
+
+func (x ReverseListenResponse_Signal) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReverseListenResponse_Signal.Descriptor instead.
+func (ReverseListenResponse_Signal) EnumDescriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{41, 0}
+}
+
 type EnrollRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	EnrollmentToken string                 `protobuf:"bytes,1,opt,name=enrollment_token,json=enrollmentToken,proto3" json:"enrollment_token,omitempty"`
@@ -708,6 +812,7 @@ type ControlMessage struct {
 	//	*ControlMessage_SmartPolicy
 	//	*ControlMessage_SmartLease
 	//	*ControlMessage_Update
+	//	*ControlMessage_ReverseListen
 	Payload       isControlMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -901,6 +1006,15 @@ func (x *ControlMessage) GetUpdate() *UpdateCommand {
 	return nil
 }
 
+func (x *ControlMessage) GetReverseListen() *ReverseTicket {
+	if x != nil {
+		if x, ok := x.Payload.(*ControlMessage_ReverseListen); ok {
+			return x.ReverseListen
+		}
+	}
+	return nil
+}
+
 type isControlMessage_Payload interface {
 	isControlMessage_Payload()
 }
@@ -969,6 +1083,11 @@ type ControlMessage_Update struct {
 	Update *UpdateCommand `protobuf:"bytes,17,opt,name=update,proto3,oneof"`
 }
 
+type ControlMessage_ReverseListen struct {
+	// Only after negotiating tcp-listen-v1 on this Connect generation.
+	ReverseListen *ReverseTicket `protobuf:"bytes,18,opt,name=reverse_listen,json=reverseListen,proto3,oneof"`
+}
+
 func (*ControlMessage_ServerHello) isControlMessage_Payload() {}
 
 func (*ControlMessage_Ack) isControlMessage_Payload() {}
@@ -1000,6 +1119,8 @@ func (*ControlMessage_SmartPolicy) isControlMessage_Payload() {}
 func (*ControlMessage_SmartLease) isControlMessage_Payload() {}
 
 func (*ControlMessage_Update) isControlMessage_Payload() {}
+
+func (*ControlMessage_ReverseListen) isControlMessage_Payload() {}
 
 // AgentHello 必须是 Connect 的第一条消息：协商版本与能力。
 // 自报能力还受控制端允许范围约束，不能因自报即获得执行权限。
@@ -3523,6 +3644,316 @@ func (x *UpdateChunk) GetData() []byte {
 	return nil
 }
 
+// Single-use admission for a listener (on Connect) or one accepted TCP socket
+// (on the listener's own authenticated ReverseListen stream).
+type ReverseTicket struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseTicket) Reset() {
+	*x = ReverseTicket{}
+	mi := &file_agent_v1_agent_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseTicket) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseTicket) ProtoMessage() {}
+
+func (x *ReverseTicket) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseTicket.ProtoReflect.Descriptor instead.
+func (*ReverseTicket) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ReverseTicket) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ReverseTicket) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type ReverseEndpoint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"` // Explicit unzoned IPv4 or IPv6 literal.
+	Port          uint32                 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`      // 1..65535.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseEndpoint) Reset() {
+	*x = ReverseEndpoint{}
+	mi := &file_agent_v1_agent_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseEndpoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseEndpoint) ProtoMessage() {}
+
+func (x *ReverseEndpoint) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseEndpoint.ProtoReflect.Descriptor instead.
+func (*ReverseEndpoint) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ReverseEndpoint) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *ReverseEndpoint) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+// Agent requests are strictly serialized:
+//
+//	ticket -> bind endpoint, READY -> ACTIVE, RENEW -> ACTIVE,
+//	peer endpoint -> child ticket or BUSY.
+//
+// The Panel can send STOP asynchronously. CLOSED confirms socket teardown.
+// No data, listener or ticket survives a lease expiry or Connect replacement.
+type ReverseListenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Payload:
+	//
+	//	*ReverseListenRequest_Ticket
+	//	*ReverseListenRequest_Peer
+	//	*ReverseListenRequest_State
+	Payload       isReverseListenRequest_Payload `protobuf_oneof:"payload"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseListenRequest) Reset() {
+	*x = ReverseListenRequest{}
+	mi := &file_agent_v1_agent_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseListenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseListenRequest) ProtoMessage() {}
+
+func (x *ReverseListenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseListenRequest.ProtoReflect.Descriptor instead.
+func (*ReverseListenRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ReverseListenRequest) GetPayload() isReverseListenRequest_Payload {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *ReverseListenRequest) GetTicket() *ReverseTicket {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenRequest_Ticket); ok {
+			return x.Ticket
+		}
+	}
+	return nil
+}
+
+func (x *ReverseListenRequest) GetPeer() *ReverseEndpoint {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenRequest_Peer); ok {
+			return x.Peer
+		}
+	}
+	return nil
+}
+
+func (x *ReverseListenRequest) GetState() ReverseListenRequest_Signal {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenRequest_State); ok {
+			return x.State
+		}
+	}
+	return ReverseListenRequest_SIGNAL_UNSPECIFIED
+}
+
+type isReverseListenRequest_Payload interface {
+	isReverseListenRequest_Payload()
+}
+
+type ReverseListenRequest_Ticket struct {
+	Ticket *ReverseTicket `protobuf:"bytes,1,opt,name=ticket,proto3,oneof"`
+}
+
+type ReverseListenRequest_Peer struct {
+	Peer *ReverseEndpoint `protobuf:"bytes,2,opt,name=peer,proto3,oneof"` // Originator metadata only, never a dial target.
+}
+
+type ReverseListenRequest_State struct {
+	State ReverseListenRequest_Signal `protobuf:"varint,3,opt,name=state,proto3,enum=opscairn.agent.v1.ReverseListenRequest_Signal,oneof"`
+}
+
+func (*ReverseListenRequest_Ticket) isReverseListenRequest_Payload() {}
+
+func (*ReverseListenRequest_Peer) isReverseListenRequest_Payload() {}
+
+func (*ReverseListenRequest_State) isReverseListenRequest_Payload() {}
+
+// Signals in opposite directions have distinct wire values.
+type ReverseListenResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Payload:
+	//
+	//	*ReverseListenResponse_Child
+	//	*ReverseListenResponse_Bind
+	//	*ReverseListenResponse_State
+	Payload       isReverseListenResponse_Payload `protobuf_oneof:"payload"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseListenResponse) Reset() {
+	*x = ReverseListenResponse{}
+	mi := &file_agent_v1_agent_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseListenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseListenResponse) ProtoMessage() {}
+
+func (x *ReverseListenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseListenResponse.ProtoReflect.Descriptor instead.
+func (*ReverseListenResponse) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *ReverseListenResponse) GetPayload() isReverseListenResponse_Payload {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *ReverseListenResponse) GetChild() *ReverseTicket {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenResponse_Child); ok {
+			return x.Child
+		}
+	}
+	return nil
+}
+
+func (x *ReverseListenResponse) GetBind() *ReverseEndpoint {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenResponse_Bind); ok {
+			return x.Bind
+		}
+	}
+	return nil
+}
+
+func (x *ReverseListenResponse) GetState() ReverseListenResponse_Signal {
+	if x != nil {
+		if x, ok := x.Payload.(*ReverseListenResponse_State); ok {
+			return x.State
+		}
+	}
+	return ReverseListenResponse_SIGNAL_UNSPECIFIED
+}
+
+type isReverseListenResponse_Payload interface {
+	isReverseListenResponse_Payload()
+}
+
+type ReverseListenResponse_Child struct {
+	Child *ReverseTicket `protobuf:"bytes,1,opt,name=child,proto3,oneof"` // Authorizes exactly one new Tunnel RPC.
+}
+
+type ReverseListenResponse_Bind struct {
+	Bind *ReverseEndpoint `protobuf:"bytes,2,opt,name=bind,proto3,oneof"`
+}
+
+type ReverseListenResponse_State struct {
+	State ReverseListenResponse_Signal `protobuf:"varint,3,opt,name=state,proto3,enum=opscairn.agent.v1.ReverseListenResponse_Signal,oneof"`
+}
+
+func (*ReverseListenResponse_Child) isReverseListenResponse_Payload() {}
+
+func (*ReverseListenResponse_Bind) isReverseListenResponse_Payload() {}
+
+func (*ReverseListenResponse_State) isReverseListenResponse_Payload() {}
+
 var File_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_agent_v1_agent_proto_rawDesc = "" +
@@ -3564,7 +3995,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x06update\x18\f \x01(\v2\x1f.opscairn.agent.v1.UpdateReportH\x00R\x06update\x12#\n" +
 	"\fmetrics_zstd\x18\r \x01(\fH\x00R\vmetricsZstd\x120\n" +
 	"\x13smart_snapshot_zstd\x18\x0e \x01(\fH\x00R\x11smartSnapshotZstdB\t\n" +
-	"\apayload\"\xf6\b\n" +
+	"\apayload\"\xc1\t\n" +
 	"\x0eControlMessage\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x12C\n" +
 	"\fserver_hello\x18\x02 \x01(\v2\x1e.opscairn.agent.v1.ServerHelloH\x00R\vserverHello\x12*\n" +
@@ -3587,7 +4018,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\fsmart_policy\x18\x0f \x01(\v2\x1e.opscairn.agent.v1.SmartPolicyH\x00R\vsmartPolicy\x12@\n" +
 	"\vsmart_lease\x18\x10 \x01(\v2\x1d.opscairn.agent.v1.SmartLeaseH\x00R\n" +
 	"smartLease\x12:\n" +
-	"\x06update\x18\x11 \x01(\v2 .opscairn.agent.v1.UpdateCommandH\x00R\x06updateB\t\n" +
+	"\x06update\x18\x11 \x01(\v2 .opscairn.agent.v1.UpdateCommandH\x00R\x06update\x12I\n" +
+	"\x0ereverse_listen\x18\x12 \x01(\v2 .opscairn.agent.v1.ReverseTicketH\x00R\rreverseListenB\t\n" +
 	"\apayload\"\xc0\x02\n" +
 	"\n" +
 	"AgentHello\x12\x19\n" +
@@ -3832,7 +4264,34 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\binstance\x18\x03 \x01(\tR\binstance\"9\n" +
 	"\vUpdateChunk\x12\x16\n" +
 	"\x06offset\x18\x01 \x01(\x03R\x06offset\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data*\x93\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"D\n" +
+	"\rReverseTicket\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\"?\n" +
+	"\x0fReverseEndpoint\x12\x18\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x12\n" +
+	"\x04port\x18\x02 \x01(\rR\x04port\"\xb8\x02\n" +
+	"\x14ReverseListenRequest\x12:\n" +
+	"\x06ticket\x18\x01 \x01(\v2 .opscairn.agent.v1.ReverseTicketH\x00R\x06ticket\x128\n" +
+	"\x04peer\x18\x02 \x01(\v2\".opscairn.agent.v1.ReverseEndpointH\x00R\x04peer\x12F\n" +
+	"\x05state\x18\x03 \x01(\x0e2..opscairn.agent.v1.ReverseListenRequest.SignalH\x00R\x05state\"W\n" +
+	"\x06Signal\x12\x16\n" +
+	"\x12SIGNAL_UNSPECIFIED\x10\x00\x12\x10\n" +
+	"\fSIGNAL_READY\x10\x01\x12\x10\n" +
+	"\fSIGNAL_RENEW\x10\x02\x12\x11\n" +
+	"\rSIGNAL_CLOSED\x10\x06B\t\n" +
+	"\apayload\"\xb6\x02\n" +
+	"\x15ReverseListenResponse\x128\n" +
+	"\x05child\x18\x01 \x01(\v2 .opscairn.agent.v1.ReverseTicketH\x00R\x05child\x128\n" +
+	"\x04bind\x18\x02 \x01(\v2\".opscairn.agent.v1.ReverseEndpointH\x00R\x04bind\x12G\n" +
+	"\x05state\x18\x03 \x01(\x0e2/.opscairn.agent.v1.ReverseListenResponse.SignalH\x00R\x05state\"U\n" +
+	"\x06Signal\x12\x16\n" +
+	"\x12SIGNAL_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rSIGNAL_ACTIVE\x10\x03\x12\x0f\n" +
+	"\vSIGNAL_BUSY\x10\x04\x12\x0f\n" +
+	"\vSIGNAL_STOP\x10\x05B\t\n" +
+	"\apayload*\x93\x01\n" +
 	"\vNetworkRole\x12\x1c\n" +
 	"\x18NETWORK_ROLE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13NETWORK_ROLE_UPLINK\x10\x01\x12\x18\n" +
@@ -3844,7 +4303,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x1bPERSONAL_MOUNT_ACTION_START\x10\x01\x12\x1f\n" +
 	"\x1bPERSONAL_MOUNT_ACTION_RENEW\x10\x02\x12\x1e\n" +
 	"\x1aPERSONAL_MOUNT_ACTION_STOP\x10\x03\x12 \n" +
-	"\x1cPERSONAL_MOUNT_ACTION_STATUS\x10\x042\xcd\x06\n" +
+	"\x1cPERSONAL_MOUNT_ACTION_STATUS\x10\x042\xb5\a\n" +
 	"\fAgentChannel\x12M\n" +
 	"\x06Enroll\x12 .opscairn.agent.v1.EnrollRequest\x1a!.opscairn.agent.v1.EnrollResponse\x12k\n" +
 	"\x10RenewCertificate\x12*.opscairn.agent.v1.RenewCertificateRequest\x1a+.opscairn.agent.v1.RenewCertificateResponse\x12Q\n" +
@@ -3855,7 +4314,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Smart\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12O\n" +
 	"\tExecution\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12Q\n" +
 	"\vSpaceTunnel\x12\x1e.opscairn.agent.v1.TunnelFrame\x1a\x1e.opscairn.agent.v1.TunnelFrame(\x010\x01\x12T\n" +
-	"\x10FetchAgentUpdate\x12\x1e.opscairn.agent.v1.UpdateFetch\x1a\x1e.opscairn.agent.v1.UpdateChunk0\x01B4Z2github.com/naluoxi/opscairn/proto/agent/v1;agentv1b\x06proto3"
+	"\x10FetchAgentUpdate\x12\x1e.opscairn.agent.v1.UpdateFetch\x1a\x1e.opscairn.agent.v1.UpdateChunk0\x01\x12f\n" +
+	"\rReverseListen\x12'.opscairn.agent.v1.ReverseListenRequest\x1a(.opscairn.agent.v1.ReverseListenResponse(\x010\x01B4Z2github.com/naluoxi/opscairn/proto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -3869,114 +4329,129 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_agent_v1_agent_proto_rawDescData
 }
 
-var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_agent_v1_agent_proto_goTypes = []any{
-	(NetworkRole)(0),                 // 0: opscairn.agent.v1.NetworkRole
-	(PersonalMountAction)(0),         // 1: opscairn.agent.v1.PersonalMountAction
-	(*EnrollRequest)(nil),            // 2: opscairn.agent.v1.EnrollRequest
-	(*EnrollResponse)(nil),           // 3: opscairn.agent.v1.EnrollResponse
-	(*RenewCertificateRequest)(nil),  // 4: opscairn.agent.v1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil), // 5: opscairn.agent.v1.RenewCertificateResponse
-	(*AgentMessage)(nil),             // 6: opscairn.agent.v1.AgentMessage
-	(*ControlMessage)(nil),           // 7: opscairn.agent.v1.ControlMessage
-	(*AgentHello)(nil),               // 8: opscairn.agent.v1.AgentHello
-	(*Heartbeat)(nil),                // 9: opscairn.agent.v1.Heartbeat
-	(*HostMetrics)(nil),              // 10: opscairn.agent.v1.HostMetrics
-	(*HostDetails)(nil),              // 11: opscairn.agent.v1.HostDetails
-	(*SystemInfo)(nil),               // 12: opscairn.agent.v1.SystemInfo
-	(*MemoryStats)(nil),              // 13: opscairn.agent.v1.MemoryStats
-	(*DiskStats)(nil),                // 14: opscairn.agent.v1.DiskStats
-	(*NetworkStats)(nil),             // 15: opscairn.agent.v1.NetworkStats
-	(*NetworkUplinkStats)(nil),       // 16: opscairn.agent.v1.NetworkUplinkStats
-	(*LoadStats)(nil),                // 17: opscairn.agent.v1.LoadStats
-	(*ServerHello)(nil),              // 18: opscairn.agent.v1.ServerHello
-	(*Ack)(nil),                      // 19: opscairn.agent.v1.Ack
-	(*TerminalOpen)(nil),             // 20: opscairn.agent.v1.TerminalOpen
-	(*TerminalInput)(nil),            // 21: opscairn.agent.v1.TerminalInput
-	(*TerminalResize)(nil),           // 22: opscairn.agent.v1.TerminalResize
-	(*TerminalClose)(nil),            // 23: opscairn.agent.v1.TerminalClose
-	(*TerminalOutput)(nil),           // 24: opscairn.agent.v1.TerminalOutput
-	(*TerminalClosed)(nil),           // 25: opscairn.agent.v1.TerminalClosed
-	(*TunnelOpen)(nil),               // 26: opscairn.agent.v1.TunnelOpen
-	(*TunnelFrame)(nil),              // 27: opscairn.agent.v1.TunnelFrame
-	(*PersonalMountCommand)(nil),     // 28: opscairn.agent.v1.PersonalMountCommand
-	(*PersonalMountStatus)(nil),      // 29: opscairn.agent.v1.PersonalMountStatus
-	(*FileOpen)(nil),                 // 30: opscairn.agent.v1.FileOpen
-	(*TerminalProbe)(nil),            // 31: opscairn.agent.v1.TerminalProbe
-	(*SmartPolicy)(nil),              // 32: opscairn.agent.v1.SmartPolicy
-	(*SmartPolicyState)(nil),         // 33: opscairn.agent.v1.SmartPolicyState
-	(*SmartLeaseRequest)(nil),        // 34: opscairn.agent.v1.SmartLeaseRequest
-	(*SmartLease)(nil),               // 35: opscairn.agent.v1.SmartLease
-	(*UpdateCommand)(nil),            // 36: opscairn.agent.v1.UpdateCommand
-	(*UpdateReport)(nil),             // 37: opscairn.agent.v1.UpdateReport
-	(*UpdateFetch)(nil),              // 38: opscairn.agent.v1.UpdateFetch
-	(*UpdateChunk)(nil),              // 39: opscairn.agent.v1.UpdateChunk
+	(NetworkRole)(0),                  // 0: opscairn.agent.v1.NetworkRole
+	(PersonalMountAction)(0),          // 1: opscairn.agent.v1.PersonalMountAction
+	(ReverseListenRequest_Signal)(0),  // 2: opscairn.agent.v1.ReverseListenRequest.Signal
+	(ReverseListenResponse_Signal)(0), // 3: opscairn.agent.v1.ReverseListenResponse.Signal
+	(*EnrollRequest)(nil),             // 4: opscairn.agent.v1.EnrollRequest
+	(*EnrollResponse)(nil),            // 5: opscairn.agent.v1.EnrollResponse
+	(*RenewCertificateRequest)(nil),   // 6: opscairn.agent.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil),  // 7: opscairn.agent.v1.RenewCertificateResponse
+	(*AgentMessage)(nil),              // 8: opscairn.agent.v1.AgentMessage
+	(*ControlMessage)(nil),            // 9: opscairn.agent.v1.ControlMessage
+	(*AgentHello)(nil),                // 10: opscairn.agent.v1.AgentHello
+	(*Heartbeat)(nil),                 // 11: opscairn.agent.v1.Heartbeat
+	(*HostMetrics)(nil),               // 12: opscairn.agent.v1.HostMetrics
+	(*HostDetails)(nil),               // 13: opscairn.agent.v1.HostDetails
+	(*SystemInfo)(nil),                // 14: opscairn.agent.v1.SystemInfo
+	(*MemoryStats)(nil),               // 15: opscairn.agent.v1.MemoryStats
+	(*DiskStats)(nil),                 // 16: opscairn.agent.v1.DiskStats
+	(*NetworkStats)(nil),              // 17: opscairn.agent.v1.NetworkStats
+	(*NetworkUplinkStats)(nil),        // 18: opscairn.agent.v1.NetworkUplinkStats
+	(*LoadStats)(nil),                 // 19: opscairn.agent.v1.LoadStats
+	(*ServerHello)(nil),               // 20: opscairn.agent.v1.ServerHello
+	(*Ack)(nil),                       // 21: opscairn.agent.v1.Ack
+	(*TerminalOpen)(nil),              // 22: opscairn.agent.v1.TerminalOpen
+	(*TerminalInput)(nil),             // 23: opscairn.agent.v1.TerminalInput
+	(*TerminalResize)(nil),            // 24: opscairn.agent.v1.TerminalResize
+	(*TerminalClose)(nil),             // 25: opscairn.agent.v1.TerminalClose
+	(*TerminalOutput)(nil),            // 26: opscairn.agent.v1.TerminalOutput
+	(*TerminalClosed)(nil),            // 27: opscairn.agent.v1.TerminalClosed
+	(*TunnelOpen)(nil),                // 28: opscairn.agent.v1.TunnelOpen
+	(*TunnelFrame)(nil),               // 29: opscairn.agent.v1.TunnelFrame
+	(*PersonalMountCommand)(nil),      // 30: opscairn.agent.v1.PersonalMountCommand
+	(*PersonalMountStatus)(nil),       // 31: opscairn.agent.v1.PersonalMountStatus
+	(*FileOpen)(nil),                  // 32: opscairn.agent.v1.FileOpen
+	(*TerminalProbe)(nil),             // 33: opscairn.agent.v1.TerminalProbe
+	(*SmartPolicy)(nil),               // 34: opscairn.agent.v1.SmartPolicy
+	(*SmartPolicyState)(nil),          // 35: opscairn.agent.v1.SmartPolicyState
+	(*SmartLeaseRequest)(nil),         // 36: opscairn.agent.v1.SmartLeaseRequest
+	(*SmartLease)(nil),                // 37: opscairn.agent.v1.SmartLease
+	(*UpdateCommand)(nil),             // 38: opscairn.agent.v1.UpdateCommand
+	(*UpdateReport)(nil),              // 39: opscairn.agent.v1.UpdateReport
+	(*UpdateFetch)(nil),               // 40: opscairn.agent.v1.UpdateFetch
+	(*UpdateChunk)(nil),               // 41: opscairn.agent.v1.UpdateChunk
+	(*ReverseTicket)(nil),             // 42: opscairn.agent.v1.ReverseTicket
+	(*ReverseEndpoint)(nil),           // 43: opscairn.agent.v1.ReverseEndpoint
+	(*ReverseListenRequest)(nil),      // 44: opscairn.agent.v1.ReverseListenRequest
+	(*ReverseListenResponse)(nil),     // 45: opscairn.agent.v1.ReverseListenResponse
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
-	18, // 0: opscairn.agent.v1.EnrollResponse.server_hello:type_name -> opscairn.agent.v1.ServerHello
-	8,  // 1: opscairn.agent.v1.AgentMessage.hello:type_name -> opscairn.agent.v1.AgentHello
-	9,  // 2: opscairn.agent.v1.AgentMessage.heartbeat:type_name -> opscairn.agent.v1.Heartbeat
-	10, // 3: opscairn.agent.v1.AgentMessage.metrics:type_name -> opscairn.agent.v1.HostMetrics
-	24, // 4: opscairn.agent.v1.AgentMessage.terminal_output:type_name -> opscairn.agent.v1.TerminalOutput
-	25, // 5: opscairn.agent.v1.AgentMessage.terminal_closed:type_name -> opscairn.agent.v1.TerminalClosed
-	31, // 6: opscairn.agent.v1.AgentMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
-	29, // 7: opscairn.agent.v1.AgentMessage.personal_mount_status:type_name -> opscairn.agent.v1.PersonalMountStatus
-	33, // 8: opscairn.agent.v1.AgentMessage.smart_policy_state:type_name -> opscairn.agent.v1.SmartPolicyState
-	34, // 9: opscairn.agent.v1.AgentMessage.smart_lease_request:type_name -> opscairn.agent.v1.SmartLeaseRequest
-	37, // 10: opscairn.agent.v1.AgentMessage.update:type_name -> opscairn.agent.v1.UpdateReport
-	18, // 11: opscairn.agent.v1.ControlMessage.server_hello:type_name -> opscairn.agent.v1.ServerHello
-	19, // 12: opscairn.agent.v1.ControlMessage.ack:type_name -> opscairn.agent.v1.Ack
-	20, // 13: opscairn.agent.v1.ControlMessage.terminal_open:type_name -> opscairn.agent.v1.TerminalOpen
-	21, // 14: opscairn.agent.v1.ControlMessage.terminal_input:type_name -> opscairn.agent.v1.TerminalInput
-	22, // 15: opscairn.agent.v1.ControlMessage.terminal_resize:type_name -> opscairn.agent.v1.TerminalResize
-	23, // 16: opscairn.agent.v1.ControlMessage.terminal_close:type_name -> opscairn.agent.v1.TerminalClose
-	26, // 17: opscairn.agent.v1.ControlMessage.tunnel_open:type_name -> opscairn.agent.v1.TunnelOpen
-	30, // 18: opscairn.agent.v1.ControlMessage.file_open:type_name -> opscairn.agent.v1.FileOpen
-	31, // 19: opscairn.agent.v1.ControlMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
-	30, // 20: opscairn.agent.v1.ControlMessage.execution_open:type_name -> opscairn.agent.v1.FileOpen
-	28, // 21: opscairn.agent.v1.ControlMessage.personal_mount:type_name -> opscairn.agent.v1.PersonalMountCommand
-	30, // 22: opscairn.agent.v1.ControlMessage.docker_open:type_name -> opscairn.agent.v1.FileOpen
-	30, // 23: opscairn.agent.v1.ControlMessage.smart_open:type_name -> opscairn.agent.v1.FileOpen
-	32, // 24: opscairn.agent.v1.ControlMessage.smart_policy:type_name -> opscairn.agent.v1.SmartPolicy
-	35, // 25: opscairn.agent.v1.ControlMessage.smart_lease:type_name -> opscairn.agent.v1.SmartLease
-	36, // 26: opscairn.agent.v1.ControlMessage.update:type_name -> opscairn.agent.v1.UpdateCommand
-	37, // 27: opscairn.agent.v1.AgentHello.update:type_name -> opscairn.agent.v1.UpdateReport
-	11, // 28: opscairn.agent.v1.HostMetrics.details:type_name -> opscairn.agent.v1.HostDetails
-	12, // 29: opscairn.agent.v1.HostDetails.system:type_name -> opscairn.agent.v1.SystemInfo
-	13, // 30: opscairn.agent.v1.HostDetails.memory:type_name -> opscairn.agent.v1.MemoryStats
-	13, // 31: opscairn.agent.v1.HostDetails.swap:type_name -> opscairn.agent.v1.MemoryStats
-	14, // 32: opscairn.agent.v1.HostDetails.disks:type_name -> opscairn.agent.v1.DiskStats
-	15, // 33: opscairn.agent.v1.HostDetails.networks:type_name -> opscairn.agent.v1.NetworkStats
-	17, // 34: opscairn.agent.v1.HostDetails.load:type_name -> opscairn.agent.v1.LoadStats
-	16, // 35: opscairn.agent.v1.HostDetails.network_uplinks:type_name -> opscairn.agent.v1.NetworkUplinkStats
-	0,  // 36: opscairn.agent.v1.NetworkStats.role:type_name -> opscairn.agent.v1.NetworkRole
-	1,  // 37: opscairn.agent.v1.PersonalMountCommand.action:type_name -> opscairn.agent.v1.PersonalMountAction
-	2,  // 38: opscairn.agent.v1.AgentChannel.Enroll:input_type -> opscairn.agent.v1.EnrollRequest
-	4,  // 39: opscairn.agent.v1.AgentChannel.RenewCertificate:input_type -> opscairn.agent.v1.RenewCertificateRequest
-	6,  // 40: opscairn.agent.v1.AgentChannel.Connect:input_type -> opscairn.agent.v1.AgentMessage
-	27, // 41: opscairn.agent.v1.AgentChannel.Tunnel:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 42: opscairn.agent.v1.AgentChannel.Files:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 43: opscairn.agent.v1.AgentChannel.Docker:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 44: opscairn.agent.v1.AgentChannel.Smart:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 45: opscairn.agent.v1.AgentChannel.Execution:input_type -> opscairn.agent.v1.TunnelFrame
-	27, // 46: opscairn.agent.v1.AgentChannel.SpaceTunnel:input_type -> opscairn.agent.v1.TunnelFrame
-	38, // 47: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:input_type -> opscairn.agent.v1.UpdateFetch
-	3,  // 48: opscairn.agent.v1.AgentChannel.Enroll:output_type -> opscairn.agent.v1.EnrollResponse
-	5,  // 49: opscairn.agent.v1.AgentChannel.RenewCertificate:output_type -> opscairn.agent.v1.RenewCertificateResponse
-	7,  // 50: opscairn.agent.v1.AgentChannel.Connect:output_type -> opscairn.agent.v1.ControlMessage
-	27, // 51: opscairn.agent.v1.AgentChannel.Tunnel:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 52: opscairn.agent.v1.AgentChannel.Files:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 53: opscairn.agent.v1.AgentChannel.Docker:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 54: opscairn.agent.v1.AgentChannel.Smart:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 55: opscairn.agent.v1.AgentChannel.Execution:output_type -> opscairn.agent.v1.TunnelFrame
-	27, // 56: opscairn.agent.v1.AgentChannel.SpaceTunnel:output_type -> opscairn.agent.v1.TunnelFrame
-	39, // 57: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:output_type -> opscairn.agent.v1.UpdateChunk
-	48, // [48:58] is the sub-list for method output_type
-	38, // [38:48] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	20, // 0: opscairn.agent.v1.EnrollResponse.server_hello:type_name -> opscairn.agent.v1.ServerHello
+	10, // 1: opscairn.agent.v1.AgentMessage.hello:type_name -> opscairn.agent.v1.AgentHello
+	11, // 2: opscairn.agent.v1.AgentMessage.heartbeat:type_name -> opscairn.agent.v1.Heartbeat
+	12, // 3: opscairn.agent.v1.AgentMessage.metrics:type_name -> opscairn.agent.v1.HostMetrics
+	26, // 4: opscairn.agent.v1.AgentMessage.terminal_output:type_name -> opscairn.agent.v1.TerminalOutput
+	27, // 5: opscairn.agent.v1.AgentMessage.terminal_closed:type_name -> opscairn.agent.v1.TerminalClosed
+	33, // 6: opscairn.agent.v1.AgentMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
+	31, // 7: opscairn.agent.v1.AgentMessage.personal_mount_status:type_name -> opscairn.agent.v1.PersonalMountStatus
+	35, // 8: opscairn.agent.v1.AgentMessage.smart_policy_state:type_name -> opscairn.agent.v1.SmartPolicyState
+	36, // 9: opscairn.agent.v1.AgentMessage.smart_lease_request:type_name -> opscairn.agent.v1.SmartLeaseRequest
+	39, // 10: opscairn.agent.v1.AgentMessage.update:type_name -> opscairn.agent.v1.UpdateReport
+	20, // 11: opscairn.agent.v1.ControlMessage.server_hello:type_name -> opscairn.agent.v1.ServerHello
+	21, // 12: opscairn.agent.v1.ControlMessage.ack:type_name -> opscairn.agent.v1.Ack
+	22, // 13: opscairn.agent.v1.ControlMessage.terminal_open:type_name -> opscairn.agent.v1.TerminalOpen
+	23, // 14: opscairn.agent.v1.ControlMessage.terminal_input:type_name -> opscairn.agent.v1.TerminalInput
+	24, // 15: opscairn.agent.v1.ControlMessage.terminal_resize:type_name -> opscairn.agent.v1.TerminalResize
+	25, // 16: opscairn.agent.v1.ControlMessage.terminal_close:type_name -> opscairn.agent.v1.TerminalClose
+	28, // 17: opscairn.agent.v1.ControlMessage.tunnel_open:type_name -> opscairn.agent.v1.TunnelOpen
+	32, // 18: opscairn.agent.v1.ControlMessage.file_open:type_name -> opscairn.agent.v1.FileOpen
+	33, // 19: opscairn.agent.v1.ControlMessage.terminal_probe:type_name -> opscairn.agent.v1.TerminalProbe
+	32, // 20: opscairn.agent.v1.ControlMessage.execution_open:type_name -> opscairn.agent.v1.FileOpen
+	30, // 21: opscairn.agent.v1.ControlMessage.personal_mount:type_name -> opscairn.agent.v1.PersonalMountCommand
+	32, // 22: opscairn.agent.v1.ControlMessage.docker_open:type_name -> opscairn.agent.v1.FileOpen
+	32, // 23: opscairn.agent.v1.ControlMessage.smart_open:type_name -> opscairn.agent.v1.FileOpen
+	34, // 24: opscairn.agent.v1.ControlMessage.smart_policy:type_name -> opscairn.agent.v1.SmartPolicy
+	37, // 25: opscairn.agent.v1.ControlMessage.smart_lease:type_name -> opscairn.agent.v1.SmartLease
+	38, // 26: opscairn.agent.v1.ControlMessage.update:type_name -> opscairn.agent.v1.UpdateCommand
+	42, // 27: opscairn.agent.v1.ControlMessage.reverse_listen:type_name -> opscairn.agent.v1.ReverseTicket
+	39, // 28: opscairn.agent.v1.AgentHello.update:type_name -> opscairn.agent.v1.UpdateReport
+	13, // 29: opscairn.agent.v1.HostMetrics.details:type_name -> opscairn.agent.v1.HostDetails
+	14, // 30: opscairn.agent.v1.HostDetails.system:type_name -> opscairn.agent.v1.SystemInfo
+	15, // 31: opscairn.agent.v1.HostDetails.memory:type_name -> opscairn.agent.v1.MemoryStats
+	15, // 32: opscairn.agent.v1.HostDetails.swap:type_name -> opscairn.agent.v1.MemoryStats
+	16, // 33: opscairn.agent.v1.HostDetails.disks:type_name -> opscairn.agent.v1.DiskStats
+	17, // 34: opscairn.agent.v1.HostDetails.networks:type_name -> opscairn.agent.v1.NetworkStats
+	19, // 35: opscairn.agent.v1.HostDetails.load:type_name -> opscairn.agent.v1.LoadStats
+	18, // 36: opscairn.agent.v1.HostDetails.network_uplinks:type_name -> opscairn.agent.v1.NetworkUplinkStats
+	0,  // 37: opscairn.agent.v1.NetworkStats.role:type_name -> opscairn.agent.v1.NetworkRole
+	1,  // 38: opscairn.agent.v1.PersonalMountCommand.action:type_name -> opscairn.agent.v1.PersonalMountAction
+	42, // 39: opscairn.agent.v1.ReverseListenRequest.ticket:type_name -> opscairn.agent.v1.ReverseTicket
+	43, // 40: opscairn.agent.v1.ReverseListenRequest.peer:type_name -> opscairn.agent.v1.ReverseEndpoint
+	2,  // 41: opscairn.agent.v1.ReverseListenRequest.state:type_name -> opscairn.agent.v1.ReverseListenRequest.Signal
+	42, // 42: opscairn.agent.v1.ReverseListenResponse.child:type_name -> opscairn.agent.v1.ReverseTicket
+	43, // 43: opscairn.agent.v1.ReverseListenResponse.bind:type_name -> opscairn.agent.v1.ReverseEndpoint
+	3,  // 44: opscairn.agent.v1.ReverseListenResponse.state:type_name -> opscairn.agent.v1.ReverseListenResponse.Signal
+	4,  // 45: opscairn.agent.v1.AgentChannel.Enroll:input_type -> opscairn.agent.v1.EnrollRequest
+	6,  // 46: opscairn.agent.v1.AgentChannel.RenewCertificate:input_type -> opscairn.agent.v1.RenewCertificateRequest
+	8,  // 47: opscairn.agent.v1.AgentChannel.Connect:input_type -> opscairn.agent.v1.AgentMessage
+	29, // 48: opscairn.agent.v1.AgentChannel.Tunnel:input_type -> opscairn.agent.v1.TunnelFrame
+	29, // 49: opscairn.agent.v1.AgentChannel.Files:input_type -> opscairn.agent.v1.TunnelFrame
+	29, // 50: opscairn.agent.v1.AgentChannel.Docker:input_type -> opscairn.agent.v1.TunnelFrame
+	29, // 51: opscairn.agent.v1.AgentChannel.Smart:input_type -> opscairn.agent.v1.TunnelFrame
+	29, // 52: opscairn.agent.v1.AgentChannel.Execution:input_type -> opscairn.agent.v1.TunnelFrame
+	29, // 53: opscairn.agent.v1.AgentChannel.SpaceTunnel:input_type -> opscairn.agent.v1.TunnelFrame
+	40, // 54: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:input_type -> opscairn.agent.v1.UpdateFetch
+	44, // 55: opscairn.agent.v1.AgentChannel.ReverseListen:input_type -> opscairn.agent.v1.ReverseListenRequest
+	5,  // 56: opscairn.agent.v1.AgentChannel.Enroll:output_type -> opscairn.agent.v1.EnrollResponse
+	7,  // 57: opscairn.agent.v1.AgentChannel.RenewCertificate:output_type -> opscairn.agent.v1.RenewCertificateResponse
+	9,  // 58: opscairn.agent.v1.AgentChannel.Connect:output_type -> opscairn.agent.v1.ControlMessage
+	29, // 59: opscairn.agent.v1.AgentChannel.Tunnel:output_type -> opscairn.agent.v1.TunnelFrame
+	29, // 60: opscairn.agent.v1.AgentChannel.Files:output_type -> opscairn.agent.v1.TunnelFrame
+	29, // 61: opscairn.agent.v1.AgentChannel.Docker:output_type -> opscairn.agent.v1.TunnelFrame
+	29, // 62: opscairn.agent.v1.AgentChannel.Smart:output_type -> opscairn.agent.v1.TunnelFrame
+	29, // 63: opscairn.agent.v1.AgentChannel.Execution:output_type -> opscairn.agent.v1.TunnelFrame
+	29, // 64: opscairn.agent.v1.AgentChannel.SpaceTunnel:output_type -> opscairn.agent.v1.TunnelFrame
+	41, // 65: opscairn.agent.v1.AgentChannel.FetchAgentUpdate:output_type -> opscairn.agent.v1.UpdateChunk
+	45, // 66: opscairn.agent.v1.AgentChannel.ReverseListen:output_type -> opscairn.agent.v1.ReverseListenResponse
+	56, // [56:67] is the sub-list for method output_type
+	45, // [45:56] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -4016,18 +4491,29 @@ func file_agent_v1_agent_proto_init() {
 		(*ControlMessage_SmartPolicy)(nil),
 		(*ControlMessage_SmartLease)(nil),
 		(*ControlMessage_Update)(nil),
+		(*ControlMessage_ReverseListen)(nil),
 	}
 	file_agent_v1_agent_proto_msgTypes[9].OneofWrappers = []any{}
 	file_agent_v1_agent_proto_msgTypes[11].OneofWrappers = []any{}
 	file_agent_v1_agent_proto_msgTypes[13].OneofWrappers = []any{}
 	file_agent_v1_agent_proto_msgTypes[14].OneofWrappers = []any{}
+	file_agent_v1_agent_proto_msgTypes[40].OneofWrappers = []any{
+		(*ReverseListenRequest_Ticket)(nil),
+		(*ReverseListenRequest_Peer)(nil),
+		(*ReverseListenRequest_State)(nil),
+	}
+	file_agent_v1_agent_proto_msgTypes[41].OneofWrappers = []any{
+		(*ReverseListenResponse_Child)(nil),
+		(*ReverseListenResponse_Bind)(nil),
+		(*ReverseListenResponse_State)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   38,
+			NumEnums:      4,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

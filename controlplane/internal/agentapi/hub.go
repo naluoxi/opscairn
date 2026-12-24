@@ -59,6 +59,7 @@ type agentConn struct {
 	identity               *connectionIdentity // armed after registration commits, protected by Hub.mu
 	tunnelCapable          bool
 	halfCloseCapable       bool
+	reverseCapable         bool // protected by Hub.mu, set only after ServerHello is queued
 	personalMountCapable   bool
 	personalMountNamespace bool
 	personalMountDarwin    bool

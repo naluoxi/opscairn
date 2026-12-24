@@ -27,6 +27,7 @@ type pendingTunnel struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	claimed   bool
+	listener  *reverseListener
 	files     bool
 	execution bool
 	personal  bool
@@ -135,29 +136,16 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 			return errors.New("Agent 不支持 TCP 半关闭，请先升级 Agent")
 		}
 		h.mu.Lock()
-		if h.conns[agentID] != agent || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) || len(h.tunnels) >= 64 {
+		if h.conns[agentID] != agent || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) {
 			h.mu.Unlock()
 			return errors.New("Agent 离线、不支持 TCP 转发或通道已满")
 		}
-		count := 0
-		for _, other := range h.tunnels {
-			if other.agent == agent {
-				count++
-			}
-		}
-		if count >= 16 {
-			h.mu.Unlock()
+		pending = &pendingTunnel{agent: agent, token: token, ready: make(chan *tcpstream.Conn, 1), ctx: lifetime, cancel: cancel, files: files, execution: execution, docker: options.docker, smart: options.smart}
+		ok := h.reserveTunnelLocked(id, pending)
+		h.mu.Unlock()
+		if !ok {
 			return errors.New("Agent TCP 通道已满")
 		}
-		pending = &pendingTunnel{agent: agent, token: token, ready: make(chan *tcpstream.Conn, 1), ctx: lifetime, cancel: cancel, files: files, execution: execution, docker: options.docker, smart: options.smart}
-		h.tunnels[id] = pending
-		h.mu.Unlock()
-		go func() {
-			<-lifetime.Done()
-			h.mu.Lock()
-			delete(h.tunnels, id)
-			h.mu.Unlock()
-		}()
 		return agent.sendCtrlContext(admitCtx, message)
 	})
 	stopAdmission()
@@ -181,6 +169,35 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 		cancel()
 		return nil, openCtx.Err()
 	}
+}
+
+// Forwarded sockets and their listeners share the existing quotas and the
+// lifetime of the authenticated Connect generation. Caller holds h.mu.
+func (h *Hub) reserveTunnelLocked(id string, pending *pendingTunnel) bool {
+	if len(h.tunnels) >= 64 || h.tunnels[id] != nil || pending.ctx.Err() != nil {
+		return false
+	}
+	count, listeners := 0, 0
+	for _, p := range h.tunnels {
+		if p.agent == pending.agent {
+			count++
+			if p.listener != nil {
+				listeners++
+			}
+		}
+	}
+	if count >= 16 || pending.listener != nil && listeners >= 4 {
+		return false
+	}
+	h.tunnels[id] = pending
+	context.AfterFunc(pending.ctx, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.tunnels[id] == pending {
+			delete(h.tunnels, id)
+		}
+	})
+	return true
 }
 
 func (s *Server) Tunnel(stream agentv1.AgentChannel_TunnelServer) error {
@@ -213,22 +230,10 @@ func (s *Server) acceptDataStreamOptions(stream dataServer, files, execution, do
 	if agent == nil {
 		return status.Error(codes.Unauthenticated, "缺少 Agent 身份")
 	}
-	// Bound authenticated streams that never send their admission frame.
-	s.hub.mu.Lock()
-	if s.hub.admissions[agent.ID] >= 16 {
-		s.hub.mu.Unlock()
+	if !s.hub.reserveStream(agent.ID) {
 		return status.Error(codes.ResourceExhausted, "TCP 通道已满")
 	}
-	s.hub.admissions[agent.ID]++
-	s.hub.mu.Unlock()
-	defer func() {
-		s.hub.mu.Lock()
-		s.hub.admissions[agent.ID]--
-		if s.hub.admissions[agent.ID] == 0 {
-			delete(s.hub.admissions, agent.ID)
-		}
-		s.hub.mu.Unlock()
-	}()
+	defer s.hub.releaseStream(agent.ID)
 	type admission struct {
 		frame *agentv1.TunnelFrame
 		err   error
@@ -261,7 +266,7 @@ func (s *Server) acceptDataStreamOptions(stream dataServer, files, execution, do
 		s.hub.mu.Lock()
 		defer s.hub.mu.Unlock()
 		pending = s.hub.tunnels[frame.GetSessionId()]
-		if pending == nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent != current ||
+		if pending == nil || pending.listener != nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent != current ||
 			s.hub.conns[agent.ID] != pending.agent || subtle.ConstantTimeCompare([]byte(frame.GetToken()), []byte(pending.token)) != 1 {
 			return status.Error(codes.PermissionDenied, "TCP 通道身份不匹配或令牌已消费")
 		}
@@ -314,4 +319,23 @@ func (h *Hub) OpenSmart(ctx context.Context, agentID string) (net.Conn, error) {
 }
 func (s *Server) Smart(stream agentv1.AgentChannel_SmartServer) error {
 	return s.acceptDataStreamOptions(stream, false, false, false, true)
+}
+
+// Bound authenticated streams, including those that never send their first frame.
+func (h *Hub) reserveStream(agentID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.admissions[agentID] >= 16 {
+		return false
+	}
+	h.admissions[agentID]++
+	return true
+}
+func (h *Hub) releaseStream(agentID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.admissions[agentID]--
+	if h.admissions[agentID] == 0 {
+		delete(h.admissions, agentID)
+	}
 }
