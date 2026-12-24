@@ -24,10 +24,11 @@ var (
 )
 
 type Service struct {
-	db     *sql.DB
-	ids    *idgen.Generator
-	auth   *auth.Service
-	access *authz.Service
+	db      *sql.DB
+	ids     *idgen.Generator
+	auth    *auth.Service
+	access  *authz.Service
+	runtime *runtime
 }
 
 func New(db *sql.DB, ids *idgen.Generator, accounts *auth.Service, access *authz.Service) *Service {
@@ -147,7 +148,18 @@ func (s *Service) RevokeKey(ctx context.Context, actor *auth.User, session strin
 	if err = s.keyAudit(ctx, tx, actor, k, "ssh_gateway.key.revoke"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if s.runtime != nil {
+		s.runtime.live.Range(func(_, value any) bool {
+			if p := value.(*peer); p.keyID == id {
+				p.close("key_revoked")
+			}
+			return true
+		})
+	}
+	return nil
 }
 
 func (s *Service) keyAudit(ctx context.Context, tx *sql.Tx, actor *auth.User, k Key, action string) error {

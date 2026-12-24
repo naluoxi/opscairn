@@ -312,6 +312,19 @@ func TestTerminalSecurity(t *testing.T) {
 		})
 	}
 
+	t.Run("invalid_size_before_upgrade", func(t *testing.T) {
+		for _, query := range []string{"cols=2147483649", "rows=4294967297", "cols=1001", "rows=-1", "cols=0", "rows=x"} {
+			ws, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.server.URL, "http")+"/api/ws/terminal?agent="+f.agentID+"&"+query,
+				&websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{f.server.URL}, "Cookie": []string{f.cookie}}})
+			if ws != nil {
+				ws.CloseNow()
+			}
+			if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("invalid terminal size %s accepted: %v", query, err)
+			}
+		}
+	})
+
 	t.Run("audit_failure_blocks_dispatch", func(t *testing.T) {
 		// 仅修改独立 schema 的表，用真实数据库写入失败验证准入。
 		if _, err := f.db.Exec("ALTER TABLE audit_logs RENAME TO audit_logs_unavailable"); err != nil {

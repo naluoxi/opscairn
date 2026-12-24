@@ -84,14 +84,18 @@ type agentConn struct {
 	cancel                 context.CancelFunc
 }
 
-// terminalBridge 是一个 WS 终端会话的 Agent→WS 半边。
+// terminalBridge 接收一个 Web 或 SSH 终端会话的 Agent 上行消息。
 type terminalBridge struct {
-	sessionID string
-	agentID   string
-	probes    chan uint32
-	output    chan []byte
-	closed    chan struct{}
-	closeOnce sync.Once
+	// exitCode is published by closing closed. A negative value denotes an
+	// interrupted PTY or loss of a transport, never a successful remote exit.
+	exitCode     int
+	strictOutput bool
+	sessionID    string
+	agentID      string
+	probes       chan uint32
+	output       chan []byte
+	closed       chan struct{}
+	closeOnce    sync.Once
 }
 
 func NewTerminalBridge(sessionID, agentID string) *terminalBridge {
@@ -106,7 +110,14 @@ func NewTerminalBridge(sessionID, agentID string) *terminalBridge {
 
 // Close 终结桥（幂等）。Agent 断开或 PTY 退出时调用。
 func (b *terminalBridge) Close() {
-	b.closeOnce.Do(func() { close(b.closed) })
+	b.finish(-1)
+}
+
+func (b *terminalBridge) finish(code int) {
+	b.closeOnce.Do(func() {
+		b.exitCode = code
+		close(b.closed)
+	})
 }
 
 // Output 返回 PTY 输出通道（只读）。WS 桥从此读取上行字节。
@@ -279,18 +290,26 @@ func (c *agentConn) sendCtrlContext(ctx context.Context, msg *agentv1.ControlMes
 
 // OpenTerminal 请求 Agent 打开 PTY 会话。
 func (h *Hub) OpenTerminal(agentID, sessionID, shell string, cols, rows int, privateMountNamespace bool) error {
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return h.withActiveAgent(ctx, agentID, func(c *agentConn) error {
-		return c.sendCtrlContext(ctx, &agentv1.ControlMessage{
-			Payload: &agentv1.ControlMessage_TerminalOpen{TerminalOpen: &agentv1.TerminalOpen{
-				SessionId:             sessionID,
-				Cols:                  int32(cols),
-				Rows:                  int32(rows),
-				Shell:                 shell,
-				PrivateMountNamespace: c.personalMountNamespace && privateMountNamespace,
-			}},
-		})
+		return c.openPTY(ctx, sessionID, shell, width, height, privateMountNamespace)
+	})
+}
+
+func (c *agentConn) openPTY(ctx context.Context, sessionID, shell string, width, height int32, privateMountNamespace bool) error {
+	return c.sendCtrlContext(ctx, &agentv1.ControlMessage{
+		Payload: &agentv1.ControlMessage_TerminalOpen{TerminalOpen: &agentv1.TerminalOpen{
+			SessionId:             sessionID,
+			Cols:                  width,
+			Rows:                  height,
+			Shell:                 shell,
+			PrivateMountNamespace: c.personalMountNamespace && privateMountNamespace,
+		}},
 	})
 }
 
@@ -308,6 +327,10 @@ func (h *Hub) SendTerminalInput(agentID, sessionID string, data []byte) error {
 }
 
 func (h *Hub) SendTerminalResize(agentID, sessionID string, cols, rows int) error {
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return err
+	}
 	c, ok := h.Conn(agentID)
 	if !ok {
 		return errors.New("agent 不在线")
@@ -315,8 +338,8 @@ func (h *Hub) SendTerminalResize(agentID, sessionID string, cols, rows int) erro
 	return c.sendCtrl(&agentv1.ControlMessage{
 		Payload: &agentv1.ControlMessage_TerminalResize{TerminalResize: &agentv1.TerminalResize{
 			SessionId: sessionID,
-			Cols:      int32(cols),
-			Rows:      int32(rows),
+			Cols:      width,
+			Rows:      height,
 		}},
 	})
 }
@@ -353,35 +376,38 @@ func (h *Hub) UnregisterBridge(sessionID string) {
 	}
 }
 
-// DeliverOutput 把 Agent 上行的 PTY 输出投递给对应 WS 桥。
-// 返回 false 表示没有在役桥（会话已被浏览器关闭）。
-func (h *Hub) DeliverOutput(sessionID string, data []byte) bool {
+// A terminal belongs to the Agent and Connect generation that opened it.
+// A session ID alone is never sufficient to send data or a remote exit.
+func (h *Hub) deliverOutput(conn *agentConn, sessionID string, data []byte) {
 	h.mu.RLock()
-	b, ok := h.bridges[sessionID]
-	h.mu.RUnlock()
-	if !ok {
-		return false
+	defer h.mu.RUnlock()
+	b := h.bridges[sessionID]
+	if b == nil || b.agentID != conn.agentID || h.conns[conn.agentID] != conn {
+		return
+	}
+	select {
+	case <-b.closed:
+		return
+	default:
 	}
 	select {
 	case b.output <- data:
-		return true
 	default:
-		// 桥的消费者过慢：丢帧不阻塞 Agent 会话。
-		// 终端是实时流，积压的旧帧没有回放价值。
-		return true
+		// Web terminals retain best-effort rendering. The SSH client must
+		// never receive a successful end-of-stream after dropped bytes.
+		if b.strictOutput {
+			b.Close()
+		}
 	}
 }
 
-// DeliverClosed 处理 Agent 的会话终结通知：关闭对应桥。
-func (h *Hub) DeliverClosed(sessionID string) {
+func (h *Hub) deliverClosed(conn *agentConn, sessionID string, code int) {
 	h.mu.Lock()
-	b, ok := h.bridges[sessionID]
-	if ok {
+	defer h.mu.Unlock()
+	b := h.bridges[sessionID]
+	if b != nil && b.agentID == conn.agentID && h.conns[conn.agentID] == conn {
 		delete(h.bridges, sessionID)
-	}
-	h.mu.Unlock()
-	if ok {
-		b.Close()
+		b.finish(code)
 	}
 }
 

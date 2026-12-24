@@ -340,7 +340,20 @@ func (s *Service) Delete(ctx context.Context, actor *auth.User, hostID, connecti
 }
 
 // OpenTerminal 先授权、记录确定的执行意图，再解密凭据并连接固定的 SSH 目标。
-func (s *Service) OpenTerminal(ctx context.Context, actor *auth.User, hostID, connectionID idgen.ID, cols, rows int) (_ *Terminal, _ string, err error) {
+func (s *Service) OpenTerminal(ctx context.Context, actor *auth.User, hostID, connectionID idgen.ID, cols, rows int) (*Terminal, string, error) {
+	return s.openTerminal(ctx, actor, hostID, connectionID, "", cols, rows)
+}
+
+// OpenBoundTerminal pins the preselected trust version on both the credential
+// lookup and the saved gateway route. Never fall back to an unbound direct dial.
+func (s *Service) OpenBoundTerminal(ctx context.Context, actor *auth.User, hostID, connectionID idgen.ID, binding string, cols, rows int) (*Terminal, string, error) {
+	if binding == "" || s.gateway == nil {
+		return nil, "", ErrDenied
+	}
+	return s.openTerminal(ctx, actor, hostID, connectionID, binding, cols, rows)
+}
+
+func (s *Service) openTerminal(ctx context.Context, actor *auth.User, hostID, connectionID idgen.ID, binding string, cols, rows int) (_ *Terminal, _ string, err error) {
 	s.configMu.RLock()
 	defer s.configMu.RUnlock()
 	if err := s.authorizeSSH(ctx, actor, hostID, connectionID); err != nil {
@@ -358,7 +371,7 @@ func (s *Service) OpenTerminal(ctx context.Context, actor *auth.User, hostID, co
 	var credentialName, hostName string
 	err = s.db.QueryRowContext(ctx, `SELECT c.id,c.host_id,c.name,c.address,c.port,c.username,k.kind,
 c.host_key_sha256,c.host_key_algorithm,c.created_at,k.id,k.ciphertext,k.name,h.name FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id JOIN hosts h ON h.id=c.host_id
-WHERE c.id=$1 AND c.host_id=$2`, connectionID, hostID).
+WHERE c.id=$1 AND c.host_id=$2 AND h.removed_at IS NULL AND ($3='' OR c.trust_version::text=$3)`, connectionID, hostID, binding).
 		Scan(&c.ID, &c.HostID, &c.Name, &c.Address, &c.Port, &c.Username, &c.AuthType, &c.HostKeySHA256, &c.HostKeyAlgorithm, &c.CreatedAt, &credentialID, &encrypted, &credentialName, &hostName)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -391,6 +404,9 @@ WHERE c.id=$1 AND c.host_id=$2`, connectionID, hostID).
 	var dial dialFunc
 	if s.gateway != nil {
 		dial = func(ctx context.Context, address string, port int) (net.Conn, error) {
+			if binding != "" {
+				return s.gateway.DialBoundSSH(ctx, actor, connectionID, address, port, binding)
+			}
 			return s.gateway.Dial(ctx, actor, "ssh", connectionID, address, port)
 		}
 	}

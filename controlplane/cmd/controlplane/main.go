@@ -41,6 +41,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
+	"github.com/naluoxi/opscairn/controlplane/internal/gateterm"
 	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
 	"github.com/naluoxi/opscairn/controlplane/internal/guacamole"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -234,7 +235,6 @@ func run(configPath, dotEnvPath string) (runErr error) {
 	if manager, ok := authorizer.(*authz.Service); ok {
 		mcpOAuth := oauth.New(db, ids, authSvc, manager).WithCIMDProxy(settings.CIMDProxyConfig)
 		apiServer.WithOAuth(mcpOAuth)
-		apiServer.WithSSHGateway(sshgate.New(db, ids, authSvc, manager))
 		go mcpOAuth.RunCleanup(retentionCtx)
 		notifications := alertnotify.New(db, vault, authSvc, ids)
 		alerts := monitoralerts.NewService(db, ids, manager, authSvc, notifications).WithMetrics(invStore)
@@ -276,6 +276,10 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		apiServer.WithAI(chat)
 		paths := gateway.New(db, manager, authSvc, hub, sshService.GatewayClient)
 		sshService.WithGateway(paths)
+		sshServer := sshgate.New(db, ids, authSvc, manager)
+		sshServer.Start(retentionCtx, vault, hub, gateterm.New(db, manager, hub, sshService, authSvc))
+		defer sshServer.Close()
+		apiServer.WithSSHGateway(sshServer)
 		apiServer.WithGateway(paths)
 		databases := dbworkspace.New(db, ids, vault, manager, authSvc).WithGateway(paths)
 		if cfg.Workspace.DataDir != "" {
