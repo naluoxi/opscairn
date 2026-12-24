@@ -35,7 +35,7 @@ try {
   const sshSettings = {
     enabled: true, listen_ip: '127.0.0.1', listen_port: 2222, public_host: 'ops.example.com', public_port: 443,
     public_key_auth: true, keyboard_interactive: false,
-    idle_minutes: 30, max_connections_per_user: 20, version: '9007199254740993',
+    allow_external_listen: false, idle_minutes: 30, max_connections_per_user: 20, version: '9007199254740993',
   }
   assert.deepEqual(serverConfig({ ...sshSettings, state: 'listening', fingerprint: 'fingerprint', host_key: 'public' }), sshSettings)
   assert.equal(serverConfigError(sshSettings), undefined)
@@ -87,6 +87,31 @@ try {
   for (const change of [{ localPort: 0 }, { port: 65536 }, { port: 22.1 }, { kind: 'jump', username: '-oOption' },
     { kind: 'jump', username: 'remote\nhost' }]) {
     assert.equal(forwarded(change), undefined)
+  }
+
+  const reverse = { kind: 'reverse', listenAddress: '127.0.0.1', listenPort: 8080, address: 'localhost', port: 3000 }
+  const agent = { ...sshTarget, transport: 'agent', reverse_available: true, forward_available: false }
+  const ssh = { ...agent, transport: 'ssh' }
+  const localSSH = { ...ssh, gateway_ports: 'no' }
+  const specified = { ...ssh, gateway_ports: 'clientspecified' }
+  const reversed = (route, change = {}, allow_external_listen = false) =>
+    sshForwardCommand({ ...sshSettings, allow_external_listen }, route, { ...reverse, ...change })
+  assert.equal(reversed(agent),
+    'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -R 127.0.0.1:8080:127.0.0.1:3000 ops+001+02@ops.example.com')
+  assert.ok(reversed(localSSH, { listenAddress: '::1' }))
+  assert.equal(reversed({ ...agent, reverse_available: false }), undefined)
+  assert.equal(reversed(ssh), undefined)
+  assert.equal(reversed({ ...ssh, gateway_ports: 'yes' }), undefined)
+  for (const listenAddress of ['::', '0.0.0.0', '192.0.2.5', '::ffff:192.0.2.5']) {
+    assert.equal(reversed(specified, { listenAddress }), undefined)
+    assert.equal(reversed(localSSH, { listenAddress }, true), undefined)
+    assert.ok(reversed(specified, { listenAddress }, true))
+    assert.ok(reversed(agent, { listenAddress }, true))
+  }
+  assert.match(reversed(specified, { listenAddress: '::', address: '::1' }, true), /-R "\[::\]:8080:\[::1\]:3000"/)
+  for (const change of [{ listenAddress: 'ops.example.com' }, { listenAddress: 'fe80::1' }, { address: '0.0.0.0' },
+    { listenPort: 0 }, { listenPort: 65536 }, { port: 0 }]) {
+    assert.equal(reversed(specified, change, true), undefined)
   }
 
   const { default: Targets } = await server.ssrLoadModule('/src/components/SSHTargets.vue')

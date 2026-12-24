@@ -26,6 +26,7 @@ type Config struct {
 	PublicPort            int    `json:"public_port"`
 	PublicKeyAuth         bool   `json:"public_key_auth"`
 	KeyboardInteractive   bool   `json:"keyboard_interactive"`
+	AllowExternalListen   bool   `json:"allow_external_listen"`
 	IdleMinutes           int    `json:"idle_minutes"`
 	MaxConnectionsPerUser int    `json:"max_connections_per_user"`
 }
@@ -77,9 +78,9 @@ type rowQuery interface {
 func readSettings(ctx context.Context, q rowQuery) (storedSettings, error) {
 	var v storedSettings
 	err := q.QueryRowContext(ctx, `SELECT version::text,enabled,host(listen_ip),listen_port,public_host,public_port,
- public_key_auth,keyboard_interactive,idle_minutes,max_connections_per_user,host_key
+ public_key_auth,keyboard_interactive,allow_external_listen,idle_minutes,max_connections_per_user,host_key
  FROM ssh_gateway_server WHERE singleton`).Scan(&v.Version, &v.Enabled, &v.ListenIP, &v.ListenPort, &v.PublicHost, &v.PublicPort,
-		&v.PublicKeyAuth, &v.KeyboardInteractive, &v.IdleMinutes, &v.MaxConnectionsPerUser, &v.encrypted)
+		&v.PublicKeyAuth, &v.KeyboardInteractive, &v.AllowExternalListen, &v.IdleMinutes, &v.MaxConnectionsPerUser, &v.encrypted)
 	return v, err
 }
 
@@ -186,9 +187,9 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, session string, cf
 		}
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE ssh_gateway_server SET version=gen_random_uuid(),enabled=$1,listen_ip=$2,listen_port=$3,public_host=$4,
- public_port=$5,public_key_auth=$6,keyboard_interactive=$7,idle_minutes=$8,max_connections_per_user=$9,host_key=$10
+ public_port=$5,public_key_auth=$6,keyboard_interactive=$7,idle_minutes=$8,max_connections_per_user=$9,host_key=$10,allow_external_listen=$12
  WHERE version=$11 RETURNING version::text`, cfg.Enabled, cfg.ListenIP, cfg.ListenPort, cfg.PublicHost, cfg.PublicPort, cfg.PublicKeyAuth, cfg.KeyboardInteractive,
-		cfg.IdleMinutes, cfg.MaxConnectionsPerUser, next.encrypted, current.Version).Scan(&next.Version)
+		cfg.IdleMinutes, cfg.MaxConnectionsPerUser, next.encrypted, current.Version, cfg.AllowExternalListen).Scan(&next.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Settings{}, ErrConflict
 	}
@@ -213,11 +214,12 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, session string, cf
 }
 
 type Endpoint struct {
-	Enabled     bool   `json:"enabled"`
-	PublicHost  string `json:"public_host"`
-	PublicPort  int    `json:"public_port"`
-	HostKey     string `json:"host_key"`
-	Fingerprint string `json:"fingerprint"`
+	AllowExternalListen bool   `json:"allow_external_listen"`
+	Enabled             bool   `json:"enabled"`
+	PublicHost          string `json:"public_host"`
+	PublicPort          int    `json:"public_port"`
+	HostKey             string `json:"host_key"`
+	Fingerprint         string `json:"fingerprint"`
 }
 
 func (s *Service) Endpoint(ctx context.Context, actor *auth.User) (Endpoint, error) {
@@ -232,5 +234,5 @@ func (s *Service) Endpoint(ctx context.Context, actor *auth.User) (Endpoint, err
 	if status.State != "listening" || !v.Enabled || status.HostKey == "" {
 		return Endpoint{}, nil
 	}
-	return Endpoint{true, v.PublicHost, v.PublicPort, status.HostKey, status.Fingerprint}, nil
+	return Endpoint{Enabled: true, PublicHost: v.PublicHost, PublicPort: v.PublicPort, HostKey: status.HostKey, Fingerprint: status.Fingerprint, AllowExternalListen: v.AllowExternalListen}, nil
 }

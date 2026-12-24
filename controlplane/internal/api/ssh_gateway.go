@@ -25,6 +25,8 @@ func (s *Server) registerSSHGatewayRoutes(authed *gin.RouterGroup) {
 	group.GET("/settings", s.requireUserAdmin(), s.sshGatewaySettings)
 	group.PUT("/settings", s.requireUserAdmin(), sameOriginMutation(), s.sshGatewaySettings)
 	group.POST("/rotate-host-key", s.requireUserAdmin(), sameOriginMutation(), s.sshGatewaySettings)
+	group.GET("/remote-listeners/policies", s.requireUserAdmin(), s.sshListenerPolicies)
+	group.PUT("/remote-listeners/policies", s.requireUserAdmin(), sameOriginMutation(), s.sshListenerPolicies)
 	group.GET("/targets", s.sshGatewayTargets)
 	group.GET("/sessions", s.sshGatewaySessions)
 	group.POST("/sessions/:session_id/disconnect", sameOriginMutation(), s.sshGatewayDisconnect)

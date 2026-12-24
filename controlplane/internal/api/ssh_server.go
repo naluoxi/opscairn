@@ -84,3 +84,30 @@ func (s *Server) sshGatewayDisconnect(c *gin.Context) {
 	}
 	c.Status(204)
 }
+
+func (s *Server) sshListenerPolicies(c *gin.Context) {
+	ctx, actor := c.Request.Context(), actorFrom(c)
+	const action = "ssh_gateway.listen.policy"
+	if c.Request.Method == http.MethodGet {
+		items, err := s.sshGateway.ListenerPolicies(ctx, actor)
+		if err != nil {
+			s.gatewayError(c, err, action)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items})
+		return
+	}
+	var input struct {
+		sshgate.PolicyChange
+		Ticket string `json:"ticket"`
+	}
+	if !readLimitedJSON(c, &input, true) {
+		s.gatewayError(c, sshgate.ErrInvalid, action)
+		return
+	}
+	if err := s.sshGateway.SaveListenerPolicy(ctx, actor, cookieValue(c, sessionCookie), input.PolicyChange, input.Ticket); err != nil {
+		s.gatewayError(c, err, action)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

@@ -103,23 +103,34 @@ func (s *Service) begin(ctx context.Context, actor *auth.User, target Target, va
 		return nil, nil, err
 	}
 	// A credential may be revoked during an upstream handshake.
-	checkCtx, stop := context.WithTimeout(session, 3*time.Second)
-	defer stop()
-	if err := check(checkCtx); err != nil {
+	if err := s.verify(session, actor, target, validate); err != nil {
 		release()
 		return nil, nil, err
 	}
-	var allowed bool
-	if target.ConnectionID == 0 {
-		allowed, err = s.access.CanPerformHost(checkCtx, actor, target.HostID, authz.AgentTerminal)
-	} else {
-		allowed, err = s.access.CanUseSSH(checkCtx, actor, target.HostID, target.ConnectionID)
-	}
-	if err != nil || !allowed || checkCtx.Err() != nil {
-		release()
-		return nil, nil, authz.ErrDenied
-	}
 	return session, release, nil
+}
+
+// verify also guards each incoming reverse connection before it can carry data.
+func (s *Service) verify(ctx context.Context, actor *auth.User, target Target, validate func(context.Context) error) error {
+	ctx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	if _, err := s.boundHost(ctx, target); err != nil {
+		return err
+	}
+	var allowed bool
+	var err error
+	if target.ConnectionID == 0 {
+		allowed, err = s.access.CanPerformHost(ctx, actor, target.HostID, authz.AgentTerminal)
+	} else {
+		allowed, err = s.access.CanUseSSH(ctx, actor, target.HostID, target.ConnectionID)
+	}
+	if err != nil || !allowed {
+		return authz.ErrDenied
+	}
+	return ctx.Err()
 }
 
 // Open requires both the gateway's live grant and the exact terminal ACL.

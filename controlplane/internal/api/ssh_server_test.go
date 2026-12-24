@@ -423,6 +423,9 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 			t.Fatal("missing forward audit", err)
 		}
 	})
+	t.Run("remote-forward", func(t *testing.T) {
+		checkGatewayReverse(t, ctx, gate, user, v, user.Username+"+001+01", file)
+	})
 }
 
 func TestGatewayOfflineAgentCannotSelectSSH(t *testing.T) {

@@ -2,6 +2,7 @@ package sshgate
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
@@ -12,6 +13,9 @@ import (
 // Target identifies one terminal. The connection number is stable across
 // Agent re-enrollment but Binding changes with the actual remote identity.
 type Target struct {
+	ReverseAvailable bool   `json:"reverse_available"`
+	GatewayPorts     string `json:"gateway_ports,omitempty"`
+	policyVersion    string
 	ForwardAvailable bool     `json:"forward_available"`
 	HostID           idgen.ID `json:"host_id"`
 	HostName         string   `json:"host_name"`
@@ -32,12 +36,21 @@ type Target struct {
 // read. Offline routes and ambiguous Agent bindings still count for selection.
 // A route must pass the regular terminal authorization check again at use.
 func (s *Service) Targets(ctx context.Context, actor *auth.User, host idgen.ID) ([]Target, error) {
+	return s.targets(ctx, s.db, actor, host)
+}
+
+type targetQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s *Service) targets(ctx context.Context, q targetQuery, actor *auth.User, host idgen.ID) ([]Target, error) {
 	if actor == nil || actor.ID <= 0 || host < 0 {
 		return nil, authz.ErrDenied
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT u.username,t.host_id,t.host_name,t.access_number,t.connection_number,
- coalesce(t.ssh_connection_id,0),coalesce(t.connection_name,''),coalesce(t.remote_user,''),coalesce(t.binding,'')
+	rows, err := q.QueryContext(ctx, `SELECT u.username,t.host_id,t.host_name,t.access_number,t.connection_number,
+ coalesce(t.ssh_connection_id,0),coalesce(t.connection_name,''),coalesce(t.remote_user,''),coalesce(t.binding,''),coalesce(p.gateway_ports,''),coalesce(p.version::text,t.binding,'')
  FROM users u CROSS JOIN ssh_access_targets t
+ LEFT JOIN ssh_gateway_listener_policies p ON p.connection_id=t.ssh_connection_id AND p.binding::text=t.binding
  LEFT JOIN host_grants h ON h.user_id=u.id AND h.host_id=t.host_id
  WHERE u.id=$1 AND u.enabled AND u.removed_at IS NULL AND ($2::bigint=0 OR t.host_id=$2)
  AND (u.role='admin' OR CASE WHEN t.ssh_connection_id IS NULL THEN h.agent_terminal
@@ -52,7 +65,7 @@ func (s *Service) Targets(ctx context.Context, actor *auth.User, host idgen.ID) 
 	for rows.Next() {
 		var t Target
 		var username string
-		if err := rows.Scan(&username, &t.HostID, &t.HostName, &t.Host, &t.Number, &t.ConnectionID, &t.ConnectionName, &t.RemoteUser, &t.Binding); err != nil {
+		if err := rows.Scan(&username, &t.HostID, &t.HostName, &t.Host, &t.Number, &t.ConnectionID, &t.ConnectionName, &t.RemoteUser, &t.Binding, &t.GatewayPorts, &t.policyVersion); err != nil {
 			return nil, err
 		}
 		t.Transport = "agent"
@@ -64,6 +77,11 @@ func (s *Service) Targets(ctx context.Context, actor *auth.User, host idgen.ID) 
 		t.Login = Login{Username: username, Host: t.Host, Connection: t.Number}.String()
 		t.Availability = s.availability(t)
 		t.ForwardAvailable = t.Binding != "" && (t.ConnectionID != 0 || s.runtime != nil && s.runtime.hub != nil && s.runtime.hub.SupportsTunnelHalfClose(t.Binding))
+		if t.ConnectionID == 0 {
+			t.ReverseAvailable = t.Binding != "" && s.runtime != nil && s.runtime.hub != nil && s.runtime.hub.SupportsReverseTunnel(t.Binding)
+		} else {
+			t.ReverseAvailable = t.GatewayPorts != ""
+		}
 		out = append(out, t)
 	}
 	return out, rows.Err()

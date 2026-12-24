@@ -11,11 +11,13 @@ import ActionVerificationDialog from './ActionVerificationDialog.vue'
 import '@/styles/ssh-settings.css'
 import SegmentedControl from './SegmentedControl.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
+import SSHListenerPolicies from './SSHListenerPolicies.vue'
 import SSHSessions from './SSHSessions.vue'
 
 const section = ref('config')
 const sections = computed(() => [
   { value: 'config', label: tr('settings.sshGateway.configuration') },
+  { value: 'policies', label: tr('settings.sshGateway.policies') },
   { value: 'sessions', label: tr('settings.sshGateway.allSessions') },
 ])
 const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
@@ -86,9 +88,13 @@ async function update(kind: 'save' | 'rotate') {
   error.value = ''
   confirmed.value = false
   try {
-    if (rotating || saved.value.enabled) {
+    const exposing = input.allow_external_listen && !saved.value.allow_external_listen
+    if (rotating || saved.value.enabled || exposing) {
       const title = tr(rotating ? 'settings.sshGateway.rotate' : 'settings.sshGateway.confirmUpdate')
-      const warning = tr(rotating ? 'settings.sshGateway.rotateRisk' : 'settings.sshGateway.updateRisk')
+      const warning = rotating ? tr('settings.sshGateway.rotateRisk') : [
+        exposing && tr('settings.sshGateway.exposeRisk'),
+        saved.value.enabled && tr('settings.sshGateway.updateRisk'),
+      ].filter(Boolean).join(' ')
       try {
         await confirmDialog(warning, title, {
           tone: 'danger', type: 'warning',
@@ -121,6 +127,7 @@ onScopeDispose(() => controller.abort())
   <div class="ssh-settings ssh-server">
     <SegmentedControl v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')" :disabled="!!action" />
     <SSHSessions v-if="section === 'sessions'" all />
+    <SSHListenerPolicies v-else-if="section === 'policies'" />
     <div v-else class="ssh-form" :aria-busy="busy">
       <div class="toolbar">
         <el-switch
@@ -148,6 +155,7 @@ onScopeDispose(() => controller.abort())
         <div class="authentication">
           <el-checkbox v-model="form.public_key_auth">{{ tr('settings.sshGateway.keyAuth') }}</el-checkbox>
           <el-checkbox v-model="form.keyboard_interactive">{{ tr('settings.sshGateway.interactive') }}</el-checkbox>
+          <el-checkbox v-model="form.allow_external_listen">{{ tr('settings.sshGateway.allowExternal') }}</el-checkbox>
         </div>
         <div class="limits">
           <el-form-item :label="tr('settings.sshGateway.idle')">
