@@ -33,18 +33,20 @@ type stepUpPolicy struct {
 }
 
 var stepUpPolicies = map[string]stepUpPolicy{
-	"ssh_gateway.key.add":    {},
-	"ssh_gateway.key.revoke": {},
-	saveLoginSettings:        {recent: true},
-	resetUserMFA:             {recent: true},
-	resetUserPassword:        {},
-	bindGitHub:               {},
-	unbindGitHub:             {},
-	changeUsername:           {},
-	changePassword:           {},
-	addPasskey:               {requiresMFA: true},
-	renamePasskey:            {requiresMFA: true, recent: true},
-	revokePasskey:            {requiresMFA: true},
+	"ssh_gateway.server.update":   {},
+	"ssh_gateway.host_key.rotate": {},
+	"ssh_gateway.key.add":         {},
+	"ssh_gateway.key.revoke":      {},
+	saveLoginSettings:             {recent: true},
+	resetUserMFA:                  {recent: true},
+	resetUserPassword:             {},
+	bindGitHub:                    {},
+	unbindGitHub:                  {},
+	changeUsername:                {},
+	changePassword:                {},
+	addPasskey:                    {requiresMFA: true},
+	renamePasskey:                 {requiresMFA: true, recent: true},
+	revokePasskey:                 {requiresMFA: true},
 }
 
 // Each business endpoint derives its own scope. The browser only echoes it.

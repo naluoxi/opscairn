@@ -230,19 +230,26 @@ func (s *Service) CheckDatabaseAdmission(ctx context.Context, actor *auth.User, 
 	return s.denyUpdating(ctx, actor, "gateway.open", gatewayTarget("database", id), detail)
 }
 
-func (s *Service) target(ctx context.Context, user *auth.User, kind string, id idgen.ID, address string, port int) (string, Path, error) {
+func (s *Service) target(ctx context.Context, user *auth.User, kind string, id idgen.ID, address string, port int, binding string) (string, Path, error) {
 	var allowed bool
 	var err error
 	var savedAddress string
 	var savedPort int
 	var signature string
+	var p Path
 	lookupKind := kind
 	if kind == "ssh-execution" {
 		lookupKind = "ssh"
 	}
 	if lookupKind == "ssh" {
 		var host idgen.ID
-		err = s.db.QueryRowContext(ctx, "SELECT host_id,address,port,row_to_json(c)::text FROM ssh_connections c WHERE id=$1", id).Scan(&host, &savedAddress, &savedPort, &signature)
+		// Read the saved route together with its trust version. An update
+		// between two queries must not redirect a previously selected target.
+		err = s.db.QueryRowContext(ctx, `SELECT c.host_id,c.address,c.port,row_to_json(c)::text,
+COALESCE(p.ssh_gateway_id,0),COALESCE(p.agent_gateway_host_id,0)
+FROM ssh_connections c LEFT JOIN gateway_paths p ON p.ssh_target_id=c.id
+WHERE c.id=$1 AND ($2='' OR c.trust_version::text=$2)`, id, binding).
+			Scan(&host, &savedAddress, &savedPort, &signature, &p.SSH, &p.Agent)
 		if err == nil {
 			allowed, err = s.access.CanUseSSH(ctx, user, host, id)
 		}
@@ -273,9 +280,11 @@ func (s *Service) target(ctx context.Context, user *auth.User, kind string, id i
 	if savedAddress != address || savedPort != port {
 		return "", Path{}, ErrInvalid
 	}
-	p, err := s.Get(ctx, lookupKind, id)
-	if err != nil {
-		return "", p, err
+	if lookupKind != "ssh" {
+		p, err = s.Get(ctx, lookupKind, id)
+		if err != nil {
+			return "", p, err
+		}
 	}
 	if err := s.validate(ctx, s.db, p, address, port); err != nil {
 		return "", p, err
@@ -295,7 +304,7 @@ func (s *Service) target(ctx context.Context, user *auth.User, kind string, id i
 
 // The execution signature binds the authorized SSH connection and its saved path.
 func (s *Service) SSHExecutionSignature(ctx context.Context, actor *auth.User, id idgen.ID, address string, port int) (string, error) {
-	signature, _, err := s.target(ctx, actor, "ssh-execution", id, address, port)
+	signature, _, err := s.target(ctx, actor, "ssh-execution", id, address, port, "")
 	return signature, err
 }
 
@@ -306,7 +315,19 @@ func (s *Service) DialSSHExecution(ctx context.Context, actor *auth.User, id idg
 // Dial accepts only the exact endpoint of a currently authorized saved resource.
 // The watcher closes an existing flow on revoked access or changed configuration.
 func (s *Service) Dial(ctx context.Context, user *auth.User, kind string, id idgen.ID, address string, port int) (net.Conn, error) {
-	signature, p, err := s.target(ctx, user, kind, id, address, port)
+	return s.dialSaved(ctx, user, kind, id, address, port, "")
+}
+
+// DialBoundSSH also requires the trust version selected by the SSH client.
+func (s *Service) DialBoundSSH(ctx context.Context, user *auth.User, id idgen.ID, address string, port int, binding string) (net.Conn, error) {
+	if binding == "" {
+		return nil, ErrInvalid
+	}
+	return s.dialSaved(ctx, user, "ssh", id, address, port, binding)
+}
+
+func (s *Service) dialSaved(ctx context.Context, user *auth.User, kind string, id idgen.ID, address string, port int, binding string) (net.Conn, error) {
+	signature, p, err := s.target(ctx, user, kind, id, address, port, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +362,7 @@ func (s *Service) Dial(ctx context.Context, user *auth.User, kind string, id idg
 	if err != nil {
 		return nil, err
 	}
-	next, _, err := s.target(ctx, user, kind, id, address, port)
+	next, _, err := s.target(ctx, user, kind, id, address, port, binding)
 	if err != nil || next != signature {
 		conn.Close()
 		return nil, errors.New("建立通道期间授权或路径已变化")
@@ -368,7 +389,7 @@ func (s *Service) Dial(ctx context.Context, user *auth.User, kind string, id idg
 				return
 			case <-ticker.C:
 				checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				next, _, err := s.target(checkCtx, user, kind, id, address, port)
+				next, _, err := s.target(checkCtx, user, kind, id, address, port, binding)
 				cancel()
 				if err != nil || next != signature {
 					return

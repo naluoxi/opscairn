@@ -31,6 +31,43 @@ try {
     assert.equal(loginPublicKey(text), '')
   }
 
+  const { serverConfig, serverConfigError, sshConnection } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const sshSettings = {
+    enabled: true, listen_ip: '127.0.0.1', listen_port: 2222, public_host: 'ops.example.com', public_port: 443,
+    public_key_auth: true, keyboard_interactive: false, require_key_totp: true,
+    idle_minutes: 30, max_connections_per_user: 20, version: '9007199254740993',
+  }
+  assert.deepEqual(serverConfig({ ...sshSettings, state: 'listening', fingerprint: 'fingerprint', host_key: 'public' }), sshSettings)
+  assert.equal(serverConfigError(sshSettings), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, enabled: false, public_host: '' }), undefined)
+  for (const change of [{ listen_ip: 'host' }, { listen_port: 0 }, { public_host: '' }, { public_port: 65536 },
+    { public_key_auth: false }, { public_key_auth: false, keyboard_interactive: true },
+    { idle_minutes: 1441 }, { max_connections_per_user: 101 }]) {
+    assert.ok(serverConfigError({ ...sshSettings, ...change }))
+  }
+
+  const sshTarget = { login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
+  const snippet = sshConnection(sshSettings, sshTarget)
+  assert.equal(snippet.terminal, 'ssh -o ControlPath=none -p 443 ops+001+02@ops.example.com')
+  assert.equal(snippet.config, 'Host opscairn-ops+001+02\n    HostName ops.example.com\n    Port 443\n    User ops+001+02\n    ControlPath none')
+  assert.equal(sshConnection({ ...sshSettings, enabled: false }, sshTarget), undefined)
+  assert.ok(sshConnection({ ...sshSettings, public_host: '2001:db8::5' }, sshTarget))
+  for (const public_host of ['[::1]', 'ops.example.com:443', 'ops\nHost other', 'host/path', '--help', 'ops; echo unexpected']) {
+    assert.equal(sshConnection({ ...sshSettings, public_host }, sshTarget), undefined)
+  }
+  for (const login of ['ops', 'ops+001', 'ops+001+01', 'ops+001+02\n', 'ops user+001+02']) {
+    assert.equal(sshConnection(sshSettings, { ...sshTarget, login }), undefined)
+  }
+  const { default: Targets } = await server.ssrLoadModule('/src/components/SSHTargets.vue')
+  const { sshGatewayApi } = await server.ssrLoadModule('/src/apis/sshGateway.ts')
+  const targets = await setup(Targets)
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [sshTarget] })
+  await targets.load()
+  assert.equal(targets.connection.login, sshTarget.login)
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [{ ...sshTarget, login: 'ops+002+02', host_number: '002' }] })
+  await targets.load()
+  assert.equal(targets.connection, undefined, 'Do not silently switch hosts when the selected SSH connection disappears')
+
   const { availableScopes, consentAccess, matchesCallback, mcpOrigin } = await server.ssrLoadModule('/src/utils/mcp.ts')
   assert.equal(mcpOrigin(' https://OPS.example.com:443/ '), 'https://ops.example.com')
   assert.equal(mcpOrigin('http://127.0.0.1:5555/'), 'http://127.0.0.1:5555')

@@ -21,6 +21,7 @@ type Target struct {
 	ConnectionName   string   `json:"connection_name,omitempty"`
 	RemoteUser       string   `json:"remote_user,omitempty"`
 	Login            string   `json:"login"`
+	Availability     string   `json:"availability"`
 	Binding          string   `json:"-"`
 	Host             int64    `json:"-"`
 	Number           int64    `json:"-"`
@@ -60,6 +61,7 @@ func (s *Service) Targets(ctx context.Context, actor *auth.User, host idgen.ID) 
 		t.HostNumber = fmt.Sprintf("%03d", t.Host)
 		t.ConnectionNumber = fmt.Sprintf("%02d", t.Number)
 		t.Login = Login{Username: username, Host: t.Host, Connection: t.Number}.String()
+		t.Availability = s.availability(t)
 		out = append(out, t)
 	}
 	return out, rows.Err()

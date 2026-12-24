@@ -22,6 +22,12 @@ func (s *Server) registerSSHGatewayRoutes(authed *gin.RouterGroup) {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "SSH 接入不可用", "code": "unavailable"})
 		}
 	})
+	group.GET("/settings", s.requireUserAdmin(), s.sshGatewaySettings)
+	group.PUT("/settings", s.requireUserAdmin(), sameOriginMutation(), s.sshGatewaySettings)
+	group.POST("/rotate-host-key", s.requireUserAdmin(), sameOriginMutation(), s.sshGatewaySettings)
+	group.GET("/targets", s.sshGatewayTargets)
+	group.GET("/sessions", s.sshGatewaySessions)
+	group.POST("/sessions/:session_id/disconnect", sameOriginMutation(), s.sshGatewayDisconnect)
 	group.GET("/keys", s.listGatewayKeys)
 	group.POST("/keys", sameOriginMutation(), s.addGatewayKey)
 	group.POST("/keys/:key_id/revoke", sameOriginMutation(), s.revokeGatewayKey)

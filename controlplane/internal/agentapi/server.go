@@ -528,9 +528,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		case *agentv1.AgentMessage_TerminalProbe:
 			s.hub.deliverProbe(conn, payload.TerminalProbe)
 		case *agentv1.AgentMessage_TerminalOutput:
-			s.hub.DeliverOutput(payload.TerminalOutput.GetSessionId(), payload.TerminalOutput.GetData())
+			s.hub.deliverOutput(conn, payload.TerminalOutput.GetSessionId(), payload.TerminalOutput.GetData())
 		case *agentv1.AgentMessage_TerminalClosed:
-			s.hub.DeliverClosed(payload.TerminalClosed.GetSessionId())
+			s.hub.deliverClosed(conn, payload.TerminalClosed.GetSessionId(), int(payload.TerminalClosed.GetExitCode()))
 		default:
 			// 未知消息类型明确拒绝，不静默吞掉。
 			reject(msg.GetSequence(), "该消息类型尚未启用")

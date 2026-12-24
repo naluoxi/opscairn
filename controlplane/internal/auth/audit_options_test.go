@@ -12,8 +12,8 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 359 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 359 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 366 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 366 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",

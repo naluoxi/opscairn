@@ -14,6 +14,8 @@ This guide runs the Panel and its PostgreSQL database with Docker Compose on one
 
 Port 8080 serves the console, the API and the Agent public CA over plain HTTP, which is suitable only for a trusted LAN. Port 9091 carries Agent connections over mutual TLS. Before the console is made reachable through a domain or from the internet, put it behind HTTPS as described in [HTTPS and reverse proxies](reverse-proxy.md).
 
+For optional TCP access from OpenSSH, see [SSH access](ssh-gateway.md).
+
 ## 1. Download the Compose file
 
 ```sh

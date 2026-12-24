@@ -38,6 +38,8 @@ services:
     ports:
       - "${OPSCAIRN_LAN_IP:?Set OPSCAIRN_LAN_IP in .env}:8080:8080"
       - "${OPSCAIRN_LAN_IP:?Set OPSCAIRN_LAN_IP in .env}:9091:9091"
+      # Optional SSH server. Configure the TCP listener in Settings first.
+      # - "${OPSCAIRN_LAN_IP:?Set OPSCAIRN_LAN_IP in .env}:2222:2222"
     volumes:
       - type: bind
         source: ./config.yaml
