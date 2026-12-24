@@ -2299,3 +2299,6 @@ JOIN users u ON u.id = c.user_id
 JOIN mcp_grants g ON g.id = c.grant_id AND g.user_id = u.id
 JOIN mcp_settings m ON m.singleton
 JOIN ssh_gateway_ca ca ON ca.singleton;
+
+-- This switch is independent of web login, terminal grants and MCP scopes.
+ALTER TABLE users ADD COLUMN ssh_access_enabled boolean NOT NULL DEFAULT false;

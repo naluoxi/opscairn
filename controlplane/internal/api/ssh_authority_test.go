@@ -52,7 +52,7 @@ func TestSSHManagementTransactionAuthority(t *testing.T) {
 		t.Fatal("transaction authorization failed", err)
 	}
 	changed := make(chan error, 1)
-	go func() { changed <- manager.UpdateUser(ctx, other, admin.ID, "user", true) }()
+	go func() { changed <- manager.UpdateUser(ctx, other, admin.ID, "user", true, nil) }()
 	select {
 	case err := <-changed:
 		t.Fatal("role change overtook locked config write", err)

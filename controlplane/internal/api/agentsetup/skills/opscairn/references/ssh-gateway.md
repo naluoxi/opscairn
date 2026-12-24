@@ -4,7 +4,7 @@ Use this flow for a requested interactive terminal or [port forward](port-forwar
 
 ## Select one route
 
-The user must grant `ssh.certificates` and access to the host. Shell scope is independent. The administrator must enable the SSH server and certificate issuance. Call `asset_list`, then `asset_list_execution_targets` with the returned `work_id` and exact `host_id`. Pass that work ID on every follow-up. Check `data.ssh_gateway.items`. When `data.ssh_gateway.next_offset` is non-null, pass it as `offset` with the same host ID to fetch the next page. Verify the Agent identity or the saved SSH account, current terminal access and the requested capability. Resolve ambiguous names before proceeding. Stay on this route.
+The user must grant `ssh.certificates` and access to the host. Shell scope is independent. An administrator must enable SSH access for this account, the SSH server and certificate issuance. Call `asset_list`, then `asset_list_execution_targets` with the returned `work_id` and exact `host_id`. Pass that work ID on every follow-up. Check `data.ssh_gateway.items`. When `data.ssh_gateway.next_offset` is non-null, pass it as `offset` with the same host ID to fetch the next page. Verify the Agent identity or the saved SSH account, current terminal access and the requested capability. Resolve ambiguous names before proceeding. Stay on this route.
 
 ## Request a certificate
 

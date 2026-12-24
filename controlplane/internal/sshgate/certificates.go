@@ -188,10 +188,7 @@ func (s *Service) GrantRevoked(grant idgen.ID) {
 			return true
 		}
 		if grant == 0 {
-			select {
-			case p.recheck <- struct{}{}:
-			default:
-			}
+			p.requestCheck()
 		} else if p.certificate.grant == grant {
 			p.close("grant_revoked")
 		}

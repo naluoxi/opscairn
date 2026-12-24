@@ -336,7 +336,7 @@ func TestRemoveUserPreservesIdentityAndRevokesSessions(t *testing.T) {
 	if err != nil || !userRetained || !allSessionsRevoked || !removalAudited {
 		t.Fatalf("identity retained=%t, sessions revoked=%t, removal audited=%t: %v", userRetained, allSessionsRevoked, removalAudited, err)
 	}
-	if err := manager.UpdateUser(ctx, admin, target.ID, "user", true); !errors.Is(err, authz.ErrNotFound) {
+	if err := manager.UpdateUser(ctx, admin, target.ID, "user", true, nil); !errors.Is(err, authz.ErrNotFound) {
 		t.Fatalf("edit removed user = %v", err)
 	}
 	if err := manager.RemoveUser(ctx, admin, admin.ID); !errors.Is(err, authz.ErrRemoveSelf) {

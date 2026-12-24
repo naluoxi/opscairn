@@ -15,10 +15,11 @@ import (
 )
 
 type UserView struct {
-	ID       idgen.ID `json:"id"`
-	Username string   `json:"username"`
-	Role     string   `json:"role"`
-	Enabled  bool     `json:"enabled"`
+	ID               idgen.ID `json:"id"`
+	Username         string   `json:"username"`
+	Role             string   `json:"role"`
+	Enabled          bool     `json:"enabled"`
+	SSHAccessEnabled bool     `json:"ssh_access_enabled"`
 }
 
 type Grant struct {
@@ -73,7 +74,7 @@ func (s *Service) Users(ctx context.Context, actor *auth.User) ([]UserView, erro
 	if err := s.requireAdmin(ctx, actor); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,username,role,enabled FROM users WHERE removed_at IS NULL ORDER BY id")
+	rows, err := s.db.QueryContext(ctx, "SELECT id,username,role,enabled,ssh_access_enabled FROM users WHERE removed_at IS NULL ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ func (s *Service) Users(ctx context.Context, actor *auth.User) ([]UserView, erro
 	users := []UserView{}
 	for rows.Next() {
 		var u UserView
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &u.SSHAccessEnabled); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -124,7 +125,7 @@ func (s *Service) CreateUser(ctx context.Context, actor *auth.User, name, role, 
 	return &u, tx.Commit()
 }
 
-func (s *Service) UpdateUser(ctx context.Context, actor *auth.User, user idgen.ID, role string, enabled bool) error {
+func (s *Service) UpdateUser(ctx context.Context, actor *auth.User, user idgen.ID, role string, enabled bool, sshAccess *bool) error {
 	if err := s.requireAdmin(ctx, actor); err != nil {
 		return err
 	}
@@ -139,8 +140,8 @@ func (s *Service) UpdateUser(ctx context.Context, actor *auth.User, user idgen.I
 	}
 	defer tx.Rollback()
 	var previous, targetName string
-	var wasEnabled bool
-	if err := tx.QueryRowContext(ctx, "SELECT username,role,enabled FROM users WHERE id=$1 AND removed_at IS NULL FOR UPDATE", user).Scan(&targetName, &previous, &wasEnabled); err != nil {
+	var wasEnabled, allowSSH bool
+	if err := tx.QueryRowContext(ctx, "SELECT username,role,enabled,ssh_access_enabled FROM users WHERE id=$1 AND removed_at IS NULL FOR UPDATE", user).Scan(&targetName, &previous, &wasEnabled, &allowSSH); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -151,8 +152,20 @@ func (s *Service) UpdateUser(ctx context.Context, actor *auth.User, user idgen.I
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE users SET role=$2,enabled=$3,updated_at=now() WHERE id=$1", user, role, enabled); err != nil {
+	// Older clients omit this field. Preserve the current value under the
+	// same user row lock used by SSH admission and certificate issuance.
+	if sshAccess != nil {
+		allowSSH = *sshAccess
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET role=$2,enabled=$3,ssh_access_enabled=$4,updated_at=now() WHERE id=$1", user, role, enabled, allowSSH); err != nil {
 		return err
+	}
+	if !allowSSH || !enabled {
+		// Dropping leases also removes listener records. Re-enabling the
+		// account before the next peer check cannot revive these sessions.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM ssh_gateway_sessions WHERE user_id=$1", user); err != nil {
+			return err
+		}
 	}
 	if !enabled {
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user); err != nil {
@@ -160,9 +173,10 @@ func (s *Service) UpdateUser(ctx context.Context, actor *auth.User, user idgen.I
 		}
 	}
 	detail, _ := json.Marshal(struct {
-		Role    string `json:"role"`
-		Enabled bool   `json:"enabled"`
-	}{role, enabled})
+		Role             string `json:"role"`
+		Enabled          bool   `json:"enabled"`
+		SSHAccessEnabled bool   `json:"ssh_access_enabled"`
+	}{role, enabled, allowSSH})
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "user.update", strconv.FormatInt(int64(user), 10), auth.AuditDetail{
 		ActorID: actor.ID, ActorType: "user", Outcome: "succeeded", Context: string(detail),
 		ResourceType: "user", ResourceName: targetName, UserName: targetName,

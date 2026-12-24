@@ -376,6 +376,43 @@ try {
   assert.equal(invalidations, 1, 'Expired password requests invalidate authentication despite the auth prefix')
 
   auth.user.value = { id: '2', username: 'administrator', role: 'admin', enabled: true }
+  const { default: UsersView } = await server.ssrLoadModule('/src/views/UsersView.vue')
+  const { userApi } = await server.ssrLoadModule('/src/apis/users.ts')
+  const users = await setup(UsersView)
+  users.formRef = { validate: async () => true }
+  const updates = []
+  userApi.list = async () => []
+  userApi.update = async (id, data) => { updates.push([id, data]) }
+  const admin = { id: '3', username: 'admin', role: 'admin', enabled: true }
+  users.open('edit', admin)
+  assert.equal(users.form.sshAccess, false, 'A missing SSH setting defaults to off even for administrators')
+  admin.ssh_access_enabled = true
+  users.form.enabled = false
+  await users.save()
+  assert.deepEqual(updates.pop(), ['3', { role: 'admin', enabled: false }], 'An unrelated save must not overwrite a newer SSH setting')
+  users.open('edit', admin)
+  assert.equal(users.form.sshAccess, true)
+  users.form.sshAccess = false
+  await users.save()
+  assert.deepEqual(updates.pop(), ['3', { role: 'admin', enabled: true, ssh_access_enabled: false }])
+
+  const ordinary = { id: '4', username: 'ordinary', role: 'user', enabled: true, ssh_access_enabled: false }
+  users.open('edit', ordinary)
+  users.form.sshAccess = true
+  assert.equal(users.draft.dirty.value, true)
+  await users.save()
+  assert.deepEqual(updates.pop(), ['4', { role: 'user', enabled: true, ssh_access_enabled: true }])
+  users.open('edit', ordinary)
+  users.form.sshAccess = true
+  users.form.sshAccess = false
+  assert.equal(users.draft.dirty.value, false)
+  users.form.role = 'admin'
+  await users.save()
+  assert.deepEqual(updates.pop(), ['4', { role: 'admin', enabled: true }])
+  users.open('edit', admin)
+  users.open('create')
+  assert.equal(users.form.sshAccess, false)
+
   const { agentEnrollmentApi } = await server.ssrLoadModule('/src/apis/agentEnrollment.ts')
   const { default: Enrollment } = await server.ssrLoadModule('/src/components/AgentEnrollment.vue')
   const enrollment = await setup(Enrollment, { hostId: 'host-one', hostName: 'Test Host' })

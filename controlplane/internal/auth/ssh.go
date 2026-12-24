@@ -20,7 +20,7 @@ func (s *Service) SSHPassword(ctx context.Context, username, password string) (S
 	var a SSHAccount
 	var hash string
 	err := s.db.QueryRowContext(ctx, `SELECT id,username,role,enabled,security_version,coalesce(octet_length(totp_secret),0)>0,password_hash
- FROM users WHERE username=$1 AND enabled AND removed_at IS NULL`, username).Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.HasTOTP, &hash)
+ FROM users WHERE username=$1 AND enabled AND ssh_access_enabled AND removed_at IS NULL`, username).Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.HasTOTP, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SSHAccount{}, ErrInvalidCredentials
 	}

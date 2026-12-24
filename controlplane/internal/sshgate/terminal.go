@@ -100,6 +100,15 @@ func (p *peer) session(next ssh.NewChannel) {
 }
 
 func (p *peer) shell(ctx context.Context, ch ssh.Channel, window size, changes <-chan size) uint32 {
+	// A protocol banner or a login callback would also write to batch clients.
+	// Only an interactive shell should see this before connecting to the host.
+	if !p.HasTOTP {
+		if _, err := io.WriteString(ch, "WARNING: TOTP is disabled for this OpsCairn account.\r\n"+
+			"Exposing this SSH server to the public internet without TOTP is dangerous.\r\n"+
+			"Enable TOTP in Account Security.\r\n"); err != nil {
+			return 1
+		}
+	}
 	reader := bufio.NewReader(ch)
 	if p.target.Load() == nil {
 		if !p.selecting.CompareAndSwap(false, true) {

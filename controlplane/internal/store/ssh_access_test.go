@@ -134,3 +134,28 @@ func TestSSHAccessNumberSharedHostLocks(t *testing.T) {
 	}
 	ciCount(t, db, "SELECT count(*) FROM ssh_access_routes WHERE host_id=1", 2)
 }
+
+func TestSSHAccountAccessUpgrade(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	all, err := loadMigrations(files, t.Errorf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := fstest.MapFS{}
+	for _, m := range all {
+		if m.version >= 18 {
+			break
+		}
+		old["migrations/"+m.name+".sql"] = &fstest.MapFile{Data: []byte(m.sql)}
+	}
+	ciMigrate(t, db, old)
+	ciMustExec(t, db, `INSERT INTO users(id,username,role,password_hash) VALUES (1,'old-admin','admin','fixture'),(2,'old-user','user','fixture');
+ INSERT INTO sessions(id,user_id,expires_at) VALUES('web',2,now()+interval '1 hour');
+ INSERT INTO ssh_gateway_sessions(id,user_id,source_ip,method,fingerprint) VALUES(gen_random_uuid(),2,'127.0.0.1','publickey','fixture')`)
+	ciMigrate(t, db, files)
+	ciMustExec(t, db, "INSERT INTO users(id,username,password_hash) VALUES (3,'new-user','fixture')")
+	ciCount(t, db, "SELECT count(*) FROM users WHERE NOT ssh_access_enabled AND enabled AND security_version=0", 3)
+	ciCount(t, db, "SELECT count(*) FROM ssh_gateway_sessions", 0)
+	ciCount(t, db, "SELECT count(*) FROM sessions WHERE id='web' AND revoked_at IS NULL", 1)
+}

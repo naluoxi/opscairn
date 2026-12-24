@@ -231,14 +231,24 @@ type Endpoint struct {
 }
 
 func (s *Service) Endpoint(ctx context.Context, actor *auth.User) (Endpoint, error) {
-	if actor == nil || actor.ID <= 0 {
-		return Endpoint{}, authz.ErrDenied
-	}
-	v, err := readSettings(ctx, s.db)
+	v, err := s.accountSettings(ctx, actor)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	return s.endpoint(v), nil
+}
+
+func (s *Service) accountSettings(ctx context.Context, actor *auth.User) (storedSettings, error) {
+	if actor == nil || actor.ID <= 0 {
+		return storedSettings{}, authz.ErrDenied
+	}
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM users WHERE id=$1 AND enabled AND ssh_access_enabled AND removed_at IS NULL)`, actor.ID).Scan(&allowed)
+	if err != nil || !allowed {
+		return storedSettings{}, err
+	}
+	return readSettings(ctx, s.db)
 }
 
 func (s *Service) endpoint(v storedSettings) Endpoint {

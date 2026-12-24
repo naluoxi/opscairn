@@ -86,6 +86,14 @@ func saveGate(t *testing.T, s *sshgate.Service, accounts *auth.Service, actor *a
 
 func gateRoleFixture(t *testing.T) *gateFixture {
 	t.Helper()
+	f := gatewayServerFixture(t)
+	f.setSSHAccess(t, f.admin, true)
+	f.setSSHAccess(t, f.member, true)
+	return f
+}
+
+func gatewayServerFixture(t *testing.T) *gateFixture {
+	t.Helper()
 	f := gatewayFixture(t)
 	hub := agentapi.NewHub()
 	f.gate.Start(t.Context(), gateVault(t, f.accounts), hub, gateterm.New(f.db, f.access, hub, nil, f.accounts))
@@ -358,6 +366,9 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := access.UpdateUser(ctx, admin, user.ID, "user", true, new(true)); err != nil {
+		t.Fatal(err)
+	}
 	cfg := gateConfig(t, gate, admin)
 	v := saveGate(t, gate, f.auth, admin, session, password, cfg)
 	dir := t.TempDir()
@@ -394,6 +405,10 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 		cmd.Stdin = strings.NewReader(tc.selection + "printf 'OPS_%s ' GATE; stty size; exit 7\n")
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
+		warning := []byte("WARNING: TOTP is disabled")
+		if bytes.Count(out, warning) != 1 || !bytes.HasPrefix(out, warning) {
+			t.Fatal("expected one TOTP warning before the menu and remote PTY")
+		}
 		if !errors.As(err, &exit) || exit.ExitCode() != 7 || !bytes.Contains(out, []byte("OPS_GATE 24 80")) {
 			t.Fatalf("OpenSSH terminal %q: %v %.300q", tc.prefix, err, out)
 		}

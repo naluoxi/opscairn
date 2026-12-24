@@ -119,8 +119,16 @@ func TestGatewayKeyManagement(t *testing.T) {
 	}
 }
 
+func (f *gateFixture) setSSHAccess(t *testing.T, u *auth.User, enabled bool) {
+	t.Helper()
+	body := fmt.Sprintf(`{"role":%q,"enabled":true,"ssh_access_enabled":%t}`, u.Role, enabled)
+	f.send(t, "PATCH", fmt.Sprintf("/api/users/%d", u.ID), body, f.adminLogin, 204)
+}
+
 func TestGatewayUsesTerminalRights(t *testing.T) {
 	f := gatewayFixture(t)
+	f.setSSHAccess(t, f.admin, true)
+	f.setSSHAccess(t, f.member, true)
 	ctx := t.Context()
 	_, err := f.db.Exec(`INSERT INTO hosts(id,name) VALUES (111,'test');
  INSERT INTO agents(id,host_id,credential_hash) VALUES('a',111,'first');

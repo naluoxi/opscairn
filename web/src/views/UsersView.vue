@@ -12,7 +12,7 @@ import PasswordChange from '@/components/PasswordChange.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
-import { userApi, type Grant, type UserDatabaseGrant } from '@/apis/users'
+import { userApi, type Grant, type UserDatabaseGrant, type UserUpdate } from '@/apis/users'
 import { desktopApi, type DesktopConnection } from '@/apis/desktops'
 import { hostApi } from '@/apis/hosts'
 import { sshApi, type SSHConnection } from '@/apis/ssh'
@@ -60,7 +60,8 @@ const passwordReset = useActionFeedback()
 const mfaReset = useActionFeedback()
 const dialog = ref<'create' | 'edit' | 'password' | ''>('')
 const target = ref<User>()
-const form = reactive({ username: '', role: 'user', enabled: true, password: '' })
+const form = reactive({ username: '', role: 'user' as User['role'], enabled: true, sshAccess: false, password: '' })
+let initialSSHAccess = false
 const draft = useDraft(() => form)
 const rules: FormRules = {
   username: [requiredText(() => tr('account.usersView.username')), { pattern: /^[a-zA-Z0-9._-]{2,64}$/, get message() { return tr('account.usersView.shiYong264WeiZiDuanHengXian') }, trigger: 'blur' }],
@@ -144,7 +145,11 @@ function openCapacity(user: User) {
 
 function open(mode: 'create' | 'edit' | 'password', user?: User) {
   target.value = user
-  Object.assign(form, { username: user?.username ?? '', role: user?.role ?? 'user', enabled: user?.enabled ?? true, password: '' })
+  initialSSHAccess = user?.ssh_access_enabled ?? false
+  Object.assign(form, {
+    username: user?.username ?? '', role: user?.role ?? 'user', enabled: user?.enabled ?? true,
+    sshAccess: initialSSHAccess, password: '',
+  })
   saveError.value = ''
   draft.capture()
   dialog.value = mode
@@ -192,7 +197,9 @@ async function save() {
     if (dialog.value === 'create') {
       created = await userApi.create(form.username, form.role, form.password)
     } else if (dialog.value === 'edit' && target.value) {
-      await userApi.update(target.value.id, form.role, form.enabled)
+      const update: UserUpdate = { role: form.role, enabled: form.enabled }
+      if (form.sshAccess !== initialSSHAccess) update.ssh_access_enabled = form.sshAccess
+      await userApi.update(target.value.id, update)
     } else if (dialog.value === 'password' && target.value) {
       const { id } = target.value
       const password = form.password
@@ -439,9 +446,14 @@ async function saveGrants() {
               ]"
             />
           </el-form-item>
-          <el-form-item v-if="dialog === 'edit'" :label="tr('account.usersView.zhangHaoStatus')">
-            <el-switch v-model="form.enabled" :active-text="tr('account.usersView.enable')" :inactive-text="tr('account.usersView.disable')" />
-          </el-form-item>
+          <template v-if="dialog === 'edit'">
+            <el-form-item :label="tr('account.usersView.zhangHaoStatus')">
+              <el-switch v-model="form.enabled" :active-text="tr('account.usersView.enable')" :inactive-text="tr('account.usersView.disable')" />
+            </el-form-item>
+            <el-form-item :label="tr('account.usersView.allowSSHAccess')">
+              <el-switch v-model="form.sshAccess" :active-text="tr('account.usersView.enable')" :inactive-text="tr('account.usersView.disable')" />
+            </el-form-item>
+          </template>
         </template>
         <el-form-item v-if="dialog !== 'edit'" :label="tr('account.usersView.password')" prop="password">
           <el-input v-model="form.password" type="password" show-password autocomplete="new-password" :aria-required="dialog === 'create' || undefined" :placeholder="tr('account.usersView.zhiShao12GeZiFu72ZiJie')" />
