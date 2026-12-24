@@ -3,6 +3,7 @@ package sshgate
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -205,10 +206,21 @@ func (p *peer) finish() {
 }
 
 func (p *peer) globalRequests(requests <-chan *ssh.Request) {
+	active := make(map[netip.AddrPort]*remoteListener)
 	for req := range requests {
 		// A transport keepalive never counts as interactive activity.
+		var ok bool
+		switch req.Type {
+		case "keepalive@openssh.com":
+			ok = true
+		case "tcpip-forward", "cancel-tcpip-forward":
+			ok = p.remoteRequest(active, req)
+		}
 		if req.WantReply {
-			_ = req.Reply(req.Type == "keepalive@openssh.com", nil)
+			if err := req.Reply(ok, nil); err != nil {
+				p.close("reply_failed")
+				return
+			}
 		}
 	}
 }

@@ -3,6 +3,7 @@ package sshgate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -13,18 +14,24 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
+type ListenAddress struct {
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+}
+
 type Session struct {
-	ID               string    `json:"id"`
-	Username         string    `json:"username"`
-	SourceIP         string    `json:"source_ip"`
-	Method           string    `json:"method"`
-	Fingerprint      string    `json:"fingerprint,omitempty"`
-	HostNumber       string    `json:"host_number,omitempty"`
-	HostName         string    `json:"host_name,omitempty"`
-	ConnectionNumber string    `json:"connection_number,omitempty"`
-	Transport        string    `json:"transport,omitempty"`
-	RemoteUser       string    `json:"remote_user,omitempty"`
-	ConnectedAt      time.Time `json:"connected_at"`
+	Listeners        []ListenAddress `json:"listeners,omitempty"`
+	ID               string          `json:"id"`
+	Username         string          `json:"username"`
+	SourceIP         string          `json:"source_ip"`
+	Method           string          `json:"method"`
+	Fingerprint      string          `json:"fingerprint,omitempty"`
+	HostNumber       string          `json:"host_number,omitempty"`
+	HostName         string          `json:"host_name,omitempty"`
+	ConnectionNumber string          `json:"connection_number,omitempty"`
+	Transport        string          `json:"transport,omitempty"`
+	RemoteUser       string          `json:"remote_user,omitempty"`
+	ConnectedAt      time.Time       `json:"connected_at"`
 }
 
 func (s *Service) Sessions(ctx context.Context, actor *auth.User, all bool) ([]Session, error) {
@@ -40,7 +47,9 @@ func (s *Service) Sessions(ctx context.Context, actor *auth.User, all bool) ([]S
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT g.id::text,u.username,host(g.source_ip),g.method,g.fingerprint,g.connected_at,
  coalesce(t.access_number,0),coalesce(t.host_name,''),coalesce(t.connection_number,0),
- CASE WHEN t.host_id IS NULL THEN '' WHEN t.ssh_connection_id IS NULL THEN 'agent' ELSE 'ssh' END,coalesce(t.remote_user,'')
+ CASE WHEN t.host_id IS NULL THEN '' WHEN t.ssh_connection_id IS NULL THEN 'agent' ELSE 'ssh' END,coalesce(t.remote_user,''),
+ (SELECT json_agg(json_build_object('address',host(l.address),'port',l.port) ORDER BY l.address,l.port)
+ FROM ssh_gateway_listeners l WHERE l.session_id=g.id)
  FROM ssh_gateway_sessions g JOIN users u ON u.id=g.user_id
  JOIN users viewer ON viewer.id=$1 AND viewer.enabled AND viewer.removed_at IS NULL
  LEFT JOIN ssh_access_targets t ON t.host_id=g.host_id AND t.connection_number=g.connection_number AND t.binding=g.binding
@@ -54,8 +63,14 @@ func (s *Service) Sessions(ctx context.Context, actor *auth.User, all bool) ([]S
 	for rows.Next() {
 		var row Session
 		var host, number int64
-		if err := rows.Scan(&row.ID, &row.Username, &row.SourceIP, &row.Method, &row.Fingerprint, &row.ConnectedAt, &host, &row.HostName, &number, &row.Transport, &row.RemoteUser); err != nil {
+		var listeners []byte
+		if err := rows.Scan(&row.ID, &row.Username, &row.SourceIP, &row.Method, &row.Fingerprint, &row.ConnectedAt, &host, &row.HostName, &number, &row.Transport, &row.RemoteUser, &listeners); err != nil {
 			return nil, err
+		}
+		if len(listeners) != 0 {
+			if err := json.Unmarshal(listeners, &row.Listeners); err != nil {
+				return nil, err
+			}
 		}
 		if host != 0 {
 			row.HostNumber = fmt.Sprintf("%03d", host)

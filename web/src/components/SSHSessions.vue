@@ -4,6 +4,7 @@ import { sshGatewayApi, type SSHSession } from '@/apis/sshGateway'
 import { locale, tr } from '@/i18n'
 import { confirmDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
+import { hostPort } from '@/utils/sshServer'
 
 const props = defineProps<{ all?: boolean }>()
 const rows = ref<SSHSession[]>([])
@@ -40,7 +41,8 @@ async function disconnect(session: SSHSession) {
   const title = tr('settings.sshGateway.disconnect', { name: session.username })
   const details = [target(session), session.source_ip, new Date(session.connected_at).toLocaleString(locale.value)]
   try {
-    await confirmDialog(details.filter(Boolean).join(' · '), title, {
+    const warning = session.listeners?.length ? tr('settings.sshGateway.disconnectRisk') : ''
+    await confirmDialog([details.filter(Boolean).join(' · '), warning].filter(Boolean).join('\n'), title, {
       tone: 'danger', confirmButtonText: tr('workspace.rdpSession.duanKaiConnection'),
     })
   } catch { return }
@@ -78,6 +80,12 @@ onScopeDispose(() => controller.abort())
           <span>{{ tr(row.method === 'publickey' ? 'settings.sshGateway.keyAuth' : 'settings.sshGateway.interactive') }}</span>
         </div>
         <code v-if="row.fingerprint" dir="ltr">{{ row.fingerprint }}</code>
+        <div v-if="row.listeners?.length" class="ssh-meta">
+          <span>{{ tr('settings.sshGateway.listeners') }}</span>
+          <code v-for="listener in row.listeners" :key="hostPort(listener.address, listener.port)" dir="ltr">
+            {{ hostPort(listener.address, listener.port) }}
+          </code>
+        </div>
       </div>
       <el-button
         link type="danger" :loading="disconnecting === row.id" :disabled="!!disconnecting || loading || !!error"

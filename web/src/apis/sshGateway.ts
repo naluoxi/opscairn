@@ -22,6 +22,7 @@ export interface SSHServerConfig {
   public_port: number
   public_key_auth: boolean
   keyboard_interactive: boolean
+  allow_external_listen: boolean
   idle_minutes: number
   max_connections_per_user: number
   version: string
@@ -31,6 +32,8 @@ export interface SSHServerSettings extends SSHServerConfig, SSHHostIdentity {
   state: 'disabled' | 'listening' | 'pending' | 'error'
   error_code?: 'bind_failed' | 'key_unavailable' | 'unavailable'
 }
+
+export type GatewayPorts = 'no' | 'clientspecified'
 
 export interface SSHTarget {
   host_id: string
@@ -43,10 +46,19 @@ export interface SSHTarget {
   remote_user?: string
   login: string
   forward_available: boolean
+  reverse_available: boolean
+  gateway_ports?: GatewayPorts
   availability: 'online' | 'offline' | 'unknown' | 'unavailable'
 }
 
+export interface SSHListenerPolicy extends SSHTarget {
+  transport: 'ssh'
+  connection_id: string
+  version: string
+}
+
 export interface SSHTargets extends SSHHostIdentity {
+  allow_external_listen: boolean
   enabled: boolean
   public_host: string
   public_port: number
@@ -65,6 +77,7 @@ export interface SSHSession {
   remote_user?: string
   transport?: string
   connected_at: string
+  listeners?: { address: string; port: number }[]
 }
 
 export const sshGatewayApi = {
@@ -75,6 +88,12 @@ export const sshGatewayApi = {
     request<SSHServerSettings>({ url: '/api/ssh-gateway/rotate-host-key', method: 'POST', data: { version, ticket } }),
   targets: (signal: AbortSignal, host_id?: string) =>
     request<SSHTargets>({ url: '/api/ssh-gateway/targets', params: { host_id }, signal }),
+  listenerPolicies: (signal: AbortSignal) =>
+    request<{ items: SSHListenerPolicy[] }>({ url: '/api/ssh-gateway/remote-listeners/policies', signal }),
+  saveListenerPolicy: (connection_id: string, version: string, gateway_ports: GatewayPorts | '', ticket?: string) =>
+    request<void>({
+      url: '/api/ssh-gateway/remote-listeners/policies', method: 'PUT', data: { connection_id, version, gateway_ports, ticket },
+    }),
   sessions: (signal: AbortSignal, all: boolean) =>
     request<{ items: SSHSession[] }>({ url: '/api/ssh-gateway/sessions', params: all ? { all: true } : {}, signal }),
   disconnect: (id: string) =>

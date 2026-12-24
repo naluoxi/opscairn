@@ -1,5 +1,10 @@
 import type { SSHServerConfig, SSHTarget, SSHTargets } from '@/apis/sshGateway'
 
+export function sshChannelLabel(target: SSHTarget) {
+  const identity = target.transport === 'agent' ? 'Agent' : ['SSH', target.connection_name, target.remote_user].filter(Boolean).join(' · ')
+  return `#${target.host_number}/${target.connection_number} · ${target.host_name} · ${identity}`
+}
+
 function integer(value: number, max: number) {
   return Number.isInteger(value) && value >= 1 && value <= max
 }
@@ -36,6 +41,7 @@ export function serverConfig(value: SSHServerConfig): SSHServerConfig {
     enabled: value.enabled, listen_ip: value.listen_ip.trim(), listen_port: value.listen_port,
     public_host: value.public_host.trim(), public_port: value.public_port, public_key_auth: value.public_key_auth,
     keyboard_interactive: value.keyboard_interactive,
+    allow_external_listen: value.allow_external_listen,
     idle_minutes: value.idle_minutes, max_connections_per_user: value.max_connections_per_user, version: value.version,
   }
 }
@@ -65,13 +71,18 @@ export function sshConnection(server: SSHTargets, target: SSHTarget) {
   return { login, config, base, destination, terminal: `${base} ${destination}` }
 }
 
-export interface SSHForward {
-  kind: 'local' | 'socks' | 'stdio' | 'jump'
-  localPort: number
+export type SSHForward = {
   address: string
   port: number
+} & ({
+  kind: 'local' | 'socks' | 'stdio' | 'jump'
+  localPort: number
   username: string
-}
+} | {
+  kind: 'reverse'
+  listenAddress: string
+  listenPort: number
+})
 
 export function forwardAddress(input: string) {
   const address = input.trim()
@@ -92,7 +103,7 @@ export function forwardAddress(input: string) {
   return ip
 }
 
-function hostPort(host: string, port: number) {
+export function hostPort(host: string, port: number) {
   return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
 }
 
@@ -106,13 +117,41 @@ export function jumpUsername(value: string) {
   return /^[a-z\d_][a-z\d_.-]{0,63}$/i.test(name) ? name : ''
 }
 
+export function supportsReverse(target: SSHTarget) {
+  const confirmed = target.transport === 'ssh' && (target.gateway_ports === 'no' || target.gateway_ports === 'clientspecified')
+  return target.reverse_available && (target.transport === 'agent' || confirmed)
+}
+
+export function allowExternal(server: SSHTargets, target: SSHTarget) {
+  return supportsReverse(target) && server.allow_external_listen && (target.transport === 'agent' || target.gateway_ports === 'clientspecified')
+}
+
+function listenAddress(input: string) {
+  const ip = parseIP(input.trim())
+  return ip === '0.0.0.0' || ip === '::' ? ip : forwardAddress(input)
+}
+
+export function isExternalListener(input: string) {
+  const address = listenAddress(input)
+  return !!address && address !== '::1' && !address.startsWith('127.')
+}
+
 export function sshForwardCommand(server: SSHTargets, target: SSHTarget, input: SSHForward) {
   const connection = sshConnection(server, target)
-  if (!connection || !target.forward_available) return
+  if (!connection) return
   const { base, destination, login } = connection
+  const tunnel = `${base} -N -o ExitOnForwardFailure=yes`
+  if (input.kind === 'reverse') {
+    if (!supportsReverse(target) || !integer(input.listenPort, 65535) || !integer(input.port, 65535)) return
+    const listen = listenAddress(input.listenAddress)
+    const local = forwardAddress(input.address)
+    if (!listen || !local || (isExternalListener(listen) && !allowExternal(server, target))) return
+    const binding = hostPort(listen, input.listenPort) + ':' + hostPort(local, input.port)
+    return `${tunnel} -R ${argument(binding)} ${destination}`
+  }
+  if (!target.forward_available) return
   const { kind, localPort, port } = input
   const listen = `127.0.0.1:${localPort}`
-  const tunnel = `${base} -N -o ExitOnForwardFailure=yes`
   if ((kind === 'socks' || kind === 'local') && !integer(localPort, 65535)) return
   if (kind === 'socks') return `${tunnel} -D ${listen} ${destination}`
   const address = forwardAddress(input.address)

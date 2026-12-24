@@ -33,6 +33,7 @@ type stepUpPolicy struct {
 }
 
 var stepUpPolicies = map[string]stepUpPolicy{
+	"ssh_gateway.listen.policy":   {},
 	"ssh_gateway.server.update":   {},
 	"ssh_gateway.host_key.rotate": {},
 	"ssh_gateway.key.add":         {},
@@ -65,6 +66,10 @@ func actionScope(operation, session string, target ...string) StepUpScope {
 
 func PasswordResetScope(session string, target idgen.ID, replacement string) StepUpScope {
 	return actionScope(resetUserPassword, session, fmt.Sprint(target), replacement)
+}
+
+func SSHListenerScope(session string, id idgen.ID, version, mode string) StepUpScope {
+	return actionScope("ssh_gateway.listen.policy", session, fmt.Sprint(id), version, mode)
 }
 
 func SSHKeyScope(session, name, fingerprint string) StepUpScope {
