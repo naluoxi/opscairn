@@ -71,6 +71,8 @@ export interface SSHTarget {
   connection_name?: string
   remote_user?: string
   login: string
+  exec_available: boolean
+  sftp_available: boolean
   forward_available: boolean
   reverse_available: boolean
   gateway_ports?: GatewayPorts

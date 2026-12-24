@@ -1,6 +1,6 @@
 ---
 name: opscairn
-description: Use an authorized OpsCairn MCP connection to inspect hosts, monitoring, Docker, SMART and alerts, run Agent or SSH commands, use temporary SSH certificates for terminals and port forwarding, edit host files, manage SQL sessions and transactions, and work with operational memories and public documentation.
+description: Use an authorized OpsCairn MCP connection to inspect hosts, monitoring, Docker, SMART and alerts, run Agent or SSH commands, use temporary SSH certificates for terminals, commands, file transfers and port forwarding, edit host files, manage SQL sessions and transactions, and work with operational memories and public documentation.
 ---
 
 # OpsCairn operations
@@ -20,7 +20,7 @@ Use this skill when the user asks to operate on infrastructure through OpsCairn.
 
 - [Monitoring, alerts, Docker and SMART](references/monitoring.md)
 - [Agent, SSH, background commands and cancellation](references/shell.md)
-- [Temporary SSH certificates and interactive terminals](references/ssh-gateway.md)
+- [Temporary SSH certificates, terminals, commands and file transfers](references/ssh-gateway.md)
 - [Local and remote TCP port forwarding](references/port-forwarding.md)
 - [Host file snapshots and edits](references/files.md)
 - [SQL, physical connections and transactions](references/databases.md)

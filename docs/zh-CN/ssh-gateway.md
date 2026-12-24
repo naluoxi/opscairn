@@ -32,15 +32,18 @@ Panel 默认监听 `127.0.0.1:2222`。使用 Docker 时，容器内监听 `0.0.0
 
 ![选择通道和复制命令](../assets/zh-CN/ssh-connect.png)
 
-```sh
-ssh -p 2222 admin+001+02@ops.example.com
-ssh -p 2222 admin+001@ops.example.com
-ssh -p 2222 admin@ops.example.com
-```
+用`用户名+主机编号+连接编号`直连，[接入编号](hosts.md#ssh-接入编号)可省略前导零。只指定主机时，若仅有一条授权通道就自动选中，多条时显示菜单，离线通道也计入。只填用户名可进入菜单，用 `/名称` 搜索，按编号选择。每条 SSH 连接固定使用所选通道，建议设置 `ControlPath none` 避免复用其他连接。
 
-第一条直连[主机 001 的连接 02](hosts.md#ssh-接入编号)，编号可省略前导零。第二条在该主机只有一条授权通道时自动选中，多条时显示菜单，离线通道也计入。第三条直接进入菜单。输入 `/名称` 搜索，输入 `001+02` 选择，输入 `q` 退出。同一条 SSH 连接固定使用所选通道。保存配置时请写完整登录名并设置 `ControlPath none`。
+## 远程命令与文件传输
 
-终端要求交互式 PTY。远程 exec、SFTP、SCP、X11、SSH Agent 转发和 Unix 套接字转发均未开放。SSH 接入不会挂载个人空间。
+使用完整登录名，不分配 PTY。服务不会显示菜单或 TOTP 警告。个人公钥、账号密码和临时证书均沿用所选连接的终端权限。通过 Agent 接入时请先升级 Agent。
+
+- SSH 原样传递二进制输入，分别返回标准输出、标准错误和远端退出码。未指定命令时，远端 Shell 从标准输入读取脚本。网关接受的 UTF-8 命令上限为 64 KiB，Windows `cmd.exe` 等远端 Shell 的限制可能更低。大文件走标准输入。
+- OpenSSH 9 起，`scp` 默认使用 SFTP。使用已保存的 SSH 连接时，目标机需启用 SFTP 子系统。旧协议 `scp -O` 需要目标机安装 `scp`，`rsync` 需要两端安装。
+
+![SFTP 连接命令](../assets/zh-CN/ssh-sftp.png)
+
+SSH 审计记录会话状态、时长和字节数，不记录命令正文、文件名或传输内容。暂不支持 X11、SSH Agent 转发、Unix 套接字转发和个人空间挂载。
 
 ## 本地端口转发
 
@@ -48,27 +51,15 @@ ssh -p 2222 admin@ops.example.com
 
 ![本地端口转发](../assets/zh-CN/ssh-forward.png)
 
-以下示例分别访问主机 001 自己的 PostgreSQL、它能访问的内网 Web 服务，以及通过该主机使用 SOCKS、标准输入输出和 SSH 跳板。
-
-```sh
-ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:15432:127.0.0.1:5432 admin+001+01@ops.example.com
-ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:18080:192.168.1.20:8080 admin+001+02@ops.example.com
-ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -D 127.0.0.1:1080 admin+001+01@ops.example.com
-ssh -o ControlPath=none -p 2222 -W 192.168.1.20:22 admin+001+01@ops.example.com
-ssh -o ControlPath=none -J admin+001+02@ops.example.com:2222 ops@192.168.1.20
-```
+支持本地转发 `-L`、SOCKS 代理 `-D`、标准输入输出转发 `-W` 和跳板连接 `-J`。
 
 `-L` 和 `-D` 的监听位于运行 OpenSSH 的设备。请在该设备上测试实际服务，`ExitOnForwardFailure` 只能确认监听成功。目标由选定主机连接，支持 IPv4、IPv6 单播和回环地址，`localhost` 固定为 `127.0.0.1`。不解析其他域名，拒绝链路本地、未指定及组播地址。使用 `-J` 时须单独校验最终主机密钥并登录。审计记录每条流的目标、时长和字节数，不保存传输内容。
 
 ## 反向端口转发
 
-用 `-R` 在选定主机监听，把请求转回运行 OpenSSH 的设备。例如让主机 001 从自己的 8080 端口访问客户端的 3000 端口。
+用 `-R` 在选定主机监听，把请求转回运行 OpenSSH 的设备。
 
 ![反向端口转发](../assets/zh-CN/ssh-reverse.png)
-
-```sh
-ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -R 127.0.0.1:8080:127.0.0.1:3000 admin+001+01@ops.example.com
-```
 
 请指定固定端口。默认只允许回环地址，`localhost` 固定为 `127.0.0.1`。如需其他设备访问，管理员须先在 **SSH 服务**中开启“允许反向转发对外监听”。建议绑定指定网卡的 IP，`0.0.0.0` 可能在全部 IPv4 网卡开放服务。最终目标由客户端决定，Panel 只能审计远端监听和连接来源。
 
@@ -84,7 +75,7 @@ ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -R 127.0.0.1:8080
 
 ![临时证书设置](../assets/zh-CN/ssh-ca.png)
 
-客户端只提交新生成的 Ed25519 公钥。证书必须配合对应私钥和完整登录名使用，绑定所选的 Agent 或 SSH 连接，支持终端和双向转发，仍受账号当前终端权限和服务设置限制。公钥登录无需 TOTP。个人登录公钥与临时公钥应分开使用。
+客户端只提交新生成的 Ed25519 公钥。证书必须配合对应私钥和完整登录名使用，绑定所选的 Agent 或 SSH 连接，支持终端、远程命令、文件传输和双向转发，仍受账号当前终端权限和服务设置限制。公钥登录无需 TOTP。个人登录公钥与临时公钥应分开使用。
 
 证书默认有效期为 30 分钟。默认值和上限可设为 1 至 1440 分钟，调整仅影响新证书。证书最晚在 OAuth 授权到期时失效。前往 **SSH 接入 → 临时证书** 查看或吊销自己的证书。证书到期或吊销后，关联连接和监听会关闭。关闭签发或轮换 CA 会吊销所有有效临时证书，个人公钥和服务端密钥不受影响。
 

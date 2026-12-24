@@ -353,6 +353,8 @@ message TunnelFrame {
   bool eof = 5;
   // SpaceTunnel admission only; subsequent frames contain only data or EOF.
   string mount_id = 6;
+  // Execution admission only. Must match the one-use SSH command ticket.
+  bool ssh_exec = 7;
 }
 
 enum PersonalMountAction {
@@ -393,6 +395,9 @@ message FileOpen {
   string token = 2;
   // Human file operations; requires file-management-v1. False keeps SFTP.
   bool native_operations = 3;
+  // Only execution_open after negotiating ssh-exec-v1. No command is sent
+  // on Connect. After admission the separate stream uses proto/sshexec.
+  bool ssh_exec = 4;
 }
 
 // Echoed only for an existing PTY session; never passed to the shell.

@@ -8,6 +8,9 @@ import (
 	"unicode/utf8"
 )
 
+// SFTPEOFCapability advertises an explicit EOF after all SFTP responses.
+const SFTPEOFCapability = "sftp-eof-v1"
+
 const MoveCapability = "file-move-v1"
 
 const Capability = "file-management-v1"

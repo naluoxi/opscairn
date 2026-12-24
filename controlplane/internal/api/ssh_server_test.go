@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -228,8 +229,11 @@ func TestGatewayServerPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := session.RequestPty("xterm", 24, 80, nil); err != nil {
+		t.Fatal(err)
+	}
 	if session.Start("true") == nil {
-		t.Fatal("arbitrary exec allowed")
+		t.Fatal("allowed exec with a PTY")
 	}
 	session.Close()
 	f.send(t, "POST", root+"/sessions/"+row.ID+"/disconnect", "{}", f.adminLogin, 204)
@@ -413,6 +417,81 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 			t.Fatalf("OpenSSH terminal %q: %v %.300q", tc.prefix, err, out)
 		}
 	}
+	t.Run("non-interactive", func(t *testing.T) {
+		content := bytes.Repeat([]byte{0, 1, 2, 3, 13, 10, 127, 128, 255}, 50000)
+		cmd := client("+001+01", "-T")
+		cmd.Args = append(cmd.Args, "cat; printf 'private-stream-marker' >&2; exit 37")
+		cmd.Stdin = bytes.NewReader(content)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 37 || !bytes.Equal(content, out) || stderr.String() != "private-stream-marker" {
+			t.Fatalf("wrong streams or exit: %v, stdout %d, stderr %d", err, len(out), stderr.Len())
+		}
+		cmd = client("+001", "-T")
+		cmd.Stdin = strings.NewReader("printf batch; exit 0\n")
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "batch" {
+			t.Fatalf("piped shell: %v (%d bytes)", err, len(out))
+		}
+		for _, tc := range []struct {
+			login, arg string
+			flags      []string
+		}{
+			{"", "true", []string{"-T"}}, {"", "sftp", []string{"-s"}}, {"+001", "other", []string{"-s"}},
+		} {
+			cmd := client(tc.login, tc.flags...)
+			cmd.Args = append(cmd.Args, tc.arg)
+			if err := cmd.Run(); err == nil {
+				t.Fatal("accepted unsupported or unbound session")
+			}
+		}
+		var logged, leaked bool
+		if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='ssh_gateway.exec.close' AND detail->>'context' LIKE '%exit=37 %'),
+		 EXISTS(SELECT 1 FROM audit_logs WHERE detail::text LIKE '%private-stream-marker%')`).Scan(&logged, &leaked); err != nil || !logged || leaked {
+			t.Fatal("missing status or leaked command in SSH audit", err)
+		}
+	})
+	t.Run("sftp", func(t *testing.T) {
+		if os.Getenv("OPSCAIRN_TEST_AGENT_HOST") != "" {
+			t.Skip("shared temporary directory requires local Agent")
+		}
+		// scp checks the subsystem exit code. Close stdin immediately after
+		// SSH_FXP_INIT and verify the complete SSH_FXP_VERSION and status.
+		probe := client("+001+01", "-s")
+		probe.Args = append(probe.Args, "sftp")
+		probe.Stdin = bytes.NewReader([]byte{0, 0, 0, 5, 1, 0, 0, 0, 3})
+		reply, err := probe.Output()
+		if err != nil || len(reply) < 9 || int(binary.BigEndian.Uint32(reply)) != len(reply)-4 || reply[4] != 2 {
+			t.Fatalf("SFTP response or exit after EOF: bytes=%d err=%v", len(reply), err)
+		}
+		if _, err := exec.LookPath("sftp"); err != nil {
+			t.Skip("sftp unavailable")
+		}
+		dir := t.TempDir()
+		data := bytes.Repeat([]byte{0, 1, 13, 10, 255}, 25000)
+		if err := os.WriteFile(filepath.Join(dir, "src"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Reuse the exact same identity, host key and port as the SSH client.
+		sshCmd := client("+001+01")
+		args := append([]string{"-b", "-"}, sshCmd.Args[1:]...)
+		for i, arg := range args {
+			if arg == "-p" {
+				args[i] = "-P"
+			}
+		}
+		cmd := exec.CommandContext(ctx, "sftp", args...)
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(fmt.Sprintf("cd %q\nput src upload\nrename upload remote\nget remote dst\nrm remote\n", dir))
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("SFTP transfer failed: %v", err)
+		}
+		copy, err := os.ReadFile(filepath.Join(dir, "dst"))
+		if err != nil || !bytes.Equal(copy, data) {
+			t.Fatal("SFTP binary round trip", err)
+		}
+	})
 	t.Run("direct-tcpip", func(t *testing.T) {
 		if os.Getenv("OPSCAIRN_TEST_AGENT_HOST") != "" {
 			t.Skip("loopback fixture requires a local Agent")

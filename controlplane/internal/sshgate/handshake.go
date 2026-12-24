@@ -44,7 +44,8 @@ func (s *Service) lookupKey(ctx context.Context, raw string, key ssh.PublicKey) 
 }
 
 func challengeOne(challenge ssh.KeyboardInteractiveChallenge, prompt string) (string, error) {
-	answers, err := challenge("OpsCairn", "", []string{prompt}, []bool{false})
+	// OpenSSH prints the challenge name to stderr even for scripted clients.
+	answers, err := challenge("", "", []string{prompt}, []bool{false})
 	if err != nil || len(answers) != 1 {
 		return "", errLogin
 	}

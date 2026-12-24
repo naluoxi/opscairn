@@ -69,14 +69,14 @@ func New(ctx context.Context, cancel context.CancelFunc, stream Stream) *Conn {
 				c.Close()
 				return
 			}
-			if frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() {
+			if frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() || frame.GetSshExec() {
 				c.Close()
 				return
 			}
 			if frame.GetEof() && len(frame.GetData()) == 0 {
 				return
 			}
-			if frame.GetEof() || len(frame.GetData()) == 0 || len(frame.GetData()) > ChunkSize || frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() {
+			if frame.GetEof() || len(frame.GetData()) == 0 || len(frame.GetData()) > ChunkSize {
 				c.Close()
 				return
 			}

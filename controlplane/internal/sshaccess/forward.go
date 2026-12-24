@@ -23,16 +23,16 @@ func (s *Service) DialForwardTCP(ctx context.Context, actor *auth.User, host, id
 		return nil, ErrInvalid
 	}
 	check := func(ctx context.Context) error { return grant(ctx, address, port) }
-	client, err := s.forwardClient(ctx, actor, host, id, binding, check)
+	client, err := s.boundClient(ctx, actor, host, id, binding, "ssh.forward", check)
 	if err != nil {
 		return nil, err
 	}
 	return gateway.DialDirectTCPIP(ctx, client, address, port)
 }
 
-// forwardClient requires the exact saved SSH terminal permission as well as
-// the gateway's live endpoint policy. Only a forwarding channel is exposed.
-func (s *Service) forwardClient(ctx context.Context, actor *auth.User, host, id idgen.ID, binding string, check func(context.Context) error) (_ *ssh.Client, err error) {
+// boundClient owns one upstream connection, pinned to a specific trust
+// version. Callers expose only the authorized channel to the gateway.
+func (s *Service) boundClient(ctx context.Context, actor *auth.User, host, id idgen.ID, binding, action string, check func(context.Context) error) (_ *ssh.Client, err error) {
 	if actor == nil || actor.ID <= 0 || host <= 0 || id <= 0 || binding == "" || check == nil || s.gateway == nil || s.vault == nil || s.audit == nil {
 		return nil, ErrDenied
 	}
@@ -59,19 +59,19 @@ WHERE c.id=$1 AND c.host_id=$2 AND c.trust_version::text=$3 AND h.removed_at IS 
 	detail := connectionAudit(actor, c, credential, credentialName, hostName)
 	detail.Outcome, detail.SessionID = "requested", uuid.NewString()
 	auditCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	err = s.audit.AuditEvent(auditCtx, actor.Username, "ssh.forward.requested", strconv.FormatInt(int64(id), 10), detail)
+	err = s.audit.AuditEvent(auditCtx, actor.Username, action+".requested", strconv.FormatInt(int64(id), 10), detail)
 	cancel()
 	if err != nil {
 		return nil, auth.ErrAuditUnavailable
 	}
-	defer func() { s.recordCredentialFailure(actor, "ssh.forward", id, detail, &err) }()
+	defer func() { s.recordCredentialFailure(actor, action, id, detail, &err) }()
 	client, err := s.pinnedClient(ctx, c, credential, encrypted, func(ctx context.Context, address string, port int) (net.Conn, error) {
 		return s.gateway.DialBoundSSH(ctx, actor, id, address, port, binding)
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Recheck after SSH authentication and before opening any TCP channel.
+	// Recheck after SSH authentication and before opening any channel.
 	if err := s.authorizeSSH(ctx, actor, host, id); err != nil {
 		client.Close()
 		return nil, err

@@ -48,6 +48,11 @@ func TestExecutionAdmissionRejectsOtherStreamCategories(t *testing.T) {
 	if _, err := other.Recv(); status.Code(err) != codes.PermissionDenied {
 		t.Fatal("other Agent admitted", err)
 	}
+	ssh, _ := client.Execution(ctx)
+	_ = ssh.Send(&agentv1.TunnelFrame{SessionId: first.SessionId, Token: first.Token, Opened: true, SshExec: true})
+	if _, err := ssh.Recv(); status.Code(err) != codes.PermissionDenied {
+		t.Fatal("execution token accepted for SSH exec", err)
+	}
 	stream, _ := client.Execution(ctx)
 	if err := stream.Send(first); err != nil {
 		t.Fatal(err)

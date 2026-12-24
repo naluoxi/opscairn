@@ -30,6 +30,7 @@ type pendingTunnel struct {
 	listener  *reverseListener
 	files     bool
 	execution bool
+	sshExec   bool
 	personal  bool
 	docker    bool
 	smart     bool
@@ -74,6 +75,21 @@ func (h *Hub) OpenFiles(ctx context.Context, agentID string) (net.Conn, error) {
 	return h.openDataStream(ctx, agentID, "", 0, true)
 }
 
+var ErrSFTPUnsupported = errors.New("Agent 不支持 SSH SFTP，请升级 Agent")
+
+func (h *Hub) SupportsSFTP(agentID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	c := h.conns[agentID]
+	return c != nil && c.filesCapable && c.sftpEOFCapable
+}
+
+// OpenSFTP requires an explicit end-of-stream. Legacy files-v1 agents cancel
+// the RPC on EOF, so scp cannot tell a complete transfer from a dropped one.
+func (h *Hub) OpenSFTP(ctx context.Context, agentID string) (*tcpstream.Conn, error) {
+	return h.openTunnel(ctx, agentID, "", 0, dataStreamOptions{files: true, sftp: true})
+}
+
 func (h *Hub) OpenNativeFiles(ctx context.Context, agentID string) (net.Conn, error) {
 	return h.openDataStreamOptions(ctx, agentID, "", 0, dataStreamOptions{files: true, native: true})
 }
@@ -95,7 +111,37 @@ func (h *Hub) OpenNativeUpload(ctx context.Context, agentID string) (net.Conn, e
 
 const NativeFilesCapability = filemanagement.Capability
 
-type dataStreamOptions struct{ halfClose, files, execution, native, upload, text, docker, smart bool }
+type dataStreamOptions struct {
+	halfClose                         bool
+	files, native, upload, text, sftp bool
+	execution, sshExec                bool
+	docker, smart                     bool
+}
+
+// Capabilities belong to the specific Connect generation admitted by the Hub.
+// SSH exec does not require the separate AI execution capability.
+func (o dataStreamOptions) supportedBy(agent *agentConn) bool {
+	switch {
+	case o.sshExec:
+		return agent.sshExecCapable
+	case o.execution:
+		return agent.executionCapable
+	case o.smart:
+		return agent.smartCapable && agent.smartPolicyCapable && agent.smartEnabled
+	case o.docker:
+		return agent.dockerCapable
+	case o.upload:
+		return agent.filesCapable && agent.nativeUploadCapable
+	case o.native:
+		return agent.filesCapable && (agent.nativeFilesCapable || o.text && agent.nativeTextCapable)
+	case o.sftp:
+		return agent.filesCapable && agent.sftpEOFCapable
+	case o.files:
+		return agent.filesCapable
+	default:
+		return agent.tunnelCapable
+	}
+}
 
 func (h *Hub) openDataStream(ctx context.Context, agentID, address string, port int, files bool) (net.Conn, error) {
 	return h.openDataStreamKind(ctx, agentID, address, port, files, false)
@@ -106,7 +152,15 @@ func (h *Hub) openDataStreamKind(ctx context.Context, agentID, address string, p
 }
 
 func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string, port int, options dataStreamOptions) (net.Conn, error) {
-	files, execution := options.files, options.execution
+	conn, err := h.openTunnel(ctx, agentID, address, port, options)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (h *Hub) openTunnel(ctx context.Context, agentID, address string, port int, options dataStreamOptions) (*tcpstream.Conn, error) {
+	files, execution := options.files, options.execution || options.sshExec
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
@@ -127,7 +181,7 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_DockerOpen{DockerOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
 	}
 	if execution {
-		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_ExecutionOpen{ExecutionOpen: &agentv1.FileOpen{SessionId: id, Token: token}}}
+		message = &agentv1.ControlMessage{Payload: &agentv1.ControlMessage_ExecutionOpen{ExecutionOpen: &agentv1.FileOpen{SessionId: id, Token: token, SshExec: options.sshExec}}}
 	}
 	var pending *pendingTunnel
 	admitCtx, stopAdmission := context.WithTimeout(lifetime, 3*time.Second)
@@ -136,11 +190,24 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 			return errors.New("Agent 不支持 TCP 半关闭，请先升级 Agent")
 		}
 		h.mu.Lock()
-		if h.conns[agentID] != agent || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) {
+		if h.conns[agentID] != agent {
 			h.mu.Unlock()
+			return ErrExecutionAgentOffline
+		}
+		if !options.supportedBy(agent) {
+			h.mu.Unlock()
+			if options.sshExec {
+				return ErrSSHExecUnsupported
+			}
+			if options.sftp {
+				return ErrSFTPUnsupported
+			}
 			return errors.New("Agent 离线、不支持 TCP 转发或通道已满")
 		}
-		pending = &pendingTunnel{agent: agent, token: token, ready: make(chan *tcpstream.Conn, 1), ctx: lifetime, cancel: cancel, files: files, execution: execution, docker: options.docker, smart: options.smart}
+		pending = &pendingTunnel{
+			agent: agent, token: token, ready: make(chan *tcpstream.Conn, 1), ctx: lifetime, cancel: cancel,
+			files: files, execution: execution, sshExec: options.sshExec, docker: options.docker, smart: options.smart,
+		}
 		ok := h.reserveTunnelLocked(id, pending)
 		h.mu.Unlock()
 		if !ok {
@@ -266,8 +333,11 @@ func (s *Server) acceptDataStreamOptions(stream dataServer, files, execution, do
 		s.hub.mu.Lock()
 		defer s.hub.mu.Unlock()
 		pending = s.hub.tunnels[frame.GetSessionId()]
-		if pending == nil || pending.listener != nil || pending.personal || pending.smart != smart || pending.docker != docker || pending.execution != execution || pending.files != files || pending.claimed || pending.ctx.Err() != nil || pending.agent != current ||
-			s.hub.conns[agent.ID] != pending.agent || subtle.ConstantTimeCompare([]byte(frame.GetToken()), []byte(pending.token)) != 1 {
+		if pending == nil || pending.listener != nil || pending.personal || pending.smart != smart ||
+			pending.docker != docker || pending.files != files || pending.execution != execution ||
+			pending.sshExec != frame.GetSshExec() || pending.claimed || pending.ctx.Err() != nil ||
+			pending.agent != current || s.hub.conns[agent.ID] != pending.agent ||
+			subtle.ConstantTimeCompare([]byte(frame.GetToken()), []byte(pending.token)) != 1 {
 			return status.Error(codes.PermissionDenied, "TCP 通道身份不匹配或令牌已消费")
 		}
 		pending.claimed = true

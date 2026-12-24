@@ -62,12 +62,14 @@ try {
     assert.ok(certificateConfigError({ ...issuer, ...change }))
   }
 
-  const sshTarget = { login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
+  const sshTarget = { sftp_available: true, login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
   const snippet = sshConnection(sshSettings, sshTarget)
   assert.equal(snippet.terminal, 'ssh -o ControlPath=none -p 443 ops+001+02@ops.example.com')
+  assert.equal(snippet.sftp, 'sftp -o ControlPath=none -P 443 ops+001+02@ops.example.com')
   assert.equal(snippet.config, 'Host opscairn-ops+001+02\n    HostName ops.example.com\n    Port 443\n    User ops+001+02\n    ControlPath none')
   assert.equal(sshConnection({ ...sshSettings, enabled: false }, sshTarget), undefined)
-  assert.ok(sshConnection({ ...sshSettings, public_host: '2001:db8::5' }, sshTarget))
+  assert.equal(sshConnection({ ...sshSettings, public_host: '2001:db8::5' }, sshTarget).sftp,
+    'sftp -o ControlPath=none -P 443 "ops+001+02@[2001:db8::5]"')
   for (const public_host of ['0.0.0.0', '::', '[::1]', 'ops.example.com:443', 'ops\nHost other', 'host/path', '--help', 'ops; echo unexpected']) {
     assert.equal(sshConnection({ ...sshSettings, public_host }, sshTarget), undefined)
   }
@@ -129,6 +131,14 @@ try {
   sshGatewayApi.targets = async () => ({ ...sshSettings, items: [sshTarget] })
   await targets.load()
   assert.equal(targets.connection.login, sshTarget.login)
+  assert.equal(targets.command, snippet.terminal)
+  targets.mode = 'sftp'
+  assert.equal(targets.unavailable, undefined)
+  assert.equal(targets.forwarding, false)
+  assert.equal(targets.command, snippet.sftp)
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [{ ...sshTarget, sftp_available: false }] })
+  await targets.load()
+  assert.equal(targets.unavailable, 'settings.sshGateway.upgradeAgent')
   sshGatewayApi.targets = async () => ({ ...sshSettings, items: [{ ...sshTarget, login: 'ops+002+02', host_number: '002' }] })
   await targets.load()
   assert.equal(targets.connection, undefined, 'Do not silently switch hosts when the selected SSH connection disappears')

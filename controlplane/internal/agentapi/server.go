@@ -26,6 +26,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
+	"github.com/naluoxi/opscairn/proto/sshexec"
 	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -279,6 +280,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		if capability == FilesCapability {
 			conn.filesCapable = true
 		}
+		if capability == filemanagement.SFTPEOFCapability {
+			conn.sftpEOFCapable = true
+		}
 		if capability == filemanagement.UploadCapability {
 			conn.nativeUploadCapable = true
 		}
@@ -365,6 +369,10 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}()
 
 	welcome := serverHello()
+	sshExec := slices.Contains(hello.Capabilities, sshexec.Capability)
+	if sshExec {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, sshexec.Capability)
+	}
 	reverse := conn.tunnelCapable && conn.halfCloseCapable && slices.Contains(hello.Capabilities, tcpstream.ReverseCapability)
 	if reverse {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, tcpstream.ReverseCapability)
@@ -393,10 +401,11 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	case <-lifetime.Done():
 		return status.Error(codes.Unauthenticated, "Agent 连接已失效")
 	}
-	if reverse {
-		// Never dispatch a listener ticket ahead of the negotiated capability.
+	if reverse || sshExec {
+		// Never dispatch a ticket ahead of its negotiated capability.
 		s.hub.mu.Lock()
-		conn.reverseCapable = true
+		conn.reverseCapable = reverse
+		conn.sshExecCapable = sshExec
 		s.hub.mu.Unlock()
 	}
 	persistCtx, cancelPersistence := context.WithCancel(lifetime)

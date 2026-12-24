@@ -12,8 +12,9 @@ const server = ref<SSHTargets>()
 const login = ref('')
 const current = computed(() => server.value?.items?.find(item => item.login === login.value))
 const connection = computed(() => server.value && current.value && sshConnection(server.value, current.value))
-const modes: Record<'terminal' | SSHForward['kind'], MessageKey> = {
+const modes: Record<'terminal' | 'sftp' | SSHForward['kind'], MessageKey> = {
   terminal: 'account.usersView.terminal',
+  sftp: 'settings.sshGateway.sftp',
   local: 'settings.sshGateway.local',
   reverse: 'settings.sshGateway.reverse',
   socks: 'settings.sshGateway.socks',
@@ -21,6 +22,7 @@ const modes: Record<'terminal' | SSHForward['kind'], MessageKey> = {
   jump: 'settings.sshGateway.jump',
 }
 const mode = ref<keyof typeof modes>('terminal')
+const forwarding = computed(() => mode.value !== 'terminal' && mode.value !== 'sftp')
 const input = reactive({
   localPort: 15432, address: '127.0.0.1', port: 5432, username: '', listenAddress: '127.0.0.1', listenPort: 8080,
 })
@@ -28,6 +30,7 @@ const external = computed(() => server.value && current.value && allowExternal(s
 const unavailable = computed(() => {
   const target = current.value
   if (!target || mode.value === 'terminal') return
+  if (mode.value === 'sftp') return target.sftp_available ? undefined : 'settings.sshGateway.upgradeAgent'
   if (mode.value === 'reverse') {
     if (supportsReverse(target)) return
     return target.transport === 'agent' ? 'settings.sshGateway.upgradeAgent' : 'settings.sshGateway.needPolicy'
@@ -36,7 +39,7 @@ const unavailable = computed(() => {
 })
 const command = computed(() => {
   if (!server.value || !current.value) return
-  if (mode.value === 'terminal') return connection.value?.terminal
+  if (mode.value === 'terminal' || mode.value === 'sftp') return connection.value?.[mode.value]
   return sshForwardCommand(server.value, current.value, { ...input, kind: mode.value })
 })
 
@@ -118,7 +121,7 @@ onScopeDispose(() => {
       <SSHCopyValue :label="tr('settings.sshGateway.fingerprint')" :value="server.fingerprint" />
       <p v-if="unavailable" role="alert" class="oc-state-error">{{ tr(unavailable) }}</p>
       <template v-else>
-        <el-form v-if="mode !== 'terminal'" class="forward" label-position="top" @submit.prevent>
+        <el-form v-if="forwarding" class="forward" label-position="top" @submit.prevent>
           <template v-if="mode === 'reverse'">
             <el-form-item :label="tr('settings.sshGateway.remoteAddress')">
               <el-input v-if="external" v-model="input.listenAddress" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" />

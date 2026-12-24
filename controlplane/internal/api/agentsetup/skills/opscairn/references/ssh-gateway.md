@@ -1,10 +1,10 @@
 # Temporary SSH access
 
-Use this flow for a requested interactive terminal or [port forward](port-forwarding.md). First check where the client can run OpenSSH, keep private files and manage the process. Run the client with local tools only. MCP Shell runs on the managed host. A cloud worker has its own loopback. If local execution or the required TTY is unavailable, explain the limitation before requesting a certificate.
+Use this flow for a requested terminal, remote command, file transfer or [port forward](port-forwarding.md). First check where the client can run OpenSSH, keep private files and manage the process. Run the client with local tools only. MCP Shell runs on the managed host. A cloud worker has its own loopback. If local execution is unavailable or an interactive terminal needs a TTY you do not have, explain the limitation before requesting a certificate.
 
 ## Select one route
 
-The user must grant `ssh.certificates` and access to the host. Shell scope is independent. An administrator must enable SSH access for this account, the SSH server and certificate issuance. Call `asset_list`, then `asset_list_execution_targets` with the returned `work_id` and exact `host_id`. Pass that work ID on every follow-up. Check `data.ssh_gateway.items`. When `data.ssh_gateway.next_offset` is non-null, pass it as `offset` with the same host ID to fetch the next page. Verify the Agent identity or the saved SSH account, current terminal access and the requested capability. Resolve ambiguous names before proceeding. Stay on this route.
+The user must grant `ssh.certificates` and access to the host. Shell scope is independent. An administrator must enable SSH access for this account, the SSH server and certificate issuance. Call `asset_list`, then `asset_list_execution_targets` with the returned `work_id` and exact `host_id`. Pass that work ID on every follow-up. Check `data.ssh_gateway.items`. When `data.ssh_gateway.next_offset` is non-null, pass it as `offset` with the same host ID to fetch the next page. Verify the Agent identity or the saved SSH account, current terminal access and the requested capability. Check `exec_available` for commands, `rsync` and `scp -O`, or `sftp_available` for SFTP and modern `scp`. The remote account must also support the operation. Resolve ambiguous names before proceeding. Stay on this route.
 
 ## Request a certificate
 
@@ -35,7 +35,11 @@ ssh -F none -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
   -p "$port" -l "$login" -t -- "$host"
 ```
 
-The certificate permits a terminal and both forwarding directions on this route. Use only the requested operation. Certificate login needs no password or TOTP.
+Use only the requested operation on this route. Certificate login needs no password or TOTP. Keep the same identity, certificate, host key and connection isolation options for all clients.
+
+- For a command or a pipe use `ssh -T` without `-t`. Provide an explicit remote command to consume data. Otherwise the remote shell reads stdin as a script. Check stderr and exit status. Never retry an uncertain operation automatically.
+- For `sftp` and `scp` use `-P` for the port and `login@host` for the destination. OpenSSH 9 and later use SFTP by default. Use `scp -O` only on explicit request with a trusted remote path and remote `scp` installed.
+- For `rsync`, check both ends have the program and use the pinned SSH transport with `-e`.
 
 ## Recover and close
 

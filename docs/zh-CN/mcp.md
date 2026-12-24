@@ -48,7 +48,7 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 | --- | --- |
 | `monitor`、`alerts` | 分别用于主机监控和告警诊断 |
 | `shell` | 通过有权使用的 Agent 或 SSH 会话执行命令 |
-| `ssh.certificates` | 为指定主机申请临时 OpenSSH 证书，可使用终端和端口转发 |
+| `ssh.certificates` | 为指定主机申请临时 OpenSSH 证书，可使用终端、远程命令、文件传输和端口转发 |
 | `files.read`、`files.write` | 主机文件读取和修改，修改还需同时授权读取 |
 | `database.read`、`database.write` | 数据库只读查询、可写会话及事务 |
 | `memory` | 使用有权访问的个人、机器和环境记忆 |
@@ -66,7 +66,7 @@ MCP 最多提供 33 个工具。客户端根据授权、账号权限和服务配
 
 ### 使用临时 SSH 证书
 
-请管理员为账号开启 **允许 SSH 接入**，并开启 [SSH 服务和用户证书签发](ssh-gateway.md#临时用户证书)。在新授权中勾选**签发临时 SSH 证书**并指定主机。旧授权不会自动获得签发能力。无需勾选 MCP Shell，证书可在账号现有终端权限内用于交互终端和双向端口转发。
+请管理员为账号开启 **允许 SSH 接入**，并开启 [SSH 服务和用户证书签发](ssh-gateway.md#临时用户证书)。在新授权中勾选**签发临时 SSH 证书**并指定主机。旧授权不会自动获得签发能力。无需勾选 MCP Shell，证书可在账号现有终端权限内用于交互终端、[远程命令与文件传输](ssh-gateway.md#远程命令与文件传输)和双向端口转发。
 
 1. 用 `asset_list` 获取主机 ID 和接入编号。将 `host_id` 传给 `asset_list_execution_targets`，从 `data.ssh_gateway` 获取服务地址、服务端公钥、有效期限制和可用通道，核对完整登录名及远端账号。若 `ssh_gateway.next_offset` 有值，将其作为 `offset` 获取下一页。
 2. 在运行 OpenSSH 的设备上生成一次性 Ed25519 密钥对。向 `ssh_issue_certificate` 提交公钥、`host_id`、`transport`，使用 SSH 时另传 `connection_id`。可用 `ttl_seconds` 指定有效期，最小值为 60 秒。不要把私钥交给模型、Panel 或工具。

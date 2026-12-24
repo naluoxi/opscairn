@@ -51,7 +51,7 @@ func TestAgentSetupSkillBundle(t *testing.T) {
 		"`ssh_issue_certificate`", "`ssh_list_certificates`", "`ssh_revoke_certificate`",
 		"ssh-keygen -q -t ed25519", "data.key_fingerprint", "data.fingerprint", "data.login",
 		"StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "CertificateFile=", "ControlPath=none",
-		"(port-forwarding.md)",
+		"(port-forwarding.md)", "exec_available", "sftp_available", "ssh -T", "scp -O", "rsync",
 	} {
 		if !strings.Contains(gateway, term) {
 			t.Errorf("SSH guide missing %q", term)

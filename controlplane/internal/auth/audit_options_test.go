@@ -12,14 +12,15 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 379 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 379 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 385 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 385 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",
 		"agent.auto_update", "agent.cache.clear", "agent.cache.fill", "agent.update", "asset.remove", "auth.step_up", "auth.step_up.failed",
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",
+		"ssh_gateway.exec.open", "ssh_gateway.exec.close", "ssh_gateway.sftp.open", "ssh_gateway.sftp.close",
 		"files.remove.outcome_unknown", "rdp.space.detach", "terminal.open",
 		"user.remove", "mcp.grant.create", "mcp.token.refresh", "mcp.tool.start", "mcp.tool.finish",
 		"mcp.docker.read.requested", "mcp.docker.read.completed", "mcp.docker.read.failed",

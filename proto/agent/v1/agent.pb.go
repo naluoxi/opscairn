@@ -2644,7 +2644,9 @@ type TunnelFrame struct {
 	Data      []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
 	Eof       bool                   `protobuf:"varint,5,opt,name=eof,proto3" json:"eof,omitempty"`
 	// SpaceTunnel admission only; subsequent frames contain only data or EOF.
-	MountId       string `protobuf:"bytes,6,opt,name=mount_id,json=mountId,proto3" json:"mount_id,omitempty"`
+	MountId string `protobuf:"bytes,6,opt,name=mount_id,json=mountId,proto3" json:"mount_id,omitempty"`
+	// Execution admission only. Must match the one-use SSH command ticket.
+	SshExec       bool `protobuf:"varint,7,opt,name=ssh_exec,json=sshExec,proto3" json:"ssh_exec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2719,6 +2721,13 @@ func (x *TunnelFrame) GetMountId() string {
 		return x.MountId
 	}
 	return ""
+}
+
+func (x *TunnelFrame) GetSshExec() bool {
+	if x != nil {
+		return x.SshExec
+	}
+	return false
 }
 
 // Connect control only. Secrets are never copied into status or diagnostic text.
@@ -2923,8 +2932,11 @@ type FileOpen struct {
 	Token     string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
 	// Human file operations; requires file-management-v1. False keeps SFTP.
 	NativeOperations bool `protobuf:"varint,3,opt,name=native_operations,json=nativeOperations,proto3" json:"native_operations,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Only execution_open after negotiating ssh-exec-v1. No command is sent
+	// on Connect. After admission the separate stream uses proto/sshexec.
+	SshExec       bool `protobuf:"varint,4,opt,name=ssh_exec,json=sshExec,proto3" json:"ssh_exec,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileOpen) Reset() {
@@ -2974,6 +2986,13 @@ func (x *FileOpen) GetToken() string {
 func (x *FileOpen) GetNativeOperations() bool {
 	if x != nil {
 		return x.NativeOperations
+	}
+	return false
+}
+
+func (x *FileOpen) GetSshExec() bool {
+	if x != nil {
+		return x.SshExec
 	}
 	return false
 }
@@ -4175,7 +4194,7 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x18\n" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x12\n" +
-	"\x04port\x18\x04 \x01(\rR\x04port\"\x9b\x01\n" +
+	"\x04port\x18\x04 \x01(\rR\x04port\"\xb6\x01\n" +
 	"\vTunnelFrame\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -4183,7 +4202,8 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x06opened\x18\x03 \x01(\bR\x06opened\x12\x12\n" +
 	"\x04data\x18\x04 \x01(\fR\x04data\x12\x10\n" +
 	"\x03eof\x18\x05 \x01(\bR\x03eof\x12\x19\n" +
-	"\bmount_id\x18\x06 \x01(\tR\amountId\"\xc9\x02\n" +
+	"\bmount_id\x18\x06 \x01(\tR\amountId\x12\x19\n" +
+	"\bssh_exec\x18\a \x01(\bR\asshExec\"\xc9\x02\n" +
 	"\x14PersonalMountCommand\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x19\n" +
@@ -4202,12 +4222,13 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12\x12\n" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x12\n" +
 	"\x04code\x18\x05 \x01(\tR\x04code\x12&\n" +
-	"\x0fexpires_at_unix\x18\x06 \x01(\x03R\rexpiresAtUnix\"l\n" +
+	"\x0fexpires_at_unix\x18\x06 \x01(\x03R\rexpiresAtUnix\"\x87\x01\n" +
 	"\bFileOpen\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12+\n" +
-	"\x11native_operations\x18\x03 \x01(\bR\x10nativeOperations\"D\n" +
+	"\x11native_operations\x18\x03 \x01(\bR\x10nativeOperations\x12\x19\n" +
+	"\bssh_exec\x18\x04 \x01(\bR\asshExec\"D\n" +
 	"\rTerminalProbe\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
