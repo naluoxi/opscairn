@@ -28,13 +28,15 @@ Monitor your servers, access remote terminals and desktops, manage files and con
 
 The built-in AI assistant works alongside you, using the same host and database tools to investigate issues and carry out operations. Bring your own AI models, stay in control of what the assistant can access and execute, and follow its actions directly in the conversation.
 
-## What’s new in v0.2.0
+You can also connect [Codex, Claude Code, OpenCode or Cursor](docs/mcp.md) to OpsCairn to investigate alerts, inspect logs and query databases from your preferred AI client.
 
-- The [dashboard](docs/hosts.md#monitoring) shows live network rates, 24-hour traffic rankings and unresolved alerts.
-- [Agent updates](docs/agents.md#update) can wait for idle hosts or start immediately. You can control automatic updates per host.
-- [Private input](docs/ai.md#private-input) lets you pass credentials to a Linux or macOS Agent without sending their values to the models during delivery.
+## What’s new in v0.3.0
 
-Already running OpsCairn? Follow the [upgrade guide](docs/operations.md#upgrade) before updating your Agents.
+- **Connect an external AI client.** Once an administrator enables MCP, paste the [setup prompt](docs/mcp.md#connect-with-a-prompt) into your client to configure the connection and optionally install the operations Skill.
+- **Grant access per app.** In your browser, [choose permissions](docs/mcp.md#choose-permissions), resources and an expiration date. For example, let a client view metrics for just one host. You can [review tool calls or revoke access](docs/mcp.md#review-and-revoke) later.
+- **Read and copy code in chat.** The [AI assistant](docs/ai.md) highlights code and lets you copy a block with one click. Links in replies open in a new tab.
+
+Already running OpsCairn? Follow the [upgrade guide](docs/operations.md#upgrade) to update the Panel before the Agents. MCP stays off by default.
 
 <a id="quick-start"></a>
 
@@ -48,14 +50,14 @@ You need an x86-64 or ARM64 Linux host with Docker Engine, Docker Compose v2 or 
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.3.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.3.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -94,7 +96,12 @@ The Panel runs as a single container, serves the console and API, and stores its
 
 ![Dashboard showing asset status, network traffic, traffic rankings and monitoring alerts](docs/assets/en/monitoring.webp)
 
-![The AI assistant confirms two missing orders with a read-only SQL query](docs/assets/en/ai-assistant.webp)
+<table>
+  <tr>
+    <td width="64%" valign="top"><img src="docs/assets/en/ai-assistant.webp" alt="The AI assistant identifies two orders placed after the reporting cutoff"></td>
+    <td width="36%" valign="top"><img src="docs/assets/en/mcp-consent.png" alt="Grant Codex access to view assets and metrics for one host"></td>
+  </tr>
+</table>
 
 <table>
   <tr>

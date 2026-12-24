@@ -6,17 +6,19 @@ OpsCairn can authorize a public MCP client to act on your behalf. Each app recei
 
 ## Enable access
 
-The v0.2.0 image predates MCP support. Use a Panel build that includes **Settings → MCP server**. You can also [build from source](install.md#build-the-image-from-source).
+MCP is available starting with v0.3.0. If you use an older Panel, follow the [upgrade guide](operations.md#upgrade) first.
 
 An administrator opens **Settings → MCP server**, enters the public Panel origin (for example, `https://panel.example.com`) and enables the service. It starts off disabled. Use HTTPS with no path, credentials, query or fragment. HTTP is accepted on loopback for local development. Include a non-default port. Use the same address for the console, discovery and OAuth. See [reverse proxies](reverse-proxy.md) for split deployments.
 
 ## Connect with a prompt
 
-In **Settings → MCP server**, copy the setup prompt for your instance. Non-administrators can find it under **Settings → Authorized apps**. Paste it into the client you want to connect. For example, a Panel at `https://panel.example.com` provides this prompt.
+In **Settings → MCP server**, copy the setup prompt for your instance. Non-administrators can find it under **Settings → Authorized apps**. Paste it into the client you want to connect. The prompt follows your console language. Here is an example in English.
 
 ```text
 Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
 ```
+
+![Copy the setup prompt from MCP server settings](assets/en/mcp-setup.png)
 
 The instructions cover Codex desktop, Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
 
@@ -39,6 +41,8 @@ Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP serv
 Start authorization in a client you trust and sign in to the Panel in your browser. Check the account, client identity and callback address before continuing. A dynamically registered app can choose its display name. An HTTPS metadata document links an identifier to a domain, without certifying the app's behavior. Cancel unsolicited requests.
 
 Select only the capabilities you need. Choose specific hosts and databases or allow all resources you can access, including those you gain access to later. A grant can only narrow the permissions you have in OpsCairn. Select an expiration date up to one year ahead. Access ends at the start of that day in your local time zone. The default date is 30 days ahead. The browser returns a single-use code to the registered client. Never paste passwords, callback URLs or tokens into chat.
+
+![Review the client, callback URL, permissions and expiration date](assets/en/mcp-consent.png)
 
 | Scope | Access |
 | --- | --- |

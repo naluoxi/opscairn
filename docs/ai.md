@@ -4,7 +4,9 @@
 
 The **AI assistant** page is for investigations that span hosts and databases. **Copilot** sits next to a terminal or SQL editor: select some output or a query, press Ctrl+Shift+L (⌘+Shift+L on macOS) and ask about it. Both use the same models, tools and permissions.
 
-![The assistant compares the sales brief with the order ledger and lists the two orders the brief left out](assets/en/ai-assistant.webp)
+![The assistant uses a read-only SQL query to identify two orders placed after the reporting cutoff](assets/en/ai-assistant.webp)
+
+On the desktop AI assistant page, the message box grows to three lines before it starts scrolling. Links in replies open in a new tab. Code blocks show the language specified by the model and highlight supported languages once the reply finishes. Use the copy icon at the top right to copy the original code.
 
 ## Connect a model
 

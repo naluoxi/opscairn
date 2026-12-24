@@ -6,7 +6,7 @@ Run the commands below in the deployment directory. Docker Compose names contain
 
 ## Monitoring and shutdown
 
-Run one Panel per database. Back up the deployment and stop the old Panel before upgrading. Copy the database health check, startup dependency and stop grace period from the new Compose template. Restore the matching backup if you roll back.
+Run one Panel per database. Back up the deployment and stop the old Panel before upgrading. Check the Compose settings for your upgrade path below. Restore the matching backup if you roll back.
 
 Agents sample every three seconds. The Panel shows updates immediately and saves them every minute. Use `docker compose stop controlplane` and allow 45 seconds for pending writes. A forced stop can lose the current minute. During a database outage the Panel buffers up to five minutes of data. Restarting discards unsaved samples.
 
@@ -69,6 +69,28 @@ If the Panel starts before the restore, it creates an empty schema and `pg_resto
 Test restores regularly on a separate machine to confirm that the backups are usable.
 
 ## Upgrade
+
+### From v0.2.0 to v0.3.0
+
+Both releases use the same Compose template. Work in the original deployment directory and keep the volumes, `config.yaml`, database password and credentials master key.
+
+1. [Back up the deployment](#back-up). The backup script restarts the Panel on exit.
+2. In `.env`, change the tag in `OPSCAIRN_IMAGE` to `v0.3.0` and keep the same registry. Pull the image before stopping the old Panel.
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull controlplane
+   docker compose stop controlplane
+   docker compose up -d controlplane
+   docker compose logs --tail 100 controlplane
+   ```
+
+3. The Panel applies migrations 008 through 012 on first startup. Check the logs, confirm that `/api/healthz` returns `ok` and sign in to check your assets and monitoring history. Then check the [Agent update](agents.md#update) status.
+4. MCP stays off by default. To connect external AI clients, have an administrator [enable the service](mcp.md#enable-access). Each user then authorizes their client in the browser.
+
+If a migration fails, fix the problem reported in the logs and restart the Panel. To return to v0.2.0, [restore the pre-upgrade backup](#restore) with the old image. Never connect the old Panel to the upgraded database.
+
+### From v0.1.1 to v0.2.0
 
 When upgrading from v0.1.1 to v0.2.0, update the Panel first, then the Agents. Keep the same Compose project, volumes, `config.yaml`, database password and credentials master key.
 

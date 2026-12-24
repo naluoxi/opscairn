@@ -28,13 +28,15 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 
 内置 AI 助手能够调用主机与数据库工具，协助分析问题并执行运维操作。支持自主接入 AI 模型，灵活控制助手的资源访问与操作权限，整个执行过程在对话中清晰可见。
 
-## v0.2.0 新功能
+也可以把 [Codex、Claude Code、OpenCode 或 Cursor](docs/zh-CN/mcp.md) 连接到 OpsCairn，在常用的 AI 客户端里排查告警、查看日志和查询数据库。
 
-- 在[仪表盘](docs/zh-CN/hosts.md#监控)查看实时网络速率、过去 24 小时的流量排名和未恢复告警。
-- [Agent 升级](docs/zh-CN/agents.md#更新)可以等主机空闲时自动执行，也可以立即开始。每台主机都能单独开关自动升级。
-- 通过[私密输入](docs/zh-CN/ai.md#私密输入)向 Linux 或 macOS Agent 交付凭据，交付时主模型和审查模型都看不到凭据原值。
+## v0.3.0 新功能
 
-已有部署请先按[升级指南](docs/zh-CN/operations.md#升级)更新 Panel，再更新 Agent。
+- **接入外部 AI 客户端**。管理员启用 MCP 服务后，复制[接入提示词](docs/zh-CN/mcp.md#使用提示词接入)给客户端，按指引完成配置，按需安装运维 Skill。
+- **为每个应用单独授权**。在浏览器中[选择权限](docs/zh-CN/mcp.md#选择权限)、资源和到期日期。例如，只允许客户端查看一台主机的监控指标。随后可[查看调用记录或撤销授权](docs/zh-CN/mcp.md#查看与撤销)。
+- **在对话里阅读和复制代码**。[AI 助手](docs/zh-CN/ai.md)支持代码高亮和一键复制，回复中的链接在新标签页打开。
+
+已有部署请先按[升级指南](docs/zh-CN/operations.md#升级)更新 Panel，再更新 Agent。升级后 MCP 服务默认关闭。
 
 <a id="快速开始"></a>
 
@@ -48,14 +50,14 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.3.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.3.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -94,7 +96,12 @@ Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储�
 
 ![仪表盘展示资产状态、网络趋势、流量排名和监控告警](docs/assets/zh-CN/monitoring.webp)
 
-![AI 助手核对销售简报与订单明细，找出漏计的两笔订单](docs/assets/zh-CN/ai-assistant.webp)
+<table>
+  <tr>
+    <td width="64%" valign="top"><img src="docs/assets/zh-CN/ai-assistant.webp" alt="AI 助手通过 SQL 查询找出报表截止日期之后的两笔订单"></td>
+    <td width="36%" valign="top"><img src="docs/assets/zh-CN/mcp-consent.png" alt="仅授权 Codex 查看一台主机的资产信息与监控指标"></td>
+  </tr>
+</table>
 
 <table>
   <tr>

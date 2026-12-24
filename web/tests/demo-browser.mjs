@@ -346,7 +346,7 @@ async function desktop() {
     assert.equal(await alerting.getAttribute('aria-pressed'), 'false')
     assert.equal(await page.locator('.monitor-card').count(), 6)
     assert.equal(await page.locator('html').getAttribute('lang'), 'en-US')
-    await text(page.locator('.demo-bar'), 'v0.2.0').waitFor()
+    await text(page.locator('.demo-bar'), 'v0.3.0').waitFor()
     await assertRegionTheme(page, false)
     await shot(page, 'demo-dashboard')
     await link(page, /bookshop-reports, Online, view monitoring details/).click()

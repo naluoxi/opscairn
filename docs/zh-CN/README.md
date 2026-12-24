@@ -2,7 +2,7 @@
 
 [项目首页](../../README.zh-CN.md) · [English](../README.md)
 
-初次部署请从[安装](install.md)开始：启动 Panel 并接入第一台主机，然后接入模型并使用 [AI 助手](ai.md)。
+初次部署请从[安装](install.md)开始，启动 Panel 并接入第一台主机。你可以为[内置 AI 助手](ai.md)配置模型，也可以通过 MCP [接入外部 AI 客户端](mcp.md)。
 
 | 指南 | 内容 |
 | --- | --- |

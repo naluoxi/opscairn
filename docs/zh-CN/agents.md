@@ -125,7 +125,7 @@ Agent 始终使用安装时写入的接入地址。修改 `enrollment.agent_endp
 在 Linux 上，安装脚本可以移除服务和程序文件，身份目录保持不变：
 
 ```sh
-tag=v0.2.0  # 改为当前 Panel 的完整发布标签
+tag=v0.3.0  # 改为当前 Panel 的完整发布标签
 curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/releases/download/$tag/install.sh" | sudo sh -s -- --uninstall
 ```
 
