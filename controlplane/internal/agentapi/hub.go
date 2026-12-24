@@ -290,19 +290,23 @@ func (c *agentConn) sendCtrlContext(ctx context.Context, msg *agentv1.ControlMes
 
 // OpenTerminal 请求 Agent 打开 PTY 会话。
 func (h *Hub) OpenTerminal(agentID, sessionID, shell string, cols, rows int, privateMountNamespace bool) error {
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return h.withActiveAgent(ctx, agentID, func(c *agentConn) error {
-		return c.openPTY(ctx, sessionID, shell, cols, rows, privateMountNamespace)
+		return c.openPTY(ctx, sessionID, shell, width, height, privateMountNamespace)
 	})
 }
 
-func (c *agentConn) openPTY(ctx context.Context, sessionID, shell string, cols, rows int, privateMountNamespace bool) error {
+func (c *agentConn) openPTY(ctx context.Context, sessionID, shell string, width, height int32, privateMountNamespace bool) error {
 	return c.sendCtrlContext(ctx, &agentv1.ControlMessage{
 		Payload: &agentv1.ControlMessage_TerminalOpen{TerminalOpen: &agentv1.TerminalOpen{
 			SessionId:             sessionID,
-			Cols:                  int32(cols),
-			Rows:                  int32(rows),
+			Cols:                  width,
+			Rows:                  height,
 			Shell:                 shell,
 			PrivateMountNamespace: c.personalMountNamespace && privateMountNamespace,
 		}},
@@ -323,6 +327,10 @@ func (h *Hub) SendTerminalInput(agentID, sessionID string, data []byte) error {
 }
 
 func (h *Hub) SendTerminalResize(agentID, sessionID string, cols, rows int) error {
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return err
+	}
 	c, ok := h.Conn(agentID)
 	if !ok {
 		return errors.New("agent 不在线")
@@ -330,8 +338,8 @@ func (h *Hub) SendTerminalResize(agentID, sessionID string, cols, rows int) erro
 	return c.sendCtrl(&agentv1.ControlMessage{
 		Payload: &agentv1.ControlMessage_TerminalResize{TerminalResize: &agentv1.TerminalResize{
 			SessionId: sessionID,
-			Cols:      int32(cols),
-			Rows:      int32(rows),
+			Cols:      width,
+			Rows:      height,
 		}},
 	})
 }

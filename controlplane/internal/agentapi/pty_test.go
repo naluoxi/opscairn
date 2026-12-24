@@ -109,3 +109,26 @@ func TestPTYConnectionGenerationAndOverflow(t *testing.T) {
 		}
 	})
 }
+
+func TestPTYSizeBoundsBeforeDispatch(t *testing.T) {
+	h, c, p := testPTY(t)
+	for _, pair := range [][2]int{{0, 1}, {1, -1}, {1001, 1}, {1, 1001}, {int(^uint(0) >> 1), 24}} {
+		cols, rows := pair[0], pair[1]
+		if h.OpenTerminal("agent", "web", "", cols, rows, false) == nil ||
+			h.SendTerminalResize("agent", "web", cols, rows) == nil || p.Resize(cols, rows) == nil {
+			t.Fatalf("invalid dimensions accepted %v", pair)
+		}
+		if _, err := h.OpenPTY(t.Context(), "agent", "invalid", cols, rows); err == nil {
+			t.Fatalf("invalid SSH terminal opened %v", pair)
+		}
+	}
+	if len(c.outCh) != 0 {
+		t.Fatal("invalid dimensions reached the Agent")
+	}
+	if err := h.OpenTerminal("agent", "web", "", 1, 1000, false); err != nil {
+		t.Fatal(err)
+	}
+	if open := (<-c.outCh).GetTerminalOpen(); open.GetCols() != 1 || open.GetRows() != 1000 {
+		t.Fatal("valid dimensions changed")
+	}
+}

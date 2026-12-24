@@ -23,20 +23,27 @@ type PTY struct {
 	pending   []byte
 }
 
-func validSize(cols, rows int) bool {
-	return cols > 0 && cols <= 1000 && rows > 0 && rows <= 1000
+func terminalSize(cols, rows int) (int32, int32, error) {
+	if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+		return 0, 0, errors.New("invalid terminal size")
+	}
+	return int32(cols), int32(rows), nil
 }
 
 func (h *Hub) OpenPTY(ctx context.Context, agentID, sessionID string, cols, rows int) (*PTY, error) {
-	if agentID == "" || sessionID == "" || !validSize(cols, rows) {
+	if agentID == "" || sessionID == "" {
 		return nil, errors.New("invalid terminal request")
+	}
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return nil, err
 	}
 	opening, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	b := NewTerminalBridge(sessionID, agentID)
 	b.strictOutput = true
 	p := &PTY{ctx: ctx, hub: h, bridge: b}
-	err := h.withActiveAgent(opening, agentID, func(c *agentConn) error {
+	err = h.withActiveAgent(opening, agentID, func(c *agentConn) error {
 		h.mu.Lock()
 		if h.conns[agentID] != c || h.bridges[sessionID] != nil {
 			h.mu.Unlock()
@@ -46,7 +53,7 @@ func (h *Hub) OpenPTY(ctx context.Context, agentID, sessionID string, cols, rows
 		h.bridges[sessionID] = b
 		h.mu.Unlock()
 		// Use the default shell and never request a personal-space mount.
-		return c.openPTY(opening, sessionID, "", cols, rows, false)
+		return c.openPTY(opening, sessionID, "", width, height, false)
 	})
 	if err != nil {
 		if p.owner != nil {
@@ -129,11 +136,12 @@ func (p *PTY) Write(src []byte) (int, error) {
 }
 
 func (p *PTY) Resize(cols, rows int) error {
-	if !validSize(cols, rows) {
-		return errors.New("invalid terminal size")
+	width, height, err := terminalSize(cols, rows)
+	if err != nil {
+		return err
 	}
 	return p.send(&agentv1.ControlMessage{Payload: &agentv1.ControlMessage_TerminalResize{TerminalResize: &agentv1.TerminalResize{
-		SessionId: p.bridge.sessionID, Cols: int32(cols), Rows: int32(rows),
+		SessionId: p.bridge.sessionID, Cols: width, Rows: height,
 	}}})
 }
 
