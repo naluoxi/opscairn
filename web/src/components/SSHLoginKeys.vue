@@ -6,7 +6,6 @@ import { useSettingsDraft } from '@/settingsDrafts'
 import { confirmDialog } from '@/utils/dialogs'
 import { gatewayFailure, loginPublicKey } from '@/utils/sshGateway'
 import ActionVerificationDialog from './ActionVerificationDialog.vue'
-import AppIcon from './AppIcon.vue'
 import FormDialog from './FormDialog.vue'
 
 const keys = ref<SSHLoginKey[]>([])
@@ -117,20 +116,21 @@ onScopeDispose(() => {
 
 <template>
   <div class="login-keys" :aria-busy="busy || loading">
-    <div class="actions">
-      <el-button :loading="loading" :disabled="busy" :aria-label="tr('account.usersView.refresh')" @click="load">
-        <template #icon><AppIcon name="refresh" :size="15" /></template>
-      </el-button>
-      <el-button :disabled="busy || loading || needsReload" @click="adding = true">{{ tr('settings.sshGateway.addKey') }}</el-button>
+    <div class="ssh-heading">
+      <h3>{{ tr('settings.sshGateway.publicKey') }}</h3>
+      <div class="actions">
+        <el-button link type="primary" :loading="loading" :disabled="busy" @click="load">{{ tr('account.usersView.refresh') }}</el-button>
+        <el-button :disabled="busy || loading || needsReload" @click="adding = true">{{ tr('settings.sshGateway.addKey') }}</el-button>
+      </div>
     </div>
     <p v-if="error" class="oc-state-error" role="alert">{{ error }}</p>
     <p v-else-if="!loading && !keys.length" class="empty">{{ tr('settings.sshGateway.noKeys') }}</p>
-    <div v-for="key in keys" :key="key.id" class="key-row">
+    <div v-for="key in keys" :key="key.id" class="ssh-row key-row">
       <div>
         <strong><bdi>{{ key.name }}</bdi></strong>
         <span dir="ltr">{{ key.algorithm }}</span>
         <code dir="ltr">{{ key.fingerprint }}</code>
-        <div class="dates">
+        <div class="ssh-meta">
           <span>{{ tr('settings.sshGateway.created') }} {{ new Date(key.created_at).toLocaleString(locale) }}</span>
           <span>{{ tr('account.accountSecurityView.lastUsed') }} {{ key.last_used_at ? new Date(key.last_used_at).toLocaleString(locale) : tr('account.accountSecurityView.notYetShiYong') }}</span>
         </div>
@@ -165,19 +165,10 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
-.login-keys { max-width: 780px; }
-.key-row, .actions, .dates { display: flex; align-items: center; }
-.key-row { justify-content: space-between; gap: 16px; }
-.key-hint, .empty, .key-row span { color: var(--oc-muted); }
-.key-hint { line-height: 1.6; margin: 0; }
-.empty, .oc-state-error { margin: 12px 0 0; }
-.key-row { margin-top: 16px; overflow-wrap: anywhere; line-height: 1.6; }
-.key-row + .key-row { padding-top: 16px; border-top: 1px solid var(--oc-border); }
+.actions { display: flex; align-items: center; }
 .key-row strong { margin-right: 12px; }
-.key-row span, .key-hint { font-size: 13px; }
-.key-row code { display: block; margin: 4px 0; font: 13px/1.5 var(--oc-font-mono, monospace); }
-.dates { flex-wrap: wrap; gap: 0 16px; }
-@media (max-width: 640px) {
-  .key-row { flex-wrap: wrap; gap: 6px; }
-}
+.key-row span, .key-hint { font-size: 13px; color: var(--oc-secondary); }
+.key-row code { margin: 4px 0; }
+.key-hint { margin: 0; line-height: 1.6; }
+.oc-state-error { margin: 12px 0 0; }
 </style>

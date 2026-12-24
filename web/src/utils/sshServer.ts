@@ -26,7 +26,7 @@ export function serverConfig(value: SSHServerConfig): SSHServerConfig {
   return {
     enabled: value.enabled, listen_ip: value.listen_ip.trim(), listen_port: value.listen_port,
     public_host: value.public_host.trim(), public_port: value.public_port, public_key_auth: value.public_key_auth,
-    keyboard_interactive: value.keyboard_interactive, require_key_totp: value.require_key_totp,
+    keyboard_interactive: value.keyboard_interactive,
     idle_minutes: value.idle_minutes, max_connections_per_user: value.max_connections_per_user, version: value.version,
   }
 }
@@ -36,7 +36,7 @@ export function serverConfigError(config: SSHServerConfig) {
   if (((config.enabled || config.public_host) && !publicHost(config.public_host)) || !integer(config.public_port, 65535)) {
     return 'settings.sshGateway.invalidHost'
   }
-  if (!config.public_key_auth && (!config.keyboard_interactive || config.require_key_totp)) return 'settings.sshGateway.invalidAuth'
+  if (!config.public_key_auth && !config.keyboard_interactive) return 'settings.sshGateway.invalidAuth'
   if (!integer(config.idle_minutes, 1440) || !integer(config.max_connections_per_user, 100)) return 'settings.sshGateway.invalidLimits'
 }
 

@@ -26,7 +26,6 @@ type Config struct {
 	PublicPort            int    `json:"public_port"`
 	PublicKeyAuth         bool   `json:"public_key_auth"`
 	KeyboardInteractive   bool   `json:"keyboard_interactive"`
-	RequireKeyTOTP        bool   `json:"require_key_totp"`
 	IdleMinutes           int    `json:"idle_minutes"`
 	MaxConnectionsPerUser int    `json:"max_connections_per_user"`
 }
@@ -67,7 +66,7 @@ func (c Config) valid() bool {
 	a, err := netip.ParseAddr(c.ListenIP)
 	return err == nil && a.Zone() == "" && !a.Is4In6() && (a.IsLoopback() || a.IsGlobalUnicast() || a.IsUnspecified()) &&
 		(!c.Enabled && c.PublicHost == "" || validHost(c.PublicHost)) && c.ListenPort >= 1 && c.ListenPort <= 65535 &&
-		c.PublicPort >= 1 && c.PublicPort <= 65535 && (c.PublicKeyAuth || c.KeyboardInteractive) && (!c.RequireKeyTOTP || c.PublicKeyAuth) &&
+		c.PublicPort >= 1 && c.PublicPort <= 65535 && (c.PublicKeyAuth || c.KeyboardInteractive) &&
 		c.IdleMinutes >= 1 && c.IdleMinutes <= 1440 && c.MaxConnectionsPerUser >= 1 && c.MaxConnectionsPerUser <= 100
 }
 
@@ -78,9 +77,9 @@ type rowQuery interface {
 func readSettings(ctx context.Context, q rowQuery) (storedSettings, error) {
 	var v storedSettings
 	err := q.QueryRowContext(ctx, `SELECT version::text,enabled,host(listen_ip),listen_port,public_host,public_port,
- public_key_auth,keyboard_interactive,require_key_totp,idle_minutes,max_connections_per_user,host_key
+ public_key_auth,keyboard_interactive,idle_minutes,max_connections_per_user,host_key
  FROM ssh_gateway_server WHERE singleton`).Scan(&v.Version, &v.Enabled, &v.ListenIP, &v.ListenPort, &v.PublicHost, &v.PublicPort,
-		&v.PublicKeyAuth, &v.KeyboardInteractive, &v.RequireKeyTOTP, &v.IdleMinutes, &v.MaxConnectionsPerUser, &v.encrypted)
+		&v.PublicKeyAuth, &v.KeyboardInteractive, &v.IdleMinutes, &v.MaxConnectionsPerUser, &v.encrypted)
 	return v, err
 }
 
@@ -187,9 +186,9 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, session string, cf
 		}
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE ssh_gateway_server SET version=gen_random_uuid(),enabled=$1,listen_ip=$2,listen_port=$3,public_host=$4,
- public_port=$5,public_key_auth=$6,keyboard_interactive=$7,require_key_totp=$8,idle_minutes=$9,max_connections_per_user=$10,host_key=$11
- WHERE version=$12 RETURNING version::text`, cfg.Enabled, cfg.ListenIP, cfg.ListenPort, cfg.PublicHost, cfg.PublicPort, cfg.PublicKeyAuth, cfg.KeyboardInteractive,
-		cfg.RequireKeyTOTP, cfg.IdleMinutes, cfg.MaxConnectionsPerUser, next.encrypted, current.Version).Scan(&next.Version)
+ public_port=$5,public_key_auth=$6,keyboard_interactive=$7,idle_minutes=$8,max_connections_per_user=$9,host_key=$10
+ WHERE version=$11 RETURNING version::text`, cfg.Enabled, cfg.ListenIP, cfg.ListenPort, cfg.PublicHost, cfg.PublicPort, cfg.PublicKeyAuth, cfg.KeyboardInteractive,
+		cfg.IdleMinutes, cfg.MaxConnectionsPerUser, next.encrypted, current.Version).Scan(&next.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Settings{}, ErrConflict
 	}

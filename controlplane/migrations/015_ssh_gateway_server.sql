@@ -9,12 +9,10 @@ CREATE TABLE ssh_gateway_server (
     public_port integer NOT NULL DEFAULT 2222 CHECK (public_port BETWEEN 1 AND 65535),
     public_key_auth boolean NOT NULL DEFAULT true,
     keyboard_interactive boolean NOT NULL DEFAULT false,
-    require_key_totp boolean NOT NULL DEFAULT false,
     idle_minutes integer NOT NULL DEFAULT 30 CHECK (idle_minutes BETWEEN 1 AND 1440),
     max_connections_per_user integer NOT NULL DEFAULT 20 CHECK (max_connections_per_user BETWEEN 1 AND 100),
     host_key bytea,
     CHECK (public_key_auth OR keyboard_interactive),
-    CHECK (public_key_auth OR NOT require_key_totp),
     CHECK (NOT enabled OR (public_host <> '' AND host_key IS NOT NULL))
 );
 INSERT INTO ssh_gateway_server (version) VALUES ('00000000-0000-0000-0000-000000000001');

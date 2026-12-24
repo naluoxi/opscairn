@@ -264,14 +264,9 @@ func TestGatewayKeyboardInteractive(t *testing.T) {
 	f := gateRoleFixture(t)
 	cfg := gateConfig(t, f.gate, f.admin)
 	cfg.KeyboardInteractive = true
-	cfg.RequireKeyTOTP = true
 	v := f.save(t, cfg)
 	signer, _ := f.addKey(t)
 	login := f.admin.Username + "+001+01"
-	if c, err := gateDial(t, v, login, ssh.PublicKeys(signer)); err == nil {
-		c.Close()
-		t.Fatal("key without mandatory TOTP")
-	}
 	setup, flow, err := f.accounts.BeginTOTP(t.Context(), f.admin.ID, f.adminLogin, auth.Reauthentication{Password: f.password})
 	if err != nil {
 		t.Fatal(err)
@@ -298,10 +293,6 @@ func TestGatewayKeyboardInteractive(t *testing.T) {
 		c.Close()
 		t.Fatal("password downgrade")
 	}
-	if c, err := gateDial(t, v, login, ssh.PublicKeys(signer)); err == nil {
-		c.Close()
-		t.Fatal("missing OTP")
-	}
 	if c, err := gateDial(t, v, login, challenge("invalid")); err == nil {
 		c.Close()
 		t.Fatal("bad code")
@@ -316,11 +307,13 @@ func TestGatewayKeyboardInteractive(t *testing.T) {
 	}
 	c.Close()
 	f.live(t, f.admin, 0)
-	if c, err = gateDial(t, v, login, ssh.PublicKeys(signer), challenge(code)); err == nil {
+	if c, err = gateDial(t, v, login, challenge(code)); err == nil {
 		c.Close()
 		t.Fatal("OTP replay")
 	}
-	c, err = gateDial(t, v, login, ssh.PublicKeys(signer), challenge(passwordTestOTP(t, setup.Secret, 30*time.Second)))
+	// An enrolled account can always sign in with its registered key
+	// without an interactive callback, even after using its current OTP.
+	c, err = gateDial(t, v, login, ssh.PublicKeys(signer))
 	if err != nil {
 		t.Fatal(err)
 	}

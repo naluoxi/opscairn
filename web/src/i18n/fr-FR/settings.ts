@@ -35,7 +35,6 @@ export default {
   "settings.sshGateway.publicHost": "Nom d’hôte ou IP publique",
   "settings.sshGateway.publicPort": "Port public",
   "settings.sshGateway.keyAuth": "Clé publique",
-  "settings.sshGateway.keyTotp": "Exiger le TOTP avec la clé publique",
   "settings.sshGateway.interactive": "Mot de passe interactif",
   "settings.sshGateway.idle": "Délai d’inactivité (minutes)",
   "settings.sshGateway.maxConnections": "Sessions max. par utilisateur",

@@ -35,7 +35,6 @@ export default {
   "settings.sshGateway.publicHost": "公開ホスト名または IP",
   "settings.sshGateway.publicPort": "公開ポート",
   "settings.sshGateway.keyAuth": "公開鍵認証",
-  "settings.sshGateway.keyTotp": "公開鍵認証に TOTP を必須にする",
   "settings.sshGateway.interactive": "対話型パスワード認証",
   "settings.sshGateway.idle": "アイドルタイムアウト（分）",
   "settings.sshGateway.maxConnections": "ユーザーごとの最大接続数",

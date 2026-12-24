@@ -4,7 +4,6 @@ import { sshGatewayApi, type SSHSession } from '@/apis/sshGateway'
 import { locale, tr } from '@/i18n'
 import { confirmDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
-import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ all?: boolean }>()
 const rows = ref<SSHSession[]>([])
@@ -63,20 +62,18 @@ onScopeDispose(() => controller.abort())
 
 <template>
   <div class="sessions" :aria-busy="loading || !!disconnecting">
-    <div class="toolbar">
-      <span>{{ tr('settings.sshGateway.sessionsCount', { count: rows.length }) }}</span>
-      <el-button :loading="loading" :disabled="!!disconnecting" :aria-label="tr('account.usersView.refresh')" @click="load">
-        <template #icon><AppIcon name="refresh" :size="15" /></template>
-      </el-button>
+    <div class="ssh-heading">
+      <h3>{{ tr('settings.sshGateway.sessionsCount', { count: rows.length }) }}</h3>
+      <el-button link type="primary" :loading="loading" :disabled="!!disconnecting" @click="load">{{ tr('account.usersView.refresh') }}</el-button>
     </div>
     <p v-if="error" role="alert" class="oc-state-error">{{ error }}</p>
     <p v-else-if="!loading && !rows.length" class="empty">{{ tr('settings.sshGateway.emptySessions') }}</p>
-    <div v-for="row in rows" :key="row.id" class="session">
+    <div v-for="row in rows" :key="row.id" class="ssh-row session">
       <div>
         <strong><bdi>{{ row.username }}</bdi></strong>
         <bdi dir="ltr">{{ row.source_ip }}</bdi>
         <div v-if="target(row)"><bdi>{{ target(row) }}</bdi></div>
-        <div class="metadata">
+        <div class="ssh-meta">
           <time :datetime="row.connected_at">{{ new Date(row.connected_at).toLocaleString(locale) }}</time>
           <span>{{ tr(row.method === 'publickey' ? 'settings.sshGateway.keyAuth' : 'settings.sshGateway.interactive') }}</span>
         </div>
@@ -91,12 +88,6 @@ onScopeDispose(() => controller.abort())
 </template>
 
 <style scoped>
-.toolbar, .session { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px; }
-.session { margin-top: 14px; overflow-wrap: anywhere; line-height: 1.65; }
-.session + .session { padding-top: 14px; border-top: 1px solid var(--oc-border); }
-.session > div { flex: 1 1 310px; min-width: 0; }
 .session strong { margin-right: 12px; }
-.metadata, .empty, code { color: var(--oc-muted); }
-.metadata { display: flex; flex-wrap: wrap; gap: 0 12px; }
-code { font: 13px/1.5 var(--oc-mono); }
+.session code { color: var(--oc-secondary); }
 </style>

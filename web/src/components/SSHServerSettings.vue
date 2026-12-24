@@ -8,7 +8,7 @@ import { confirmDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { serverConfig, serverConfigError } from '@/utils/sshServer'
 import ActionVerificationDialog from './ActionVerificationDialog.vue'
-import AppIcon from './AppIcon.vue'
+import '@/styles/ssh-settings.css'
 import SegmentedControl from './SegmentedControl.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
 import SSHSessions from './SSHSessions.vue'
@@ -50,10 +50,6 @@ watch(form, () => {
   confirmed.value = false
   if (!needsReload.value) error.value = ''
 }, { deep: true, flush: 'sync' })
-
-function updateKeyAuth() {
-  if (form.value && !form.value.public_key_auth) form.value.require_key_totp = false
-}
 
 function apply(settings: SSHServerSettings) {
   const changed = !!saved.value && (settings.version !== saved.value.version || settings.state !== saved.value.state)
@@ -122,21 +118,17 @@ onScopeDispose(() => controller.abort())
 </script>
 
 <template>
-  <div class="ssh-server">
+  <div class="ssh-settings ssh-server">
     <SegmentedControl v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')" :disabled="!!action" />
     <SSHSessions v-if="section === 'sessions'" all />
-    <div v-else :aria-busy="busy">
+    <div v-else class="ssh-form" :aria-busy="busy">
       <div class="toolbar">
         <el-switch
           v-if="form" v-model="form.enabled" :active-text="tr('settings.sshGateway.enable')"
           :aria-label="tr('settings.sshGateway.enable')" :disabled="busy || needsReload"
         />
         <span :class="['state', saved?.state]" role="status">{{ state }}</span>
-        <el-button
-          :loading="loading" :disabled="!!action || (dirty && !needsReload)" :aria-label="tr('account.usersView.refresh')" @click="load"
-        >
-          <template #icon><AppIcon name="refresh" :size="15" /></template>
-        </el-button>
+        <el-button link type="primary" :loading="loading" :disabled="!!action || (dirty && !needsReload)" @click="load">{{ tr('account.usersView.refresh') }}</el-button>
       </div>
       <el-form v-if="form" label-position="top" :disabled="busy || needsReload" @submit.prevent="update('save')">
         <div class="addresses">
@@ -154,25 +146,24 @@ onScopeDispose(() => controller.abort())
           </el-form-item>
         </div>
         <div class="authentication">
-          <el-checkbox v-model="form.public_key_auth" @change="updateKeyAuth">
-            {{ tr('settings.sshGateway.keyAuth') }}
-          </el-checkbox>
-          <el-checkbox v-model="form.require_key_totp" :disabled="!form.public_key_auth">{{ tr('settings.sshGateway.keyTotp') }}</el-checkbox>
+          <el-checkbox v-model="form.public_key_auth">{{ tr('settings.sshGateway.keyAuth') }}</el-checkbox>
           <el-checkbox v-model="form.keyboard_interactive">{{ tr('settings.sshGateway.interactive') }}</el-checkbox>
         </div>
         <div class="limits">
           <el-form-item :label="tr('settings.sshGateway.idle')">
-            <el-input-number v-model="form.idle_minutes" :min="1" :max="1440" controls-position="right" />
+            <el-input-number v-model="form.idle_minutes" :min="1" :max="1440" :controls="false" />
           </el-form-item>
           <el-form-item :label="tr('settings.sshGateway.maxConnections')">
-            <el-input-number v-model="form.max_connections_per_user" :min="1" :max="100" controls-position="right" />
+            <el-input-number v-model="form.max_connections_per_user" :min="1" :max="100" :controls="false" />
           </el-form-item>
         </div>
         <p v-if="invalid" class="oc-state-error" role="alert">{{ tr(invalid) }}</p>
-        <el-button type="primary" native-type="submit" :loading="action === 'save'" :disabled="!dirty || !!invalid">
-          {{ tr('settings.iconServiceSettings.save') }}
-        </el-button>
-        <span v-if="confirmed" class="saved" role="status">{{ tr('common.feedback.saved') }}</span>
+        <footer class="settings-form-actions">
+          <el-button class="oc-stable-loading" type="primary" native-type="submit" :loading="action === 'save'" :disabled="!dirty || !!invalid">
+            {{ tr('settings.iconServiceSettings.save') }}
+          </el-button>
+          <span v-if="confirmed" class="saved" role="status">{{ tr('common.feedback.saved') }}</span>
+        </footer>
       </el-form>
       <p v-if="error" role="alert" class="oc-state-error">
         {{ error }}
@@ -193,23 +184,11 @@ onScopeDispose(() => controller.abort())
 </template>
 
 <style scoped>
-.ssh-server { max-width: 720px; }
-.segmented-control, .toolbar, .authentication { margin-bottom: 16px; }
-.toolbar, .authentication { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
-.state { margin-left: auto; color: var(--oc-muted); }
+.state { color: var(--oc-secondary); font-size: 13px; }
 .state.error { color: var(--oc-danger); }
-.state.listening, .saved { color: var(--oc-success); }
-.saved { margin-left: 12px; }
-.addresses, .limits { display: grid; align-items: end; gap: 0 14px; }
-.addresses { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.el-input-number { width: 100%; }
-.el-form-item :deep(.el-form-item__label) { height: auto; line-height: 1.5; }
+.state.listening { color: var(--oc-success); }
+.addresses { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: end; gap: 0 12px; }
+.authentication { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; }
 .authentication .el-checkbox { height: auto; margin-right: 0; }
 .authentication :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
-.identity { border-top: 1px solid var(--oc-border); margin-top: 20px; }
-.identity > .el-button { margin-top: 10px; }
-@media (max-width: 480px) {
-  .limits { grid-template-columns: minmax(0, 1fr); }
-}
 </style>

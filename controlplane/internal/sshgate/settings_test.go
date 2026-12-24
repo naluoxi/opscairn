@@ -28,10 +28,6 @@ func TestGatewayConfig(t *testing.T) {
 	if !cfg.valid() {
 		t.Fatal("keyboard-interactive only")
 	}
-	cfg.RequireKeyTOTP = true
-	if cfg.valid() {
-		t.Fatal("key TOTP enabled without key auth")
-	}
 	cfg.PublicKeyAuth = true
 	cfg.ListenIP = "0.0.0.0"
 	cfg.PublicHost = ""

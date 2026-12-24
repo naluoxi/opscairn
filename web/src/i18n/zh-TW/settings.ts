@@ -35,7 +35,6 @@ export default {
   "settings.sshGateway.publicHost": "對外主機名稱或 IP",
   "settings.sshGateway.publicPort": "對外連接埠",
   "settings.sshGateway.keyAuth": "公開金鑰驗證",
-  "settings.sshGateway.keyTotp": "公鑰登入須使用 TOTP",
   "settings.sshGateway.interactive": "互動式密碼驗證",
   "settings.sshGateway.idle": "閒置逾時（分鐘）",
   "settings.sshGateway.maxConnections": "每人連線數上限",

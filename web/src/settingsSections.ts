@@ -20,6 +20,12 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./views/AccountSecurityView.vue'),
   },
   {
+    name: 'appearance-settings',
+    path: 'appearance',
+    titleKey: 'navigation.settingsSections.appearance',
+    load: () => import('./components/PersonalAppearanceSettings.vue'),
+  },
+  {
     name: 'authorized-apps',
     path: 'authorized-apps',
     titleKey: 'settings.mcp.apps',
@@ -31,12 +37,6 @@ export const settingsSections: SettingsSection[] = [
     alias: '/settings/ssh-keys',
     titleKey: 'settings.sshGateway.access',
     load: () => import('./components/SSHAccess.vue'),
-  },
-  {
-    name: 'appearance-settings',
-    path: 'appearance',
-    titleKey: 'navigation.settingsSections.appearance',
-    load: () => import('./components/PersonalAppearanceSettings.vue'),
   },
   {
     name: 'terminal-settings',

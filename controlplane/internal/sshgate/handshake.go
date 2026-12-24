@@ -25,10 +25,10 @@ type identity struct {
 func (s *Service) lookupKey(ctx context.Context, login Login, key ssh.PublicKey) (identity, error) {
 	a := identity{login: login, method: "publickey", fingerprint: ssh.FingerprintSHA256(key)}
 	var wire []byte
-	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,coalesce(octet_length(u.totp_secret),0)>0,k.id,k.public_key
+	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,k.id,k.public_key
  FROM users u JOIN ssh_gateway_keys k ON k.user_id=u.id
  WHERE u.username=$1 AND u.enabled AND u.removed_at IS NULL AND k.fingerprint=$2`, login.Username, a.fingerprint).
-		Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.HasTOTP, &a.keyID, &wire)
+		Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.keyID, &wire)
 	if err != nil || !bytes.Equal(wire, key.Marshal()) {
 		return identity{}, errLogin
 	}
@@ -55,16 +55,6 @@ func (s *Service) handshake(ctx context.Context, cfg Config, signer ssh.Signer, 
 		*verified = a
 		return &ssh.Permissions{}, nil
 	}
-	otp := func(a identity, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-		if !a.HasTOTP || s.auth.RateLimit(ctx, "ssh-otp:"+a.Username, 15) != nil {
-			return nil, errLogin
-		}
-		code, err := challengeOne(challenge, "Verification code: ")
-		if err != nil || s.auth.SSHVerifyOTP(ctx, a.SSHAccount, code) != nil {
-			return nil, errLogin
-		}
-		return finish(a)
-	}
 	if cfg.PublicKeyAuth {
 		opts.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			login, err := ParseLogin(meta.User())
@@ -84,19 +74,6 @@ func (s *Service) handshake(ctx context.Context, cfg Config, signer ssh.Signer, 
 			a, err := s.lookupKey(ctx, login, key)
 			if err != nil {
 				return nil, errLogin
-			}
-			if cfg.RequireKeyTOTP {
-				if !a.HasTOTP {
-					return nil, errLogin
-				}
-				return nil, &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{
-					KeyboardInteractiveCallback: func(next ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-						if meta.User() != next.User() {
-							return nil, errLogin
-						}
-						return otp(a, challenge)
-					},
-				}}
 			}
 			return finish(a)
 		}
@@ -118,11 +95,16 @@ func (s *Service) handshake(ctx context.Context, cfg Config, signer ssh.Signer, 
 			if err != nil {
 				return nil, errLogin
 			}
-			a := identity{SSHAccount: account, login: login, method: "keyboard-interactive"}
-			if a.HasTOTP {
-				return otp(a, challenge)
+			if account.HasTOTP {
+				if s.auth.RateLimit(ctx, "ssh-otp:"+account.Username, 15) != nil {
+					return nil, errLogin
+				}
+				code, err := challengeOne(challenge, "Verification code: ")
+				if err != nil || s.auth.SSHVerifyOTP(ctx, account, code) != nil {
+					return nil, errLogin
+				}
 			}
-			return finish(a)
+			return finish(identity{SSHAccount: account, login: login, method: "keyboard-interactive"})
 		}
 	}
 	return opts

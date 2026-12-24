@@ -22,7 +22,6 @@ export interface SSHServerConfig {
   public_port: number
   public_key_auth: boolean
   keyboard_interactive: boolean
-  require_key_totp: boolean
   idle_minutes: number
   max_connections_per_user: number
   version: string

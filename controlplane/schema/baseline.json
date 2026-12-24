@@ -1,7 +1,7 @@
 {
   "format_version": 1,
   "version": 15,
-  "schema_sha256": "518e462807090875073aabbdc4a67211e4b0d74e56b5c82d39ee45e7ec913251",
+  "schema_sha256": "4eca3ef5f944f21a7411108957a868d6b1240922772d1dcc3631f40c37a6a50e",
   "migrations": [
     {
       "version": 0,
@@ -81,7 +81,7 @@
     {
       "version": 15,
       "name": "015_ssh_gateway_server",
-      "sha256": "07ceac839bd7d00b079212bc2285b750bae936cd8996fb7eeaf7d94117eda51a"
+      "sha256": "544c4faae0785d2bb0b2d1ce0bf7d88af2ef8552e149abbea6d2b57c800afcc7"
     }
   ]
 }

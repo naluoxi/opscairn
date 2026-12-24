@@ -18,7 +18,7 @@ Use a separate TCP listener for a load balancer. An HTTP reverse proxy for `/api
 
 In **Settings → SSH access → Public keys**, add one line from an OpenSSH `.pub` file. Keep the private key on your device. Ed25519, ECDSA and 2048–8192-bit RSA keys are supported. OpsCairn discards comments and rejects certificates, multiple keys and `authorized_keys` options. Adding or revoking a key requires identity verification. Verify the key with `ssh-keygen -lf ~/.ssh/id_ed25519.pub`.
 
-Public keys identify an account. Its current Agent terminal and individual SSH terminal permissions determine access. Host visibility alone grants no terminal. Enabling TOTP for key logins requires an enrolled authenticator and an interactive client. Administrators can separately enable keyboard-interactive authentication with the account password and, if enrolled, TOTP. Plain SSH password authentication is disabled.
+Public keys identify an account. Its current Agent terminal and individual SSH terminal permissions determine access. Host visibility alone grants no terminal. Public key logins never prompt for TOTP. Administrators can separately enable keyboard-interactive authentication with the account password and, if enrolled, TOTP. Plain SSH password authentication is disabled.
 
 ## Open a terminal
 

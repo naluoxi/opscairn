@@ -35,7 +35,6 @@ export default {
   "settings.sshGateway.publicHost": "외부 호스트 이름 또는 IP",
   "settings.sshGateway.publicPort": "외부 포트",
   "settings.sshGateway.keyAuth": "공개 키 인증",
-  "settings.sshGateway.keyTotp": "공개 키 로그인 시 TOTP 필수",
   "settings.sshGateway.interactive": "대화형 비밀번호 인증",
   "settings.sshGateway.idle": "유휴 제한 시간(분)",
   "settings.sshGateway.maxConnections": "사용자당 최대 연결 수",

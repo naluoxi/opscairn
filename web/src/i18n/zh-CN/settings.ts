@@ -35,7 +35,6 @@ export default {
   "settings.sshGateway.publicHost": "对外主机名或 IP",
   "settings.sshGateway.publicPort": "对外端口",
   "settings.sshGateway.keyAuth": "公钥认证",
-  "settings.sshGateway.keyTotp": "公钥登录需 TOTP",
   "settings.sshGateway.interactive": "交互式密码认证",
   "settings.sshGateway.idle": "空闲超时（分钟）",
   "settings.sshGateway.maxConnections": "每人最大连接数",

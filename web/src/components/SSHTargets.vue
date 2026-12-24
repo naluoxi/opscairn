@@ -3,7 +3,6 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { sshGatewayApi, type SSHTarget, type SSHTargets } from '@/apis/sshGateway'
 import { tr, type MessageKey } from '@/i18n'
 import { sshConnection } from '@/utils/sshServer'
-import AppIcon from './AppIcon.vue'
 import ResourceSelect from './ResourceSelect.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
 
@@ -68,9 +67,7 @@ onScopeDispose(() => {
       <span v-if="current" :class="{ online: current.availability === 'online' }">
         {{ tr(availability[current.availability] ?? 'common.status.unknown') }}
       </span>
-      <el-button :loading="loading" :aria-label="tr('account.usersView.refresh')" @click="load">
-        <template #icon><AppIcon name="refresh" :size="15" /></template>
-      </el-button>
+      <el-button link type="primary" :loading="loading" @click="load">{{ tr('account.usersView.refresh') }}</el-button>
     </div>
     <p v-if="failed" class="oc-state-error" role="alert">{{ tr('common.forms.requestFailed') }}</p>
     <p v-else-if="server && !server.enabled" class="empty">{{ tr('settings.sshGateway.unavailable') }}</p>
@@ -86,9 +83,8 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
-.targets { display: flex; align-items: center; gap: 12px; color: var(--oc-muted); }
+.targets { display: flex; align-items: center; gap: 12px; color: var(--oc-secondary); }
 .targets .oc-resource-select { flex: 1; min-width: 0; }
-.targets span { max-width: 36%; overflow-wrap: anywhere; }
+.targets > span { max-width: 36%; overflow-wrap: anywhere; font-size: 13px; }
 .online { color: var(--oc-success); }
-.empty { color: var(--oc-muted); }
 </style>

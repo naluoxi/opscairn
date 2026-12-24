@@ -34,15 +34,15 @@ try {
   const { serverConfig, serverConfigError, sshConnection } = await server.ssrLoadModule('/src/utils/sshServer.ts')
   const sshSettings = {
     enabled: true, listen_ip: '127.0.0.1', listen_port: 2222, public_host: 'ops.example.com', public_port: 443,
-    public_key_auth: true, keyboard_interactive: false, require_key_totp: true,
+    public_key_auth: true, keyboard_interactive: false,
     idle_minutes: 30, max_connections_per_user: 20, version: '9007199254740993',
   }
   assert.deepEqual(serverConfig({ ...sshSettings, state: 'listening', fingerprint: 'fingerprint', host_key: 'public' }), sshSettings)
   assert.equal(serverConfigError(sshSettings), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, public_key_auth: false, keyboard_interactive: true }), undefined)
   assert.equal(serverConfigError({ ...sshSettings, enabled: false, public_host: '' }), undefined)
   for (const change of [{ listen_ip: 'host' }, { listen_port: 0 }, { public_host: '' }, { public_port: 65536 },
-    { public_key_auth: false }, { public_key_auth: false, keyboard_interactive: true },
-    { idle_minutes: 1441 }, { max_connections_per_user: 101 }]) {
+    { public_key_auth: false }, { idle_minutes: 1441 }, { max_connections_per_user: 101 }]) {
     assert.ok(serverConfigError({ ...sshSettings, ...change }))
   }
 
