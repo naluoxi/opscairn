@@ -68,6 +68,12 @@ WHERE c.id=$1 AND h.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM gateway_path
 	if err := gateway.ReportCredential(ctx, id, credentialID, c.AuthType); err != nil {
 		return nil, err
 	}
+	return s.pinnedClient(ctx, c, credentialID, encrypted, nil)
+}
+
+// pinnedClient does not open a session. Check the same host key before
+// authentication whether the server is direct or behind a saved gateway.
+func (s *Service) pinnedClient(ctx context.Context, c Connection, credentialID idgen.ID, encrypted []byte, dial dialFunc) (*ssh.Client, error) {
 	plain, err := s.vault.Open(strconv.FormatInt(int64(credentialID), 10), encrypted)
 	if err != nil {
 		return nil, err
@@ -81,7 +87,7 @@ WHERE c.id=$1 AND h.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM gateway_path
 	if err != nil {
 		return nil, err
 	}
-	conn, stop, err := boundedConn(ctx, c.Address, c.Port)
+	conn, stop, err := boundedDial(ctx, c.Address, c.Port, dial)
 	if err != nil {
 		return nil, err
 	}
@@ -90,14 +96,14 @@ WHERE c.id=$1 AND h.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM gateway_path
 		User: c.Username, Auth: []ssh.AuthMethod{method}, HostKeyAlgorithms: negotiatedHostKeyAlgorithms(c.HostKeyAlgorithm),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if ssh.FingerprintSHA256(key) != c.HostKeySHA256 {
-				return errors.New("SSH 网关指纹变化")
+				return errors.New("SSH 主机指纹变化")
 			}
 			return nil
 		},
 	})
 	if err != nil {
 		conn.Close()
-		return nil, errors.New("SSH 网关握手或认证失败")
+		return nil, errors.New("SSH 握手或认证失败")
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		cc.Close()

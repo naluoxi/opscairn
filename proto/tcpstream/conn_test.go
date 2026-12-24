@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -63,6 +64,41 @@ func TestHalfCloseAndDeadlines(t *testing.T) {
 	if err != nil || string(response) != "response" {
 		t.Fatalf("half-close lost response: %q %v", response, err)
 	}
+}
+
+func TestCloseWriteWaitsForFlushOrCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, abort := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			stream := &testStream{ctx: ctx, out: make(chan *agentv1.TunnelFrame)}
+			conn := New(ctx, cancel, stream)
+			if _, err := conn.Write([]byte("last")); err != nil {
+				t.Fatal(err)
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- conn.CloseWrite() }()
+			synctest.Wait()
+			select {
+			case <-closed:
+				t.Fatal("CloseWrite returned while Send was blocked")
+			default:
+			}
+			if abort {
+				cancel()
+				if err := <-closed; err == nil {
+					t.Fatal("cancellation reported a successful flush")
+				}
+				continue
+			}
+			if string((<-stream.out).Data) != "last" || !(<-stream.out).Eof {
+				t.Fatal("missing final bytes or EOF")
+			}
+			if err := <-closed; err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+		}
+	})
 }
 
 func TestDeadlineCancelAndBoundedBackpressure(t *testing.T) {

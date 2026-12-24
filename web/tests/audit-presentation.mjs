@@ -49,6 +49,11 @@ try {
       assert.equal(auditAction(action), pack.actions[action], locale)
       assert.equal(auditAction(action, { outcome }), pack.operations['mcp.docker.read'], locale)
     }
+    for (const outcome of ['requested', 'failed']) {
+      const action = 'ssh.forward.' + outcome
+      assert.equal(auditAction(action), pack.actions[action], locale)
+      assert.equal(auditAction(action, { outcome }), pack.operations['ssh.forward'], locale)
+    }
     assert.notEqual(pack.actions['mcp.tool.start'], pack.actions['mcp.tool.finish'], locale)
     assert.equal(auditAction('fixture.future.operation'), pack.messages.unidentifiedAction, locale)
     assert.equal(auditAction('terminal.open'), pack.actions['terminal.open'], locale)

@@ -80,13 +80,12 @@ func (t *terminal) Close() error {
 	return t.err
 }
 
-// Open requires both the gateway's live grant and the exact terminal ACL.
-// ctx covers the whole session. The caller must Close on every exit, including
-// EOF. Revocation also closes the transport if a client stops reading.
-func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, cols, rows int, validate func(context.Context) error) (Terminal, error) {
-	if actor == nil || actor.ID <= 0 || validate == nil || target.HostID <= 0 || target.ConnectionID < 0 || target.Binding == "" ||
-		cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
-		return nil, authz.ErrDenied
+// begin applies exactly the same live Agent or saved SSH terminal lease
+// to interactive sessions and forwarding. A caller must close an initialized
+// transport on failure, including a grant revoked during remote startup.
+func (s *Service) begin(ctx context.Context, actor *auth.User, target Target, validate, start func(context.Context) error) (context.Context, func(), error) {
+	if actor == nil || actor.ID <= 0 || validate == nil || target.HostID <= 0 || target.ConnectionID < 0 || target.Binding == "" {
+		return nil, nil, authz.ErrDenied
 	}
 	action := authz.AgentTerminal
 	if target.ConnectionID != 0 {
@@ -99,8 +98,39 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, col
 		_, err := s.boundHost(ctx, target)
 		return err
 	}
+	session, release, err := s.access.BeginGrantedSession(ctx, actor, target.HostID, action, target.ConnectionID, check, start)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A credential may be revoked during an upstream handshake.
+	checkCtx, stop := context.WithTimeout(session, 3*time.Second)
+	defer stop()
+	if err := check(checkCtx); err != nil {
+		release()
+		return nil, nil, err
+	}
+	var allowed bool
+	if target.ConnectionID == 0 {
+		allowed, err = s.access.CanPerformHost(checkCtx, actor, target.HostID, authz.AgentTerminal)
+	} else {
+		allowed, err = s.access.CanUseSSH(checkCtx, actor, target.HostID, target.ConnectionID)
+	}
+	if err != nil || !allowed || checkCtx.Err() != nil {
+		release()
+		return nil, nil, authz.ErrDenied
+	}
+	return session, release, nil
+}
+
+// Open requires both the gateway's live grant and the exact terminal ACL.
+// ctx covers the whole session. The caller must Close on every exit, including
+// EOF. Revocation also closes the transport if a client stops reading.
+func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, cols, rows int, validate func(context.Context) error) (Terminal, error) {
+	if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+		return nil, authz.ErrDenied
+	}
 	var t *terminal
-	session, release, err := s.access.BeginGrantedSession(ctx, actor, target.HostID, action, target.ConnectionID, check, func(ctx context.Context) error {
+	session, release, err := s.begin(ctx, actor, target, validate, func(ctx context.Context) error {
 		if target.ConnectionID == 0 {
 			var err error
 			t, err = s.openAgent(ctx, actor, target, cols, rows)
@@ -117,26 +147,12 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, col
 		return nil
 	})
 	if err != nil {
+		if t != nil {
+			t.Close()
+		}
 		return nil, err
 	}
 	t.release = release
-	// A credential may be revoked during an upstream handshake.
-	checkCtx, stop := context.WithTimeout(session, 3*time.Second)
-	defer stop()
-	if err := check(checkCtx); err != nil {
-		t.Close()
-		return nil, err
-	}
-	var allowed bool
-	if target.ConnectionID == 0 {
-		allowed, err = s.access.CanPerformHost(checkCtx, actor, target.HostID, authz.AgentTerminal)
-	} else {
-		allowed, err = s.access.CanUseSSH(checkCtx, actor, target.HostID, target.ConnectionID)
-	}
-	if err != nil || !allowed || checkCtx.Err() != nil {
-		t.Close()
-		return nil, authz.ErrDenied
-	}
 	context.AfterFunc(session, func() { t.Close() })
 	return t, nil
 }

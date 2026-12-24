@@ -32,7 +32,23 @@ ssh -p 2222 admin@ops.example.com
 
 The first command selects [host 001, connection 02](hosts.md#ssh-access-numbers). Leading zeros are optional. The second selects the only authorized connection on that host or opens a menu. Offline routes still count. The third opens the menu. Type `/name` to search, `001+02` to choose, or `q` to exit. A selection lasts for the whole SSH connection. Use the full login and `ControlPath none` for saved configurations.
 
-Only interactive PTY shells are supported. Remote exec, SFTP, SCP, X11, agent forwarding and Unix socket forwarding are disabled. SSH access does not mount personal space.
+Shell access requires an interactive PTY. Remote exec, SFTP, SCP, X11, agent forwarding and Unix socket forwarding are disabled. SSH access does not mount personal space.
+
+## Local port forwarding
+
+Choose a route and a forwarding mode under **Connection commands**. Each request uses the selected route’s terminal permission. Upgrade the Agent to support TCP half-close before forwarding. Older Agents still support terminals. For saved SSH routes, the remote sshd must allow the request under `AllowTcpForwarding` and `PermitOpen`.
+
+These examples reach PostgreSQL on host 001, a web service on its private network, a SOCKS proxy, a standard I/O tunnel, and a jump host.
+
+```sh
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:15432:127.0.0.1:5432 admin+001+01@ops.example.com
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:18080:192.168.1.20:8080 admin+001+02@ops.example.com
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -D 127.0.0.1:1080 admin+001+01@ops.example.com
+ssh -o ControlPath=none -p 2222 -W 192.168.1.20:22 admin+001+01@ops.example.com
+ssh -o ControlPath=none -J admin+001+02@ops.example.com:2222 ops@192.168.1.20
+```
+
+`-L` and `-D` listen on the device running OpenSSH. Test the actual service there. `ExitOnForwardFailure` only confirms that the listener started. The selected host connects to the destination. Use a unicast or loopback IPv4 or IPv6 address. `localhost` maps to `127.0.0.1`. Other hostnames, link-local, unspecified and multicast addresses are rejected. With `-J`, verify the final host key and authenticate to that host separately. Audits record destinations, duration and byte counts. Traffic contents stay out of the log.
 
 ## Disconnect and recover
 

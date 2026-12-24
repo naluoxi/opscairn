@@ -31,7 +31,7 @@ try {
     assert.equal(loginPublicKey(text), '')
   }
 
-  const { serverConfig, serverConfigError, sshConnection } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const { serverConfig, serverConfigError, sshConnection, sshForwardCommand, forwardAddress } = await server.ssrLoadModule('/src/utils/sshServer.ts')
   const sshSettings = {
     enabled: true, listen_ip: '127.0.0.1', listen_port: 2222, public_host: 'ops.example.com', public_port: 443,
     public_key_auth: true, keyboard_interactive: false,
@@ -41,6 +41,13 @@ try {
   assert.equal(serverConfigError(sshSettings), undefined)
   assert.equal(serverConfigError({ ...sshSettings, public_key_auth: false, keyboard_interactive: true }), undefined)
   assert.equal(serverConfigError({ ...sshSettings, enabled: false, public_host: '' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, listen_ip: '::', public_host: 'ops.example.com.' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, listen_ip: '0.0.0.0' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, public_host: '::ffff:0:1:2' }), undefined)
+  for (const address of ['::ffff:127.0.0.1', '224.0.0.1', '169.254.1.2', 'fe80::1', 'ff02::1']) {
+    assert.ok(serverConfigError({ ...sshSettings, listen_ip: address }))
+    assert.ok(serverConfigError({ ...sshSettings, public_host: address }))
+  }
   for (const change of [{ listen_ip: 'host' }, { listen_port: 0 }, { public_host: '' }, { public_port: 65536 },
     { public_key_auth: false }, { idle_minutes: 1441 }, { max_connections_per_user: 101 }]) {
     assert.ok(serverConfigError({ ...sshSettings, ...change }))
@@ -52,12 +59,36 @@ try {
   assert.equal(snippet.config, 'Host opscairn-ops+001+02\n    HostName ops.example.com\n    Port 443\n    User ops+001+02\n    ControlPath none')
   assert.equal(sshConnection({ ...sshSettings, enabled: false }, sshTarget), undefined)
   assert.ok(sshConnection({ ...sshSettings, public_host: '2001:db8::5' }, sshTarget))
-  for (const public_host of ['[::1]', 'ops.example.com:443', 'ops\nHost other', 'host/path', '--help', 'ops; echo unexpected']) {
+  for (const public_host of ['0.0.0.0', '::', '[::1]', 'ops.example.com:443', 'ops\nHost other', 'host/path', '--help', 'ops; echo unexpected']) {
     assert.equal(sshConnection({ ...sshSettings, public_host }, sshTarget), undefined)
   }
   for (const login of ['ops', 'ops+001', 'ops+001+01', 'ops+001+02\n', 'ops user+001+02']) {
     assert.equal(sshConnection(sshSettings, { ...sshTarget, login }), undefined)
   }
+
+  const forwardTarget = { ...sshTarget, forward_available: true }
+  const forward = { kind: 'local', address: 'localhost', port: 5432, localPort: 15432, username: 'remote' }
+  const forwarded = change => sshForwardCommand(sshSettings, forwardTarget, { ...forward, ...change })
+  assert.equal(sshForwardCommand(sshSettings, { ...sshTarget, forward_available: false }, forward), undefined)
+  assert.equal(forwarded({}), 'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15432:127.0.0.1:5432 ops+001+02@ops.example.com')
+  assert.equal(forwarded({ kind: 'socks', localPort: 1080 }),
+    'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -D 127.0.0.1:1080 ops+001+02@ops.example.com')
+  assert.equal(forwarded({ kind: 'stdio', address: '2001:db8::5' }),
+    'ssh -o ControlPath=none -p 443 -W "[2001:db8::5]:5432" ops+001+02@ops.example.com')
+  assert.equal(sshForwardCommand({ ...sshSettings, public_host: '::1' }, forwardTarget,
+    { ...forward, kind: 'jump', port: 22, address: '192.0.2.5' }),
+    'ssh -o ControlPath=none -J "ops+001+02@[::1]:443" -p 22 remote@192.0.2.5')
+  assert.equal(forwardAddress('::ffff:192.0.2.5'), '192.0.2.5')
+  assert.equal(forwardAddress('::1'), '::1')
+  for (const address of ['', 'ops.example.com', '127.0.0.1:80', '127.0.0.1/32', '0.0.0.0', '::', '::ffff:0:0',
+    '224.0.0.1', 'ff02::1', '169.254.1.2', 'fe80::2', 'fe90::1', 'fec0::1%zone', '::ffff:169.254.1.1', '255.255.255.255']) {
+    assert.equal(forwarded({ address }), undefined, address)
+  }
+  for (const change of [{ localPort: 0 }, { port: 65536 }, { port: 22.1 }, { kind: 'jump', username: '-oOption' },
+    { kind: 'jump', username: 'remote\nhost' }]) {
+    assert.equal(forwarded(change), undefined)
+  }
+
   const { default: Targets } = await server.ssrLoadModule('/src/components/SSHTargets.vue')
   const { sshGatewayApi } = await server.ssrLoadModule('/src/apis/sshGateway.ts')
   const targets = await setup(Targets)

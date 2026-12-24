@@ -79,6 +79,12 @@ func (s *Service) dialSSH(ctx context.Context, id idgen.ID, address string, port
 		client.Close()
 		return nil, auth.ErrAuditInvalid
 	}
+	return DialDirectTCPIP(ctx, client, address, port)
+}
+
+// DialDirectTCPIP takes ownership of a dedicated SSH client and opens one
+// previously authorized TCP channel. Close tears down the whole connection.
+func DialDirectTCPIP(ctx context.Context, client *ssh.Client, address string, port int) (net.Conn, error) {
 	// Deadline bounds channel-open even if the peer stops replying. Closing the
 	// SSH client unblocks both channel admission and an outstanding keepalive.
 	opening := time.AfterFunc(10*time.Second, func() { client.Close() })

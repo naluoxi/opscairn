@@ -41,13 +41,30 @@ func (h *Hub) SupportsTunnel(agentID string) bool {
 	return c != nil && c.tunnelCapable
 }
 
+func (h *Hub) SupportsTunnelHalfClose(agentID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	c := h.conns[agentID]
+	return c != nil && c.tunnelCapable && c.halfCloseCapable
+}
+
 // DialTCP is internal plumbing. Callers must authorize a saved target before
 // invoking it; no browser-facing arbitrary-address endpoint exposes this API.
 func (h *Hub) DialTCP(ctx context.Context, agentID, address string, port int) (net.Conn, error) {
+	return h.dialTCP(ctx, agentID, address, port, false)
+}
+
+// DialTCPHalfClose requires a transport that drains the reply after request
+// EOF. Check support on the admitted generation, even after a capability probe.
+func (h *Hub) DialTCPHalfClose(ctx context.Context, agentID, address string, port int) (net.Conn, error) {
+	return h.dialTCP(ctx, agentID, address, port, true)
+}
+
+func (h *Hub) dialTCP(ctx context.Context, agentID, address string, port int, halfClose bool) (net.Conn, error) {
 	if net.ParseIP(address) == nil || port < 1 || port > 65535 {
 		return nil, errors.New("网关目标必须是明确的 IP 和端口")
 	}
-	return h.openDataStream(ctx, agentID, address, port, false)
+	return h.openDataStreamOptions(ctx, agentID, address, port, dataStreamOptions{halfClose: halfClose})
 }
 
 const FilesCapability = "files-v1"
@@ -77,7 +94,7 @@ func (h *Hub) OpenNativeUpload(ctx context.Context, agentID string) (net.Conn, e
 
 const NativeFilesCapability = filemanagement.Capability
 
-type dataStreamOptions struct{ files, execution, native, upload, text, docker, smart bool }
+type dataStreamOptions struct{ halfClose, files, execution, native, upload, text, docker, smart bool }
 
 func (h *Hub) openDataStream(ctx context.Context, agentID, address string, port int, files bool) (net.Conn, error) {
 	return h.openDataStreamKind(ctx, agentID, address, port, files, false)
@@ -114,6 +131,9 @@ func (h *Hub) openDataStreamOptions(ctx context.Context, agentID, address string
 	var pending *pendingTunnel
 	admitCtx, stopAdmission := context.WithTimeout(lifetime, 3*time.Second)
 	err := h.withActiveAgent(admitCtx, agentID, func(agent *agentConn) error {
+		if options.halfClose && !agent.halfCloseCapable {
+			return errors.New("Agent 不支持 TCP 半关闭，请先升级 Agent")
+		}
 		h.mu.Lock()
 		if h.conns[agentID] != agent || (options.smart && (!agent.smartCapable || !agent.smartPolicyCapable || !agent.smartEnabled)) || (options.docker && !agent.dockerCapable) || (options.upload && !agent.nativeUploadCapable) || (options.native && !options.upload && !agent.nativeFilesCapable && !(options.text && agent.nativeTextCapable)) || (execution && !agent.executionCapable) || (!execution && !options.docker && !options.smart && (!files && !agent.tunnelCapable || files && !agent.filesCapable)) || len(h.tunnels) >= 64 {
 			h.mu.Unlock()

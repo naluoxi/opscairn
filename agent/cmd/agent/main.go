@@ -36,6 +36,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/personalspace"
+	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -474,7 +475,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", tcpstream.HalfCloseCapability, "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。

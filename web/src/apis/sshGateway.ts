@@ -42,6 +42,7 @@ export interface SSHTarget {
   connection_name?: string
   remote_user?: string
   login: string
+  forward_available: boolean
   availability: 'online' | 'offline' | 'unknown' | 'unavailable'
 }
 

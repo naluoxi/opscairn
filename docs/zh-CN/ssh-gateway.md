@@ -40,6 +40,24 @@ ssh -p 2222 admin@ops.example.com
 
 终端要求交互式 PTY。远程 exec、SFTP、SCP、X11、SSH Agent 转发和 Unix 套接字转发均未开放。SSH 接入不会挂载个人空间。
 
+## 本地端口转发
+
+在**连接命令**中选中连接和转发方式。每个请求沿用所选连接的终端权限。转发前请升级 Agent，旧版缺少 TCP 半关闭能力时仍可打开终端。已保存的 SSH 连接还须符合远端 sshd 的 `AllowTcpForwarding` 和 `PermitOpen` 设置。
+
+![本地端口转发](../assets/zh-CN/ssh-forward.png)
+
+以下示例分别访问主机 001 自己的 PostgreSQL、它能访问的内网 Web 服务，以及通过该主机使用 SOCKS、标准输入输出和 SSH 跳板。
+
+```sh
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:15432:127.0.0.1:5432 admin+001+01@ops.example.com
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -L 127.0.0.1:18080:192.168.1.20:8080 admin+001+02@ops.example.com
+ssh -o ControlPath=none -N -o ExitOnForwardFailure=yes -p 2222 -D 127.0.0.1:1080 admin+001+01@ops.example.com
+ssh -o ControlPath=none -p 2222 -W 192.168.1.20:22 admin+001+01@ops.example.com
+ssh -o ControlPath=none -J admin+001+02@ops.example.com:2222 ops@192.168.1.20
+```
+
+`-L` 和 `-D` 的监听位于运行 OpenSSH 的设备。请在该设备上测试实际服务，`ExitOnForwardFailure` 只能确认监听成功。目标由选定主机连接，支持 IPv4、IPv6 单播和回环地址，`localhost` 固定为 `127.0.0.1`。不解析其他域名，拒绝链路本地、未指定及组播地址。使用 `-J` 时须单独校验最终主机密钥并登录。审计记录每条流的目标、时长和字节数，不保存传输内容。
+
 ## 断开与恢复
 
 在 **SSH 接入 → 在线连接**中断开自己的连接。管理员可在 **SSH 服务 → 全部连接**管理所有连接。更新服务设置或轮换服务端密钥会断开已有连接。轮换后请先通过可信控制台核对新指纹，再更新本地信任记录。吊销公钥、失去终端权限或通道身份改变时，相关连接会关闭。默认空闲超时 30 分钟，每人最多 20 条连接。查看操作审计时可选择来源 **SSH 服务**。

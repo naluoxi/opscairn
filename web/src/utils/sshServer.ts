@@ -4,19 +4,28 @@ function integer(value: number, max: number) {
   return Number.isInteger(value) && value >= 1 && value <= max
 }
 
-function ipAddress(host: string) {
+function parseIP(host: string) {
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) {
-    return host.split('.').every(part => String(Number(part)) === part && Number(part) <= 255)
+    if (host.split('.').every(part => String(Number(part)) === part && Number(part) <= 255)) return host
+    return
   }
-  if (!host.includes(':') || !/^[a-f\d:.]+$/i.test(host)) return false
+  if (!host.includes(':') || !/^[a-f\d:.]+$/i.test(host)) return
   try {
-    new URL(`http://[${host}]/`)
-    return true
-  } catch { return false }
+    return new URL(`http://[${host}]/`).hostname.slice(1, -1)
+  } catch { return }
+}
+
+const mappedIPv4 = /^::ffff:([a-f\d]{1,4}):([a-f\d]{1,4})$/
+
+function serverIP(host: string, listen = false) {
+  const ip = parseIP(host)
+  if (!ip || mappedIPv4.test(ip)) return false
+  if (listen && (ip === '0.0.0.0' || ip === '::')) return true
+  return !!forwardAddress(ip)
 }
 
 function publicHost(host: string) {
-  if (ipAddress(host)) return true
+  if (serverIP(host)) return true
   if (host.length > 253 || /^[\d.]+$/.test(host)) return false
   return host.replace(/\.$/, '').split('.').every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))
 }
@@ -32,7 +41,7 @@ export function serverConfig(value: SSHServerConfig): SSHServerConfig {
 }
 
 export function serverConfigError(config: SSHServerConfig) {
-  if (!ipAddress(config.listen_ip) || !integer(config.listen_port, 65535)) return 'settings.sshGateway.invalidListen'
+  if (!serverIP(config.listen_ip, true) || !integer(config.listen_port, 65535)) return 'settings.sshGateway.invalidListen'
   if (((config.enabled || config.public_host) && !publicHost(config.public_host)) || !integer(config.public_port, 65535)) {
     return 'settings.sshGateway.invalidHost'
   }
@@ -52,6 +61,67 @@ export function sshConnection(server: SSHTargets, target: SSHTarget) {
   const config = [
     `Host opscairn-${login}`, `    HostName ${host}`, `    Port ${port}`, `    User ${login}`, '    ControlPath none',
   ].join('\n')
-  const terminal = `ssh -o ControlPath=none -p ${port} ${destination}`
-  return { login, config, terminal }
+  const base = `ssh -o ControlPath=none -p ${port}`
+  return { login, config, base, destination, terminal: `${base} ${destination}` }
+}
+
+export interface SSHForward {
+  kind: 'local' | 'socks' | 'stdio' | 'jump'
+  localPort: number
+  address: string
+  port: number
+  username: string
+}
+
+export function forwardAddress(input: string) {
+  const address = input.trim()
+  if (address === 'localhost') return '127.0.0.1'
+  let ip = parseIP(address)
+  if (!ip) return
+  if (ip.includes(':')) {
+    // Check IPv4-mapped addresses against the same exclusions as their IPv4 form.
+    const mapped = mappedIPv4.exec(ip)
+    if (!mapped) {
+      if (ip === '::' || /^(?:ff[\da-f]{2}|fe[89ab][\da-f]):/.test(ip)) return
+      return ip
+    }
+    ip = mapped.slice(1).map(part => parseInt(part, 16)).flatMap(part => [part >> 8, part & 255]).join('.')
+  }
+  const first = Number(ip.split('.')[0])
+  if (ip === '0.0.0.0' || ip === '255.255.255.255' || ip.startsWith('169.254.') || (first >= 224 && first < 240)) return
+  return ip
+}
+
+function hostPort(host: string, port: number) {
+  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
+}
+
+// Square brackets in IPv6 arguments can be expanded by the user's shell.
+function argument(value: string) {
+  return value.includes('[') ? `"${value}"` : value
+}
+
+export function jumpUsername(value: string) {
+  const name = value.trim()
+  return /^[a-z\d_][a-z\d_.-]{0,63}$/i.test(name) ? name : ''
+}
+
+export function sshForwardCommand(server: SSHTargets, target: SSHTarget, input: SSHForward) {
+  const connection = sshConnection(server, target)
+  if (!connection || !target.forward_available) return
+  const { base, destination, login } = connection
+  const { kind, localPort, port } = input
+  const listen = `127.0.0.1:${localPort}`
+  const tunnel = `${base} -N -o ExitOnForwardFailure=yes`
+  if ((kind === 'socks' || kind === 'local') && !integer(localPort, 65535)) return
+  if (kind === 'socks') return `${tunnel} -D ${listen} ${destination}`
+  const address = forwardAddress(input.address)
+  if (!address || !integer(port, 65535)) return
+  const endpoint = hostPort(address, port)
+  if (kind === 'local') return `${tunnel} -L ${argument(listen + ':' + endpoint)} ${destination}`
+  if (kind === 'stdio') return `${base} -W ${argument(endpoint)} ${destination}`
+  const user = jumpUsername(input.username)
+  if (kind !== 'jump' || !user) return
+  const jump = `${login}@${hostPort(server.public_host, server.public_port)}`
+  return `ssh -o ControlPath=none -J ${argument(jump)} -p ${port} ${user}@${address}`
 }
