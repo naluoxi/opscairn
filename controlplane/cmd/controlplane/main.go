@@ -315,7 +315,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		defer executions.Close()
 		mcp, err := mcpserver.New(db, ids, mcpserver.Services{
 			Audit: authSvc, Access: manager, Grants: mcpOAuth, Registry: registry,
-			Executions: executions, Extensions: chat, Vault: vault,
+			Executions: executions, Extensions: chat, Vault: vault, Gateway: sshServer,
 		})
 		if err != nil {
 			return err

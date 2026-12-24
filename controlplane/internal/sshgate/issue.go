@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const CertificateScope = "ssh.certificates"
+const CertificateScope = oauth.SSHCertificateScope
 
 type CertificateRequest struct {
 	HostID       idgen.ID `json:"host_id"`
@@ -158,4 +158,28 @@ func (s *Service) IssueCertificate(ctx context.Context, grant oauth.Grant, req C
 	}
 	return IssuedCertificate{Endpoint: endpoint, Target: target, CertificateID: id, KeyFingerprint: fp,
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))), ExpiresAt: end}, nil
+}
+
+// CertificateAccess omits CA key material and internal bind addresses.
+type CertificateAccess struct {
+	Endpoint
+	IssuanceEnabled bool `json:"issuance_enabled"`
+	DefaultSeconds  int  `json:"default_seconds"`
+	MaxSeconds      int  `json:"max_seconds"`
+}
+
+func (s *Service) CertificateAccess(ctx context.Context) (CertificateAccess, error) {
+	v, err := readSettings(ctx, s.db)
+	if err != nil {
+		return CertificateAccess{}, err
+	}
+	var access CertificateAccess
+	var enabled bool
+	err = s.db.QueryRowContext(ctx, `SELECT enabled,default_minutes*60,max_minutes*60 FROM ssh_gateway_ca WHERE singleton`).Scan(&enabled, &access.DefaultSeconds, &access.MaxSeconds)
+	if err != nil {
+		return CertificateAccess{}, err
+	}
+	access.Endpoint = s.endpoint(v)
+	access.IssuanceEnabled = access.Enabled && enabled && v.PublicKeyAuth
+	return access, nil
 }

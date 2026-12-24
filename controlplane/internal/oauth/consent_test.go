@@ -34,3 +34,17 @@ func TestFileEditsRequireReadScope(t *testing.T) {
 		t.Errorf("write-only consent: got %v", err)
 	}
 }
+
+func TestSSHCertificateConsentRequiresHostSelection(t *testing.T) {
+	svc := new(Service)
+	for _, scopes := range [][]string{{SSHCertificateScope}, {"web", SSHCertificateScope}, {"memory", SSHCertificateScope}} {
+		d := Decision{ExpiresAt: time.Now().Add(time.Hour), Scopes: scopes}
+		if err := svc.checkSelection(t.Context(), nil, d); err != ErrInvalid {
+			t.Fatalf("no hosts selected: %v", err)
+		}
+		d.AllResources = true
+		if err := svc.checkSelection(t.Context(), nil, d); err != nil {
+			t.Fatalf("explicit host selection: %v", err)
+		}
+	}
+}

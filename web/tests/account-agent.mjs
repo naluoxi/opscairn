@@ -218,6 +218,8 @@ try {
     assert.equal(matchesCallback(callback, value), false, value)
   }
   assert.deepEqual(availableScopes(['shell', 'files.read', 'shell', 'unknown']), ['shell', 'files.read'])
+  assert.deepEqual(availableScopes(['shell']), ['shell'])
+  assert.deepEqual(availableScopes(['ssh.certificates']), ['ssh.certificates'])
   assert.deepEqual(availableScopes(['files.write']), [])
   assert.deepEqual(availableScopes(['files.read', 'files.write']), ['files.read', 'files.write'])
   const grant = { scopes: ['monitor'], all_resources: false, host_ids: ['1'], database_ids: ['2'] }
@@ -307,6 +309,26 @@ try {
   await declined.decide(false)
   assert.deepEqual(decisions[1], { id: requestID, decision: { allow: false } })
   assert.equal(declined.error, 'settings.mcp.unknown', 'A mismatched callback must not be followed')
+  consentRequest.scopes = ['ssh.certificates']
+  const certificateConsent = await openConsent()
+  assert.deepEqual(certificateConsent.choices, ['ssh.certificates'])
+  assert.deepEqual(certificateConsent.grant.scopes, [], 'Even a single requested scope requires consent')
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.scopes = ['ssh.certificates']
+  assert.equal(certificateConsent.canAllow, false)
+  assert.deepEqual(certificateConsent.selectors.map(item => item.field), ['host_ids'])
+  certificateConsent.grant.all_resources = true
+  assert.equal(certificateConsent.canAllow, true)
+  certificateConsent.grant.all_resources = false
+  certificateConsent.grant.database_ids = ['7']
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.host_ids = ['9007199254740993']
+  assert.equal(certificateConsent.canAllow, true)
+  await certificateConsent.decide(true)
+  assert.deepEqual(decisions[2], { id: requestID, decision: {
+    allow: true, scopes: ['ssh.certificates'], expires_at: certificateConsent.grantExpiry.toISOString(),
+    all_resources: false, host_ids: ['9007199254740993'], database_ids: [],
+  } })
   delete window.self
   delete window.top
 

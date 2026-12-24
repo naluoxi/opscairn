@@ -33,7 +33,9 @@ var (
 	ErrDisabled      = errors.New("mcp_disabled")
 )
 
-var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts"}
+const SSHCertificateScope = "ssh.certificates"
+
+var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts", SSHCertificateScope}
 
 func Scopes() []string { return slices.Clone(scopes) }
 

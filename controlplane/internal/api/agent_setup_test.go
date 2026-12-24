@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,55 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestAgentSetupSkillBundle(t *testing.T) {
+	const root = "agentsetup/skills/opscairn/"
+	read := func(path string) string {
+		t.Helper()
+		b, err := setupFiles.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	prompt := read("agentsetup/prompt.md")
+	skill := read(root + "SKILL.md")
+	files, err := fs.Glob(setupFiles, root+"references/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const linkPrefix = "]({{ORIGIN}}/api/agent-setup/skills/opscairn/"
+	if len(files)+1 != 9 || strings.Count(prompt, linkPrefix) != 9 || !strings.Contains(prompt, "nine Markdown files") {
+		t.Fatal("expected nine skill downloads including SKILL.md")
+	}
+	for _, path := range append(files, root+"SKILL.md") {
+		file := strings.TrimPrefix(path, root)
+		if strings.Count(prompt, linkPrefix+file+")") != 1 {
+			t.Errorf("expected one download link for %s", file)
+		}
+		if file != "SKILL.md" && !strings.Contains(skill, "("+file+")") {
+			t.Errorf("missing relative link to %s", file)
+		}
+	}
+	gateway := read(root + "references/ssh-gateway.md")
+	forward := read(root + "references/port-forwarding.md")
+	for _, term := range []string{
+		"`ssh.certificates`", "`asset_list`", "`asset_list_execution_targets`",
+		"`ssh_issue_certificate`", "`ssh_list_certificates`", "`ssh_revoke_certificate`",
+		"ssh-keygen -q -t ed25519", "data.key_fingerprint", "data.fingerprint", "data.login",
+		"StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "CertificateFile=", "ControlPath=none",
+		"(port-forwarding.md)",
+	} {
+		if !strings.Contains(gateway, term) {
+			t.Errorf("SSH guide missing %q", term)
+		}
+	}
+	for _, term := range []string{"(ssh-gateway.md)", "-N -o ExitOnForwardFailure=yes -L ", "-N -o ExitOnForwardFailure=yes -R ", "GatewayPorts"} {
+		if !strings.Contains(forward, term) {
+			t.Errorf("port forwarding guide missing %q", term)
+		}
+	}
+}
 
 func TestAgentSetupDocuments(t *testing.T) {
 	f := newMCPFixture(t)
@@ -34,7 +84,7 @@ func TestAgentSetupDocuments(t *testing.T) {
 		strings.Contains(prompt, ".agents/skills/") {
 		t.Fatal("Codex must install the skill in its own home directory")
 	}
-	for _, term := range []string{testResource, "Codex CLI", "Claude Code", "OpenCode", "Cursor", testIssuer + root + "SKILL.md"} {
+	for _, term := range []string{testResource, "Codex CLI", "Claude Code", "OpenCode", "Cursor", testIssuer + root + "SKILL.md", "`ssh.certificates`"} {
 		if !strings.Contains(prompt, term) {
 			t.Fatalf("setup prompt missing %q", term)
 		}
@@ -55,12 +105,14 @@ func TestAgentSetupDocuments(t *testing.T) {
 	if !strings.HasPrefix(skill, "---\nname: opscairn\ndescription: ") {
 		t.Fatal("missing skill metadata")
 	}
+	routes := []string{start, root + "SKILL.md"}
 	var references strings.Builder
-	for _, topic := range []string{"monitoring", "shell", "files", "databases", "memory-web", "troubleshooting"} {
+	for _, topic := range []string{"monitoring", "shell", "ssh-gateway", "port-forwarding", "files", "databases", "memory-web", "troubleshooting"} {
 		file := "references/" + topic + ".md"
-		if !strings.Contains(skill, "("+file+")") || !strings.Contains(prompt, "("+testIssuer+root+file+")") {
-			t.Errorf("missing setup or relative link to %s", file)
+		if !strings.Contains(prompt, "("+testIssuer+root+file+")") {
+			t.Errorf("missing setup link to %s", file)
 		}
+		routes = append(routes, root+file)
 		references.WriteString(get(root + file))
 	}
 	if strings.Contains(skill+references.String(), testIssuer) {
@@ -71,16 +123,19 @@ func TestAgentSetupDocuments(t *testing.T) {
 	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts web", `["101"]`, fmt.Sprintf(`["%s"]`, id))
 	tools := f.rpc(t, token, "", nil).Result.Tools
 	if len(tools) != 30 {
-		t.Fatalf("expected full catalog, got %d tools", len(tools))
+		t.Fatalf("expected 30 tools for a grant without ssh.certificates, got %d", len(tools))
 	}
 	for _, tool := range tools {
+		if strings.HasPrefix(tool.Name, "ssh_") {
+			t.Errorf("grant without ssh.certificates unexpectedly includes %s", tool.Name)
+		}
 		if !strings.Contains(references.String(), "`"+tool.Name+"`") {
 			t.Errorf("undocumented tool %s", tool.Name)
 		}
 	}
 	f.send(t, "GET", root+"references/other.md", "", "", 404)
 	f.send(t, "POST", start, "", "", 404)
-	for _, route := range []string{start, root + "SKILL.md"} {
+	for _, route := range routes {
 		r := httptest.NewRequest("GET", "https://untrusted.example"+route, nil)
 		r.Header.Set("X-Forwarded-Host", "panel.example.com")
 		w := httptest.NewRecorder()
@@ -90,8 +145,9 @@ func TestAgentSetupDocuments(t *testing.T) {
 		}
 	}
 	f.send(t, "PUT", "/api/settings/mcp", `{"version":"2","enabled":false,"origin":"`+testIssuer+`"}`, f.adminLogin, 200)
-	f.send(t, "GET", start, "", "", 404)
-	f.send(t, "GET", root+"SKILL.md", "", "", 404)
+	for _, route := range routes {
+		f.send(t, "GET", route, "", "", 404)
+	}
 }
 
 func TestMCPServerIcons(t *testing.T) {

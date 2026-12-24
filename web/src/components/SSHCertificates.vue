@@ -127,12 +127,14 @@ async function revoke(row: SSHCertificate) {
 
 onMounted(() => {
   window.addEventListener('opscairn:ssh-certificates-updated', load)
+  window.addEventListener('opscairn:mcp-updated', load)
   void load()
 })
 onScopeDispose(() => {
   controller.abort()
   clearTimeout(refresh)
   window.removeEventListener('opscairn:ssh-certificates-updated', load)
+  window.removeEventListener('opscairn:mcp-updated', load)
 })
 </script>
 

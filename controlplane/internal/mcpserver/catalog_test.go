@@ -36,6 +36,12 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("missing tool hints for %s", name)
 		}
 		switch name {
+		case "ssh_issue_certificate", "ssh_revoke_certificate":
+			revoke := name == "ssh_revoke_certificate"
+			if annotations.ReadOnlyHint || annotations.IdempotentHint != revoke || *annotations.DestructiveHint != revoke || !*annotations.OpenWorldHint {
+				t.Errorf("incorrect certificate hints for %s", name)
+			}
+			continue
 		case "memory_save", "memory_delete":
 			if annotations.ReadOnlyHint || !*annotations.DestructiveHint || annotations.IdempotentHint {
 				t.Errorf("invalid memory hints for %s", name)
@@ -51,7 +57,7 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("unsafe read hints for %s", name)
 		}
 	}
-	if len(seen) != 30 {
+	if len(seen) != 33 {
 		t.Fatalf("unexpected tools: %v", seen)
 	}
 	for _, name := range []string{"asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {

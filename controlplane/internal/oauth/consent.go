@@ -173,6 +173,9 @@ func (s *Service) checkSelection(ctx context.Context, actor *auth.User, d Decisi
 			return ErrInvalidScope
 		}
 	}
+	if slices.Contains(d.Scopes, SSHCertificateScope) && !d.AllResources && len(d.HostIDs) == 0 {
+		return ErrInvalid
+	}
 	n := len(d.HostIDs) + len(d.DatabaseIDs)
 	if n > 1000 || d.AllResources && n != 0 || !d.AllResources && n == 0 && !slices.Contains(d.Scopes, "memory") && !slices.Contains(d.Scopes, "web") {
 		return ErrInvalid
