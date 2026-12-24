@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 12,
-  "schema_sha256": "036107a76e46ab2bbd32fce2006498388e549706468d7d879c606c55f377824b",
+  "version": 13,
+  "schema_sha256": "2785fbeb1aadd67c621df1ccff425ba1c3ebf811d2402620830eebe7f0025fb7",
   "migrations": [
     {
       "version": 0,
@@ -67,6 +67,11 @@
       "version": 12,
       "name": "012_mcp_web_context",
       "sha256": "c304fcbc7cf9d29d11f2f5921287070b31bf0c198382f88f1ee14d127d97a2c7"
+    },
+    {
+      "version": 13,
+      "name": "013_ssh_access_numbers",
+      "sha256": "734a447b1eae1279a1ecf01d6d7bec76ea96174e9147c8c30b744a651b5ec957"
     }
   ]
 }
