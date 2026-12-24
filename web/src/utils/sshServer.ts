@@ -1,4 +1,4 @@
-import type { SSHServerConfig, SSHTarget, SSHTargets } from '@/apis/sshGateway'
+import type { SSHCertificateConfig, SSHServerConfig, SSHTarget, SSHTargets } from '@/apis/sshGateway'
 
 export function sshChannelLabel(target: SSHTarget) {
   const identity = target.transport === 'agent' ? 'Agent' : ['SSH', target.connection_name, target.remote_user].filter(Boolean).join(' · ')
@@ -53,6 +53,17 @@ export function serverConfigError(config: SSHServerConfig) {
   }
   if (!config.public_key_auth && !config.keyboard_interactive) return 'settings.sshGateway.invalidAuth'
   if (!integer(config.idle_minutes, 1440) || !integer(config.max_connections_per_user, 100)) return 'settings.sshGateway.invalidLimits'
+}
+
+export function certificateConfig(value: SSHCertificateConfig): SSHCertificateConfig {
+  const { enabled, default_minutes, max_minutes, version } = value
+  return { enabled, default_minutes, max_minutes, version }
+}
+
+export function certificateConfigError(config: SSHCertificateConfig) {
+  if (!integer(config.max_minutes, 1440) || !integer(config.default_minutes, config.max_minutes)) {
+    return 'settings.sshGateway.invalidLifetime'
+  }
 }
 
 // SSH accepts config directives and shell metacharacters. Only copy validated endpoint

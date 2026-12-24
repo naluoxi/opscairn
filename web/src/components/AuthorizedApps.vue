@@ -44,8 +44,11 @@ async function load() {
 
 async function revoke(app: AuthorizedApp) {
   if (revoking.value || loading.value) return
+  const hasCertificates = app.scopes?.includes('ssh.certificates')
   try {
-    await confirmDialog(tr('settings.mcp.revokeHint'), tr('settings.mcp.revokeTitle', { name: app.client_name }), {
+    const message = [tr('settings.mcp.revokeHint')]
+    if (hasCertificates) message.push(tr('settings.mcp.revokeCertificates'))
+    await confirmDialog(message.join(' '), tr('settings.mcp.revokeTitle', { name: app.client_name }), {
       type: 'warning', tone: 'danger', confirmButtonText: tr('settings.mcp.revoke'),
     })
   } catch { return }
@@ -53,6 +56,7 @@ async function revoke(app: AuthorizedApp) {
   error.value = ''
   try {
     await mcpApi.revoke(app.id)
+    if (hasCertificates) window.dispatchEvent(new Event('opscairn:ssh-certificates-updated'))
     if (grants.value) grants.value.items = grants.value.items.filter(item => item.id !== app.id)
   } catch (cause) {
     const status = (cause as { response?: { status: number } }).response?.status

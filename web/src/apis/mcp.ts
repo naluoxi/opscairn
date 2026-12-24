@@ -15,7 +15,7 @@ export interface MCPSettings {
 
 export type MCPScope =
   | 'monitor' | 'shell' | 'files.read' | 'files.write'
-  | 'database.read' | 'database.write' | 'memory' | 'web' | 'alerts'
+  | 'database.read' | 'database.write' | 'memory' | 'web' | 'alerts' | 'ssh.certificates'
 
 interface Client {
   client_id: string

@@ -6,11 +6,7 @@
 
 The Panel includes an SSH server. It starts disabled. An administrator sets **Settings → SSH server** after configuring `CREDENTIALS_MASTER_KEY`. Keep the master key together with a separate backup of PostgreSQL. The Panel uses it to protect the server’s Ed25519 host key.
 
-Set the listen IP and port inside the Panel’s network namespace, then set the hostname and port clients actually reach. The defaults are `127.0.0.1` and `2222`. For Docker, listen on `0.0.0.0` inside the container and publish TCP on a trusted interface. For example, add the following entry to the Panel service’s `ports` list and recreate the container.
-
-```yaml
-- "${OPSCAIRN_LAN_IP}:2222:2222"
-```
+The Panel listens on `127.0.0.1:2222` by default. In Docker, bind to `0.0.0.0` inside the container and publish the port on a trusted interface. Set the public host and port to the endpoint clients use.
 
 Use a separate TCP listener for a load balancer. An HTTP reverse proxy for `/api/` only carries the management requests. Check for **Listening** before connecting. If the port is busy, release it or choose another. The Panel retries automatically.
 
@@ -65,6 +61,16 @@ Use a fixed port. The server accepts explicit loopback addresses and maps `local
 - View listeners in **Active connections**. Each connection supports up to eight listeners. Cancel a forward with the OpenSSH control socket or disconnect the owner to close its listeners and streams.
 
 Migration 016 adds the external listen switch, sshd confirmations and a temporary listener registry. External listens start disabled. Stop all listeners and check the remote ports before rolling back the Panel and database.
+
+## Temporary user certificates
+
+Administrators can enable issuance under **Settings → SSH server → Temporary certificates**. The Panel encrypts the separate Ed25519 user CA key with the credential master key. Enabling the CA alone grants nobody access. The server and public key authentication must also be enabled. A client needs an active OAuth grant covering the host and explicit permission to request temporary certificates. The management API has no issuance endpoint.
+
+A client supplies only a fresh Ed25519 public key. The certificate works with its matching private key and the exact full login for the chosen Agent or SSH account. It allows a terminal and port forwarding on that route, subject to current account permissions and server settings. Public key login never requires TOTP. Use a different key for personal login.
+
+The default lifetime is 30 minutes. Set the default and maximum between 1 and 1,440 minutes. Changes to these limits apply to new certificates. Certificates cannot outlive their OAuth grants. **SSH access → Temporary certificates** lists your certificates and lets you revoke one. Revocation or expiry closes its connections and listeners. Disabling issuance or rotating the CA revokes all active temporary certificates. Personal login keys and the server host key are unaffected.
+
+Migration 017 adds the CA, certificate records and session associations. Before rolling back, disable issuance, verify that certificate sessions are closed and restore a matching Panel and database backup. Rotate the CA before re-enabling issuance after a restore to prevent a backup from reviving revoked credentials.
 
 ## Disconnect and recover
 

@@ -3,6 +3,7 @@ package aitools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -160,6 +161,9 @@ func (r *Registry) execute(ctx context.Context, actor *auth.User, call Call) (an
 					return map[string]any{"items": items, "next_offset": args.Offset + 25}, refs, nil
 				}
 				item := map[string]any{"id": host.HostID, "name": host.Name, "agent_online": host.Online}
+				if r.scoped {
+					item["host_number"] = fmt.Sprintf("%03d", host.AccessNumber)
+				}
 				if call.Name == "list_assets_inventory" {
 					name := []rune(host.Name)
 					item["name"] = string(name[:min(64, len(name))])

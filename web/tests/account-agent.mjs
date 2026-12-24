@@ -53,6 +53,15 @@ try {
     assert.ok(serverConfigError({ ...sshSettings, ...change }))
   }
 
+  const { certificateConfig, certificateConfigError } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const issuer = { enabled: true, default_minutes: 30, max_minutes: 1440, version: '9007199254740993' }
+  assert.deepEqual(certificateConfig({ ...issuer, fingerprint: 'fp', public_key: 'public' }), issuer)
+  assert.equal(certificateConfigError(issuer), undefined)
+  assert.equal(certificateConfigError({ ...issuer, default_minutes: 1, max_minutes: 1 }), undefined)
+  for (const change of [{ default_minutes: 0 }, { max_minutes: 1441 }, { max_minutes: 29 }, { default_minutes: 1.5 }]) {
+    assert.ok(certificateConfigError({ ...issuer, ...change }))
+  }
+
   const sshTarget = { login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
   const snippet = sshConnection(sshSettings, sshTarget)
   assert.equal(snippet.terminal, 'ssh -o ControlPath=none -p 443 ops+001+02@ops.example.com')
@@ -124,6 +133,77 @@ try {
   await targets.load()
   assert.equal(targets.connection, undefined, 'Do not silently switch hosts when the selected SSH connection disappears')
 
+  const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
+  const { default: Certificates } = await server.ssrLoadModule('/src/components/SSHCertificates.vue')
+  const certificates = await setup(Certificates)
+  const cert = { ...sshTarget, id: '9007199254740993', serial: '18446744073709551615', status: 'active', client_name: 'Client' }
+  const revocations = []
+  sshGatewayApi.certificates = async () => ({ items: [cert] })
+  await certificates.load()
+  assert.equal(certificates.paginated, false, 'A legacy response has no next page')
+
+  const pageRequests = []
+  const cursor = '2336928623552290817'
+  const firstCertificate = { ...cert, id: cursor, status: 'expired' }
+  let hasMoreCertificates = true
+  let failNextPage = true
+  sshGatewayApi.certificates = async (signal, before) => {
+    assert.ok(signal instanceof AbortSignal && !signal.aborted)
+    pageRequests.push(before)
+    if (before === undefined) return { items: [firstCertificate], next_cursor: hasMoreCertificates ? cursor : null }
+    if (failNextPage) throw new Error('page unavailable')
+    return { items: hasMoreCertificates ? [{ ...cert, status: revocations.length ? 'revoked' : 'active' }] : [], next_cursor: null }
+  }
+  sshGatewayApi.revokeCertificate = async id => { revocations.push(id) }
+  await certificates.load()
+  await certificates.changePage('previous')
+  await certificates.changePage('next')
+  assert.ok(certificates.error)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+  assert.deepEqual(pageRequests, [undefined, cursor])
+  failNextPage = false
+  const list = { scrollTop: 150 }
+  certificates.viewport = list
+  const changingPage = certificates.changePage('next')
+  assert.equal(list.scrollTop, 150)
+  assert.ok(certificates.error)
+  void certificates.load()
+  await changingPage
+  assert.deepEqual(pageRequests, [undefined, cursor, cursor, cursor], 'Refresh queued during pagination must use the new page')
+  assert.equal(certificates.error, '')
+  assert.equal(list.scrollTop, 0)
+  list.scrollTop = 100
+  assert.equal(certificates.paginated, true)
+  assert.equal(certificates.rows[0].id, cert.id)
+  await certificates.changePage('next')
+  assert.equal(pageRequests.length, 4, 'The last page has no next request')
+  await certificates.revoke({ ...cert, status: 'expired' })
+  assert.equal(dialogs.activeDialog.value, undefined)
+  const cancelRevoke = certificates.revoke(cert)
+  assert.ok(dialogs.activeDialog.value.title.includes(cert.serial))
+  dialogs.finishDialog(false)
+  dialogs.dialogClosed()
+  await cancelRevoke
+  assert.deepEqual(revocations, [])
+  const revoke = certificates.revoke(cert)
+  await certificates.revoke(cert)
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await revoke
+  assert.deepEqual(revocations, [cert.id])
+  assert.equal(certificates.rows[0].status, 'revoked')
+  assert.equal(pageRequests.at(-1), cursor, 'Refresh the same page after revocation')
+  assert.equal(list.scrollTop, 100, 'Refreshing the visible page preserves its scroll position')
+  await certificates.changePage('previous')
+  assert.equal(list.scrollTop, 0)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+  await certificates.changePage('next')
+  hasMoreCertificates = false
+  await certificates.load()
+  assert.deepEqual(pageRequests.slice(-2), [cursor, undefined], 'A missing page falls back to the first page')
+  assert.equal(certificates.paginated, false)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+
   const { availableScopes, consentAccess, matchesCallback, mcpOrigin } = await server.ssrLoadModule('/src/utils/mcp.ts')
   assert.equal(mcpOrigin(' https://OPS.example.com:443/ '), 'https://ops.example.com')
   assert.equal(mcpOrigin('http://127.0.0.1:5555/'), 'http://127.0.0.1:5555')
@@ -138,6 +218,8 @@ try {
     assert.equal(matchesCallback(callback, value), false, value)
   }
   assert.deepEqual(availableScopes(['shell', 'files.read', 'shell', 'unknown']), ['shell', 'files.read'])
+  assert.deepEqual(availableScopes(['shell']), ['shell'])
+  assert.deepEqual(availableScopes(['ssh.certificates']), ['ssh.certificates'])
   assert.deepEqual(availableScopes(['files.write']), [])
   assert.deepEqual(availableScopes(['files.read', 'files.write']), ['files.read', 'files.write'])
   const grant = { scopes: ['monitor'], all_resources: false, host_ids: ['1'], database_ids: ['2'] }
@@ -227,6 +309,26 @@ try {
   await declined.decide(false)
   assert.deepEqual(decisions[1], { id: requestID, decision: { allow: false } })
   assert.equal(declined.error, 'settings.mcp.unknown', 'A mismatched callback must not be followed')
+  consentRequest.scopes = ['ssh.certificates']
+  const certificateConsent = await openConsent()
+  assert.deepEqual(certificateConsent.choices, ['ssh.certificates'])
+  assert.deepEqual(certificateConsent.grant.scopes, [], 'Even a single requested scope requires consent')
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.scopes = ['ssh.certificates']
+  assert.equal(certificateConsent.canAllow, false)
+  assert.deepEqual(certificateConsent.selectors.map(item => item.field), ['host_ids'])
+  certificateConsent.grant.all_resources = true
+  assert.equal(certificateConsent.canAllow, true)
+  certificateConsent.grant.all_resources = false
+  certificateConsent.grant.database_ids = ['7']
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.host_ids = ['9007199254740993']
+  assert.equal(certificateConsent.canAllow, true)
+  await certificateConsent.decide(true)
+  assert.deepEqual(decisions[2], { id: requestID, decision: {
+    allow: true, scopes: ['ssh.certificates'], expires_at: certificateConsent.grantExpiry.toISOString(),
+    all_resources: false, host_ids: ['9007199254740993'], database_ids: [],
+  } })
   delete window.self
   delete window.top
 
@@ -276,7 +378,6 @@ try {
   auth.user.value = { id: '2', username: 'administrator', role: 'admin', enabled: true }
   const { agentEnrollmentApi } = await server.ssrLoadModule('/src/apis/agentEnrollment.ts')
   const { default: Enrollment } = await server.ssrLoadModule('/src/components/AgentEnrollment.vue')
-  const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
   const enrollment = await setup(Enrollment, { hostId: 'host-one', hostName: 'Test Host' })
   enrollment.status = { platforms: [], windows_available: false, macos_architectures: [] }
   for (const [platform, label] of [['linux', 'Linux'], ['darwin', 'macOS'], ['windows', 'Windows']]) {

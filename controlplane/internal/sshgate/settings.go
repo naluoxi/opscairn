@@ -76,10 +76,18 @@ type rowQuery interface {
 }
 
 func readSettings(ctx context.Context, q rowQuery) (storedSettings, error) {
+	return readServer(ctx, q, false)
+}
+
+func readServer(ctx context.Context, q rowQuery, lock bool) (storedSettings, error) {
 	var v storedSettings
-	err := q.QueryRowContext(ctx, `SELECT version::text,enabled,host(listen_ip),listen_port,public_host,public_port,
+	query := `SELECT version::text,enabled,host(listen_ip),listen_port,public_host,public_port,
  public_key_auth,keyboard_interactive,allow_external_listen,idle_minutes,max_connections_per_user,host_key
- FROM ssh_gateway_server WHERE singleton`).Scan(&v.Version, &v.Enabled, &v.ListenIP, &v.ListenPort, &v.PublicHost, &v.PublicPort,
+ FROM ssh_gateway_server WHERE singleton`
+	if lock {
+		query += " FOR SHARE"
+	}
+	err := q.QueryRowContext(ctx, query).Scan(&v.Version, &v.Enabled, &v.ListenIP, &v.ListenPort, &v.PublicHost, &v.PublicPort,
 		&v.PublicKeyAuth, &v.KeyboardInteractive, &v.AllowExternalListen, &v.IdleMinutes, &v.MaxConnectionsPerUser, &v.encrypted)
 	return v, err
 }
@@ -230,9 +238,13 @@ func (s *Service) Endpoint(ctx context.Context, actor *auth.User) (Endpoint, err
 	if err != nil {
 		return Endpoint{}, err
 	}
+	return s.endpoint(v), nil
+}
+
+func (s *Service) endpoint(v storedSettings) Endpoint {
 	status := s.status(v)
 	if status.State != "listening" || !v.Enabled || status.HostKey == "" {
-		return Endpoint{}, nil
+		return Endpoint{}
 	}
-	return Endpoint{Enabled: true, PublicHost: v.PublicHost, PublicPort: v.PublicPort, HostKey: status.HostKey, Fingerprint: status.Fingerprint, AllowExternalListen: v.AllowExternalListen}, nil
+	return Endpoint{Enabled: true, PublicHost: v.PublicHost, PublicPort: v.PublicPort, HostKey: status.HostKey, Fingerprint: status.Fingerprint, AllowExternalListen: v.AllowExternalListen}
 }

@@ -20,12 +20,20 @@ type identity struct {
 	method      string
 	keyID       idgen.ID
 	fingerprint string
+	certificate certificateIdentity
 }
 
-func (s *Service) lookupKey(ctx context.Context, login Login, key ssh.PublicKey) (identity, error) {
+func (s *Service) lookupKey(ctx context.Context, raw string, key ssh.PublicKey) (identity, error) {
+	login, err := ParseLogin(raw)
+	if err != nil {
+		return identity{}, errLogin
+	}
+	if cert, ok := key.(*ssh.Certificate); ok {
+		return s.lookupCertificate(ctx, raw, login, cert)
+	}
 	a := identity{login: login, method: "publickey", fingerprint: ssh.FingerprintSHA256(key)}
 	var wire []byte
-	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,k.id,k.public_key
+	err = s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,k.id,k.public_key
  FROM users u JOIN ssh_gateway_keys k ON k.user_id=u.id
  WHERE u.username=$1 AND u.enabled AND u.removed_at IS NULL AND k.fingerprint=$2`, login.Username, a.fingerprint).
 		Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.keyID, &wire)
@@ -57,21 +65,13 @@ func (s *Service) handshake(ctx context.Context, cfg Config, signer ssh.Signer, 
 	}
 	if cfg.PublicKeyAuth {
 		opts.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			login, err := ParseLogin(meta.User())
-			if err != nil {
-				return nil, errLogin
-			}
-			if _, err := s.lookupKey(ctx, login, key); err != nil {
+			if _, err := s.lookupKey(ctx, meta.User(), key); err != nil {
 				return nil, errLogin
 			}
 			return &ssh.Permissions{}, nil
 		}
 		opts.VerifiedPublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, _ string) (*ssh.Permissions, error) {
-			login, err := ParseLogin(meta.User())
-			if err != nil {
-				return nil, errLogin
-			}
-			a, err := s.lookupKey(ctx, login, key)
+			a, err := s.lookupKey(ctx, meta.User(), key)
 			if err != nil {
 				return nil, errLogin
 			}

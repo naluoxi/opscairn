@@ -33,16 +33,36 @@ var (
 	ErrDisabled      = errors.New("mcp_disabled")
 )
 
-var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts"}
+const SSHCertificateScope = "ssh.certificates"
+
+var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts", SSHCertificateScope}
 
 func Scopes() []string { return slices.Clone(scopes) }
 
 type Service struct {
-	db        *sql.DB
-	ids       *idgen.Generator
-	audit     *auth.Service
-	access    *authz.Service
-	cimdProxy func(context.Context) (outboundproxy.Config, error)
+	db          *sql.DB
+	ids         *idgen.Generator
+	audit       *auth.Service
+	access      *authz.Service
+	afterRevoke func(idgen.ID)
+	cimdProxy   func(context.Context) (outboundproxy.Config, error)
+}
+
+// WithGrantRevocation registers a local consumer before serving requests.
+// A zero grant ID signals that a settings change invalidated prior grants.
+func (s *Service) WithGrantRevocation(notify func(idgen.ID)) *Service {
+	s.afterRevoke = notify
+	return s
+}
+
+func (s *Service) commitRevocation(tx *sql.Tx, grant idgen.ID) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.afterRevoke != nil {
+		s.afterRevoke(grant)
+	}
+	return nil
 }
 
 func (s *Service) WithCIMDProxy(load func(context.Context) (outboundproxy.Config, error)) *Service {
@@ -156,7 +176,7 @@ DELETE FROM mcp_oauth_clients;`); err != nil {
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "mcp.settings.update", "mcp", detail); err != nil {
 		return Settings{}, err
 	}
-	return v, tx.Commit()
+	return v, s.commitRevocation(tx, 0)
 }
 
 // lockSettings serializes changes to credentials with administrative disable

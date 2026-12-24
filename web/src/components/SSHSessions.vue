@@ -14,6 +14,14 @@ const error = ref('')
 const controller = new AbortController()
 const { signal } = controller
 
+function authentication(method: SSHSession['method']) {
+  switch (method) {
+    case 'publickey': return tr('settings.sshGateway.keyAuth')
+    case 'keyboard-interactive': return tr('settings.sshGateway.interactive')
+    case 'certificate': return tr('settings.sshGateway.certificates')
+  }
+}
+
 function target(session: SSHSession) {
   const transport = session.transport === 'agent' ? 'Agent' : session.transport === 'ssh' ? 'SSH' : ''
   return [
@@ -77,7 +85,7 @@ onScopeDispose(() => controller.abort())
         <div v-if="target(row)"><bdi>{{ target(row) }}</bdi></div>
         <div class="ssh-meta">
           <time :datetime="row.connected_at">{{ new Date(row.connected_at).toLocaleString(locale) }}</time>
-          <span>{{ tr(row.method === 'publickey' ? 'settings.sshGateway.keyAuth' : 'settings.sshGateway.interactive') }}</span>
+          <span>{{ authentication(row.method) }}</span>
         </div>
         <code v-if="row.fingerprint" dir="ltr">{{ row.fingerprint }}</code>
         <div v-if="row.listeners?.length" class="ssh-meta">

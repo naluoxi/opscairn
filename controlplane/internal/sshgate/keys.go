@@ -114,7 +114,8 @@ func (s *Service) AddKey(ctx context.Context, actor *auth.User, session, name, l
 	}
 	k.ID = s.ids.NewID()
 	err = tx.QueryRowContext(ctx, `INSERT INTO ssh_gateway_keys(id,user_id,name,algorithm,fingerprint,public_key)
- SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT count(*) FROM ssh_gateway_keys WHERE user_id=$2)<64 RETURNING created_at`, k.ID, actor.ID, k.Name, k.Algorithm, k.Fingerprint, pub.Marshal()).Scan(&k.CreatedAt)
+ SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT count(*) FROM ssh_gateway_keys WHERE user_id=$2)<64
+ AND NOT EXISTS(SELECT 1 FROM ssh_gateway_certificates WHERE user_id=$2 AND fingerprint=$5) RETURNING created_at`, k.ID, actor.ID, k.Name, k.Algorithm, k.Fingerprint, pub.Marshal()).Scan(&k.CreatedAt)
 	if err != nil {
 		var pg *pgconn.PgError
 		if errors.Is(err, sql.ErrNoRows) || errors.As(err, &pg) && pg.Code == "23505" {

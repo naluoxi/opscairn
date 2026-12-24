@@ -33,6 +33,8 @@ type stepUpPolicy struct {
 }
 
 var stepUpPolicies = map[string]stepUpPolicy{
+	"ssh_gateway.ca.rotate":       {},
+	"ssh_gateway.ca.update":       {},
 	"ssh_gateway.listen.policy":   {},
 	"ssh_gateway.server.update":   {},
 	"ssh_gateway.host_key.rotate": {},

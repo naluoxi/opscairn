@@ -25,6 +25,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
 
@@ -33,6 +34,7 @@ type mcpFixture struct {
 	ids       *idgen.Generator
 	databases *dbworkspace.Service
 	settings  *systemsettings.Service
+	gateway   *gateFixture
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -61,15 +63,17 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	settings := systemsettings.New(f.db, audit).WithVault(vault)
 	extensions := aichat.New(f.db, ids, vault, manager, audit).WithMemory(memory.New(f.db, ids, audit)).WithApprovalReview(settings).WithWebSearch()
 	t.Cleanup(extensions.Close)
+	gate := sshgate.New(f.db, ids, audit, manager)
+	f.service.WithGrantRevocation(gate.GrantRevoked)
 	handler, err := mcpserver.New(f.db, ids, mcpserver.Services{
 		Audit: audit, Access: manager, Grants: f.service, Registry: registry,
-		Executions: executions, Extensions: extensions, Vault: vault,
+		Executions: executions, Extensions: extensions, Vault: vault, Gateway: gate,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.router = gin.New()
-	if err := NewServer(inv, time.Minute, hub, audit, manager, false, time.Hour, true).WithOAuth(f.service).WithMCP(handler).Register(f.router); err != nil {
+	if err := NewServer(inv, time.Minute, hub, audit, manager, false, time.Hour, true).WithOAuth(f.service).WithMCP(handler).WithSSHGateway(gate).Register(f.router); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.db.Exec(`INSERT INTO hosts(id,name) VALUES(101,'fixture-a'),(102,'fixture-b');
@@ -80,7 +84,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
  VALUES(602,601,101,'fixture-a','fixture-agent','cpu','firing','threshold_exceeded',93,90,80,60,1,now(),now())`); err != nil {
 		t.Fatal(err)
 	}
-	return &mcpFixture{f, ids, databases, settings}
+	return &mcpFixture{f, ids, databases, settings, &gateFixture{oauthFixture: f, accounts: audit, access: manager, gate: gate}}
 }
 
 func (f *mcpFixture) issue(t *testing.T, actor *auth.User, scopes, hosts string) string {

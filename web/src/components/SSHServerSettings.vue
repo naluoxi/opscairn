@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { isAxiosError } from 'axios'
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
-import { sshGatewayApi, type SSHServerSettings, type SSHServerConfig } from '@/apis/sshGateway'
+import { computed, ref } from 'vue'
+import { sshGatewayApi } from '@/apis/sshGateway'
 import { tr } from '@/i18n'
-import { useSettingsDraft } from '@/settingsDrafts'
-import { confirmDialog } from '@/utils/dialogs'
-import { formError } from '@/utils/forms'
+import { useSSHSettings } from '@/utils/useSSHSettings'
 import { serverConfig, serverConfigError } from '@/utils/sshServer'
 import ActionVerificationDialog from './ActionVerificationDialog.vue'
 import '@/styles/ssh-settings.css'
 import SegmentedControl from './SegmentedControl.vue'
+import SSHCertificateSettings from './SSHCertificateSettings.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
 import SSHListenerPolicies from './SSHListenerPolicies.vue'
 import SSHSessions from './SSHSessions.vue'
@@ -18,22 +16,27 @@ const section = ref('config')
 const sections = computed(() => [
   { value: 'config', label: tr('settings.sshGateway.configuration') },
   { value: 'policies', label: tr('settings.sshGateway.policies') },
+  { value: 'certificates', label: tr('settings.sshGateway.certificates') },
   { value: 'sessions', label: tr('settings.sshGateway.allSessions') },
 ])
-const verification = ref<InstanceType<typeof ActionVerificationDialog>>()
-const saved = ref<SSHServerSettings>()
-const form = ref<SSHServerConfig>()
-const config = computed(() => form.value && serverConfig(form.value))
-const dirty = computed(() => !!saved.value && JSON.stringify(serverConfig(saved.value)) !== JSON.stringify(config.value))
-const invalid = computed(() => config.value && serverConfigError(config.value))
-const loading = ref(false)
-const action = ref<'save' | 'rotate'>()
-const busy = computed(() => loading.value || !!action.value)
-const error = ref('')
-const confirmed = ref(false)
-const needsReload = ref(false)
-const controller = new AbortController()
-const { signal } = controller
+const certificates = ref<InstanceType<typeof SSHCertificateSettings>>()
+const { saved, form, dirty, invalid, loading, action, busy, error, confirmed, needsReload, load, update } = useSSHSettings({
+  project: serverConfig, validate: serverConfigError,
+  read: sshGatewayApi.settings, write: sshGatewayApi.saveSettings, rotate: sshGatewayApi.rotateHostKey,
+  warning(input, current, rotating) {
+    if (rotating) return { title: tr('settings.sshGateway.rotate'), message: tr('settings.sshGateway.rotateRisk') }
+    const message = [
+      input.allow_external_listen && !current.allow_external_listen && tr('settings.sshGateway.exposeRisk'),
+      current.enabled && tr('settings.sshGateway.updateRisk'),
+    ].filter(Boolean).join(' ')
+    if (message) return { title: tr('settings.sshGateway.confirmUpdate'), message }
+  },
+  changed(current, previous) {
+    if (current.version !== previous.version || current.state !== previous.state) {
+      window.dispatchEvent(new Event('opscairn:ssh-updated'))
+    }
+  },
+})
 
 const state = computed(() => {
   switch (saved.value?.state) {
@@ -46,89 +49,19 @@ const state = computed(() => {
       return tr('settings.sshGateway.unavailable')
   }
 })
-
-useSettingsDraft(() => dirty.value, () => !!action.value)
-watch(form, () => {
-  confirmed.value = false
-  if (!needsReload.value) error.value = ''
-}, { deep: true, flush: 'sync' })
-
-function apply(settings: SSHServerSettings) {
-  const changed = !!saved.value && (settings.version !== saved.value.version || settings.state !== saved.value.state)
-  saved.value = settings
-  form.value = serverConfig(settings)
-  error.value = ''
-  needsReload.value = false
-  if (changed) window.dispatchEvent(new Event('opscairn:ssh-updated'))
-}
-
-async function load() {
-  if (busy.value || (dirty.value && !needsReload.value)) return
-  loading.value = true
-  confirmed.value = false
-  try {
-    const settings = await sshGatewayApi.settings(signal)
-    if (!signal.aborted) apply(settings)
-  } catch {
-    if (!signal.aborted) {
-      error.value = tr('common.forms.requestFailed')
-      needsReload.value = true
-    }
-  } finally {
-    loading.value = false
-  }
-}
-
-async function update(kind: 'save' | 'rotate') {
-  const input = config.value
-  if (!saved.value || !input || busy.value || needsReload.value) return
-  const rotating = kind === 'rotate'
-  if (rotating ? dirty.value : (!dirty.value || invalid.value)) return
-  action.value = kind
-  error.value = ''
-  confirmed.value = false
-  try {
-    const exposing = input.allow_external_listen && !saved.value.allow_external_listen
-    if (rotating || saved.value.enabled || exposing) {
-      const title = tr(rotating ? 'settings.sshGateway.rotate' : 'settings.sshGateway.confirmUpdate')
-      const warning = rotating ? tr('settings.sshGateway.rotateRisk') : [
-        exposing && tr('settings.sshGateway.exposeRisk'),
-        saved.value.enabled && tr('settings.sshGateway.updateRisk'),
-      ].filter(Boolean).join(' ')
-      try {
-        await confirmDialog(warning, title, {
-          tone: 'danger', type: 'warning',
-          confirmButtonText: tr(rotating ? 'settings.sshGateway.rotate' : 'settings.iconServiceSettings.save'),
-        })
-      } catch { return }
-    }
-    if (signal.aborted) return
-    const settings = await verification.value?.run(proof => rotating
-      ? sshGatewayApi.rotateHostKey(input.version, proof.ticket)
-      : sshGatewayApi.saveSettings(input, proof.ticket))
-    if (!settings || signal.aborted) return
-    apply(settings)
-    confirmed.value = true
-  } catch (cause) {
-    const status = isAxiosError(cause) ? cause.response?.status : undefined
-    needsReload.value = !status || status >= 500 || status === 409
-    if (status === 409) error.value = tr('workspace.terminalSettings.settingsYiGengGaiJiaZaiHuanCurrentInput')
-    else error.value = formError(cause, tr(needsReload.value ? 'common.forms.unknownOutcome' : 'common.forms.requestFailed'))
-  } finally {
-    action.value = undefined
-  }
-}
-
-onMounted(load)
-onScopeDispose(() => controller.abort())
 </script>
 
 <template>
   <div class="ssh-settings ssh-server">
-    <SegmentedControl v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')" :disabled="!!action" />
+    <SegmentedControl
+      v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')" :disabled="!!action || !!certificates?.saving"
+    />
+    <KeepAlive>
+      <SSHCertificateSettings v-if="section === 'certificates'" ref="certificates" />
+    </KeepAlive>
     <SSHSessions v-if="section === 'sessions'" all />
     <SSHListenerPolicies v-else-if="section === 'policies'" />
-    <div v-else class="ssh-form" :aria-busy="busy">
+    <div v-else-if="section === 'config'" class="ssh-form" :aria-busy="busy">
       <div class="toolbar">
         <el-switch
           v-if="form" v-model="form.enabled" :active-text="tr('settings.sshGateway.enable')"
@@ -199,4 +132,10 @@ onScopeDispose(() => controller.abort())
 .authentication { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; }
 .authentication .el-checkbox { height: auto; margin-right: 0; }
 .authentication :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
+@media (max-width: 520px) {
+  .segmented-control { --segment-inline-padding: 6px; }
+}
+@media (max-width: 374px) {
+  .segmented-control { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>

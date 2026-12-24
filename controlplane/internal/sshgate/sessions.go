@@ -143,6 +143,16 @@ func (p *peer) admit(ctx context.Context) error {
 	if count >= p.cfg.MaxConnectionsPerUser {
 		return authz.ErrDenied
 	}
+	if p.certificate.id != 0 {
+		// Serialize admission with revocation. If admission wins, the
+		// revoker must see its new lease before deleting sessions. If it
+		// loses, a fresh snapshot below must see the new certificate state.
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM ssh_gateway_certificates
+ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE`, p.certificate.id, p.ID).Scan(&one)
+		if err != nil {
+			return err
+		}
+	}
 	if p.keyID != 0 {
 		err = tx.QueryRowContext(ctx, `UPDATE ssh_gateway_keys SET last_used_at=clock_timestamp()
  WHERE id=$1 AND user_id=$2 AND fingerprint=$3 RETURNING 1`, p.keyID, p.ID, p.fingerprint).Scan(&one)
@@ -150,8 +160,10 @@ func (p *peer) admit(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ssh_gateway_sessions(id,user_id,source_ip,method,fingerprint) VALUES($1,$2,$3,$4,$5)`,
-		p.id, p.ID, p.ip, p.method, p.fingerprint)
+	err = tx.QueryRowContext(ctx, `INSERT INTO ssh_gateway_sessions(id,user_id,source_ip,method,fingerprint,certificate_id)
+ SELECT $1,$2,$3,$4,$5,nullif($6::bigint,0) WHERE $6=0 OR EXISTS (
+ SELECT 1 FROM ssh_gateway_certificate_status WHERE id=$6 AND user_id=$2 AND status='active') RETURNING 1`,
+		p.id, p.ID, p.ip, p.method, p.fingerprint, p.certificate.id).Scan(&one)
 	if err != nil {
 		return err
 	}
@@ -170,8 +182,10 @@ func (p *peer) checkIdentity(ctx context.Context) error {
  WHERE g.id=$1 AND g.user_id=$2 AND g.lease_until>clock_timestamp()
  AND u.enabled AND u.removed_at IS NULL AND u.security_version=$3 AND u.username=$4
  AND s.enabled AND s.version=$5
- AND ($6::bigint=0 OR EXISTS(SELECT 1 FROM ssh_gateway_keys WHERE user_id=g.user_id AND id=$6)))`,
-		p.id, p.ID, p.Version, p.Username, p.cfg.Version, p.keyID).Scan(&ok)
+ AND ($6::bigint=0 OR EXISTS(SELECT 1 FROM ssh_gateway_keys WHERE user_id=g.user_id AND id=$6))
+ AND ($7::bigint=0 OR (g.certificate_id=$7 AND EXISTS(
+ SELECT 1 FROM ssh_gateway_certificate_status WHERE id=$7 AND user_id=g.user_id AND status='active'))))`,
+		p.id, p.ID, p.Version, p.Username, p.cfg.Version, p.keyID, p.certificate.id).Scan(&ok)
 	if err != nil {
 		return err
 	}
@@ -201,23 +215,24 @@ func (p *peer) watch() {
 		select {
 		case <-p.ctx.Done():
 			return
+		case <-p.recheck:
 		case <-t.C:
-			if time.Since(time.Unix(0, p.last.Load())) >= time.Duration(p.cfg.IdleMinutes)*time.Minute {
-				p.close("idle")
-				return
-			}
-			ctx, cancel := context.WithTimeout(p.ctx, 3*time.Second)
-			err := p.check(ctx)
-			if err == nil {
-				var one int
-				err = p.s.db.QueryRowContext(ctx, `UPDATE ssh_gateway_sessions SET lease_until=clock_timestamp()+interval '20 seconds'
+		}
+		if time.Since(time.Unix(0, p.last.Load())) >= time.Duration(p.cfg.IdleMinutes)*time.Minute {
+			p.close("idle")
+			return
+		}
+		ctx, cancel := context.WithTimeout(p.ctx, 3*time.Second)
+		err := p.check(ctx)
+		if err == nil {
+			var one int
+			err = p.s.db.QueryRowContext(ctx, `UPDATE ssh_gateway_sessions SET lease_until=clock_timestamp()+interval '20 seconds'
  WHERE id=$1 AND lease_until>clock_timestamp() RETURNING 1`, p.id).Scan(&one)
-			}
-			cancel()
-			if err != nil {
-				p.close("revoked")
-				return
-			}
+		}
+		cancel()
+		if err != nil {
+			p.close("revoked")
+			return
 		}
 	}
 }

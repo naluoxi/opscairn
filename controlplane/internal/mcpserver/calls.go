@@ -19,6 +19,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 )
 
 type invocation struct {
@@ -138,6 +139,12 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	isMemory := aitools.IsMemoryTool(aitools.LatestExecutionVersion, c.name)
 	var out aitools.Outcome
 	switch {
+	case certificateTool(c.name):
+		out, err = s.certificateCall(ctx, c.grant, call)
+	case c.name == "asset_list_execution_targets" && g.HasScope(oauth.SSHCertificateScope):
+		out, err = s.sshTargets(ctx, c, call)
+	case c.name == "asset_list" && certificateInventoryOnly(g):
+		out, err = s.sshInventory(ctx, g, call, check)
 	case isMemory:
 		out, err = s.extensions.ExecuteMemory(ctx, g.Actor, call, g, check)
 	case webCall(c.name):
@@ -187,6 +194,10 @@ func (t tool) toolError(err error) *sdk.CallToolResult {
 		return result(map[string]any{"error": detail}, true)
 	}
 	switch {
+	case errors.Is(err, sshgate.ErrConflict):
+		return failure("key_conflict", "Use ssh_list_certificates to check whether this key has already been used. Never reuse a personal key.")
+	case errors.Is(err, sshgate.ErrInvalid):
+		return failure("invalid_arguments", "Use a fresh Ed25519 public key and the exact host and route. Check certificate lifetime limits.")
 	case errors.Is(err, memory.ErrConflict):
 		return failure("version_conflict", "Read the latest memory version and reconsider the change.")
 	case errors.Is(err, memory.ErrOutcomeUnknown):
