@@ -66,7 +66,7 @@ MCP 最多提供 33 个工具。客户端根据授权、账号权限和服务配
 
 ### 使用临时 SSH 证书
 
-请管理员开启 [SSH 服务和用户证书签发](ssh-gateway.md#临时用户证书)。在新授权中勾选**签发临时 SSH 证书**并指定主机。旧授权不会自动获得签发能力。无需勾选 MCP Shell，证书可在账号现有终端权限内用于交互终端和双向端口转发。
+请管理员为账号开启 **允许 SSH 接入**，并开启 [SSH 服务和用户证书签发](ssh-gateway.md#临时用户证书)。在新授权中勾选**签发临时 SSH 证书**并指定主机。旧授权不会自动获得签发能力。无需勾选 MCP Shell，证书可在账号现有终端权限内用于交互终端和双向端口转发。
 
 1. 用 `asset_list` 获取主机 ID 和接入编号。将 `host_id` 传给 `asset_list_execution_targets`，从 `data.ssh_gateway` 获取服务地址、服务端公钥、有效期限制和可用通道，核对完整登录名及远端账号。若 `ssh_gateway.next_offset` 有值，将其作为 `offset` 获取下一页。
 2. 在运行 OpenSSH 的设备上生成一次性 Ed25519 密钥对。向 `ssh_issue_certificate` 提交公钥、`host_id`、`transport`，使用 SSH 时另传 `connection_id`。可用 `ttl_seconds` 指定有效期，最小值为 60 秒。不要把私钥交给模型、Panel 或工具。

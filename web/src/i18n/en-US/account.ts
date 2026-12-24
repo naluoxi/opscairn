@@ -185,6 +185,7 @@ export default {
   "account.usersView.editUser": "Edit user",
   "account.usersView.value264WeiZiMuDuanHengXian": "2–64 characters: letters, digits, dots, underscores, or hyphens",
   "account.usersView.zhangHaoStatus": "Account status",
+  "account.usersView.allowSSHAccess": "Allow SSH access",
   "account.usersView.password": "Password",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "At least 12 characters, no more than 72 bytes",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "Resetting the password signs the user out everywhere and disconnects their terminals.",

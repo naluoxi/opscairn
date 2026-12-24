@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "Nenhum ativo no momento",
   "account.usersView.zanWuUser": "Nenhum usuário",
   "account.usersView.zhangHaoStatus": "Status da conta",
+  "account.usersView.allowSSHAccess": "Permitir acesso SSH",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "Pelo menos 12 caracteres, no máximo 72 bytes",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "Redefinir a senha encerra todas as sessões do usuário e desconecta seus terminais.",
   "account.usersView.zhongZhiMiMa": "Redefinir senha",

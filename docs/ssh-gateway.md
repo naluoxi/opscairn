@@ -10,11 +10,17 @@ The Panel listens on `127.0.0.1:2222` by default. In Docker, bind to `0.0.0.0` i
 
 Use a separate TCP listener for a load balancer. An HTTP reverse proxy for `/api/` only carries the management requests. Check for **Listening** before connecting. If the port is busy, release it or choose another. The Panel retries automatically.
 
+## Allow account access
+
+In **Users and grants → Edit user**, turn on **Allow SSH access**. It defaults to off for every account, including administrators. Turning it off blocks new SSH logins and disconnects that account’s SSH sessions and forwards. Web terminals, asset permissions and other MCP tools remain available.
+
+Migration 018 turns SSH access off for existing accounts and clears SSH sessions. Disable the server before rolling back to a version that does not enforce the account switch.
+
 ## Sign in
 
 In **Settings → SSH access → Public keys**, add one line from an OpenSSH `.pub` file. Keep the private key on your device. Ed25519, ECDSA and 2048–8192-bit RSA keys are supported. OpsCairn discards comments and rejects certificates, multiple keys and `authorized_keys` options. Adding or revoking a key requires identity verification. Verify the key with `ssh-keygen -lf ~/.ssh/id_ed25519.pub`.
 
-Public keys identify an account. Its current Agent terminal and individual SSH terminal permissions determine access. Host visibility alone grants no terminal. Public key logins never prompt for TOTP. Administrators can separately enable keyboard-interactive authentication with the account password and, if enrolled, TOTP. Plain SSH password authentication is disabled.
+Public keys identify an account. Its current Agent terminal and individual SSH terminal permissions determine access. Host visibility alone grants no terminal. Public key logins never prompt for TOTP. Administrators can separately enable keyboard-interactive authentication with the account password and, if enrolled, TOTP. Without TOTP, `sshpass` works with the default keyboard-interactive prompt. The server does not offer the SSH `password` method. Interactive shells warn about the risk of public exposure before connecting to a host if the account lacks TOTP.
 
 ## Open a terminal
 
