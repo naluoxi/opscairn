@@ -24,6 +24,196 @@ async function setup(Component, props = {}, route) {
 }
 
 try {
+  const { loginPublicKey } = await server.ssrLoadModule('/src/utils/sshGateway.ts')
+  assert.equal(loginPublicKey(' ssh-ed25519 AAAA public comment\n'), 'ssh-ed25519 AAAA')
+  for (const text of ['-----BEGIN PRIVATE KEY-----', 'ssh-dss AAAA', 'ssh-ed25519 AAAA\nssh-rsa AAAA',
+    'command="whoami" ssh-ed25519 AAAA', 'ssh-ed25519-cert-v01@openssh.com AAAA']) {
+    assert.equal(loginPublicKey(text), '')
+  }
+
+  const { serverConfig, serverConfigError, sshConnection, sshForwardCommand, forwardAddress } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const sshSettings = {
+    enabled: true, listen_ip: '127.0.0.1', listen_port: 2222, public_host: 'ops.example.com', public_port: 443,
+    public_key_auth: true, keyboard_interactive: false,
+    allow_external_listen: false, idle_minutes: 30, max_connections_per_user: 20, version: '9007199254740993',
+  }
+  assert.deepEqual(serverConfig({ ...sshSettings, state: 'listening', fingerprint: 'fingerprint', host_key: 'public' }), sshSettings)
+  assert.equal(serverConfigError(sshSettings), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, public_key_auth: false, keyboard_interactive: true }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, enabled: false, public_host: '' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, listen_ip: '::', public_host: 'ops.example.com.' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, listen_ip: '0.0.0.0' }), undefined)
+  assert.equal(serverConfigError({ ...sshSettings, public_host: '::ffff:0:1:2' }), undefined)
+  for (const address of ['::ffff:127.0.0.1', '224.0.0.1', '169.254.1.2', 'fe80::1', 'ff02::1']) {
+    assert.ok(serverConfigError({ ...sshSettings, listen_ip: address }))
+    assert.ok(serverConfigError({ ...sshSettings, public_host: address }))
+  }
+  for (const change of [{ listen_ip: 'host' }, { listen_port: 0 }, { public_host: '' }, { public_port: 65536 },
+    { public_key_auth: false }, { idle_minutes: 1441 }, { max_connections_per_user: 101 }]) {
+    assert.ok(serverConfigError({ ...sshSettings, ...change }))
+  }
+
+  const { certificateConfig, certificateConfigError } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const issuer = { enabled: true, default_minutes: 30, max_minutes: 1440, version: '9007199254740993' }
+  assert.deepEqual(certificateConfig({ ...issuer, fingerprint: 'fp', public_key: 'public' }), issuer)
+  assert.equal(certificateConfigError(issuer), undefined)
+  assert.equal(certificateConfigError({ ...issuer, default_minutes: 1, max_minutes: 1 }), undefined)
+  for (const change of [{ default_minutes: 0 }, { max_minutes: 1441 }, { max_minutes: 29 }, { default_minutes: 1.5 }]) {
+    assert.ok(certificateConfigError({ ...issuer, ...change }))
+  }
+
+  const sshTarget = { sftp_available: true, login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
+  const snippet = sshConnection(sshSettings, sshTarget)
+  assert.equal(snippet.terminal, 'ssh -o ControlPath=none -p 443 ops+001+02@ops.example.com')
+  assert.equal(snippet.sftp, 'sftp -o ControlPath=none -P 443 ops+001+02@ops.example.com')
+  assert.equal(snippet.config, 'Host opscairn-ops+001+02\n    HostName ops.example.com\n    Port 443\n    User ops+001+02\n    ControlPath none')
+  assert.equal(sshConnection({ ...sshSettings, enabled: false }, sshTarget), undefined)
+  assert.equal(sshConnection({ ...sshSettings, public_host: '2001:db8::5' }, sshTarget).sftp,
+    'sftp -o ControlPath=none -P 443 "ops+001+02@[2001:db8::5]"')
+  for (const public_host of ['0.0.0.0', '::', '[::1]', 'ops.example.com:443', 'ops\nHost other', 'host/path', '--help', 'ops; echo unexpected']) {
+    assert.equal(sshConnection({ ...sshSettings, public_host }, sshTarget), undefined)
+  }
+  for (const login of ['ops', 'ops+001', 'ops+001+01', 'ops+001+02\n', 'ops user+001+02']) {
+    assert.equal(sshConnection(sshSettings, { ...sshTarget, login }), undefined)
+  }
+
+  const forwardTarget = { ...sshTarget, forward_available: true }
+  const forward = { kind: 'local', address: 'localhost', port: 5432, localPort: 15432, username: 'remote' }
+  const forwarded = change => sshForwardCommand(sshSettings, forwardTarget, { ...forward, ...change })
+  assert.equal(sshForwardCommand(sshSettings, { ...sshTarget, forward_available: false }, forward), undefined)
+  assert.equal(forwarded({}), 'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15432:127.0.0.1:5432 ops+001+02@ops.example.com')
+  assert.equal(forwarded({ kind: 'socks', localPort: 1080 }),
+    'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -D 127.0.0.1:1080 ops+001+02@ops.example.com')
+  assert.equal(forwarded({ kind: 'stdio', address: '2001:db8::5' }),
+    'ssh -o ControlPath=none -p 443 -W "[2001:db8::5]:5432" ops+001+02@ops.example.com')
+  assert.equal(sshForwardCommand({ ...sshSettings, public_host: '::1' }, forwardTarget,
+    { ...forward, kind: 'jump', port: 22, address: '192.0.2.5' }),
+    'ssh -o ControlPath=none -J "ops+001+02@[::1]:443" -p 22 remote@192.0.2.5')
+  assert.equal(forwardAddress('::ffff:192.0.2.5'), '192.0.2.5')
+  assert.equal(forwardAddress('::1'), '::1')
+  for (const address of ['', 'ops.example.com', '127.0.0.1:80', '127.0.0.1/32', '0.0.0.0', '::', '::ffff:0:0',
+    '224.0.0.1', 'ff02::1', '169.254.1.2', 'fe80::2', 'fe90::1', 'fec0::1%zone', '::ffff:169.254.1.1', '255.255.255.255']) {
+    assert.equal(forwarded({ address }), undefined, address)
+  }
+  for (const change of [{ localPort: 0 }, { port: 65536 }, { port: 22.1 }, { kind: 'jump', username: '-oOption' },
+    { kind: 'jump', username: 'remote\nhost' }]) {
+    assert.equal(forwarded(change), undefined)
+  }
+
+  const reverse = { kind: 'reverse', listenAddress: '127.0.0.1', listenPort: 8080, address: 'localhost', port: 3000 }
+  const agent = { ...sshTarget, transport: 'agent', reverse_available: true, forward_available: false }
+  const ssh = { ...agent, transport: 'ssh' }
+  const localSSH = { ...ssh, gateway_ports: 'no' }
+  const specified = { ...ssh, gateway_ports: 'clientspecified' }
+  const reversed = (route, change = {}, allow_external_listen = false) =>
+    sshForwardCommand({ ...sshSettings, allow_external_listen }, route, { ...reverse, ...change })
+  assert.equal(reversed(agent),
+    'ssh -o ControlPath=none -p 443 -N -o ExitOnForwardFailure=yes -R 127.0.0.1:8080:127.0.0.1:3000 ops+001+02@ops.example.com')
+  assert.ok(reversed(localSSH, { listenAddress: '::1' }))
+  assert.equal(reversed({ ...agent, reverse_available: false }), undefined)
+  assert.equal(reversed(ssh), undefined)
+  assert.equal(reversed({ ...ssh, gateway_ports: 'yes' }), undefined)
+  for (const listenAddress of ['::', '0.0.0.0', '192.0.2.5', '::ffff:192.0.2.5']) {
+    assert.equal(reversed(specified, { listenAddress }), undefined)
+    assert.equal(reversed(localSSH, { listenAddress }, true), undefined)
+    assert.ok(reversed(specified, { listenAddress }, true))
+    assert.ok(reversed(agent, { listenAddress }, true))
+  }
+  assert.match(reversed(specified, { listenAddress: '::', address: '::1' }, true), /-R "\[::\]:8080:\[::1\]:3000"/)
+  for (const change of [{ listenAddress: 'ops.example.com' }, { listenAddress: 'fe80::1' }, { address: '0.0.0.0' },
+    { listenPort: 0 }, { listenPort: 65536 }, { port: 0 }]) {
+    assert.equal(reversed(specified, change, true), undefined)
+  }
+
+  const { default: Targets } = await server.ssrLoadModule('/src/components/SSHTargets.vue')
+  const { sshGatewayApi } = await server.ssrLoadModule('/src/apis/sshGateway.ts')
+  const targets = await setup(Targets)
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [sshTarget] })
+  await targets.load()
+  assert.equal(targets.connection.login, sshTarget.login)
+  assert.equal(targets.command, snippet.terminal)
+  targets.mode = 'sftp'
+  assert.equal(targets.unavailable, undefined)
+  assert.equal(targets.forwarding, false)
+  assert.equal(targets.command, snippet.sftp)
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [{ ...sshTarget, sftp_available: false }] })
+  await targets.load()
+  assert.equal(targets.unavailable, 'settings.sshGateway.upgradeAgent')
+  sshGatewayApi.targets = async () => ({ ...sshSettings, items: [{ ...sshTarget, login: 'ops+002+02', host_number: '002' }] })
+  await targets.load()
+  assert.equal(targets.connection, undefined, 'Do not silently switch hosts when the selected SSH connection disappears')
+
+  const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
+  const { default: Certificates } = await server.ssrLoadModule('/src/components/SSHCertificates.vue')
+  const certificates = await setup(Certificates)
+  const cert = { ...sshTarget, id: '9007199254740993', serial: '18446744073709551615', status: 'active', client_name: 'Client' }
+  const revocations = []
+  sshGatewayApi.certificates = async () => ({ items: [cert] })
+  await certificates.load()
+  assert.equal(certificates.paginated, false, 'A legacy response has no next page')
+
+  const pageRequests = []
+  const cursor = '2336928623552290817'
+  const firstCertificate = { ...cert, id: cursor, status: 'expired' }
+  let hasMoreCertificates = true
+  let failNextPage = true
+  sshGatewayApi.certificates = async (signal, before) => {
+    assert.ok(signal instanceof AbortSignal && !signal.aborted)
+    pageRequests.push(before)
+    if (before === undefined) return { items: [firstCertificate], next_cursor: hasMoreCertificates ? cursor : null }
+    if (failNextPage) throw new Error('page unavailable')
+    return { items: hasMoreCertificates ? [{ ...cert, status: revocations.length ? 'revoked' : 'active' }] : [], next_cursor: null }
+  }
+  sshGatewayApi.revokeCertificate = async id => { revocations.push(id) }
+  await certificates.load()
+  await certificates.changePage('previous')
+  await certificates.changePage('next')
+  assert.ok(certificates.error)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+  assert.deepEqual(pageRequests, [undefined, cursor])
+  failNextPage = false
+  const list = { scrollTop: 150 }
+  certificates.viewport = list
+  const changingPage = certificates.changePage('next')
+  assert.equal(list.scrollTop, 150)
+  assert.ok(certificates.error)
+  void certificates.load()
+  await changingPage
+  assert.deepEqual(pageRequests, [undefined, cursor, cursor, cursor], 'Refresh queued during pagination must use the new page')
+  assert.equal(certificates.error, '')
+  assert.equal(list.scrollTop, 0)
+  list.scrollTop = 100
+  assert.equal(certificates.paginated, true)
+  assert.equal(certificates.rows[0].id, cert.id)
+  await certificates.changePage('next')
+  assert.equal(pageRequests.length, 4, 'The last page has no next request')
+  await certificates.revoke({ ...cert, status: 'expired' })
+  assert.equal(dialogs.activeDialog.value, undefined)
+  const cancelRevoke = certificates.revoke(cert)
+  assert.ok(dialogs.activeDialog.value.title.includes(cert.serial))
+  dialogs.finishDialog(false)
+  dialogs.dialogClosed()
+  await cancelRevoke
+  assert.deepEqual(revocations, [])
+  const revoke = certificates.revoke(cert)
+  await certificates.revoke(cert)
+  dialogs.finishDialog(true)
+  dialogs.dialogClosed()
+  await revoke
+  assert.deepEqual(revocations, [cert.id])
+  assert.equal(certificates.rows[0].status, 'revoked')
+  assert.equal(pageRequests.at(-1), cursor, 'Refresh the same page after revocation')
+  assert.equal(list.scrollTop, 100, 'Refreshing the visible page preserves its scroll position')
+  await certificates.changePage('previous')
+  assert.equal(list.scrollTop, 0)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+  await certificates.changePage('next')
+  hasMoreCertificates = false
+  await certificates.load()
+  assert.deepEqual(pageRequests.slice(-2), [cursor, undefined], 'A missing page falls back to the first page')
+  assert.equal(certificates.paginated, false)
+  assert.equal(certificates.rows[0].id, firstCertificate.id)
+
   const { availableScopes, consentAccess, matchesCallback, mcpOrigin } = await server.ssrLoadModule('/src/utils/mcp.ts')
   assert.equal(mcpOrigin(' https://OPS.example.com:443/ '), 'https://ops.example.com')
   assert.equal(mcpOrigin('http://127.0.0.1:5555/'), 'http://127.0.0.1:5555')
@@ -38,6 +228,8 @@ try {
     assert.equal(matchesCallback(callback, value), false, value)
   }
   assert.deepEqual(availableScopes(['shell', 'files.read', 'shell', 'unknown']), ['shell', 'files.read'])
+  assert.deepEqual(availableScopes(['shell']), ['shell'])
+  assert.deepEqual(availableScopes(['ssh.certificates']), ['ssh.certificates'])
   assert.deepEqual(availableScopes(['files.write']), [])
   assert.deepEqual(availableScopes(['files.read', 'files.write']), ['files.read', 'files.write'])
   const grant = { scopes: ['monitor'], all_resources: false, host_ids: ['1'], database_ids: ['2'] }
@@ -127,6 +319,26 @@ try {
   await declined.decide(false)
   assert.deepEqual(decisions[1], { id: requestID, decision: { allow: false } })
   assert.equal(declined.error, 'settings.mcp.unknown', 'A mismatched callback must not be followed')
+  consentRequest.scopes = ['ssh.certificates']
+  const certificateConsent = await openConsent()
+  assert.deepEqual(certificateConsent.choices, ['ssh.certificates'])
+  assert.deepEqual(certificateConsent.grant.scopes, [], 'Even a single requested scope requires consent')
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.scopes = ['ssh.certificates']
+  assert.equal(certificateConsent.canAllow, false)
+  assert.deepEqual(certificateConsent.selectors.map(item => item.field), ['host_ids'])
+  certificateConsent.grant.all_resources = true
+  assert.equal(certificateConsent.canAllow, true)
+  certificateConsent.grant.all_resources = false
+  certificateConsent.grant.database_ids = ['7']
+  assert.equal(certificateConsent.canAllow, false)
+  certificateConsent.grant.host_ids = ['9007199254740993']
+  assert.equal(certificateConsent.canAllow, true)
+  await certificateConsent.decide(true)
+  assert.deepEqual(decisions[2], { id: requestID, decision: {
+    allow: true, scopes: ['ssh.certificates'], expires_at: certificateConsent.grantExpiry.toISOString(),
+    all_resources: false, host_ids: ['9007199254740993'], database_ids: [],
+  } })
   delete window.self
   delete window.top
 
@@ -174,9 +386,45 @@ try {
   assert.equal(invalidations, 1, 'Expired password requests invalidate authentication despite the auth prefix')
 
   auth.user.value = { id: '2', username: 'administrator', role: 'admin', enabled: true }
+  const { default: UsersView } = await server.ssrLoadModule('/src/views/UsersView.vue')
+  const { userApi } = await server.ssrLoadModule('/src/apis/users.ts')
+  const users = await setup(UsersView)
+  users.formRef = { validate: async () => true }
+  const updates = []
+  userApi.list = async () => []
+  userApi.update = async (id, data) => { updates.push([id, data]) }
+  const admin = { id: '3', username: 'admin', role: 'admin', enabled: true }
+  users.open('edit', admin)
+  assert.equal(users.form.sshAccess, false, 'A missing SSH setting defaults to off even for administrators')
+  admin.ssh_access_enabled = true
+  users.form.enabled = false
+  await users.save()
+  assert.deepEqual(updates.pop(), ['3', { role: 'admin', enabled: false }], 'An unrelated save must not overwrite a newer SSH setting')
+  users.open('edit', admin)
+  assert.equal(users.form.sshAccess, true)
+  users.form.sshAccess = false
+  await users.save()
+  assert.deepEqual(updates.pop(), ['3', { role: 'admin', enabled: true, ssh_access_enabled: false }])
+
+  const ordinary = { id: '4', username: 'ordinary', role: 'user', enabled: true, ssh_access_enabled: false }
+  users.open('edit', ordinary)
+  users.form.sshAccess = true
+  assert.equal(users.draft.dirty.value, true)
+  await users.save()
+  assert.deepEqual(updates.pop(), ['4', { role: 'user', enabled: true, ssh_access_enabled: true }])
+  users.open('edit', ordinary)
+  users.form.sshAccess = true
+  users.form.sshAccess = false
+  assert.equal(users.draft.dirty.value, false)
+  users.form.role = 'admin'
+  await users.save()
+  assert.deepEqual(updates.pop(), ['4', { role: 'admin', enabled: true }])
+  users.open('edit', admin)
+  users.open('create')
+  assert.equal(users.form.sshAccess, false)
+
   const { agentEnrollmentApi } = await server.ssrLoadModule('/src/apis/agentEnrollment.ts')
   const { default: Enrollment } = await server.ssrLoadModule('/src/components/AgentEnrollment.vue')
-  const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
   const enrollment = await setup(Enrollment, { hostId: 'host-one', hostName: 'Test Host' })
   enrollment.status = { platforms: [], windows_available: false, macos_architectures: [] }
   for (const [platform, label] of [['linux', 'Linux'], ['darwin', 'macOS'], ['windows', 'Windows']]) {

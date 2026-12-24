@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "Aucune ressource",
   "account.usersView.zanWuUser": "Aucun utilisateur",
   "account.usersView.zhangHaoStatus": "Statut du compte",
+  "account.usersView.allowSSHAccess": "Autoriser l’accès SSH",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "Au moins 12 caractères, 72 octets maximum",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "La réinitialisation du mot de passe ferme toutes les sessions de l’utilisateur et déconnecte ses terminaux.",
   "account.usersView.zhongZhiMiMa": "Réinitialiser le mot de passe",

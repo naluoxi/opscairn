@@ -45,6 +45,14 @@ The host shows as online within a few seconds.
 
 The identity folder holds the Agent's certificate and private key. Keep it when you update or reinstall the Agent. If it is lost, the host has to enroll again as a new Agent.
 
+## Reverse TCP listeners
+
+The Panel and Agent negotiate `tcp-listen-v1` on the authenticated control connection. This also requires `tcp-forward-v1` and `tcp-forward-half-close-v1`. Upgrade the Panel first, then the Agent. Older Agents can continue using their existing tunnels. A missing capability or failed bind never redirects a listener to the Panel or another connection.
+
+Each listener binds one authorized IPv4 or IPv6 address and a fixed port from 1 to 65535 on the managed host. An explicit wildcard binds only its address family. The Agent verifies a one-time ticket with the Panel before binding. Each accepted TCP socket uses a separate ticket and data stream. Listeners count toward the Agent's shared 16-channel limit, with up to four listeners per Agent. Automatic updates wait for listeners to close.
+
+The Agent requests renewal every five seconds. It closes the listener and all its sockets if the control connection ends or either the control or listener stream goes without confirmation for 15 seconds. Cancellation, a forced update or replacement of the Agent connection also tears them down. A successful close confirms the Agent has released the port. After a network failure, allow the lease to expire before retrying. Reconnecting does not restore previous listeners.
+
 ## Update
 
 The Panel uses the Agent version pinned in its build manifest, including release candidates. You can skip intermediate versions. As an administrator, edit the host under **Assets** and open **Agent** to see the reported version, target and progress. Refreshing the page restores the current task.

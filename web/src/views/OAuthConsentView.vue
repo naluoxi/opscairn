@@ -149,7 +149,10 @@ onScopeDispose(() => {
         <section>
           <div class="row">
             <h2>{{ tr('settings.mcp.scopes') }}</h2>
-            <el-button link type="primary" :disabled="!!submitting" @click="grant.scopes = selectedAll ? [] : [...choices]">
+            <el-button
+              v-if="choices.length !== 1 || choices[0] !== 'ssh.certificates'"
+              link type="primary" :disabled="!!submitting" @click="grant.scopes = selectedAll ? [] : [...choices]"
+            >
               {{ selectedAll ? tr('settings.mcp.clear') : tr('settings.mcp.select') }}
             </el-button>
           </div>
@@ -204,6 +207,7 @@ onScopeDispose(() => {
           <AppIcon name="warning" :size="18" />
           <div>
             {{ tr('settings.mcp.warning') }}
+            <strong v-if="grant.scopes.includes('ssh.certificates')">{{ tr('settings.mcp.sshCertificateHint') }}</strong>
             <strong v-if="grant.scopes.includes('shell')">{{ tr('settings.mcp.shellHint') }}</strong>
           </div>
         </aside>

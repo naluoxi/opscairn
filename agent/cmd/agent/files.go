@@ -16,6 +16,7 @@ import (
 var humanFiles = filemanager.New()
 
 func init() {
+	agentCapabilities = append(agentCapabilities, filemanagement.SFTPEOFCapability)
 	if filemanager.Supported() {
 		agentCapabilities = append(agentCapabilities, filemanagement.Capability)
 	}
@@ -64,5 +65,9 @@ func runFiles(ctx context.Context, client agentv1.AgentChannelClient, open *agen
 		return
 	}
 	defer server.Close()
-	_ = server.Serve()
+	if err := server.Serve(); err == nil && ctx.Err() == nil && conn.CloseWrite() == nil {
+		// The receive pump has consumed EOF. Wait for the panel to finish
+		// the RPC so cancellation cannot discard the last replies or EOF.
+		_, _ = stream.Recv()
+	}
 }

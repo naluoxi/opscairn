@@ -11,6 +11,7 @@ Start with [Installation](install.md) to set up the Panel and connect your first
 | [AI assistant](ai.md) | Connecting models, what the provider receives, execution modes, memory |
 | [External AI clients](mcp.md) | MCP settings, OAuth grants, scopes and revocation |
 | [Hosts and remote access](hosts.md) | Monitoring, alerts, the public status page, terminals, files, desktops, Docker, gateways, personal space |
+| [SSH access](ssh-gateway.md) | Public keys, temporary certificates, terminals, commands, file transfers and port forwarding |
 | [Database workspace](databases.md) | Connections and drivers, access levels, transactions, the assistant and SQL |
 | [Configuration](configuration.md) | Settings and environment variables, secrets, using an existing PostgreSQL server |
 | [HTTPS and reverse proxies](reverse-proxy.md) | NGINX for the console and for Agent connections, passkeys, GitHub sign-in |

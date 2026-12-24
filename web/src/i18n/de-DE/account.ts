@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "Keine Assets",
   "account.usersView.zanWuUser": "Keine Benutzer",
   "account.usersView.zhangHaoStatus": "Kontostatus",
+  "account.usersView.allowSSHAccess": "SSH-Zugriff erlauben",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "Mindestens 12 Zeichen, höchstens 72 Byte",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "Das Zurücksetzen des Passworts beendet alle Sitzungen des Benutzers und trennt seine Terminals.",
   "account.usersView.zhongZhiMiMa": "Passwort zurücksetzen",

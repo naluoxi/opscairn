@@ -28,7 +28,7 @@ MCP 从 v0.3.0 开始提供。使用旧版 Panel 时，请先按[升级指南](o
 
 如果已显示 `connected` 但工具还没加载，可能需要重启 OpenCode 应用。仅新建对话仍可能沿用旧配置。保留现有连接和授权，重启后继续原对话，检查是否出现带服务名前缀的工具，默认前缀为 `opscairn_`。
 
-服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。Skill 链接了六份 Markdown 参考资料。手动安装时保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
+服务启用后，Panel 公开提供接入指引 `/api/agent-setup/prompt.md` 和可选的运维 Skill `/api/agent-setup/skills/opscairn/SKILL.md`。手动安装时下载 Skill 链接的全部 Markdown 参考资料，保留 `references/` 相对路径。多个 Panel 可共用同一份 Skill，安装不会增加权限。服务通过 `serverInfo.icons` 提供浅色和深色 PNG 图标，实际显示取决于客户端。
 
 原样保存下载的文件，方便下次安装时识别已有文件并保留本地修改。Codex 的 Skill 安装在 `~/.codex/skills/opscairn/`。如果设置了 `CODEX_HOME`，则使用 `$CODEX_HOME/skills/opscairn/`，只为该 Codex 配置安装。
 
@@ -48,6 +48,7 @@ MCP 从 v0.3.0 开始提供。使用旧版 Panel 时，请先按[升级指南](o
 | --- | --- |
 | `monitor`、`alerts` | 分别用于主机监控和告警诊断 |
 | `shell` | 通过有权使用的 Agent 或 SSH 会话执行命令 |
+| `ssh.certificates` | 为指定主机申请临时 OpenSSH 证书，可使用终端、远程命令、文件传输和端口转发 |
 | `files.read`、`files.write` | 主机文件读取和修改，修改还需同时授权读取 |
 | `database.read`、`database.write` | 数据库只读查询、可写会话及事务 |
 | `memory` | 使用有权访问的个人、机器和环境记忆 |
@@ -57,11 +58,24 @@ MCP 从 v0.3.0 开始提供。使用旧版 Panel 时，请先按[升级指南](o
 
 ## 使用工具
 
-MCP 最多提供 30 个工具。客户端根据授权、账号权限和服务配置发现可用工具。权限变更后可重新连接以刷新列表。OpsCairn 每次调用都会重新校验权限。MCP 不提供内置助手的私密输入、私密交付和个人空间工具。
+MCP 最多提供 33 个工具。客户端根据授权、账号权限和服务配置发现可用工具。权限变更后可重新连接以刷新列表。OpsCairn 每次调用都会重新校验权限。MCP 不提供内置助手的私密输入、私密交付和个人空间工具。
 
 - 先用 `asset_list` 查看资产。将返回的 ID 作为字符串使用。新任务省略 `work_id`，同一任务的后续调用传入返回的 `work_id`。重新连接后，在同一授权下仍可继续原任务。
 - 用 `asset_get_metrics` 和 `asset_get_metric_history` 查看主机指标。判断状态前请核对采样时间与 Agent 在线状态。`asset_docker_read` 还需要 Docker 查看权限。
 - `asset_smart_read` 和 `asset_smart_history` 只查询已保存的读数，不唤醒磁盘。诊断告警时，将告警事件 ID 传给 `alert_get_context`，读取相关上下文。
+
+### 使用临时 SSH 证书
+
+请管理员为账号开启 **允许 SSH 接入**，并开启 [SSH 服务和用户证书签发](ssh-gateway.md#临时用户证书)。在新授权中勾选**签发临时 SSH 证书**并指定主机。旧授权不会自动获得签发能力。无需勾选 MCP Shell，证书可在账号现有终端权限内用于交互终端、[远程命令与文件传输](ssh-gateway.md#远程命令与文件传输)和双向端口转发。
+
+![单独授权客户端为指定主机签发临时 SSH 证书](../assets/zh-CN/mcp-ssh-consent.png)
+
+1. 用 `asset_list` 获取主机 ID 和接入编号。将 `host_id` 传给 `asset_list_execution_targets`，从 `data.ssh_gateway` 获取服务地址、服务端公钥、有效期限制和可用通道，核对完整登录名及远端账号。若 `ssh_gateway.next_offset` 有值，将其作为 `offset` 获取下一页。
+2. 在运行 OpenSSH 的设备上生成一次性 Ed25519 密钥对。向 `ssh_issue_certificate` 提交公钥、`host_id`、`transport`，使用 SSH 时另传 `connection_id`。可用 `ttl_seconds` 指定有效期，最小值为 60 秒。不要把私钥交给模型、Panel 或工具。
+3. 核对返回的客户端公钥指纹，固定信任服务端公钥，再用完整登录名和证书连接。正向转发的本地端口开在运行 OpenSSH 的设备上。云端客户端无法直接在你的电脑上监听。
+4. 结束时停止客户端进程，按返回的 `certificate_id` 调用 `ssh_revoke_certificate`，清理临时密钥文件。若签发过程中断，先用同一授权调用 `ssh_list_certificates`，按公钥指纹核对记录。查询更早的证书时，将 `next_cursor` 字符串原样传给 `cursor`。不要直接重复申请。
+
+安装提示词会提供 SSH 和转发操作指南，安装时不会申请证书。撤销 OAuth 授权也会断开关联的 SSH 连接。可以在 **设置 → SSH 接入 → 临时证书** 单独吊销一张证书。
 
 ### 运行命令和编辑文件
 

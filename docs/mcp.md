@@ -28,7 +28,7 @@ In OpenCode, use the `config` directory reported by `opencode debug paths` for t
 
 If the server is `connected` but its tools are missing, you may need to restart the OpenCode app. A new chat can still use the old configuration. Keep the existing connection and authorization. After restarting, resume your conversation and check for tools with the configured server prefix, usually `opscairn_`.
 
-With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. The skill links to six Markdown references. Preserve the relative `references/` paths when installing them manually. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
+With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. When installing the skill manually, download all linked Markdown files and preserve their relative `references/` paths. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
 
 Keep the downloaded files byte-for-byte intact so later setup can recognize an existing installation and preserve local edits. Install the Codex skill in `~/.codex/skills/opscairn/`. If you set `CODEX_HOME`, use `$CODEX_HOME/skills/opscairn/` instead. This keeps the skill local to that Codex profile.
 
@@ -48,6 +48,7 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 | --- | --- |
 | `monitor`, `alerts` | Host monitoring and alert diagnostics, respectively |
 | `shell` | Commands through authorized Agent or SSH sessions |
+| `ssh.certificates` | Temporary OpenSSH access to the selected hosts, including terminals, commands, file transfers and port forwarding |
 | `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
 | `memory` | Authorized personal, machine and environment memories |
@@ -57,11 +58,22 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 
 ## Use the tools
 
-Your client can discover up to 30 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
+Your client can discover up to 33 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
 
 - Start with `asset_list`. Use the returned IDs as strings. Omit `work_id` for a new task and pass the returned `work_id` on subsequent calls. A new transport connection can continue the task under the same grant.
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
 - `asset_smart_read` and `asset_smart_history` use stored readings without waking disks. For an alert, supply its event ID to `alert_get_context` to inspect read-only diagnostic context.
+
+### Use a temporary SSH certificate
+
+Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts in a new OAuth grant. Existing grants do not gain this permission. It works independently of MCP Shell and allows terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding under your current terminal permissions.
+
+1. Use `asset_list` for host IDs and access numbers. Pass `host_id` to `asset_list_execution_targets`. Inspect `data.ssh_gateway` for the endpoint, host key, lifetime limits and available routes. If `ssh_gateway.next_offset` is present and non-null, pass it as `offset` to fetch more routes. Match the full login and remote account.
+2. Generate a one-time Ed25519 key on the device running OpenSSH. Send `ssh_issue_certificate` only the public key, `host_id`, `transport` and, for SSH, `connection_id`. Optional `ttl_seconds` starts at 60 seconds. Never give the private key to a model, the Panel or a tool.
+3. Verify the returned client key fingerprint, pin the SSH host key and use the complete login and certificate. A local forward listens on the device running OpenSSH. A cloud client cannot open a port on your laptop.
+4. Stop the client process, call `ssh_revoke_certificate` with the returned `certificate_id` and delete the temporary key files. If issuance was interrupted, use `ssh_list_certificates` under the same grant and compare the public key fingerprint before trying again. For older certificates, pass `next_cursor` as `cursor` without converting it to a number.
+
+The setup prompt installs the SSH and forwarding references without issuing a certificate. Revoking the OAuth grant also closes the associated SSH connections. You can revoke an individual certificate under **Settings → SSH access → Temporary certificates**.
 
 ### Run commands and edit files
 

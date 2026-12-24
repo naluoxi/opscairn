@@ -89,7 +89,7 @@ export default {
   "audit.auditLogView.actions": "Actions",
   "audit.auditLogView.ziYuanType": "Resource type",
   "audit.auditLogView.ziYuanName": "Resource name",
-  "audit.auditLogView.mcpOnly": "MCP only",
+  "audit.auditLogView.source": "All sources",
   "audit.auditLogView.reset": "Clear all",
   "audit.auditLogView.shaiXuanXuanXiangLoadFailed": "Failed to load filter options.",
   "audit.auditLogView.retry": "Retry",

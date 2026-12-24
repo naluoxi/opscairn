@@ -14,6 +14,8 @@
 
 8080 端口以明文 HTTP 提供控制台、API 和 Agent 公共 CA，仅适用于可信的局域网。9091 端口承载 Agent 的双向 TLS 连接。如需通过域名或公网访问控制台，请先按 [HTTPS 与反向代理](reverse-proxy.md) 配置 HTTPS。
 
+如需通过 OpenSSH 连接 Panel，请参考 [SSH 接入](ssh-gateway.md)。
+
 ## 1. 下载 Compose 文件
 
 ```sh

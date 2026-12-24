@@ -185,6 +185,7 @@ export default {
   "account.usersView.editUser": "编辑用户",
   "account.usersView.value264WeiZiMuDuanHengXian": "2–64 位字母、数字、点、下划线或短横线",
   "account.usersView.zhangHaoStatus": "账号状态",
+  "account.usersView.allowSSHAccess": "允许 SSH 接入",
   "account.usersView.password": "密码",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "至少 12 个字符，不超过 72 字节",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "重置密码会结束该用户的所有登录会话并断开终端。",

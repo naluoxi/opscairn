@@ -81,6 +81,12 @@ func TestNativeFileCapabilityDoesNotDowngradeToSFTP(t *testing.T) {
 	h.RegisterConn(old)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	if h.SupportsSFTP("old") {
+		t.Fatal("files-v1 alone cannot guarantee clean SSH subsystem shutdown")
+	}
+	if _, err := h.OpenSFTP(ctx, "old"); err != ErrSFTPUnsupported {
+		t.Fatal("SFTP sent to legacy Agent", err)
+	}
 	if _, err := h.OpenNativeFiles(ctx, "old"); err == nil {
 		t.Fatal("native operation sent to legacy SFTP Agent")
 	}

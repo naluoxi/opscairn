@@ -165,3 +165,29 @@ func TestAgentTunnelLimitReleasesCancelledAdmissions(t *testing.T) {
 		}
 	}
 }
+
+func TestTunnelHalfCloseChecksAdmittedGeneration(t *testing.T) {
+	h := NewHub()
+	updated := &agentConn{agentID: "fixture", tunnelCapable: true, halfCloseCapable: true, outCh: make(chan *agentv1.ControlMessage, 1)}
+	legacy := &agentConn{agentID: "fixture", tunnelCapable: true, outCh: make(chan *agentv1.ControlMessage, 1)}
+	h.RegisterConn(updated)
+	if !h.SupportsTunnelHalfClose(updated.agentID) {
+		t.Fatal("missing half-close support")
+	}
+	h.admitAgent = func(_ context.Context, _ string, admit func() error) error {
+		h.RegisterConn(legacy)
+		return admit()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := h.DialTCPHalfClose(ctx, updated.agentID, "127.0.0.1", 80); err == nil {
+		t.Fatal("generation changed during authorization")
+	}
+	h.admitAgent = nil
+	if h.SupportsTunnelHalfClose(legacy.agentID) || !h.SupportsTunnel(legacy.agentID) {
+		t.Fatal("legacy Agent should still support regular tunnels only")
+	}
+	if _, err := h.DialTCPHalfClose(ctx, legacy.agentID, "127.0.0.1", 80); err == nil || len(legacy.outCh)+len(updated.outCh) != 0 {
+		t.Fatal("fallback to an incompatible tunnel")
+	}
+}

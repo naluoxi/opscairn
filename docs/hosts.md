@@ -9,6 +9,14 @@ Add hosts under **Assets**. A host can have an Agent, several SSH connections, a
 - **Agent:** on the host's **Agent** tab, generate an install command and run it on the host. See [Agents](agents.md).
 - **SSH:** save a password or private key under **Credentials**, then add a connection on the host's **SSH** tab. The Panel records the host key when you add the connection. If the key changes later, the connection is blocked until an admin compares the old and new fingerprints and trusts the new key.
 
+## SSH access numbers
+
+See [SSH access](ssh-gateway.md) to manage personal login keys.
+
+Each host has a unique number such as `001`. Its Agent and saved SSH connections share a second sequence starting at `01`. Both numbers grow beyond the initial width. Deleting a connection leaves a gap. Re-enrolling the Agent on the same host keeps its number but replaces its identity.
+
+Migration 013 assigns numbers in creation order, using IDs to break ties. Back up PostgreSQL before upgrading. Restore the matching database backup and Panel version together if you roll back. Keep the counters in the backup to avoid reassigning old addresses.
+
 ## Monitoring
 
 The **Dashboard** shows Agent availability, unresolved alerts, live uplink rates and monitored assets. The network chart and traffic ranking use the 24 hours ending at the most recent 5-minute boundary and include records for hosts visible to your account. The ranking orders hosts by their combined recorded upload and download bytes. Storage shows your personal space usage and quota. Administrators can also see the size of the Panel's PostgreSQL database.

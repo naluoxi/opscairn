@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "尚無資產",
   "account.usersView.zanWuUser": "尚無使用者",
   "account.usersView.zhangHaoStatus": "帳號狀態",
+  "account.usersView.allowSSHAccess": "允許 SSH 存取",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "至少 12 個字元，不超過 72 位元組",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "重設密碼會結束該使用者的所有登入工作階段並中斷終端機連線。",
   "account.usersView.zhongZhiMiMa": "重設密碼",

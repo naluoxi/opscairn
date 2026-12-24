@@ -20,16 +20,23 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./views/AccountSecurityView.vue'),
   },
   {
+    name: 'appearance-settings',
+    path: 'appearance',
+    titleKey: 'navigation.settingsSections.appearance',
+    load: () => import('./components/PersonalAppearanceSettings.vue'),
+  },
+  {
     name: 'authorized-apps',
     path: 'authorized-apps',
     titleKey: 'settings.mcp.apps',
     load: () => import('./components/AuthorizedApps.vue'),
   },
   {
-    name: 'appearance-settings',
-    path: 'appearance',
-    titleKey: 'navigation.settingsSections.appearance',
-    load: () => import('./components/PersonalAppearanceSettings.vue'),
+    name: 'ssh-access',
+    path: 'ssh-access',
+    alias: '/settings/ssh-keys',
+    titleKey: 'settings.sshGateway.access',
+    load: () => import('./components/SSHAccess.vue'),
   },
   {
     name: 'terminal-settings',
@@ -44,6 +51,13 @@ export const settingsSections: SettingsSection[] = [
     alias: '/ai/models',
     requiresAdmin: true,
     load: () => import('./views/AIModelsView.vue'),
+  },
+  {
+    name: 'ssh-server',
+    path: 'ssh-server',
+    titleKey: 'settings.sshGateway.server',
+    requiresAdmin: true,
+    load: () => import('./components/SSHServerSettings.vue'),
   },
   {
     name: 'mcp-settings',

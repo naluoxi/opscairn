@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "자산 없음",
   "account.usersView.zanWuUser": "사용자 없음",
   "account.usersView.zhangHaoStatus": "계정 상태",
+  "account.usersView.allowSSHAccess": "SSH 접근 허용",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "12자 이상, 72바이트 이하",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "비밀번호를 재설정하면 사용자의 모든 로그인 세션과 터미널 연결이 종료됩니다.",
   "account.usersView.zhongZhiMiMa": "비밀번호 재설정",

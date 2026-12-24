@@ -332,7 +332,7 @@ func decodeExecutionRequest(r io.Reader, request *execution.Request) error {
 }
 
 func (m *executionManager) serve(ctx context.Context, client agentv1.AgentChannelClient, open *agentv1.FileOpen) {
-	if open.GetSessionId() == "" || open.GetToken() == "" {
+	if open.GetSshExec() || open.GetSessionId() == "" || open.GetToken() == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute+10*time.Second)

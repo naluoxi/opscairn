@@ -23,6 +23,8 @@ export interface UserDatabaseGrant {
   access: DatabaseAccess
 }
 
+export type UserUpdate = Pick<User, 'role' | 'enabled' | 'ssh_access_enabled'>
+
 export const userApi = {
   list(): Promise<User[]> {
     return request<User[]>({ url: '/api/users', method: 'GET' })
@@ -30,8 +32,8 @@ export const userApi = {
   create(username: string, role: string, password: string): Promise<User> {
     return request<User>({ url: '/api/users', method: 'POST', data: { username, role, password } })
   },
-  update(id: string, role: string, enabled: boolean): Promise<void> {
-    return request<void>({ url: `/api/users/${id}`, method: 'PATCH', data: { role, enabled } })
+  update(id: string, data: UserUpdate): Promise<void> {
+    return request<void>({ url: `/api/users/${id}`, method: 'PATCH', data })
   },
   remove(id: string): Promise<void> {
     return request<void>({ url: `/api/users/${id}`, method: 'DELETE' })

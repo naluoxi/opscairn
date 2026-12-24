@@ -16,6 +16,7 @@ export interface User {
   locale_unset?: boolean
   role: 'admin' | 'user'
   enabled: boolean
+  ssh_access_enabled?: boolean
 }
 
 export interface HostMetric {

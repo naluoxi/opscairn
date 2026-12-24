@@ -41,6 +41,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
+	"github.com/naluoxi/opscairn/controlplane/internal/gateterm"
 	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
 	"github.com/naluoxi/opscairn/controlplane/internal/guacamole"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -55,6 +56,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/spaceowner"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/store"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -274,6 +276,11 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		apiServer.WithAI(chat)
 		paths := gateway.New(db, manager, authSvc, hub, sshService.GatewayClient)
 		sshService.WithGateway(paths)
+		sshServer := sshgate.New(db, ids, authSvc, manager)
+		sshServer.Start(retentionCtx, vault, hub, gateterm.New(db, manager, hub, sshService, authSvc))
+		defer sshServer.Close()
+		apiServer.WithSSHGateway(sshServer)
+		mcpOAuth.WithGrantRevocation(sshServer.GrantRevoked)
 		apiServer.WithGateway(paths)
 		databases := dbworkspace.New(db, ids, vault, manager, authSvc).WithGateway(paths)
 		if cfg.Workspace.DataDir != "" {
@@ -308,7 +315,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		defer executions.Close()
 		mcp, err := mcpserver.New(db, ids, mcpserver.Services{
 			Audit: authSvc, Access: manager, Grants: mcpOAuth, Registry: registry,
-			Executions: executions, Extensions: chat, Vault: vault,
+			Executions: executions, Extensions: chat, Vault: vault, Gateway: sshServer,
 		})
 		if err != nil {
 			return err

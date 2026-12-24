@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "アセットはありません",
   "account.usersView.zanWuUser": "ユーザーがいません",
   "account.usersView.zhangHaoStatus": "アカウント状態",
+  "account.usersView.allowSSHAccess": "SSH アクセスを許可",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "12 文字以上、72 バイト以下",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "パスワードをリセットすると、すべてのセッションが終了し、ターミナルが切断されます。",
   "account.usersView.zhongZhiMiMa": "パスワードをリセット",

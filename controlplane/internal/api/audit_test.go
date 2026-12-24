@@ -88,7 +88,7 @@ func TestAuditHTTPFiltersPaginationAndAuthorization(t *testing.T) {
 		t.Fatal("missing audit code choices")
 	}
 	optionsResponse.Body.Close()
-	if len(options.Sources) != 1 || options.Sources[0].Value != "mcp" {
+	if len(options.Sources) != 2 || options.Sources[0].Value != "mcp" || options.Sources[1].Value != "ssh_gateway" {
 		t.Fatalf("unexpected source options: %+v", options.Sources)
 	}
 	if options.Actions[0].Value == "" || options.ResourceTypes[0].Value == "" {
@@ -174,6 +174,14 @@ func TestAuditHTTPFiltersPaginationAndAuthorization(t *testing.T) {
 		t.Fatalf("exact action query rejected an unlisted code: %+v", unlisted)
 	}
 	get(adminToken, "resource_type=not_registered", 400)
+	for _, action := range []string{"ssh_gateway.key.add", "sshXgateway.key.add", "ssh_gateway"} {
+		if err := audit.AuditEvent(ctx, admin.Username, action, "ssh-test", auth.AuditDetail{Outcome: "succeeded"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := get(adminToken, "source=ssh_gateway", 200); len(got.Items) != 1 || got.Items[0].Action != "ssh_gateway.key.add" {
+		t.Fatal("SSH gateway must match the exact namespace")
+	}
 	// Include every MCP event (even unknown historical codes), never similarly
 	// named actions or unrelated events against the same resource type.
 	for _, action := range []string{"mcp.tool.start", "mcp.tool.finish", "mcp.future.action", "mcp2.start", "mcp", "system.mcp.test"} {

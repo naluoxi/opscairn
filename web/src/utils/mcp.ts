@@ -11,6 +11,7 @@ export const scopeLabels: Record<MCPScope, MessageKey> = {
   memory: 'settings.mcp.memory',
   web: 'settings.mcp.web',
   alerts: 'settings.mcp.alerts',
+  'ssh.certificates': 'settings.mcp.sshCertificates',
 }
 
 export function availableScopes(requested: MCPScope[]) {
@@ -21,7 +22,9 @@ export function availableScopes(requested: MCPScope[]) {
 }
 
 export function scopeTargets(scopes: MCPScope[]) {
-  const requireHosts = scopes.some(scope => ['monitor', 'shell', 'files.read', 'files.write', 'alerts'].includes(scope))
+  const requireHosts = scopes.some(scope =>
+    ['monitor', 'shell', 'files.read', 'files.write', 'alerts', 'ssh.certificates'].includes(scope),
+  )
   return {
     requireHosts,
     hosts: requireHosts || scopes.includes('memory'),

@@ -14,6 +14,7 @@ import (
 )
 
 const ChunkSize = 32 * 1024
+const HalfCloseCapability = "tcp-forward-half-close-v1"
 
 type Stream interface {
 	Send(*agentv1.TunnelFrame) error
@@ -27,13 +28,14 @@ type Conn struct {
 	output net.Conn
 	cancel context.CancelFunc
 	done   chan struct{}
+	sent   chan struct{}
 	once   sync.Once
 }
 
 func New(ctx context.Context, cancel context.CancelFunc, stream Stream) *Conn {
 	read, input := net.Pipe()
 	output, write := net.Pipe()
-	c := &Conn{read: read, write: write, input: input, output: output, cancel: cancel, done: make(chan struct{})}
+	c := &Conn{read: read, write: write, input: input, output: output, cancel: cancel, done: make(chan struct{}), sent: make(chan struct{})}
 	go func() {
 		defer c.output.Close()
 		buf := make([]byte, ChunkSize)
@@ -49,6 +51,8 @@ func New(ctx context.Context, cancel context.CancelFunc, stream Stream) *Conn {
 				if err == io.EOF {
 					if err := stream.Send(&agentv1.TunnelFrame{Eof: true}); err != nil {
 						c.Close()
+					} else {
+						close(c.sent)
 					}
 				} else {
 					c.Close()
@@ -65,14 +69,14 @@ func New(ctx context.Context, cancel context.CancelFunc, stream Stream) *Conn {
 				c.Close()
 				return
 			}
-			if frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() {
+			if frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() || frame.GetSshExec() {
 				c.Close()
 				return
 			}
 			if frame.GetEof() && len(frame.GetData()) == 0 {
 				return
 			}
-			if frame.GetEof() || len(frame.GetData()) == 0 || len(frame.GetData()) > ChunkSize || frame.GetSessionId() != "" || frame.GetToken() != "" || frame.GetMountId() != "" || frame.GetOpened() {
+			if frame.GetEof() || len(frame.GetData()) == 0 || len(frame.GetData()) > ChunkSize {
 				c.Close()
 				return
 			}
@@ -94,8 +98,21 @@ func New(ctx context.Context, cancel context.CancelFunc, stream Stream) *Conn {
 
 func (c *Conn) Read(p []byte) (int, error)  { return c.read.Read(p) }
 func (c *Conn) Write(p []byte) (int, error) { return c.write.Write(p) }
-func (c *Conn) CloseWrite() error           { return c.write.Close() }
-func (c *Conn) CloseRead() error            { return c.read.Close() }
+
+// CloseWrite waits for the last data and EOF to reach the transport. A write
+// to the pipe alone only means the transmit goroutine has accepted the bytes.
+func (c *Conn) CloseWrite() error {
+	if err := c.write.Close(); err != nil {
+		return err
+	}
+	select {
+	case <-c.sent:
+		return nil
+	case <-c.done:
+		return net.ErrClosed
+	}
+}
+func (c *Conn) CloseRead() error { return c.read.Close() }
 func (c *Conn) Close() error {
 	c.once.Do(func() {
 		close(c.done)

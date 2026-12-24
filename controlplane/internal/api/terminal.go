@@ -61,12 +61,11 @@ func (s *Server) handleTerminalWS(c *gin.Context) {
 		return
 	}
 
-	cols, rows := 80, 24
-	if v, err := strconv.Atoi(c.Query("cols")); err == nil && v > 0 {
-		cols = v
-	}
-	if v, err := strconv.Atoi(c.Query("rows")); err == nil && v > 0 {
-		rows = v
+	cols, errCols := strconv.Atoi(c.DefaultQuery("cols", "80"))
+	rows, errRows := strconv.Atoi(c.DefaultQuery("rows", "24"))
+	if errCols != nil || errRows != nil || cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "终端参数无效"})
+		return
 	}
 	shell := c.Query("shell")
 

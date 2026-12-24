@@ -2092,3 +2092,213 @@ CREATE TABLE mcp_web_contexts (
     encrypted_terms bytea,
     CHECK (encrypted_terms IS NULL OR octet_length(encrypted_terms) BETWEEN 1 AND 4194368)
 );
+
+-- Access numbers are display addresses, not authorization or resource IDs.
+ALTER TABLE hosts ADD COLUMN access_number bigint;
+CREATE SEQUENCE host_access_number_seq OWNED BY hosts.access_number;
+ALTER TABLE hosts ALTER COLUMN access_number SET DEFAULT nextval('host_access_number_seq');
+
+-- Connection creation already holds a shared host lock for auditing.
+-- Serialize allocation on a separate row to avoid lock upgrades.
+CREATE TABLE ssh_access_counters (
+    host_id bigint PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    next_connection_number bigint NOT NULL DEFAULT 1 CHECK (next_connection_number > 0)
+);
+
+-- A null connection identifies the host's Agent slot. Its enrolled identity
+-- can change. A deleted SSH connection leaves the host counter untouched.
+CREATE TABLE ssh_access_routes (
+    host_id bigint NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    connection_number bigint NOT NULL CHECK (connection_number > 0),
+    ssh_connection_id bigint,
+    PRIMARY KEY (host_id, connection_number),
+    UNIQUE (ssh_connection_id),
+    FOREIGN KEY (host_id, ssh_connection_id) REFERENCES ssh_connections(host_id, id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX ssh_access_agent_slot ON ssh_access_routes(host_id) WHERE ssh_connection_id IS NULL;
+
+ALTER TABLE hosts ALTER COLUMN access_number SET NOT NULL,
+    ADD UNIQUE (access_number), ADD CHECK (access_number > 0);
+
+-- Cover all enrollment, import and credential-management insertion paths.
+CREATE FUNCTION allocate_ssh_access_route() RETURNS trigger
+    LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    n bigint;
+    ssh_id bigint;
+BEGIN
+    INSERT INTO ssh_access_counters(host_id) VALUES (NEW.host_id) ON CONFLICT DO NOTHING;
+    SELECT next_connection_number INTO STRICT n FROM ssh_access_counters
+    WHERE host_id = NEW.host_id FOR UPDATE;
+    IF TG_TABLE_NAME = 'agents' THEN
+        IF EXISTS (SELECT FROM ssh_access_routes WHERE host_id = NEW.host_id AND ssh_connection_id IS NULL) THEN
+            RETURN NEW;
+        END IF;
+    ELSE
+        ssh_id := NEW.id;
+    END IF;
+    UPDATE ssh_access_counters SET next_connection_number = n + 1 WHERE host_id = NEW.host_id;
+    INSERT INTO ssh_access_routes(host_id, connection_number, ssh_connection_id)
+    VALUES(NEW.host_id, n, ssh_id);
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER agent_access_number AFTER INSERT ON agents
+    FOR EACH ROW EXECUTE FUNCTION allocate_ssh_access_route();
+CREATE TRIGGER ssh_access_number AFTER INSERT ON ssh_connections
+    FOR EACH ROW EXECUTE FUNCTION allocate_ssh_access_route();
+
+-- Inventory only. Consumers must filter by the authenticated user's grants.
+-- An ambiguous legacy Agent binding stays visible with a NULL binding so
+-- that an abbreviated login cannot silently fall through to SSH.
+CREATE VIEW ssh_access_targets AS
+SELECT h.id AS host_id, h.name AS host_name, h.access_number,
+       r.connection_number, r.ssh_connection_id, s.name AS connection_name,
+       s.username AS remote_user,
+       CASE WHEN r.ssh_connection_id IS NULL THEN a.identity ELSE s.trust_version::text END AS binding
+FROM hosts h JOIN ssh_access_routes r ON r.host_id = h.id
+LEFT JOIN ssh_connections s ON s.id = r.ssh_connection_id AND s.host_id = h.id
+LEFT JOIN LATERAL (
+    SELECT count(*) AS identities, CASE WHEN count(*) = 1 THEN min(id) END AS identity
+    FROM agents WHERE host_id = h.id AND revoked_at IS NULL
+) a ON r.ssh_connection_id IS NULL
+WHERE h.removed_at IS NULL AND (s.id IS NOT NULL OR a.identities > 0);
+
+CREATE TABLE ssh_gateway_keys (
+    id bigint PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
+    algorithm text NOT NULL,
+    fingerprint text NOT NULL,
+    public_key bytea NOT NULL CHECK (octet_length(public_key) BETWEEN 1 AND 8192),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    UNIQUE (user_id, name),
+    UNIQUE (user_id, fingerprint)
+);
+
+-- One shared policy. The encrypted Ed25519 seed is created on first save.
+CREATE TABLE ssh_gateway_server (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    enabled boolean NOT NULL DEFAULT false,
+    listen_ip inet NOT NULL DEFAULT '127.0.0.1',
+    listen_port integer NOT NULL DEFAULT 2222 CHECK (listen_port BETWEEN 1 AND 65535),
+    public_host text NOT NULL DEFAULT '',
+    public_port integer NOT NULL DEFAULT 2222 CHECK (public_port BETWEEN 1 AND 65535),
+    public_key_auth boolean NOT NULL DEFAULT true,
+    keyboard_interactive boolean NOT NULL DEFAULT false,
+    idle_minutes integer NOT NULL DEFAULT 30 CHECK (idle_minutes BETWEEN 1 AND 1440),
+    max_connections_per_user integer NOT NULL DEFAULT 20 CHECK (max_connections_per_user BETWEEN 1 AND 100),
+    host_key bytea,
+    CHECK (public_key_auth OR keyboard_interactive),
+    CHECK (NOT enabled OR (public_host <> '' AND host_key IS NOT NULL))
+);
+INSERT INTO ssh_gateway_server (version) VALUES ('00000000-0000-0000-0000-000000000001');
+
+-- A short lease lets other Panels enforce the same quota and disconnect a
+-- session. A crashed instance cannot keep a slot indefinitely.
+CREATE TABLE ssh_gateway_sessions (
+    id uuid PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source_ip inet NOT NULL,
+    method text NOT NULL,
+    fingerprint text NOT NULL,
+    connected_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    lease_until timestamptz NOT NULL DEFAULT clock_timestamp() + interval '20 seconds',
+    host_id bigint,
+    connection_number bigint,
+    binding text,
+    CHECK ((host_id IS NULL) = (connection_number IS NULL)),
+    FOREIGN KEY (host_id,connection_number) REFERENCES ssh_access_routes(host_id,connection_number) ON DELETE CASCADE
+);
+CREATE INDEX ssh_gateway_sessions_user ON ssh_gateway_sessions(user_id, lease_until);
+CREATE INDEX ssh_gateway_sessions_expiry ON ssh_gateway_sessions(lease_until);
+
+-- External listeners require an explicit server setting. For saved SSH
+-- routes the operator also confirms the sshd configuration on this target.
+ALTER TABLE ssh_gateway_server ADD COLUMN allow_external_listen boolean NOT NULL DEFAULT false;
+
+CREATE TABLE ssh_gateway_listener_policies (
+    connection_id bigint PRIMARY KEY REFERENCES ssh_connections(id) ON DELETE CASCADE,
+    binding uuid NOT NULL,
+    gateway_ports text NOT NULL CHECK (gateway_ports IN ('', 'no', 'clientspecified')),
+    version uuid NOT NULL DEFAULT gen_random_uuid()
+);
+
+-- Never restore a listener from this list. Only the owning transport holds
+-- the socket. The session lease bounds its visibility after a Panel crash.
+CREATE TABLE ssh_gateway_listeners (
+    id uuid PRIMARY KEY,
+    session_id uuid NOT NULL REFERENCES ssh_gateway_sessions(id) ON DELETE CASCADE,
+    address inet NOT NULL,
+    port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+    UNIQUE (session_id, address, port)
+);
+
+-- The SSH user CA and the SSH host key are independent. The CA seed is
+-- encrypted by the Panel vault and is never part of a client response.
+CREATE TABLE ssh_gateway_ca (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    enabled boolean NOT NULL DEFAULT false,
+    default_minutes integer NOT NULL DEFAULT 30,
+    max_minutes integer NOT NULL DEFAULT 1440 CHECK (max_minutes BETWEEN 1 AND 1440),
+    private_seed bytea,
+    public_key bytea,
+    CHECK (default_minutes BETWEEN 1 AND max_minutes),
+    CHECK ((private_seed IS NULL) = (public_key IS NULL)),
+    CHECK (NOT enabled OR public_key IS NOT NULL)
+);
+INSERT INTO ssh_gateway_ca (version) VALUES ('00000000-0000-0000-0000-000000000001');
+
+-- id is also the OpenSSH serial. Keep the original route identity even if
+-- inventory is later renamed, removed or replaced.
+CREATE TABLE ssh_gateway_certificates (
+    id bigint PRIMARY KEY CHECK (id > 0),
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    grant_id bigint NOT NULL REFERENCES mcp_grants(id) ON DELETE CASCADE,
+    host_id bigint NOT NULL,
+    host_name text NOT NULL,
+    connection_number bigint NOT NULL,
+    ssh_connection_id bigint,
+    remote_user text NOT NULL,
+    binding text NOT NULL CHECK (binding <> ''),
+    login text NOT NULL,
+    fingerprint text NOT NULL,
+    certificate_hash bytea NOT NULL CHECK (octet_length(certificate_hash) = 32),
+    issued_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (expires_at > issued_at),
+    revoked_at timestamptz,
+    UNIQUE (user_id, fingerprint)
+);
+CREATE INDEX ssh_gateway_certificates_owner ON ssh_gateway_certificates(user_id, issued_at DESC, id DESC);
+CREATE INDEX ssh_gateway_certificates_grant ON ssh_gateway_certificates(grant_id, issued_at DESC, id DESC);
+ALTER TABLE ssh_gateway_sessions ADD COLUMN certificate_id bigint REFERENCES ssh_gateway_certificates(id) ON DELETE CASCADE;
+CREATE INDEX ssh_gateway_sessions_certificate ON ssh_gateway_sessions(certificate_id) WHERE certificate_id IS NOT NULL;
+
+-- A certificate follows its issuing grant, not the short-lived OAuth access
+-- token. Login and each live channel also require current terminal access.
+CREATE VIEW ssh_gateway_certificate_status AS
+SELECT c.*, g.client_name, CASE
+    WHEN c.revoked_at IS NOT NULL OR NOT ca.enabled OR g.revoked_at IS NOT NULL THEN 'revoked'
+    WHEN least(c.expires_at, g.expires_at) <= clock_timestamp() THEN 'expired'
+    WHEN NOT m.enabled OR g.issued_at IS NULL OR NOT u.enabled OR u.removed_at IS NOT NULL
+         OR u.security_version <> g.security_version
+         OR NOT ('ssh.certificates' = ANY(string_to_array(g.scopes, ' ')))
+         OR NOT (g.all_resources OR g.host_ids ? c.host_id::text)
+         OR NOT EXISTS (SELECT 1 FROM ssh_access_targets t
+             WHERE t.host_id = c.host_id AND t.connection_number = c.connection_number
+               AND t.ssh_connection_id IS NOT DISTINCT FROM c.ssh_connection_id AND t.binding = c.binding)
+        THEN 'revoked'
+    ELSE 'active'
+END AS status
+FROM ssh_gateway_certificates c
+JOIN users u ON u.id = c.user_id
+JOIN mcp_grants g ON g.id = c.grant_id AND g.user_id = u.id
+JOIN mcp_settings m ON m.singleton
+JOIN ssh_gateway_ca ca ON ca.singleton;
+
+-- This switch is independent of web login, terminal grants and MCP scopes.
+ALTER TABLE users ADD COLUMN ssh_access_enabled boolean NOT NULL DEFAULT false;

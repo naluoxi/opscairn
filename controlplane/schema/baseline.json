@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 12,
-  "schema_sha256": "036107a76e46ab2bbd32fce2006498388e549706468d7d879c606c55f377824b",
+  "version": 18,
+  "schema_sha256": "1fcb7b1b6179766f8f7d661dff65073799fe3a71f74020a02401813fffe47234",
   "migrations": [
     {
       "version": 0,
@@ -67,6 +67,36 @@
       "version": 12,
       "name": "012_mcp_web_context",
       "sha256": "c304fcbc7cf9d29d11f2f5921287070b31bf0c198382f88f1ee14d127d97a2c7"
+    },
+    {
+      "version": 13,
+      "name": "013_ssh_access_numbers",
+      "sha256": "734a447b1eae1279a1ecf01d6d7bec76ea96174e9147c8c30b744a651b5ec957"
+    },
+    {
+      "version": 14,
+      "name": "014_ssh_login_keys",
+      "sha256": "bcbf497d183683f82357ddd83fa3b200d574120d172ae4b30733376ea0d4cd63"
+    },
+    {
+      "version": 15,
+      "name": "015_ssh_gateway_server",
+      "sha256": "544c4faae0785d2bb0b2d1ce0bf7d88af2ef8552e149abbea6d2b57c800afcc7"
+    },
+    {
+      "version": 16,
+      "name": "016_ssh_reverse_listeners",
+      "sha256": "c5cb788880f0829d660ed5c80c0753db7ade2297cbe62b72f96668b85ebff8d9"
+    },
+    {
+      "version": 17,
+      "name": "017_ssh_certificates",
+      "sha256": "022c264843c88d12e310a1e7f2142d20b25feeffc40130d558bfa9075c4c76b7"
+    },
+    {
+      "version": 18,
+      "name": "018_ssh_account_access",
+      "sha256": "fbb4bad2ad23aa93020873d90c2eebb259f83ad584881b7781464b1f84dfcdc0"
     }
   ]
 }

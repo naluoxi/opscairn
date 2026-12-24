@@ -89,7 +89,7 @@ export default {
   "audit.auditLogView.actions": "操作",
   "audit.auditLogView.ziYuanType": "资源类型",
   "audit.auditLogView.ziYuanName": "资源名称",
-  "audit.auditLogView.mcpOnly": "仅 MCP",
+  "audit.auditLogView.source": "全部来源",
   "audit.auditLogView.reset": "清空全部",
   "audit.auditLogView.shaiXuanXuanXiangLoadFailed": "筛选选项加载失败。",
   "audit.auditLogView.retry": "重试",

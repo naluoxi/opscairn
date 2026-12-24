@@ -151,7 +151,7 @@ func (s *Service) RevokeGrant(ctx context.Context, actor *auth.User, id idgen.ID
 	if err := s.revoke(ctx, tx, g, "user"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.commitRevocation(tx, g.ID)
 }
 
 func (s *Service) RevokeToken(ctx context.Context, v Settings, clientID, token string) error {
@@ -178,5 +178,15 @@ AND spent_at IS NULL AND expires_at>now()) FOR UPDATE OF g`, clientID, secrets.H
 	if err := s.revoke(ctx, tx, g, "client"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.commitRevocation(tx, g.ID)
+}
+
+// LockIssuedGrant rechecks an authenticated grant while issuing a derived
+// credential. Hold the account and grant stable until the credential commits.
+func LockIssuedGrant(ctx context.Context, tx *sql.Tx, grant Grant) (Grant, error) {
+	if grant.ID <= 0 || grant.Actor == nil || grant.Actor.ID <= 0 {
+		return Grant{}, ErrInvalidGrant
+	}
+	return scanGrant(tx.QueryRowContext(ctx, selectGrant+
+		" AND g.issued_at IS NOT NULL AND g.id=$1 AND u.id=$2 FOR UPDATE OF u FOR SHARE OF g", grant.ID, grant.Actor.ID))
 }

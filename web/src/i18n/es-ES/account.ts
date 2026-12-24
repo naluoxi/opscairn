@@ -205,6 +205,7 @@ export default {
   "account.usersView.zanWuAsset": "Sin activos",
   "account.usersView.zanWuUser": "No hay usuarios",
   "account.usersView.zhangHaoStatus": "Estado de la cuenta",
+  "account.usersView.allowSSHAccess": "Permitir acceso SSH",
   "account.usersView.zhiShao12GeZiFu72ZiJie": "Al menos 12 caracteres, no más de 72 bytes",
   "account.usersView.zhongZhiJiangTuiChuGaiDuanKaiTerminal": "Al restablecer la contraseña se cerrarán todas las sesiones del usuario y se desconectarán sus terminales.",
   "account.usersView.zhongZhiMiMa": "Restablecer contraseña",

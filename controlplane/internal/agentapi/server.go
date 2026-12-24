@@ -26,6 +26,8 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
+	"github.com/naluoxi/opscairn/proto/sshexec"
+	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -278,6 +280,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		if capability == FilesCapability {
 			conn.filesCapable = true
 		}
+		if capability == filemanagement.SFTPEOFCapability {
+			conn.sftpEOFCapable = true
+		}
 		if capability == filemanagement.UploadCapability {
 			conn.nativeUploadCapable = true
 		}
@@ -292,6 +297,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 		if capability == TunnelCapability {
 			conn.tunnelCapable = true
+		}
+		if capability == tcpstream.HalfCloseCapability {
+			conn.halfCloseCapable = true
 		}
 	}
 	admitCtx, admitCancel := context.WithTimeout(lifetime, 3*time.Second)
@@ -361,6 +369,14 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}()
 
 	welcome := serverHello()
+	sshExec := slices.Contains(hello.Capabilities, sshexec.Capability)
+	if sshExec {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, sshexec.Capability)
+	}
+	reverse := conn.tunnelCapable && conn.halfCloseCapable && slices.Contains(hello.Capabilities, tcpstream.ReverseCapability)
+	if reverse {
+		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, tcpstream.ReverseCapability)
+	}
 	syncSnapshots := conn.smartCapable && smartLeaseCapable && smartSequenced && slices.Contains(hello.Capabilities, diskhealth.SnapshotSyncCapability)
 	if syncSnapshots {
 		welcome.AllowedCapabilities = append(welcome.AllowedCapabilities, diskhealth.SnapshotSyncCapability)
@@ -384,6 +400,13 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 	}:
 	case <-lifetime.Done():
 		return status.Error(codes.Unauthenticated, "Agent 连接已失效")
+	}
+	if reverse || sshExec {
+		// Never dispatch a ticket ahead of its negotiated capability.
+		s.hub.mu.Lock()
+		conn.reverseCapable = reverse
+		conn.sshExecCapable = sshExec
+		s.hub.mu.Unlock()
 	}
 	persistCtx, cancelPersistence := context.WithCancel(lifetime)
 	defer cancelPersistence()
@@ -528,9 +551,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		case *agentv1.AgentMessage_TerminalProbe:
 			s.hub.deliverProbe(conn, payload.TerminalProbe)
 		case *agentv1.AgentMessage_TerminalOutput:
-			s.hub.DeliverOutput(payload.TerminalOutput.GetSessionId(), payload.TerminalOutput.GetData())
+			s.hub.deliverOutput(conn, payload.TerminalOutput.GetSessionId(), payload.TerminalOutput.GetData())
 		case *agentv1.AgentMessage_TerminalClosed:
-			s.hub.DeliverClosed(payload.TerminalClosed.GetSessionId())
+			s.hub.deliverClosed(conn, payload.TerminalClosed.GetSessionId(), int(payload.TerminalClosed.GetExitCode()))
 		default:
 			// 未知消息类型明确拒绝，不静默吞掉。
 			reject(msg.GetSequence(), "该消息类型尚未启用")

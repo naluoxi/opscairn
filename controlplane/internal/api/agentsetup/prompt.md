@@ -55,14 +55,16 @@ If a Codex or Claude Code authorization fails with `invalid_client`, have the ad
 
 Let the user sign in to the Panel, verify the client and callback, select resources, permissions and an expiration date, and decide whether to allow access. The client may execute granted operations directly and send results to its model. Only the user should interact with consent. Never ask for passwords, tokens, authorization codes, redirect URLs or screenshots of credentials.
 
+Temporary SSH certificates require SSH access for your account and a separate `ssh.certificates` permission. It starts unchecked and lets the client open terminals, run commands, transfer files and forward ports in both directions on authorized hosts. Existing grants and Shell access do not include it automatically.
+
 Use the client's native browser flow. The browser must be able to reach the client's callback listener. On a headless system, use a supported remote login flow or run setup where the browser and client share loopback. If neither is possible, report that login is pending. Do not forward credentials through chat or expose a listener to the network.
 
 ## Install the operations skill
 
-If this client supports Agent Skills, install the seven Markdown files listed below under a single user-level `opscairn` directory. The skill works across instances.
+If this client supports Agent Skills, install the nine Markdown files listed below under a single user-level `opscairn` directory. The skill works across instances.
 
 1. Use a file download tool or an HTTP client to save each response body directly to temporary storage. Require the same trusted origin, no redirects, HTTP 200 and Markdown content. Do not retype, reformat or reconstruct the files with generated patches.
-2. Preserve the relative paths. Check all destinations before writing. Reuse identical files. Stop if a path contains a symbolic link or an existing file differs. Preserve local edits.
+2. Preserve the relative paths. Check all destinations before writing. Reuse identical files. Stop if a path contains a symbolic link. If installed files differ, stop, preserve local edits and offer a skill upgrade.
 3. Copy missing files from the downloads and verify each installed file byte for byte against the original response before reporting success.
 
 | Client | Usual directory |
@@ -75,6 +77,8 @@ If this client supports Agent Skills, install the seven Markdown files listed be
 - [SKILL.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/SKILL.md)
 - [references/monitoring.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/monitoring.md)
 - [references/shell.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/shell.md)
+- [references/ssh-gateway.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/ssh-gateway.md)
+- [references/port-forwarding.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/port-forwarding.md)
 - [references/files.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/files.md)
 - [references/databases.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/databases.md)
 - [references/memory-web.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/memory-web.md)
@@ -82,4 +86,4 @@ If this client supports Agent Skills, install the seven Markdown files listed be
 
 ## Verify without changing infrastructure
 
-Use native tool discovery (`tools/list`). A restricted account may see only a subset. Do not invoke operational tools, read assets or write memories during setup. Report the connection name, Panel origin, authentication state and skill location in the user's language. Count only tools actually visible to the client. If discovery needs a reload or the client only reports connection status, report tool verification as pending and explain the next check.
+Use native tool discovery (`tools/list`). A restricted account may see only a subset. During setup, do not invoke operational tools, read assets, write memories, generate SSH keys, request certificates, open terminals or forward ports. Report the connection name, Panel origin, authentication state and skill location in the user's language. Count only tools actually visible to the client. If discovery needs a reload or the client only reports connection status, report tool verification as pending and explain the next check.

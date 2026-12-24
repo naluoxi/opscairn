@@ -93,6 +93,7 @@ func finiteMeasurement(v float64) bool {
 // Agent 与指标均可缺省（资产已建、未注册或无采样）。
 // host_id 序列化为字符串（雪花 ID 超出 JS 安全整数，见 idgen）。
 type HostView struct {
+	AccessNumber            int64       `json:"-"`
 	IconKey                 string      `json:"icon_key,omitempty"`
 	SmartEnabled            bool        `json:"smart_enabled"`
 	MaintenanceEndsAt       *time.Time  `json:"maintenance_ends_at"`
@@ -141,7 +142,7 @@ func (s *Store) HostIDByAgent(ctx context.Context, agentID string) (idgen.ID, er
 func (s *Store) ListHosts(ctx context.Context, onlineThreshold time.Duration) ([]HostView, error) {
 	recent := s.recentMetrics()
 	rows, err := s.db.QueryContext(ctx, `
-SELECT h.id, h.name, h.created_at, h.address, h.description, h.group_id, h.allow_personal_space_mount, h.smart_enabled, h.icon_key, (SELECT count(*) FROM ssh_connections c WHERE c.host_id=h.id),
+SELECT h.id, h.access_number, h.name, h.created_at, h.address, h.description, h.group_id, h.allow_personal_space_mount, h.smart_enabled, h.icon_key, (SELECT count(*) FROM ssh_connections c WHERE c.host_id=h.id),
        a.id, a.agent_version, COALESCE(a.agent_os, ''), a.last_seen_at,
        m.cpu_usage, m.memory_usage, m.disk_usage, m.uptime_seconds, m.sampled_at, m.details, maintenance.ends_at
   FROM hosts h
@@ -170,7 +171,7 @@ SELECT h.id, h.name, h.created_at, h.address, h.description, h.group_id, h.allow
 			sampledAt sql.NullTime
 			details   []byte
 		)
-		if err := rows.Scan(&v.HostID, &v.Name, &v.CreatedAt, &v.Address, &v.Description, &v.GroupID, &v.AllowPersonalSpaceMount, &v.SmartEnabled, &v.IconKey, &v.SSHCount,
+		if err := rows.Scan(&v.HostID, &v.AccessNumber, &v.Name, &v.CreatedAt, &v.Address, &v.Description, &v.GroupID, &v.AllowPersonalSpaceMount, &v.SmartEnabled, &v.IconKey, &v.SSHCount,
 			&agentID, &agentVer, &v.AgentOS, &lastSeen,
 			&cpu, &mem, &disk, &uptime, &sampledAt, &details, &v.MaintenanceEndsAt); err != nil {
 			return nil, fmt.Errorf("扫描资产行失败: %w", err)

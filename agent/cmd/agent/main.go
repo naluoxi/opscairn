@@ -36,6 +36,8 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/personalspace"
+	"github.com/naluoxi/opscairn/proto/sshexec"
+	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -474,7 +476,7 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 
 // agentCapabilities 是 Hello 里自报的能力清单。控制端只当登记信息，
 // 不因自报给任何执行权限。
-var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", "files-v1"}
+var agentCapabilities = []string{"heartbeat", "metrics", agentv1.SystemInfoCapability, monitoringwire.Capability, "tcp-forward-v1", tcpstream.HalfCloseCapability, tcpstream.ReverseCapability, "files-v1"}
 
 // metricsInterval 是指标采样周期。与心跳分开：心跳表达通道存活，
 // 指标表达主机状态，语义不同、周期也不同。
@@ -515,12 +517,21 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		return err
 	}
 
+	// SSH commands and reverse listeners cannot outlive either Connect
+	// pump. Reap child processes before reconnect or graceful Agent exit.
+	liveCtx, stopLive := context.WithCancel(streamCtx)
+	var sshCommands sync.WaitGroup
+	defer func() {
+		stopLive()
+		sshCommands.Wait()
+	}()
 	outCh := make(chan *agentv1.AgentMessage, 8)
 	var compressMonitoring atomic.Bool
 	errCh := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
+		defer stopLive()
 		for {
 			select {
 			case msg := <-outCh:
@@ -542,6 +553,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 
 	msgCh := make(chan *agentv1.ControlMessage, 16)
 	go func() {
+		defer stopLive()
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -580,7 +592,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		mountManager = getMounts()
 	}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.Capability, execution.BackgroundCapability)
+		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.Capability, execution.BackgroundCapability, sshexec.Capability)
 		if runtime.GOOS == "windows" {
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.PowerShellCapability)
 		} else if os.Geteuid() == 0 {
@@ -596,7 +608,9 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, personalspace.DarwinCapability)
 		}
 	}
-	var allowUpdates bool
+	var allowUpdates, allowSSHExec bool
+	var listeners reverseControlLease
+	defer listeners.close()
 	var receiptTimeout <-chan time.Time
 	update := &updateSession{
 		downloads: make(chan downloadEvent, 2),
@@ -687,7 +701,13 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					}
 				}
 			case *agentv1.ControlMessage_ServerHello:
+				allowSSHExec = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), sshexec.Capability)
 				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
+				if slices.Contains(payload.ServerHello.GetAllowedCapabilities(), tcpstream.ReverseCapability) {
+					listeners.renew(liveCtx)
+				} else {
+					listeners.close()
+				}
 				log.Printf("Panel version=%s", msg.GetServerHello().GetServerVersion())
 				smartLeaseV2 = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.LeaseCapability)
 				syncSnapshots = smartLeaseV2 && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), diskhealth.SnapshotSyncCapability)
@@ -698,6 +718,9 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 				}
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
+				if ack.GetAccepted() && listeners.ctx != nil {
+					listeners.renew(liveCtx)
+				}
 				pendingSmart.confirm(msg)
 				systemInfo.confirm(msg)
 				if !ack.GetAccepted() {
@@ -745,14 +768,38 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					log.Print("Docker channel concurrency limit reached")
 				}
 			case *agentv1.ControlMessage_ExecutionOpen:
+				open := payload.ExecutionOpen
+				if open.GetSshExec() && !allowSSHExec {
+					continue
+				}
 				select {
 				case tunnelSlots <- struct{}{}:
-					go func(open *agentv1.FileOpen) {
-						defer func() { <-tunnelSlots }()
-						executions.serve(streamCtx, client, open)
-					}(payload.ExecutionOpen)
+					if open.GetSshExec() {
+						sshCommands.Go(func() {
+							defer func() { <-tunnelSlots }()
+							runSSHExec(liveCtx, client, open)
+						})
+					} else {
+						go func() {
+							defer func() { <-tunnelSlots }()
+							executions.serve(streamCtx, client, open)
+						}()
+					}
 				default:
 					log.Print("Execution channel concurrency limit reached")
+				}
+			case *agentv1.ControlMessage_ReverseListen:
+				if listeners.ctx == nil || listeners.ctx.Err() != nil {
+					continue
+				}
+				select {
+				case tunnelSlots <- struct{}{}:
+					go func(ctx context.Context, ticket *agentv1.ReverseTicket) {
+						defer func() { <-tunnelSlots }()
+						runReverseListener(ctx, client, ticket, tunnelSlots)
+					}(listeners.ctx, payload.ReverseListen)
+				default:
+					log.Print("TCP listener concurrency limit reached")
 				}
 			case *agentv1.ControlMessage_TunnelOpen:
 				select {

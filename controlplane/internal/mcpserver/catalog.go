@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -20,8 +21,11 @@ import (
 // Only these names can be exported. Adding an internal assistant tool never
 // grants it to existing external clients.
 var permissions = map[string][]string{
-	"asset_list":                    {"monitor", "shell", "files.read"},
-	"asset_list_execution_targets":  {"shell"},
+	"asset_list":                    {"monitor", "shell", "files.read", oauth.SSHCertificateScope},
+	"asset_list_execution_targets":  {"shell", oauth.SSHCertificateScope},
+	"ssh_issue_certificate":         {oauth.SSHCertificateScope},
+	"ssh_list_certificates":         {oauth.SSHCertificateScope},
+	"ssh_revoke_certificate":        {oauth.SSHCertificateScope},
 	"asset_execute_shell":           {"shell"},
 	"asset_read_file":               {"files.read"},
 	"asset_edit_file":               {"files.write"},
@@ -53,9 +57,10 @@ var permissions = map[string][]string{
 }
 
 type tool struct {
-	mcp    sdk.Tool
-	action string
-	schema *jsonschema.Resolved
+	mcp             sdk.Tool
+	action          string
+	schema          *jsonschema.Resolved
+	certificateView *tool
 }
 
 func authorized(g oauth.Grant, name string) bool {
@@ -69,6 +74,7 @@ func catalog() ([]tool, error) {
 	var tools []tool
 	definitions := append(aitools.LatestDefinitions(), aitools.AlertDefinitions()...)
 	definitions = append(definitions, aitools.WebDefinitions()...)
+	definitions = append(definitions, certificateDefinitions()...)
 	for _, def := range definitions {
 		if _, ok := permissions[def.Name]; !ok {
 			continue
@@ -78,7 +84,7 @@ func catalog() ([]tool, error) {
 			version = aitools.AlertVersion
 		}
 		action, ok := aitools.BackendAction(version, def.Name)
-		if webCall(def.Name) {
+		if webCall(def.Name) || certificateTool(def.Name) {
 			action, ok = def.Name, true
 		}
 		if !ok {
@@ -106,11 +112,28 @@ func catalog() ([]tool, error) {
 		if description := descriptions[def.Name]; description != "" {
 			def.Description = description
 		}
-		tools = append(tools, tool{
+		t := tool{
 			mcp: sdk.Tool{Name: def.Name, Description: def.Description, InputSchema: &schema,
 				Annotations: annotations(def.Name)},
 			action: action, schema: resolved,
-		})
+		}
+		// Shell-only clients retain the original input schema and validator.
+		if def.Name == "asset_list_execution_targets" {
+			view, paged := t, schema
+			paged.Properties = maps.Clone(schema.Properties)
+			paged.Properties["offset"] = &jsonschema.Schema{
+				Type: "integer", Minimum: new(0.0), Maximum: new(2147483647.0),
+				Description: "Pass ssh_gateway.next_offset to fetch the next page of SSH routes.",
+			}
+			view.schema, err = paged.Resolve(nil)
+			if err != nil {
+				return nil, err
+			}
+			view.mcp.InputSchema = &paged
+			view.mcp.Description += " Check ssh_gateway for the endpoint, host key, limits, exact logins and route capabilities. Follow next_offset for more routes."
+			t.certificateView = &view
+		}
+		tools = append(tools, t)
 	}
 	if len(tools) != len(permissions) {
 		return nil, errors.New("incomplete MCP catalog")
@@ -137,6 +160,17 @@ func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool,
 		files := g.HasScope("files.read") && hosts.AgentTerminal
 		for _, name := range []string{"asset_list_execution_targets", "asset_execute_shell", "execution_list"} {
 			allow[name] = shell
+		}
+		if g.HasScope(oauth.SSHCertificateScope) && s.gateway != nil {
+			allow["ssh_list_certificates"], allow["ssh_revoke_certificate"] = true, true
+			if hosts.AgentTerminal || hosts.SSHTerminal {
+				ready, err := s.gateway.CertificateAccess(ctx, g.Actor)
+				if err != nil {
+					return nil, err
+				}
+				allow["asset_list_execution_targets"] = shell || ready.Enabled
+				allow["ssh_issue_certificate"] = ready.IssuanceEnabled
+			}
 		}
 		allow["asset_read_file"], allow["asset_edit_file"] = files, files
 		allow["execution_get_output"], allow["execution_cancel"] = shell || files, shell || files
