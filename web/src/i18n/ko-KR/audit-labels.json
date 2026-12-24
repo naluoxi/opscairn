@@ -332,6 +332,8 @@
     "ssh.terminal.open.failed": "SSH 터미널 열기 미완료",
     "ssh.terminal.open.requested": "SSH 터미널 열기 요청",
     "ssh.terminal.opened": "SSH 터미널 열기 완료",
+    "ssh_gateway.key.add": "SSH 공개 키 추가",
+    "ssh_gateway.key.revoke": "SSH 공개 키 취소",
     "system.setting.update": "시스템 설정 변경",
     "terminal.close": "Agent 터미널 종료",
     "terminal.open": "Agent 터미널 열기 (이전 이벤트)",

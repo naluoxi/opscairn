@@ -104,7 +104,7 @@ func authorizationMetadata(c *gin.Context, v oauth.Settings) {
 	})
 }
 
-func readOAuthJSON(c *gin.Context, target any, strict bool) bool {
+func readLimitedJSON(c *gin.Context, target any, strict bool) bool {
 	contentType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		return false
@@ -119,7 +119,7 @@ func readOAuthJSON(c *gin.Context, target any, strict bool) bool {
 
 func (s *Server) registerClient(c *gin.Context, v oauth.Settings) {
 	var input oauth.Client
-	if !readOAuthJSON(c, &input, false) {
+	if !readLimitedJSON(c, &input, false) {
 		oauthError(c, oauth.ErrInvalid)
 		return
 	}
@@ -209,7 +209,7 @@ func (s *Server) mcpSettings(c *gin.Context) {
 			Origin  string     `json:"origin"`
 			Version idgen.Long `json:"version"`
 		}
-		if !readOAuthJSON(c, &input, true) || input.Enabled == nil || input.Version < 1 {
+		if !readLimitedJSON(c, &input, true) || input.Enabled == nil || input.Version < 1 {
 			oauthError(c, oauth.ErrInvalid)
 			return
 		}
@@ -270,7 +270,7 @@ func (s *Server) consentDecision(c *gin.Context, v oauth.Settings) {
 		return
 	}
 	var decision oauth.Decision
-	if !readOAuthJSON(c, &decision, true) {
+	if !readLimitedJSON(c, &decision, true) {
 		oauthError(c, oauth.ErrInvalid)
 		return
 	}

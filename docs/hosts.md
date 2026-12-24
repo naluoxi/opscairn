@@ -11,6 +11,8 @@ Add hosts under **Assets**. A host can have an Agent, several SSH connections, a
 
 ## SSH access numbers
 
+See [SSH access](ssh-gateway.md) to manage personal login keys.
+
 Each host has a unique number such as `001`. Its Agent and saved SSH connections share a second sequence starting at `01`. Both numbers grow beyond the initial width. Deleting a connection leaves a gap. Re-enrolling the Agent on the same host keeps its number but replaces its identity.
 
 Migration 013 assigns numbers in creation order, using IDs to break ties. Back up PostgreSQL before upgrading. Restore the matching database backup and Panel version together if you roll back. Keep the counters in the backup to avoid reassigning old addresses.

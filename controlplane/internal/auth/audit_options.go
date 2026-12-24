@@ -16,6 +16,7 @@ type AuditOptions struct {
 // actions that do not appear in the current filter catalogue.
 var auditSourceCodes = []string{
 	"mcp",
+	"ssh_gateway",
 }
 
 var auditResourceCodes = []string{
@@ -374,6 +375,8 @@ var auditActionCodes = []string{
 	"ssh.terminal.open.failed",
 	"ssh.terminal.open.requested",
 	"ssh.terminal.opened",
+	"ssh_gateway.key.add",
+	"ssh_gateway.key.revoke",
 	"system.setting.update",
 	"terminal.close",
 	"terminal.open",

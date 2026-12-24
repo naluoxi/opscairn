@@ -26,6 +26,12 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./components/AuthorizedApps.vue'),
   },
   {
+    name: 'ssh-keys',
+    path: 'ssh-keys',
+    titleKey: 'settings.sshGateway.keys',
+    load: () => import('./components/SSHLoginKeys.vue'),
+  },
+  {
     name: 'appearance-settings',
     path: 'appearance',
     titleKey: 'navigation.settingsSections.appearance',

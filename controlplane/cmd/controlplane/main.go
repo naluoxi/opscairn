@@ -55,6 +55,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/spaceowner"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/store"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -233,6 +234,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 	if manager, ok := authorizer.(*authz.Service); ok {
 		mcpOAuth := oauth.New(db, ids, authSvc, manager).WithCIMDProxy(settings.CIMDProxyConfig)
 		apiServer.WithOAuth(mcpOAuth)
+		apiServer.WithSSHGateway(sshgate.New(db, ids, authSvc, manager))
 		go mcpOAuth.RunCleanup(retentionCtx)
 		notifications := alertnotify.New(db, vault, authSvc, ids)
 		alerts := monitoralerts.NewService(db, ids, manager, authSvc, notifications).WithMetrics(invStore)

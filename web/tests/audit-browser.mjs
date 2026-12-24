@@ -22,6 +22,7 @@ const records = [
   ['database.sql.cleanup', 'unknown', 'database_connection', 'reports-db', 'cleanup_pending'],
   ['authz.denied', 'unknown', 'credential', undefined, 'storage_error', 'credential_management'],
   ['mcp.tool.finish', 'succeeded', 'mcp_grant', 'Example MCP client'],
+  ['ssh_gateway.key.add', 'succeeded', 'user', 'SSH user'],
 ].map(([action, outcome, resource_type, resource_name, reason_code, change_kind], i) => ({
   id: String(801 + i),
   actor: actor.username,
@@ -120,10 +121,17 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
     }
     await capture('list')
 
-    const mcp = page.getByRole('checkbox', { name: ui('mcpOnly'), exact: true })
-    assert.equal(await mcp.isChecked(), false)
+    const select = async (name, label, captureOptions = false) => {
+      const box = page.getByRole('combobox', { name, exact: true })
+      await page.locator('.audit-filters .el-select__wrapper').filter({ has: box }).click()
+      if (await box.isEditable()) await box.fill(label)
+      const option = page.getByRole('option', { name: label, exact: true })
+      await option.waitFor()
+      if (captureOptions) await capture('action-filter')
+      await option.click()
+    }
     assert.equal(filters.at(-1).has('source'), false)
-    await page.getByText(ui('mcpOnly'), { exact: true }).click()
+    await select(ui('source'), 'MCP')
     await table.getByText(pack.messages.unidentifiedAction, { exact: true }).waitFor({ state: 'detached' })
     assert.equal(filters.at(-1).get('source'), 'mcp')
     await rowWith('Example MCP client').getByText('asset_get_metrics', { exact: true }).waitFor()
@@ -131,12 +139,14 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
     if (!touch && locale === 'zh-CN') {
       await page.reload()
       await table.getByText('asset_get_metrics', { exact: true }).waitFor()
-      assert.equal(await mcp.isChecked(), true)
+      await page.locator('.audit-filters').getByText('MCP', { exact: true }).waitFor()
       assert.equal(filters.at(-1).get('source'), 'mcp')
     }
-    await page.getByRole('button', { name: ui('reset'), exact: true }).click()
+    await select(ui('source'), tr('settings.sshGateway.server'))
+    await table.getByText(pack.actions['ssh_gateway.key.add'], { exact: true }).waitFor()
+    assert.equal(filters.at(-1).get('source'), 'ssh_gateway')
+    await select(ui('source'), ui('source'))
     await table.getByText(pack.messages.unidentifiedAction, { exact: true }).waitFor()
-    assert.equal(await mcp.isChecked(), false)
     assert.equal(filters.at(-1).has('source'), false)
 
     const unknownRow = rowWith(pack.messages.unidentifiedAction)
@@ -150,15 +160,6 @@ async function checkAuditPage(browser, viewport, locale, pack, tr) {
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'hidden' })
 
-    const select = async (name, label, captureOptions = false) => {
-      const box = page.getByRole('combobox', { name, exact: true })
-      await page.locator('.audit-filters .el-select__wrapper').filter({ has: box }).click()
-      if (await box.isEditable()) await box.fill(label)
-      const option = page.getByRole('option', { name: label, exact: true })
-      await option.waitFor()
-      if (captureOptions) await capture('action-filter')
-      await option.click()
-    }
     const restartUnknown = pack.actions['docker.restart.outcome_unknown']
     const actionRequest = page.waitForRequest(req => new URL(req.url()).pathname === '/api/audit-logs' && new URL(req.url()).searchParams.has('action'))
     await select(ui('actions'), restartUnknown, true)

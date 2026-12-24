@@ -332,6 +332,8 @@
     "ssh.terminal.open.failed": "Abertura do terminal SSH não concluída",
     "ssh.terminal.open.requested": "Solicitação para abrir terminal SSH",
     "ssh.terminal.opened": "Terminal SSH aberto",
+    "ssh_gateway.key.add": "Adicionar chave pública SSH",
+    "ssh_gateway.key.revoke": "Revogar chave pública SSH",
     "system.setting.update": "Configuração do sistema atualizada",
     "terminal.close": "Terminal do Agent encerrado",
     "terminal.open": "Terminal do Agent aberto (histórico)",

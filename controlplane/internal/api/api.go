@@ -32,11 +32,13 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
 
 // Server 是 HTTP API 处理器集合。
 type Server struct {
+	sshGateway      *sshgate.Service
 	oauth           *oauth.Service
 	mcp             http.Handler
 	enrollment      *enrollment.Service
@@ -140,6 +142,7 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	// 受保护组：会话认证（或开发豁免）。
 	authed := api.Group("", s.RequireAuth())
 	s.registerOAuthRoutes(r, api, authed)
+	s.registerSSHGatewayRoutes(authed)
 	if s.mcp != nil && !s.authDisabled {
 		if err := s.registerAgentSetup(api); err != nil {
 			return err
