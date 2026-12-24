@@ -19,7 +19,7 @@ Port 8080 serves the console, the API and the Agent public CA over plain HTTP, w
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.3.0/deploy/compose.yaml
 ```
 
 The file defines two services: `postgres`, which is PostgreSQL 17 with the pgvector extension available, and `controlplane`, which is the Panel. Both ports are published only on the address you set in the next step.
@@ -34,7 +34,7 @@ PANEL_IP=192.168.1.20
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.3.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -57,7 +57,7 @@ EOF
 
 `.env` is read by Docker Compose:
 
-- `OPSCAIRN_IMAGE` is the Panel image. You can also use `naluoxi/opscairn:v0.2.0` from Docker Hub. For an existing deployment, follow the [upgrade guide](operations.md#upgrade).
+- `OPSCAIRN_IMAGE` is the Panel image. You can also use `naluoxi/opscairn:v0.3.0` from Docker Hub. For an existing deployment, follow the [upgrade guide](operations.md#upgrade).
 - `OPSCAIRN_LAN_IP` is the address that ports 8080 and 9091 are published on.
 - `DATABASE_PASSWORD` is the password of the Panel's database account.
 - `CREDENTIALS_MASTER_KEY` encrypts every secret the Panel stores, from SSH and database passwords to model API keys and TOTP secrets. **Back it up to a location outside the Panel host.** A Panel restored without the original key cannot decrypt them.
@@ -123,9 +123,9 @@ Then set `OPSCAIRN_IMAGE=opscairn:local` in `.env`. `SOURCE_REVISION` must be th
 On a machine with internet access, pull and save both images for the target host. For ARM64, replace both occurrences of `linux/amd64` with `linux/arm64`. This prepares the Panel and database only. Agent installation still requires access to the [release files](agents.md#install).
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.2.0
+docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.3.0
 docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
-docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.2.0 pgvector/pgvector:0.8.7-pg17-bookworm
+docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.3.0 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
 Copy `opscairn-images.tar` and `compose.yaml` to the Panel host and run `docker image load -i opscairn-images.tar`. Then follow steps 2 and 3, starting the Panel with `docker compose up -d --pull never`.

@@ -6,7 +6,7 @@
 
 ## 监控数据与停机
 
-每个数据库只运行一个 Panel。升级前请备份并停止旧版 Panel，同步更新 Compose 模板中的数据库健康检查、启动依赖和停机宽限时间。回退时请恢复对应版本的备份。
+每个数据库只运行一个 Panel。升级前请备份并停止旧版 Panel，按下方升级步骤核对 Compose 配置。回退时请恢复对应版本的备份。
 
 Agent 每 3 秒采样，Panel 实时显示、每分钟保存。请用 `docker compose stop controlplane` 停机，预留 45 秒写入剩余数据。强制停止可能丢失当前分钟的数据。数据库故障时最多缓存 5 分钟，重启会丢失未保存的数据。
 
@@ -69,6 +69,28 @@ echo "Backup written to $dir"
 建议定期在另一台机器上演练恢复，以确认备份可用。
 
 ## 升级
+
+### 从 v0.2.0 升级到 v0.3.0
+
+这两个版本的 Compose 模板相同。请在原部署目录操作，保留数据卷、`config.yaml`、数据库密码和凭据主密钥。
+
+1. [备份部署](#备份)。备份脚本退出时会重新启动 Panel。
+2. 在 `.env` 中将 `OPSCAIRN_IMAGE` 的标签改为 `v0.3.0`，保留原镜像仓库。先拉取镜像，再停止旧 Panel。
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull controlplane
+   docker compose stop controlplane
+   docker compose up -d controlplane
+   docker compose logs --tail 100 controlplane
+   ```
+
+3. Panel 首次启动时自动执行迁移 008～012。检查日志，确认 `/api/healthz` 返回 `ok`，登录核对资产和监控历史，再检查 [Agent 更新](agents.md#更新)状态。
+4. MCP 服务默认关闭。需要接入外部 AI 客户端时，请管理员[开启服务](mcp.md#开启服务)，然后由每位用户在浏览器中授权。
+
+迁移失败时，先根据日志排除问题，再重启 Panel。需要恢复到 v0.2.0 时，请使用旧镜像和升级前的[备份](#恢复)，不要让旧 Panel 连接已升级的数据库。
+
+### 从 v0.1.1 升级到 v0.2.0
 
 从 v0.1.1 升级到 v0.2.0 时，先更新 Panel，再更新 Agent。请在原 Compose 项目中操作，保留原有数据卷、`config.yaml`、数据库密码和凭据主密钥。
 

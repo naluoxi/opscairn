@@ -117,7 +117,7 @@ Retire the Agent in the Panel first, so its certificate cannot be used again.
 On Linux, the installer removes the service and the program but leaves the identity folder in place:
 
 ```sh
-tag=v0.2.0  # Use your exact Panel release tag
+tag=v0.3.0  # Use your exact Panel release tag
 curl --disable -fsSL --proto '=https' "https://github.com/naluoxi/opscairn/releases/download/$tag/install.sh" | sudo sh -s -- --uninstall
 ```
 

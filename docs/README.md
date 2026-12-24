@@ -2,7 +2,7 @@
 
 [Project home](../README.md) · [简体中文](zh-CN/README.md)
 
-For a first deployment, start with [Installation](install.md), which sets up the Panel and connects a first host. Then add a model and use the [AI assistant](ai.md).
+Start with [Installation](install.md) to set up the Panel and connect your first host. You can configure a model for the [built-in assistant](ai.md) or [connect an external AI client](mcp.md) over MCP.
 
 | Guide | Covers |
 | --- | --- |

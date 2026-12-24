@@ -19,7 +19,7 @@
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.2.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.3.0/deploy/compose.yaml
 ```
 
 该文件定义了两个服务：`postgres`（包含 pgvector 扩展的 PostgreSQL 17）和 `controlplane`（Panel）。两个端口仅发布在下一步设置的地址上。
@@ -34,7 +34,7 @@ PANEL_IP=192.168.1.20
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.2.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.3.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -57,7 +57,7 @@ EOF
 
 `.env` 由 Docker Compose 读取：
 
-- `OPSCAIRN_IMAGE`：Panel 镜像。也可使用 Docker Hub 上的 `naluoxi/opscairn:v0.2.0`。已有部署请参阅[升级指南](operations.md#升级)。
+- `OPSCAIRN_IMAGE`：Panel 镜像。也可使用 Docker Hub 上的 `naluoxi/opscairn:v0.3.0`。已有部署请参阅[升级指南](operations.md#升级)。
 - `OPSCAIRN_LAN_IP`：8080 和 9091 端口的发布地址。
 - `DATABASE_PASSWORD`：Panel 数据库账号的密码。
 - `CREDENTIALS_MASTER_KEY`：加密 Panel 保存的全部机密，包括 SSH 和数据库密码、模型 API Key、TOTP 密钥等。**请将其备份到 Panel 主机以外的位置。** 缺少原密钥时，恢复后的 Panel 无法解密这些数据。
@@ -123,9 +123,9 @@ docker buildx build --load \
 在可以联网的机器上按目标主机的架构拉取并导出两个镜像。目标主机为 ARM64 时，将下面两处 `linux/amd64` 改为 `linux/arm64`。这一步只准备 Panel 和数据库，安装 Agent 仍需访问[发布文件](agents.md#安装)。
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.2.0
+docker pull --platform linux/amd64 ghcr.io/naluoxi/opscairn:v0.3.0
 docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
-docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.2.0 pgvector/pgvector:0.8.7-pg17-bookworm
+docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.3.0 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
 将 `opscairn-images.tar` 和 `compose.yaml` 复制到 Panel 主机，执行 `docker image load -i opscairn-images.tar`，然后按第 2、3 步操作，启动时使用 `docker compose up -d --pull never`。

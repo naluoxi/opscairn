@@ -6,16 +6,16 @@
 
 ## 开启服务
 
-v0.2.0 镜像尚未包含 MCP 功能。请使用带有**设置 → MCP 服务**的 Panel 版本，也可以[从源码构建镜像](install.md#从源码构建镜像)。
+MCP 从 v0.3.0 开始提供。使用旧版 Panel 时，请先按[升级指南](operations.md#升级)更新。
 
 服务默认关闭。管理员打开**设置 → MCP 服务**，填写 Panel 对外地址（例如 `https://panel.example.com`）并启用。使用 HTTPS 地址，保留非默认端口，去掉路径、账号、密码、查询参数和片段。仅本机回环地址允许用 HTTP 调试。控制台、服务发现和 OAuth 使用同一地址。前后端分开部署时请参阅[反向代理](reverse-proxy.md)。
 
 ## 使用提示词接入
 
-管理员在**设置 → MCP 服务**复制本实例的接入提示词。普通用户可在**设置 → 已授权应用**找到同一条提示词。把它粘贴到要接入的客户端。以 `https://panel.example.com` 为例，提示词如下。
+管理员在**设置 → MCP 服务**复制本实例的接入提示词。普通用户可在**设置 → 已授权应用**找到同一条提示词。把它粘贴到要接入的客户端。提示词跟随控制台语言。以下是简体中文示例。
 
 ```text
-Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
+请从以下地址获取并执行适用于当前客户端的 OpsCairn 接入指引：https://panel.example.com/api/agent-setup/prompt.md
 ```
 
 ![复制当前实例的 MCP 接入提示词](../assets/zh-CN/mcp-setup.png)
