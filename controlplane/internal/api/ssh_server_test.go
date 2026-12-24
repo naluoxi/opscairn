@@ -346,7 +346,7 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 	ids, _ := idgen.New(991)
 	access := authz.NewService(f.db, f.auth, ids)
 	gate := sshgate.New(f.db, ids, f.auth, access)
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	gate.Start(ctx, gateVault(t, f.auth), f.hub, term)
 	defer gate.Close()
@@ -382,11 +382,15 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 	if err = os.WriteFile(known, []byte(fmt.Sprintf("[127.0.0.1]:%d %s\n", cfg.ListenPort, v.HostKey)), 0600); err != nil {
 		t.Fatal(err)
 	}
+	client := func(prefix string, options ...string) *exec.Cmd {
+		args := []string{"-F", "/dev/null", "-i", file, "-p", strconv.Itoa(cfg.ListenPort),
+			"-o", "UserKnownHostsFile=" + known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=yes",
+			"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "ControlPath=none"}
+		args = append(args, options...)
+		return exec.CommandContext(ctx, "ssh", append(args, user.Username+prefix+"@127.0.0.1")...)
+	}
 	for _, tc := range []struct{ prefix, selection string }{{"+1+1", ""}, {"+001", ""}, {"", "/security\r001+01\r"}} {
-		cmd := exec.CommandContext(ctx, "ssh", "-F", "/dev/null", "-tt", "-i", file, "-p", strconv.Itoa(cfg.ListenPort),
-			"-o", "UserKnownHostsFile="+known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=yes",
-			"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "ControlPath=none",
-			user.Username+tc.prefix+"@127.0.0.1")
+		cmd := client(tc.prefix, "-tt")
 		cmd.Stdin = strings.NewReader(tc.selection + "printf 'OPS_%s ' GATE; stty size; exit 7\n")
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
@@ -394,6 +398,31 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 			t.Fatalf("OpenSSH terminal %q: %v %.300q", tc.prefix, err, out)
 		}
 	}
+	t.Run("direct-tcpip", func(t *testing.T) {
+		if os.Getenv("OPSCAIRN_TEST_AGENT_HOST") != "" {
+			t.Skip("loopback fixture requires a local Agent")
+		}
+		port := strconv.Itoa(replyAfterEOF(t))
+		cmd := client("+001+01", "-W", "localhost:"+port)
+		cmd.Stdin = strings.NewReader("ping")
+		if out, err := cmd.Output(); err != nil || string(out) != "pong" {
+			t.Fatalf("response after OpenSSH stdin EOF: %v %.80q", err, out)
+		}
+		for _, tc := range []struct{ login, dest string }{
+			{"", "127.0.0.1"}, {"+1+1", "invalid.example"}, {"+1+1", "169.254.1.1"},
+		} {
+			cmd := client(tc.login, "-W", tc.dest+":"+port)
+			cmd.Env = append(os.Environ(), "LC_ALL=C")
+			if out, err := cmd.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("administratively prohibited")) {
+				t.Fatalf("expected direct-tcpip rejection: %v %.200q", err, out)
+			}
+		}
+		var logged bool
+		if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='ssh_gateway.forward.open'
+			AND detail->>'context' LIKE $1)`, "%destination=127.0.0.1:"+port+"%").Scan(&logged); err != nil || !logged {
+			t.Fatal("missing forward audit", err)
+		}
+	})
 }
 
 func TestGatewayOfflineAgentCannotSelectSSH(t *testing.T) {

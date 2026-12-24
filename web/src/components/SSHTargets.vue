@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref } from 'vue'
+import { computed, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { sshGatewayApi, type SSHTarget, type SSHTargets } from '@/apis/sshGateway'
 import { tr, type MessageKey } from '@/i18n'
-import { sshConnection } from '@/utils/sshServer'
+import { jumpUsername, sshConnection, sshForwardCommand, type SSHForward } from '@/utils/sshServer'
 import ResourceSelect from './ResourceSelect.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
 
@@ -10,6 +10,29 @@ const server = ref<SSHTargets>()
 const login = ref('')
 const current = computed(() => server.value?.items?.find(item => item.login === login.value))
 const connection = computed(() => server.value && current.value && sshConnection(server.value, current.value))
+const modes: Record<'terminal' | SSHForward['kind'], MessageKey> = {
+  terminal: 'account.usersView.terminal',
+  local: 'settings.sshGateway.local',
+  socks: 'settings.sshGateway.socks',
+  stdio: 'settings.sshGateway.stdio',
+  jump: 'settings.sshGateway.jump',
+}
+const mode = ref<keyof typeof modes>('terminal')
+const input = reactive({ localPort: 15432, address: '127.0.0.1', port: 5432, username: '' })
+const command = computed(() => {
+  if (!server.value || !current.value) return
+  if (mode.value === 'terminal') return connection.value?.terminal
+  return sshForwardCommand(server.value, current.value, { ...input, kind: mode.value })
+})
+
+watch(login, () => { mode.value = 'terminal' })
+watch(mode, kind => {
+  input.localPort = kind === 'socks' ? 1080 : 15432
+  input.address = '127.0.0.1'
+  input.port = kind === 'local' ? 5432 : 22
+  input.username = ''
+})
+
 const loading = ref(false)
 const failed = ref(false)
 const availability: Record<SSHTarget['availability'], MessageKey> = {
@@ -67,16 +90,43 @@ onScopeDispose(() => {
       <span v-if="current" :class="{ online: current.availability === 'online' }">
         {{ tr(availability[current.availability] ?? 'common.status.unknown') }}
       </span>
+      <ResourceSelect
+        v-if="connection" v-model="mode" class="command-mode" :aria-label="tr('settings.sshGateway.mode')"
+      >
+        <el-option v-for="(key, kind) in modes" :key="kind" :value="kind" :label="tr(key)" />
+      </ResourceSelect>
       <el-button link type="primary" :loading="loading" @click="load">{{ tr('account.usersView.refresh') }}</el-button>
     </div>
     <p v-if="failed" class="oc-state-error" role="alert">{{ tr('common.forms.requestFailed') }}</p>
     <p v-else-if="server && !server.enabled" class="empty">{{ tr('settings.sshGateway.unavailable') }}</p>
     <p v-else-if="server && !server.items?.length" class="empty">{{ tr('assets.hostsView.zanWuAvailableQieYiGrantDeConnection') }}</p>
-    <template v-else-if="connection && server">
+    <template v-else-if="connection && server && current">
       <SSHCopyValue :label="tr('settings.sshGateway.login')" :value="connection.login" />
       <SSHCopyValue :label="tr('settings.sshGateway.fingerprint')" :value="server.fingerprint" />
-      <SSHCopyValue :label="tr('settings.sshGateway.command')" :value="connection.terminal" />
-      <SSHCopyValue label="~/.ssh/config" :value="connection.config" />
+      <p v-if="mode !== 'terminal' && !current.forward_available" role="alert" class="oc-state-error">
+        {{ tr(current.transport === 'agent' ? 'settings.sshGateway.upgradeAgent' : 'settings.sshGateway.forwardUnavailable') }}
+      </p>
+      <template v-else>
+        <el-form v-if="mode !== 'terminal'" class="forward" label-position="top" @submit.prevent>
+          <el-form-item v-if="mode === 'local' || mode === 'socks'" :label="tr('settings.sshGateway.localPort')">
+            <el-input-number v-model="input.localPort" :min="1" :max="65535" :controls="false" />
+          </el-form-item>
+          <el-form-item v-if="mode !== 'socks'" :label="tr('settings.sshGateway.targetAddress')">
+            <el-input v-model="input.address" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" />
+          </el-form-item>
+          <el-form-item v-if="mode !== 'socks'" :label="tr('settings.sshGateway.targetPort')">
+            <el-input-number v-model="input.port" :min="1" :max="65535" :controls="false" />
+          </el-form-item>
+          <el-form-item v-if="mode === 'jump'" :label="tr('settings.sshGateway.targetUser')" required>
+            <el-input v-model="input.username" placeholder="user" autocomplete="off" spellcheck="false" />
+          </el-form-item>
+        </el-form>
+        <SSHCopyValue v-if="command" :label="tr('settings.sshGateway.command')" :value="command" />
+        <p v-else-if="mode !== 'jump' || input.username" class="oc-state-error" role="alert">
+          {{ tr(mode === 'jump' && !jumpUsername(input.username) ? 'settings.sshGateway.invalidUser' : 'settings.sshGateway.invalidForward') }}
+        </p>
+        <SSHCopyValue v-if="mode === 'terminal'" label="~/.ssh/config" :value="connection.config" />
+      </template>
     </template>
     <p v-else-if="current" role="alert" class="oc-state-error">{{ tr('settings.sshGateway.invalidConnection') }}</p>
   </div>
@@ -85,6 +135,16 @@ onScopeDispose(() => {
 <style scoped>
 .targets { display: flex; align-items: center; gap: 12px; color: var(--oc-secondary); }
 .targets .oc-resource-select { flex: 1; min-width: 0; }
+.targets .command-mode { flex: 0 1 220px; }
+.forward { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items: end; gap: 12px; margin-top: 16px; }
+.el-form-item { margin: 0; }
+.el-form-item :deep(.el-form-item__label) { line-height: 1.5; height: auto; }
+.el-input-number { width: 100%; }
 .targets > span { max-width: 36%; overflow-wrap: anywhere; font-size: 13px; }
 .online { color: var(--oc-success); }
+@media (max-width: 750px) {
+  .targets { flex-wrap: wrap; }
+  .targets .command-mode { flex-basis: 100%; order: 1; }
+  .forward { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

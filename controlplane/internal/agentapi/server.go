@@ -26,6 +26,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
+	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -292,6 +293,9 @@ func (s *Server) Connect(stream agentv1.AgentChannel_ConnectServer) error {
 		}
 		if capability == TunnelCapability {
 			conn.tunnelCapable = true
+		}
+		if capability == tcpstream.HalfCloseCapability {
+			conn.halfCloseCapable = true
 		}
 	}
 	admitCtx, admitCancel := context.WithTimeout(lifetime, 3*time.Second)

@@ -58,6 +58,7 @@ type agentConn struct {
 	agentID                string
 	identity               *connectionIdentity // armed after registration commits, protected by Hub.mu
 	tunnelCapable          bool
+	halfCloseCapable       bool
 	personalMountCapable   bool
 	personalMountNamespace bool
 	personalMountDarwin    bool

@@ -143,7 +143,7 @@ func (p *peer) bind(ctx context.Context, t Target) error {
 func (p *peer) serve(channels <-chan ssh.NewChannel, requests <-chan *ssh.Request) {
 	defer p.cancel(nil)
 	// Nothing about inventory, names or grants is disclosed before SSH verifies
-	// a signature (including any required second factor) or password and OTP.
+	// a signature or the account password and any enrolled OTP.
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	choices, err := p.choices(ctx)
 	if err == nil {
@@ -220,6 +220,10 @@ func (p *peer) channel(ch ssh.NewChannel) {
 	if err != nil {
 		_ = ch.Reject(ssh.Prohibited, "Access revoked")
 		p.close("revoked")
+		return
+	}
+	if ch.ChannelType() == "direct-tcpip" {
+		p.direct(ch)
 		return
 	}
 	if ch.ChannelType() == "session" && len(ch.ExtraData()) == 0 {

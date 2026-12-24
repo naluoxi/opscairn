@@ -12,6 +12,7 @@ import (
 // Target identifies one terminal. The connection number is stable across
 // Agent re-enrollment but Binding changes with the actual remote identity.
 type Target struct {
+	ForwardAvailable bool     `json:"forward_available"`
 	HostID           idgen.ID `json:"host_id"`
 	HostName         string   `json:"host_name"`
 	HostNumber       string   `json:"host_number"`
@@ -62,6 +63,7 @@ func (s *Service) Targets(ctx context.Context, actor *auth.User, host idgen.ID) 
 		t.ConnectionNumber = fmt.Sprintf("%02d", t.Number)
 		t.Login = Login{Username: username, Host: t.Host, Connection: t.Number}.String()
 		t.Availability = s.availability(t)
+		t.ForwardAvailable = t.Binding != "" && (t.ConnectionID != 0 || s.runtime != nil && s.runtime.hub != nil && s.runtime.hub.SupportsTunnelHalfClose(t.Binding))
 		out = append(out, t)
 	}
 	return out, rows.Err()
