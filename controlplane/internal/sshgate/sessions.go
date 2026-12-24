@@ -130,9 +130,9 @@ func (p *peer) admit(ctx context.Context) error {
 	// The user lock serializes quota checks across Panel processes, including
 	// simultaneous public key logins and password resets.
 	var one int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users u JOIN ssh_gateway_server s ON s.singleton
- WHERE u.id=$1 AND u.enabled AND u.username=$2 AND u.security_version=$3 AND u.removed_at IS NULL
- AND s.enabled AND s.version=$4 FOR UPDATE OF u`, p.ID, p.Username, p.Version, p.cfg.Version).Scan(&one)
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(octet_length(u.totp_secret),0)>0 FROM users u JOIN ssh_gateway_server s ON s.singleton
+ WHERE u.id=$1 AND u.enabled AND u.ssh_access_enabled AND u.username=$2 AND u.security_version=$3 AND u.removed_at IS NULL
+ AND s.enabled AND s.version=$4 FOR UPDATE OF u`, p.ID, p.Username, p.Version, p.cfg.Version).Scan(&p.HasTOTP)
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func (p *peer) checkIdentity(ctx context.Context) error {
 	err := p.s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ssh_gateway_sessions g
  JOIN users u ON u.id=g.user_id JOIN ssh_gateway_server s ON s.singleton
  WHERE g.id=$1 AND g.user_id=$2 AND g.lease_until>clock_timestamp()
- AND u.enabled AND u.removed_at IS NULL AND u.security_version=$3 AND u.username=$4
+ AND u.enabled AND u.ssh_access_enabled AND u.removed_at IS NULL AND u.security_version=$3 AND u.username=$4
  AND s.enabled AND s.version=$5
  AND ($6::bigint=0 OR EXISTS(SELECT 1 FROM ssh_gateway_keys WHERE user_id=g.user_id AND id=$6))
  AND ($7::bigint=0 OR (g.certificate_id=$7 AND EXISTS(
@@ -206,6 +206,28 @@ func (p *peer) check(ctx context.Context) error {
 		return p.s.CheckTarget(ctx, &p.User, *t)
 	}
 	return nil
+}
+
+// RecheckAccount wakes local peers after a committed access change. Check
+// the actual lease so a rapid re-enable cannot close a newer connection.
+func (s *Service) RecheckAccount(user idgen.ID) {
+	if s.runtime == nil {
+		return
+	}
+	s.runtime.live.Range(func(_, v any) bool {
+		p := v.(*peer)
+		if p.ID == user {
+			p.requestCheck()
+		}
+		return true
+	})
+}
+
+func (p *peer) requestCheck() {
+	select {
+	case p.recheck <- struct{}{}:
+	default:
+	}
 }
 
 func (p *peer) watch() {

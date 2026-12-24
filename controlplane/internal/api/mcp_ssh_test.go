@@ -32,6 +32,9 @@ func (f *mcpFixture) startGateway(t *testing.T) sshgate.Settings {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.db.Exec("UPDATE users SET ssh_access_enabled=true WHERE id IN ($1,$2)", f.admin.ID, f.member.ID); err != nil {
+		t.Fatal(err)
+	}
 	hub := agentapi.NewHub()
 	g.gate.Start(ctx, gateVault(t, g.accounts), hub, gateterm.New(f.db, g.access, hub, nil, g.accounts))
 	t.Cleanup(g.gate.Close)
@@ -90,6 +93,19 @@ func TestMCPCertificateCatalog(t *testing.T) {
 		if !bytes.Contains(data, []byte(field)) {
 			t.Fatalf("missing %s on mixed grant", field)
 		}
+	}
+	if err := f.gateway.access.UpdateUser(t.Context(), f.admin, f.admin.ID, "admin", true, new(false)); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(cert); !slices.Equal(got, []string{"asset_list", "ssh_list_certificates", "ssh_revoke_certificate"}) {
+		t.Fatal("disabled account still advertises SSH access", got)
+	}
+	if got := names(previous); len(got) != 30 {
+		t.Fatal("SSH access switch changed the original MCP catalog", got)
+	}
+	data, _ = f.invoke(t, mixed, "asset_list_execution_targets", map[string]any{"host_id": "101"})
+	if !bytes.Contains(data, []byte(`"ssh_connections"`)) || bytes.Contains(data, []byte(f.admin.Username+"+001+")) {
+		t.Fatal("SSH access switch leaked gateway routes or removed MCP Shell targets")
 	}
 }
 

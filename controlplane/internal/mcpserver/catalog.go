@@ -164,11 +164,11 @@ func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool,
 		if g.HasScope(oauth.SSHCertificateScope) && s.gateway != nil {
 			allow["ssh_list_certificates"], allow["ssh_revoke_certificate"] = true, true
 			if hosts.AgentTerminal || hosts.SSHTerminal {
-				allow["asset_list_execution_targets"] = true
-				ready, err := s.gateway.CertificateAccess(ctx)
+				ready, err := s.gateway.CertificateAccess(ctx, g.Actor)
 				if err != nil {
 					return nil, err
 				}
+				allow["asset_list_execution_targets"] = shell || ready.Enabled
 				allow["ssh_issue_certificate"] = ready.IssuanceEnabled
 			}
 		}

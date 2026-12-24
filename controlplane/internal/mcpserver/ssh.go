@@ -112,7 +112,7 @@ func (s *Server) sshTargets(ctx context.Context, c invocation, call aitools.Call
 	} else if len(targets) == 0 {
 		return aitools.Outcome{}, authz.ErrDenied
 	}
-	access, err := s.gateway.CertificateAccess(ctx)
+	access, err := s.gateway.CertificateAccess(ctx, g.Actor)
 	if err != nil {
 		return aitools.Outcome{}, err
 	}

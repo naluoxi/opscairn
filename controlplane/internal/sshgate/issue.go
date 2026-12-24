@@ -168,9 +168,9 @@ type CertificateAccess struct {
 	MaxSeconds      int  `json:"max_seconds"`
 }
 
-func (s *Service) CertificateAccess(ctx context.Context) (CertificateAccess, error) {
-	v, err := readSettings(ctx, s.db)
-	if err != nil {
+func (s *Service) CertificateAccess(ctx context.Context, actor *auth.User) (CertificateAccess, error) {
+	v, err := s.accountSettings(ctx, actor)
+	if err != nil || !v.Enabled {
 		return CertificateAccess{}, err
 	}
 	var access CertificateAccess

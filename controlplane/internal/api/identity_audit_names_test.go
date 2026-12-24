@@ -36,7 +36,7 @@ func TestUserAuditNamesAreWriteTimeSnapshots(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO hosts(id,name) VALUES($1,'实际授权资产')", hostID); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.UpdateUser(ctx, admin, user.ID, "user", true); err != nil {
+	if err := manager.UpdateUser(ctx, admin, user.ID, "user", true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.ReplaceGrants(ctx, admin, user.ID, nil); err != nil {

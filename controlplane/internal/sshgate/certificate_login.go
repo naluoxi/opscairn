@@ -35,7 +35,7 @@ func (s *Service) lookupCertificate(ctx context.Context, raw string, login Login
 	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,
  v.grant_id,v.host_id,coalesce(v.ssh_connection_id,0),v.binding,v.expires_at,ca.public_key
  FROM ssh_gateway_certificate_status v JOIN users u ON u.id=v.user_id JOIN ssh_gateway_ca ca ON ca.singleton
- WHERE v.id=$1 AND v.login=$2 AND v.certificate_hash=$3 AND u.username=$4 AND v.status='active'`,
+ WHERE v.id=$1 AND v.login=$2 AND v.certificate_hash=$3 AND u.username=$4 AND u.ssh_access_enabled AND v.status='active'`,
 		c.id, raw, digest[:], login.Username).Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version,
 		&c.grant, &c.host, &c.connection, &c.binding, &c.expires, &authority)
 	// CheckCert checks signature, validity, critical options and principal.

@@ -52,7 +52,7 @@ func (s *Service) targets(ctx context.Context, q targetQuery, actor *auth.User, 
  FROM users u CROSS JOIN ssh_access_targets t
  LEFT JOIN ssh_gateway_listener_policies p ON p.connection_id=t.ssh_connection_id AND p.binding::text=t.binding
  LEFT JOIN host_grants h ON h.user_id=u.id AND h.host_id=t.host_id
- WHERE u.id=$1 AND u.enabled AND u.removed_at IS NULL AND ($2::bigint=0 OR t.host_id=$2)
+ WHERE u.id=$1 AND u.enabled AND u.ssh_access_enabled AND u.removed_at IS NULL AND ($2::bigint=0 OR t.host_id=$2)
  AND (u.role='admin' OR CASE WHEN t.ssh_connection_id IS NULL THEN h.agent_terminal
  ELSE EXISTS(SELECT 1 FROM ssh_connection_grants c WHERE c.user_id=u.id
  AND c.host_id=t.host_id AND c.connection_id=t.ssh_connection_id) END)
@@ -107,8 +107,9 @@ func (s *Service) CheckTarget(ctx context.Context, actor *auth.User, t Target) e
 		return authz.ErrDenied
 	}
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ssh_access_targets
- WHERE host_id=$1 AND connection_number=$2 AND coalesce(ssh_connection_id,0)=$3 AND binding=$4)`,
-		t.HostID, t.Number, t.ConnectionID, t.Binding).Scan(&ok)
+ WHERE host_id=$1 AND connection_number=$2 AND coalesce(ssh_connection_id,0)=$3 AND binding=$4
+ AND EXISTS (SELECT 1 FROM users WHERE id=$5 AND ssh_access_enabled))`,
+		t.HostID, t.Number, t.ConnectionID, t.Binding, actor.ID).Scan(&ok)
 	if err != nil {
 		return err
 	}

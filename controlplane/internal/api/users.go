@@ -116,16 +116,20 @@ func (s *Server) handleUserUpdate(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Role    string `json:"role"`
-		Enabled *bool  `json:"enabled"`
+		Role             string `json:"role"`
+		Enabled          *bool  `json:"enabled"`
+		SSHAccessEnabled *bool  `json:"ssh_access_enabled"`
 	}
 	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "角色与启用状态必须同时提供"})
 		return
 	}
-	if err := s.accessManager().UpdateUser(c.Request.Context(), actorFrom(c), id, req.Role, *req.Enabled); err != nil {
+	if err := s.accessManager().UpdateUser(c.Request.Context(), actorFrom(c), id, req.Role, *req.Enabled, req.SSHAccessEnabled); err != nil {
 		userError(c, err)
 		return
+	}
+	if s.sshGateway != nil && (!*req.Enabled || req.SSHAccessEnabled != nil && !*req.SSHAccessEnabled) {
+		s.sshGateway.RecheckAccount(id)
 	}
 	c.Status(http.StatusNoContent)
 }

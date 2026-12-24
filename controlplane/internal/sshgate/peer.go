@@ -37,9 +37,7 @@ func (r endReason) Error() string { return string(r) }
 func (s *Service) newPeer(ctx context.Context, conn *ssh.ServerConn, cfg Config, ip string, verified identity) *peer {
 	ctx, cancel := context.WithCancelCause(ctx)
 	p := &peer{identity: verified, id: uuid.NewString(), ip: ip, cfg: cfg, s: s, conn: conn, ctx: ctx, cancel: cancel, channels: make(chan struct{}, 32)}
-	if verified.certificate.id != 0 {
-		p.recheck = make(chan struct{}, 1)
-	}
+	p.recheck = make(chan struct{}, 1)
 	p.touch()
 	return p
 }

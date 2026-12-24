@@ -35,7 +35,7 @@ func (s *Service) lookupKey(ctx context.Context, raw string, key ssh.PublicKey) 
 	var wire []byte
 	err = s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled,u.security_version,k.id,k.public_key
  FROM users u JOIN ssh_gateway_keys k ON k.user_id=u.id
- WHERE u.username=$1 AND u.enabled AND u.removed_at IS NULL AND k.fingerprint=$2`, login.Username, a.fingerprint).
+ WHERE u.username=$1 AND u.enabled AND u.ssh_access_enabled AND u.removed_at IS NULL AND k.fingerprint=$2`, login.Username, a.fingerprint).
 		Scan(&a.ID, &a.Username, &a.Role, &a.Enabled, &a.Version, &a.keyID, &wire)
 	if err != nil || !bytes.Equal(wire, key.Marshal()) {
 		return identity{}, errLogin
