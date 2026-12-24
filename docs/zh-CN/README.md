@@ -11,7 +11,7 @@
 | [AI 助手](ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
 | [外部 AI 客户端](mcp.md) | MCP 服务、OAuth 授权、权限范围与撤销 |
 | [主机与远程访问](hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关、个人空间 |
-| [SSH 接入](ssh-gateway.md) | 服务设置、公钥、交互终端与在线连接 |
+| [SSH 接入](ssh-gateway.md) | 公钥、临时证书、终端、远程命令、文件传输与端口转发 |
 | [数据库工作区](databases.md) | 连接与驱动、访问级别、事务、AI 助手执行 SQL 的方式 |
 | [配置](configuration.md) | 配置项与环境变量、密钥、使用已有的 PostgreSQL |
 | [HTTPS 与反向代理](reverse-proxy.md) | 使用 NGINX 代理控制台和 Agent 连接，Passkey 与 GitHub 登录 |

@@ -126,6 +126,7 @@ func TestRejectInvalidDataFrames(t *testing.T) {
 	for _, frame := range []*agentv1.TunnelFrame{
 		{Data: make([]byte, ChunkSize+1)},
 		{Eof: true, Token: "replay"},
+		{Data: []byte("x"), SshExec: true},
 		{Data: []byte("x"), MountId: "admission-injection"},
 		{Opened: true, Data: []byte("x")},
 		{},

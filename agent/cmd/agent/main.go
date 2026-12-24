@@ -36,6 +36,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/personalspace"
+	"github.com/naluoxi/opscairn/proto/sshexec"
 	"github.com/naluoxi/opscairn/proto/tcpstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -516,17 +517,21 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		return err
 	}
 
-	// A reverse listener must stop on loss of either Connect pump even
-	// if the main loop has not observed the transport error yet.
-	reverseCtx, closeListeners := context.WithCancel(streamCtx)
-	defer closeListeners()
+	// SSH commands and reverse listeners cannot outlive either Connect
+	// pump. Reap child processes before reconnect or graceful Agent exit.
+	liveCtx, stopLive := context.WithCancel(streamCtx)
+	var sshCommands sync.WaitGroup
+	defer func() {
+		stopLive()
+		sshCommands.Wait()
+	}()
 	outCh := make(chan *agentv1.AgentMessage, 8)
 	var compressMonitoring atomic.Bool
 	errCh := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
-		defer closeListeners()
+		defer stopLive()
 		for {
 			select {
 			case msg := <-outCh:
@@ -548,7 +553,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 
 	msgCh := make(chan *agentv1.ControlMessage, 16)
 	go func() {
-		defer closeListeners()
+		defer stopLive()
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -587,7 +592,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 		mountManager = getMounts()
 	}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.Capability, execution.BackgroundCapability)
+		hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.Capability, execution.BackgroundCapability, sshexec.Capability)
 		if runtime.GOOS == "windows" {
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, execution.PowerShellCapability)
 		} else if os.Geteuid() == 0 {
@@ -603,7 +608,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			hello.GetHello().Capabilities = append(hello.GetHello().Capabilities, personalspace.DarwinCapability)
 		}
 	}
-	var allowUpdates bool
+	var allowUpdates, allowSSHExec bool
 	var listeners reverseControlLease
 	defer listeners.close()
 	var receiptTimeout <-chan time.Time
@@ -696,9 +701,10 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					}
 				}
 			case *agentv1.ControlMessage_ServerHello:
+				allowSSHExec = slices.Contains(payload.ServerHello.GetAllowedCapabilities(), sshexec.Capability)
 				allowUpdates = updates != nil && slices.Contains(payload.ServerHello.GetAllowedCapabilities(), updateCapability)
 				if slices.Contains(payload.ServerHello.GetAllowedCapabilities(), tcpstream.ReverseCapability) {
-					listeners.renew(reverseCtx)
+					listeners.renew(liveCtx)
 				} else {
 					listeners.close()
 				}
@@ -713,7 +719,7 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 			case *agentv1.ControlMessage_Ack:
 				ack := msg.GetAck()
 				if ack.GetAccepted() && listeners.ctx != nil {
-					listeners.renew(reverseCtx)
+					listeners.renew(liveCtx)
 				}
 				pendingSmart.confirm(msg)
 				systemInfo.confirm(msg)
@@ -762,12 +768,23 @@ func runSession(ctx context.Context, client agentv1.AgentChannelClient, state *a
 					log.Print("Docker channel concurrency limit reached")
 				}
 			case *agentv1.ControlMessage_ExecutionOpen:
+				open := payload.ExecutionOpen
+				if open.GetSshExec() && !allowSSHExec {
+					continue
+				}
 				select {
 				case tunnelSlots <- struct{}{}:
-					go func(open *agentv1.FileOpen) {
-						defer func() { <-tunnelSlots }()
-						executions.serve(streamCtx, client, open)
-					}(payload.ExecutionOpen)
+					if open.GetSshExec() {
+						sshCommands.Go(func() {
+							defer func() { <-tunnelSlots }()
+							runSSHExec(liveCtx, client, open)
+						})
+					} else {
+						go func() {
+							defer func() { <-tunnelSlots }()
+							executions.serve(streamCtx, client, open)
+						}()
+					}
 				default:
 					log.Print("Execution channel concurrency limit reached")
 				}

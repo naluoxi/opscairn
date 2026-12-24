@@ -465,7 +465,7 @@ func (s *Server) SpaceTunnel(stream agentv1.AgentChannel_SpaceTunnelServer) erro
 	case <-stream.Context().Done():
 		return stream.Context().Err()
 	}
-	if !frame.GetOpened() || frame.GetEof() || len(frame.GetData()) != 0 || !personalspace.ValidID(frame.GetMountId()) || !personalspace.ValidID(frame.GetSessionId()) {
+	if !frame.GetOpened() || frame.GetSshExec() || frame.GetEof() || len(frame.GetData()) != 0 || !personalspace.ValidID(frame.GetMountId()) || !personalspace.ValidID(frame.GetSessionId()) {
 		return status.Error(codes.InvalidArgument, "无效的个人空间通道首帧")
 	}
 	var m *personalMount

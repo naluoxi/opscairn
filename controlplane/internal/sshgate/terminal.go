@@ -82,8 +82,19 @@ func (p *peer) session(next ssh.NewChannel) {
 				if done == nil && window.valid() && len(req.Payload) == 0 {
 					allow = true
 					done = make(chan uint32, 1)
+					break
 				}
-			case "exec", "subsystem", "auth-agent-req@openssh.com", "x11-req":
+				fallthrough // A shell without a PTY consumes the client's stdin.
+			case "exec", "subsystem":
+				t := p.target.Load()
+				if done == nil && !window.valid() && t != nil {
+					if r, valid := sessionRequest(req.Type, req.Payload); valid {
+						p.runSession(ctx, ch, requests, req, t, r)
+						return
+					}
+				}
+				p.record("ssh_gateway.deny", "denied", "invalid_session_request")
+			case "auth-agent-req@openssh.com", "x11-req":
 				p.record("ssh_gateway.deny", "denied", "unsupported_session_request")
 			}
 			if req.WantReply {

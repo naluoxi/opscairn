@@ -25,7 +25,7 @@ func certificateDefinitions() []aitools.Definition {
 	return []aitools.Definition{
 		{
 			Name:        "ssh_issue_certificate",
-			Description: "Request a temporary OpenSSH user certificate for one exact Agent or saved SSH account. A terminal and port forwarding share that route. Generate a new Ed25519 key locally. Send only the public .pub line. Use the returned full login and pin host_key. Never retry an uncertain issue. Check ssh_list_certificates by public key fingerprint.",
+			Description: "Request a temporary OpenSSH user certificate for one exact Agent or saved SSH account. Terminals, remote commands, file transfers and port forwarding share that route. Generate a new Ed25519 key locally. Send only the public .pub line. Use the returned full login and pin host_key. Never retry an uncertain issue. Check ssh_list_certificates by public key fingerprint.",
 			Parameters: json.RawMessage(`{"type":"object","properties":{
 				"host_id":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
 				"transport":{"type":"string","enum":["agent","ssh"]},

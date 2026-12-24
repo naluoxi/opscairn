@@ -79,7 +79,9 @@ export function sshConnection(server: SSHTargets, target: SSHTarget) {
     `Host opscairn-${login}`, `    HostName ${host}`, `    Port ${port}`, `    User ${login}`, '    ControlPath none',
   ].join('\n')
   const base = `ssh -o ControlPath=none -p ${port}`
-  return { login, config, base, destination, terminal: `${base} ${destination}` }
+  const sftpHost = host.includes(':') ? `[${host}]` : host
+  const sftp = `sftp -o ControlPath=none -P ${port} ${argument(login + '@' + sftpHost)}`
+  return { login, config, base, destination, terminal: `${base} ${destination}`, sftp }
 }
 
 export type SSHForward = {

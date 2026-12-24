@@ -44,7 +44,7 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 | --- | --- |
 | `monitor`, `alerts` | Host monitoring and alert diagnostics, respectively |
 | `shell` | Commands through authorized Agent or SSH sessions |
-| `ssh.certificates` | Temporary OpenSSH access to the selected hosts, including terminals and port forwarding |
+| `ssh.certificates` | Temporary OpenSSH access to the selected hosts, including terminals, commands, file transfers and port forwarding |
 | `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
 | `memory` | Authorized personal, machine and environment memories |
@@ -62,7 +62,7 @@ Your client can discover up to 33 tools, depending on the grant, your account pe
 
 ### Use a temporary SSH certificate
 
-Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts in a new OAuth grant. Existing grants do not gain this permission. It works independently of MCP Shell and allows both an interactive terminal and port forwarding under your current terminal permissions.
+Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts in a new OAuth grant. Existing grants do not gain this permission. It works independently of MCP Shell and allows terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding under your current terminal permissions.
 
 1. Use `asset_list` for host IDs and access numbers. Pass `host_id` to `asset_list_execution_targets`. Inspect `data.ssh_gateway` for the endpoint, host key, lifetime limits and available routes. If `ssh_gateway.next_offset` is present and non-null, pass it as `offset` to fetch more routes. Match the full login and remote account.
 2. Generate a one-time Ed25519 key on the device running OpenSSH. Send `ssh_issue_certificate` only the public key, `host_id`, `transport` and, for SSH, `connection_id`. Optional `ttl_seconds` starts at 60 seconds. Never give the private key to a model, the Panel or a tool.

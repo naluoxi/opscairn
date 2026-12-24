@@ -64,6 +64,7 @@ type agentConn struct {
 	personalMountNamespace bool
 	personalMountDarwin    bool
 	filesCapable           bool
+	sftpEOFCapable         bool
 	nativeFilesCapable     bool
 	nativeMoveCapable      bool
 	dockerCapable          bool
@@ -76,6 +77,7 @@ type agentConn struct {
 	nativeTextCapable      bool
 	nativeUploadCapable    bool
 	executionCapable       bool
+	sshExecCapable         bool // set under Hub.mu after ServerHello is queued
 	backgroundCapable      bool
 	powerShellCapable      bool
 	managementCapable      bool

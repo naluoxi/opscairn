@@ -55,7 +55,7 @@ If a Codex or Claude Code authorization fails with `invalid_client`, have the ad
 
 Let the user sign in to the Panel, verify the client and callback, select resources, permissions and an expiration date, and decide whether to allow access. The client may execute granted operations directly and send results to its model. Only the user should interact with consent. Never ask for passwords, tokens, authorization codes, redirect URLs or screenshots of credentials.
 
-Temporary SSH certificates require SSH access for your account and a separate `ssh.certificates` permission. It starts unchecked and lets the client open terminals and forward ports in both directions on authorized hosts. Existing grants and Shell access do not include it automatically.
+Temporary SSH certificates require SSH access for your account and a separate `ssh.certificates` permission. It starts unchecked and lets the client open terminals, run commands, transfer files and forward ports in both directions on authorized hosts. Existing grants and Shell access do not include it automatically.
 
 Use the client's native browser flow. The browser must be able to reach the client's callback listener. On a headless system, use a supported remote login flow or run setup where the browser and client share loopback. If neither is possible, report that login is pending. Do not forward credentials through chat or expose a listener to the network.
 

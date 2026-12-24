@@ -17,6 +17,8 @@ type Target struct {
 	GatewayPorts     string `json:"gateway_ports,omitempty"`
 	policyVersion    string
 	ForwardAvailable bool     `json:"forward_available"`
+	ExecAvailable    bool     `json:"exec_available"`
+	SFTPAvailable    bool     `json:"sftp_available"`
 	HostID           idgen.ID `json:"host_id"`
 	HostName         string   `json:"host_name"`
 	HostNumber       string   `json:"host_number"`
@@ -76,11 +78,17 @@ func (s *Service) targets(ctx context.Context, q targetQuery, actor *auth.User, 
 		t.ConnectionNumber = fmt.Sprintf("%02d", t.Number)
 		t.Login = Login{Username: username, Host: t.Host, Connection: t.Number}.String()
 		t.Availability = s.availability(t)
-		t.ForwardAvailable = t.Binding != "" && (t.ConnectionID != 0 || s.runtime != nil && s.runtime.hub != nil && s.runtime.hub.SupportsTunnelHalfClose(t.Binding))
-		if t.ConnectionID == 0 {
-			t.ReverseAvailable = t.Binding != "" && s.runtime != nil && s.runtime.hub != nil && s.runtime.hub.SupportsReverseTunnel(t.Binding)
-		} else {
+		if t.ConnectionID != 0 && t.Binding != "" {
+			// A saved account advertises the gateway's capabilities. The
+			// remote sshd may still restrict the requested operation.
+			t.ForwardAvailable, t.ExecAvailable, t.SFTPAvailable = true, true, true
 			t.ReverseAvailable = t.GatewayPorts != ""
+		} else if t.ConnectionID == 0 && t.Binding != "" && s.runtime != nil && s.runtime.hub != nil {
+			hub := s.runtime.hub
+			t.ForwardAvailable = hub.SupportsTunnelHalfClose(t.Binding)
+			t.ReverseAvailable = hub.SupportsReverseTunnel(t.Binding)
+			t.ExecAvailable = hub.SupportsSSHExec(t.Binding)
+			t.SFTPAvailable = hub.SupportsSFTP(t.Binding)
 		}
 		out = append(out, t)
 	}

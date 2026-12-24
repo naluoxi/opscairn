@@ -53,7 +53,7 @@ func (s *Service) ListenForwardTCP(ctx context.Context, actor *auth.User, host, 
 	if !permitsListen(gatewayPorts, address) {
 		return nil, ErrGatewayPorts
 	}
-	client, err := s.forwardClient(ctx, actor, host, id, binding, func(ctx context.Context) error { return grant(ctx, address, port) })
+	client, err := s.boundClient(ctx, actor, host, id, binding, "ssh.forward", func(ctx context.Context) error { return grant(ctx, address, port) })
 	if err != nil {
 		return nil, err
 	}
