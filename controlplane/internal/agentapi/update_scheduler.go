@@ -161,9 +161,13 @@ func (u *Updates) reserve(c *agentConn, t *UpdateTask) bool {
 			}
 		}
 	} else {
-		// Unclaimed streams cannot carry business data yet. Reject pending
-		// dials promptly and let already connected streams drain.
+		// Stop reverse listeners (and their children) before an explicit
+		// update. Reject pending dials and let other connected streams drain.
 		for _, p := range h.tunnels {
+			if p.agent == c && p.listener != nil {
+				p.cancel()
+				continue
+			}
 			if p.agent != c || p.claimed {
 				continue
 			}

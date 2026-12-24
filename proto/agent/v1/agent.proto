@@ -52,6 +52,9 @@ service AgentChannel {
 
   // Only the current authenticated Agent may fetch its assigned archive.
   rpc FetchAgentUpdate(UpdateFetch) returns (stream UpdateChunk);
+
+  // Lease control only. Each accepted socket uses its own Tunnel stream.
+  rpc ReverseListen(stream ReverseListenRequest) returns (stream ReverseListenResponse);
 }
 
 // ---------- 注册 ----------
@@ -136,6 +139,8 @@ message ControlMessage {
     SmartPolicy smart_policy = 15;
     SmartLease smart_lease = 16;
     UpdateCommand update = 17;
+    // Only after negotiating tcp-listen-v1 on this Connect generation.
+    ReverseTicket reverse_listen = 18;
   }
 }
 
@@ -463,4 +468,50 @@ message UpdateFetch {
 message UpdateChunk {
   int64 offset = 1;
   bytes data = 2;
+}
+
+// Single-use admission for a listener (on Connect) or one accepted TCP socket
+// (on the listener's own authenticated ReverseListen stream).
+message ReverseTicket {
+  string session_id = 1;
+  string token = 2;
+}
+
+message ReverseEndpoint {
+  string address = 1; // Explicit unzoned IPv4 or IPv6 literal.
+  uint32 port = 2;    // 1..65535.
+}
+
+// Agent requests are strictly serialized:
+//   ticket -> bind endpoint, READY -> ACTIVE, RENEW -> ACTIVE,
+//   peer endpoint -> child ticket or BUSY.
+// The Panel can send STOP asynchronously. CLOSED confirms socket teardown.
+// No data, listener or ticket survives a lease expiry or Connect replacement.
+message ReverseListenRequest {
+  enum Signal {
+    SIGNAL_UNSPECIFIED = 0;
+    SIGNAL_READY = 1;
+    SIGNAL_RENEW = 2;
+    SIGNAL_CLOSED = 6;
+  }
+  oneof payload {
+    ReverseTicket ticket = 1;
+    ReverseEndpoint peer = 2; // Originator metadata only, never a dial target.
+    Signal state = 3;
+  }
+}
+
+// Signals in opposite directions have distinct wire values.
+message ReverseListenResponse {
+  enum Signal {
+    SIGNAL_UNSPECIFIED = 0;
+    SIGNAL_ACTIVE = 3;
+    SIGNAL_BUSY = 4;
+    SIGNAL_STOP = 5;
+  }
+  oneof payload {
+    ReverseTicket child = 1; // Authorizes exactly one new Tunnel RPC.
+    ReverseEndpoint bind = 2;
+    Signal state = 3;
+  }
 }
