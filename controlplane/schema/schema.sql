@@ -2092,3 +2092,69 @@ CREATE TABLE mcp_web_contexts (
     encrypted_terms bytea,
     CHECK (encrypted_terms IS NULL OR octet_length(encrypted_terms) BETWEEN 1 AND 4194368)
 );
+
+-- Access numbers are display addresses, not authorization or resource IDs.
+ALTER TABLE hosts ADD COLUMN access_number bigint,
+    ADD COLUMN next_connection_number bigint NOT NULL DEFAULT 1 CHECK (next_connection_number > 0);
+CREATE SEQUENCE host_access_number_seq OWNED BY hosts.access_number;
+ALTER TABLE hosts ALTER COLUMN access_number SET DEFAULT nextval('host_access_number_seq');
+
+-- A null connection identifies the host's Agent slot. Its enrolled identity
+-- can change. A deleted SSH connection leaves the host counter untouched.
+CREATE TABLE ssh_access_routes (
+    host_id bigint NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    connection_number bigint NOT NULL CHECK (connection_number > 0),
+    ssh_connection_id bigint,
+    PRIMARY KEY (host_id, connection_number),
+    UNIQUE (ssh_connection_id),
+    FOREIGN KEY (host_id, ssh_connection_id) REFERENCES ssh_connections(host_id, id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX ssh_access_agent_slot ON ssh_access_routes(host_id) WHERE ssh_connection_id IS NULL;
+
+ALTER TABLE hosts ALTER COLUMN access_number SET NOT NULL,
+    ADD UNIQUE (access_number), ADD CHECK (access_number > 0);
+
+-- Cover all enrollment, import and credential-management insertion paths.
+-- Acquire the host row before checking its slot. NO KEY UPDATE is compatible
+-- with the foreign key checks of concurrent inserts into the child tables.
+CREATE FUNCTION allocate_ssh_access_route() RETURNS trigger
+    LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    n bigint;
+    ssh_id bigint;
+BEGIN
+    SELECT next_connection_number INTO STRICT n FROM hosts WHERE id = NEW.host_id FOR NO KEY UPDATE;
+    IF TG_TABLE_NAME = 'agents' THEN
+        IF EXISTS (SELECT FROM ssh_access_routes WHERE host_id = NEW.host_id AND ssh_connection_id IS NULL) THEN
+            RETURN NEW;
+        END IF;
+    ELSE
+        ssh_id := NEW.id;
+    END IF;
+    UPDATE hosts SET next_connection_number = n + 1 WHERE id = NEW.host_id;
+    INSERT INTO ssh_access_routes(host_id, connection_number, ssh_connection_id)
+    VALUES(NEW.host_id, n, ssh_id);
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER agent_access_number AFTER INSERT ON agents
+    FOR EACH ROW EXECUTE FUNCTION allocate_ssh_access_route();
+CREATE TRIGGER ssh_access_number AFTER INSERT ON ssh_connections
+    FOR EACH ROW EXECUTE FUNCTION allocate_ssh_access_route();
+
+-- Inventory only. Consumers must filter by the authenticated user's grants.
+-- An ambiguous legacy Agent binding stays visible with a NULL binding so
+-- that an abbreviated login cannot silently fall through to SSH.
+CREATE VIEW ssh_access_targets AS
+SELECT h.id AS host_id, h.name AS host_name, h.access_number,
+       r.connection_number, r.ssh_connection_id, s.name AS connection_name,
+       s.username AS remote_user,
+       CASE WHEN r.ssh_connection_id IS NULL THEN a.identity ELSE s.trust_version::text END AS binding
+FROM hosts h JOIN ssh_access_routes r ON r.host_id = h.id
+LEFT JOIN ssh_connections s ON s.id = r.ssh_connection_id AND s.host_id = h.id
+LEFT JOIN LATERAL (
+    SELECT count(*) AS identities, CASE WHEN count(*) = 1 THEN min(id) END AS identity
+    FROM agents WHERE host_id = h.id AND revoked_at IS NULL
+) a ON r.ssh_connection_id IS NULL
+WHERE h.removed_at IS NULL AND (s.id IS NOT NULL OR a.identities > 0);
