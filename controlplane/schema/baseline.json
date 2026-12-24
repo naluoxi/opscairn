@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 16,
-  "schema_sha256": "14d1c6a7cfe2e5289f6b1ac975ea952c64e459d848128e7fea929871d9458e0e",
+  "version": 17,
+  "schema_sha256": "4362a28f2bcfb85c5f169ca119cd6380a5cc0de587d144ce735fa7cf988cd4ef",
   "migrations": [
     {
       "version": 0,
@@ -87,6 +87,11 @@
       "version": 16,
       "name": "016_ssh_reverse_listeners",
       "sha256": "c5cb788880f0829d660ed5c80c0753db7ade2297cbe62b72f96668b85ebff8d9"
+    },
+    {
+      "version": 17,
+      "name": "017_ssh_certificates",
+      "sha256": "022c264843c88d12e310a1e7f2142d20b25feeffc40130d558bfa9075c4c76b7"
     }
   ]
 }

@@ -33,6 +33,32 @@ export interface SSHServerSettings extends SSHServerConfig, SSHHostIdentity {
   error_code?: 'bind_failed' | 'key_unavailable' | 'unavailable'
 }
 
+export interface SSHCertificateConfig {
+  enabled: boolean
+  default_minutes: number
+  max_minutes: number
+  version: string
+}
+
+export interface SSHCertificateSettings extends SSHCertificateConfig {
+  fingerprint: string
+  public_key: string
+}
+
+export interface SSHCertificate {
+  id: string
+  serial: string
+  login: string
+  host_name: string
+  transport: 'ssh' | 'agent'
+  remote_user?: string
+  client_name: string
+  fingerprint: string
+  issued_at: string
+  expires_at: string
+  status: 'active' | 'revoked' | 'expired'
+}
+
 export type GatewayPorts = 'no' | 'clientspecified'
 
 export interface SSHTarget {
@@ -69,7 +95,7 @@ export interface SSHSession {
   id: string
   username: string
   source_ip: string
-  method: 'publickey' | 'keyboard-interactive'
+  method: 'publickey' | 'keyboard-interactive' | 'certificate'
   fingerprint?: string
   host_number?: string
   connection_number?: string
@@ -86,6 +112,18 @@ export const sshGatewayApi = {
     request<SSHServerSettings>({ url: '/api/ssh-gateway/settings', method: 'PUT', data: { ...config, ticket } }),
   rotateHostKey: (version: string, ticket?: string) =>
     request<SSHServerSettings>({ url: '/api/ssh-gateway/rotate-host-key', method: 'POST', data: { version, ticket } }),
+  certificateSettings: (signal: AbortSignal) =>
+    request<SSHCertificateSettings>({ url: '/api/ssh-gateway/certificates/settings', signal }),
+  saveCertificateSettings: (config: SSHCertificateConfig, ticket?: string) =>
+    request<SSHCertificateSettings>({ url: '/api/ssh-gateway/certificates/settings', method: 'PUT', data: { ...config, ticket } }),
+  rotateCA: (version: string, ticket?: string) =>
+    request<SSHCertificateSettings>({ url: '/api/ssh-gateway/certificates/rotate', method: 'POST', data: { version, ticket } }),
+  certificates: (signal: AbortSignal, cursor?: string) =>
+    request<{ items: SSHCertificate[], next_cursor?: string | null }>({
+      url: '/api/ssh-gateway/certificates', params: cursor ? { cursor } : undefined, signal,
+    }),
+  revokeCertificate: (id: string) =>
+    request<void>({ url: `/api/ssh-gateway/certificates/${encodeURIComponent(id)}/revoke`, method: 'POST', data: {} }),
   targets: (signal: AbortSignal, host_id?: string) =>
     request<SSHTargets>({ url: '/api/ssh-gateway/targets', params: { host_id }, signal }),
   listenerPolicies: (signal: AbortSignal) =>

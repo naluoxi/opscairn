@@ -89,7 +89,7 @@ FROM mcp_oauth_tokens WHERE token_hash=$1 AND grant_id=$2 AND expires_at>clock_t
 		if err := s.revoke(ctx, tx, g, "replay"); err != nil {
 			return TokenResponse{}, err
 		}
-		if err := tx.Commit(); err != nil {
+		if err := s.commitRevocation(tx, g.ID); err != nil {
 			return TokenResponse{}, err
 		}
 		return TokenResponse{}, ErrInvalidGrant

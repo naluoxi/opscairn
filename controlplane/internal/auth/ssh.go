@@ -58,3 +58,10 @@ func SSHServerScope(session, config string, rotate bool) StepUpScope {
 	}
 	return actionScope("ssh_gateway.server.update", session, config)
 }
+
+func SSHCertificateScope(session, config string, rotate bool) StepUpScope {
+	if rotate {
+		return actionScope("ssh_gateway.ca.rotate", session, config)
+	}
+	return actionScope("ssh_gateway.ca.update", session, config)
+}

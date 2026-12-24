@@ -280,6 +280,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		sshServer.Start(retentionCtx, vault, hub, gateterm.New(db, manager, hub, sshService, authSvc))
 		defer sshServer.Close()
 		apiServer.WithSSHGateway(sshServer)
+		mcpOAuth.WithGrantRevocation(sshServer.GrantRevoked)
 		apiServer.WithGateway(paths)
 		databases := dbworkspace.New(db, ids, vault, manager, authSvc).WithGateway(paths)
 		if cfg.Workspace.DataDir != "" {

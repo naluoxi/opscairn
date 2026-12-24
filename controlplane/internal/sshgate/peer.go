@@ -27,6 +27,7 @@ type peer struct {
 	last      atomic.Int64
 	channels  chan struct{}
 	workers   sync.WaitGroup
+	recheck   chan struct{}
 }
 
 type endReason string
@@ -36,6 +37,9 @@ func (r endReason) Error() string { return string(r) }
 func (s *Service) newPeer(ctx context.Context, conn *ssh.ServerConn, cfg Config, ip string, verified identity) *peer {
 	ctx, cancel := context.WithCancelCause(ctx)
 	p := &peer{identity: verified, id: uuid.NewString(), ip: ip, cfg: cfg, s: s, conn: conn, ctx: ctx, cancel: cancel, channels: make(chan struct{}, 32)}
+	if verified.certificate.id != 0 {
+		p.recheck = make(chan struct{}, 1)
+	}
 	p.touch()
 	return p
 }
@@ -54,6 +58,10 @@ func (p *peer) detail(t *Target, outcome, note string) auth.AuditDetail {
 	d := auth.UserAudit(p.ID, outcome, fmt.Sprintf("source=%s method=%s %s", p.ip, p.method, note))
 	d.SessionID = p.id
 	d.PublicFingerprint = p.fingerprint
+	if cert := p.certificate; cert.id != 0 {
+		d.CredentialID, d.ExpiresAt = cert.id, &cert.expires
+		d.Context += fmt.Sprintf(" grant=%d certificate=%d", cert.grant, cert.id)
+	}
 	d.ResourceType = "gateway"
 	if outcome == "denied" {
 		d.ReasonCode = "access_denied"
@@ -109,7 +117,7 @@ func (p *peer) choices(ctx context.Context) ([]Target, error) {
 }
 
 func (p *peer) bind(ctx context.Context, t Target) error {
-	if p.target.Load() != nil || t.Binding == "" || p.s.availability(t) == "offline" {
+	if p.target.Load() != nil || t.Binding == "" || p.s.availability(t) == "offline" || !p.certificate.matches(t) {
 		return authz.ErrDenied
 	}
 	if err := p.checkIdentity(ctx); err != nil {
@@ -143,10 +151,17 @@ func (p *peer) bind(ctx context.Context, t Target) error {
 
 func (p *peer) serve(channels <-chan ssh.NewChannel, requests <-chan *ssh.Request) {
 	defer p.cancel(nil)
-	// Nothing about inventory, names or grants is disclosed before SSH verifies
-	// a signature or the account password and any enrolled OTP.
+	// Expiry must interrupt existing terminals, streams and remote listeners
+	// even while the regular permission check is waiting on the database.
+	if p.certificate.id != 0 {
+		expiry := time.AfterFunc(time.Until(p.certificate.expires), func() { p.close("certificate_expired") })
+		defer expiry.Stop()
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	choices, err := p.choices(ctx)
+	if p.certificate.id != 0 && (len(choices) != 1 || !p.certificate.matches(choices[0])) {
+		err = authz.ErrDenied
+	}
 	if err == nil {
 		err = p.admit(ctx)
 	}
