@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 13,
-  "schema_sha256": "2785fbeb1aadd67c621df1ccff425ba1c3ebf811d2402620830eebe7f0025fb7",
+  "version": 14,
+  "schema_sha256": "0cd8cf9b5785514fc0b7ae874a5894ac4f5568335befb1c91c51b90629eb9568",
   "migrations": [
     {
       "version": 0,
@@ -72,6 +72,11 @@
       "version": 13,
       "name": "013_ssh_access_numbers",
       "sha256": "734a447b1eae1279a1ecf01d6d7bec76ea96174e9147c8c30b744a651b5ec957"
+    },
+    {
+      "version": 14,
+      "name": "014_ssh_login_keys",
+      "sha256": "bcbf497d183683f82357ddd83fa3b200d574120d172ae4b30733376ea0d4cd63"
     }
   ]
 }

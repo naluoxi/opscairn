@@ -35,9 +35,9 @@ const selected = ref<AuditLog>()
 let request: AbortController | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-const mcpOnly = computed({
-  get: () => draft.source === 'mcp',
-  set: enabled => { draft.source = enabled ? 'mcp' : '' },
+const sources = computed(() => {
+  const values = options.value.sources?.map(item => item.value) ?? []
+  return ['mcp', 'ssh_gateway'].filter(value => values.includes(value) || draft.source === value)
 })
 const searching = computed(() => Object.values(filters.value).some(Boolean))
 const details = computed(() => selected.value ? auditBusinessDetails(selected.value) : [])
@@ -207,6 +207,15 @@ onBeforeUnmount(() => {
           <el-input v-model="draft.actor" :placeholder="tr('audit.auditLogView.actionZhe')" :aria-label="tr('audit.auditLogView.actionZhe')" clearable @input="scheduleSearch" @keydown.enter="submitSearch" />
         </el-form-item>
         <el-form-item>
+          <ResourceSelect
+            v-model="draft.source" :placeholder="tr('audit.auditLogView.source')" :aria-label="tr('audit.auditLogView.source')"
+            :loading="optionsLoading" :empty-values="[undefined, null]" @change="apply"
+          >
+            <el-option value="" :label="tr('audit.auditLogView.source')" />
+            <el-option v-for="source in sources" :key="source" :value="source" :label="source === 'mcp' ? 'MCP' : tr('settings.sshGateway.server')" />
+          </ResourceSelect>
+        </el-form-item>
+        <el-form-item>
           <ResourceSelect v-model="draft.action" :placeholder="tr('audit.auditLogView.actions')" :aria-label="tr('audit.auditLogView.actions')" filterable clearable :loading="optionsLoading" @change="apply">
             <el-option v-for="item in options.actions" :key="item.value" :value="item.value" :label="auditAction(item.value)" />
           </ResourceSelect>
@@ -220,9 +229,6 @@ onBeforeUnmount(() => {
           <el-input v-model="draft.resource_name" :placeholder="tr('audit.auditLogView.ziYuanName')" :aria-label="tr('audit.auditLogView.ziYuanName')" clearable @input="scheduleSearch" @keydown.enter="submitSearch" />
         </el-form-item>
         <div class="audit-filter-actions">
-          <el-checkbox v-if="mcpOnly || options.sources?.some(item => item.value === 'mcp')" v-model="mcpOnly" @change="apply">
-            {{ tr('audit.auditLogView.mcpOnly') }}
-          </el-checkbox>
           <el-button :disabled="!searching" @click="reset">{{ tr('audit.auditLogView.reset') }}</el-button>
         </div>
       </el-form>
@@ -323,7 +329,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .audit-filters {
   display: grid;
-  grid-template-columns: minmax(310px, 1.8fr) repeat(4, minmax(110px, 1fr)) auto;
+  grid-template-columns: minmax(310px, 1.8fr) repeat(5, minmax(110px, 1fr)) auto;
   align-items: start;
   gap: 12px;
 }
@@ -341,11 +347,6 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 14px;
-}
-
-.audit-filter-actions .el-checkbox {
-  margin: 0;
 }
 
 .audit-code {
@@ -432,9 +433,6 @@ onBeforeUnmount(() => {
   .audit-time {
     grid-column: span 2;
   }
-  .audit-filter-actions {
-    grid-column: span 2;
-  }
 }
 
 @media (max-width: 1024px) {
@@ -448,8 +446,7 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .audit-time,
-  .audit-filter-actions {
+  .audit-time {
     grid-column: auto;
   }
 
@@ -491,10 +488,6 @@ onBeforeUnmount(() => {
   .audit-time :deep(.el-range__close-icon) {
     grid-column: 3;
     grid-row: 1 / 3;
-  }
-
-  .audit-filter-actions {
-    gap: 10px;
   }
 
   .audit-filter-actions .el-button {

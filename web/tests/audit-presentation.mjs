@@ -3,7 +3,7 @@ import { auditCodeOptions, auditLabelPack, auditLocales } from './audit-code-fix
 import { createSSRTestServer } from './ssr-test-server.mjs'
 
 const optionCodes = await auditCodeOptions()
-assert.deepEqual(optionCodes.sources, [{ value: 'mcp' }])
+assert.deepEqual(optionCodes.sources, [{ value: 'mcp' }, { value: 'ssh_gateway' }])
 const packs = new Map(await Promise.all(auditLocales.map(async locale => [locale, await auditLabelPack(locale)])))
 const auditSource = packs.get('zh-CN')
 const placeholders = text => [...text.matchAll(/\{([A-Za-z_][A-Za-z_0-9]*)\}/g)].map(match => match[1]).sort()

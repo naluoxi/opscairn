@@ -8,7 +8,7 @@ export default {
   "audit.auditLogView.jiShuXiangQing": "Technische Details",
   "audit.auditLogView.jieShuTime": "Endzeit",
   "audit.auditLogView.kaiShiTime": "Startzeit",
-  "audit.auditLogView.mcpOnly": "Nur MCP",
+  "audit.auditLogView.source": "Alle Quellen",
   "audit.auditLogView.reset": "Alle löschen",
   "audit.auditLogView.result": "Ergebnis",
   "audit.auditLogView.retry": "Erneut versuchen",

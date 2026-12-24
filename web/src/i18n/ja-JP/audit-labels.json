@@ -332,6 +332,8 @@
     "ssh.terminal.open.failed": "SSH ターミナル開始未完了",
     "ssh.terminal.open.requested": "SSH ターミナル開始要求",
     "ssh.terminal.opened": "SSH ターミナル開始",
+    "ssh_gateway.key.add": "SSH 公開鍵の追加",
+    "ssh_gateway.key.revoke": "SSH 公開鍵の失効",
     "system.setting.update": "システム設定更新",
     "terminal.close": "Agent ターミナル終了",
     "terminal.open": "Agent ターミナル開始（履歴）",

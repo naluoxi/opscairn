@@ -332,6 +332,8 @@
     "ssh.terminal.open.failed": "開啟 SSH 終端未完成",
     "ssh.terminal.open.requested": "請求 SSH 終端",
     "ssh.terminal.opened": "開啟 SSH 終端",
+    "ssh_gateway.key.add": "新增 SSH 公開金鑰",
+    "ssh_gateway.key.revoke": "撤銷 SSH 公開金鑰",
     "system.setting.update": "變更系統設定",
     "terminal.close": "結束 Agent 終端",
     "terminal.open": "開啟 Agent 終端（歷史）",

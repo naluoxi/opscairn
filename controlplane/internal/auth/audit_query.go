@@ -120,7 +120,8 @@ func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFil
 		add("actor=", filter.Actor)
 	}
 	if filter.Source != "" {
-		add("action LIKE ", filter.Source+".%")
+		args = append(args, filter.Source+".")
+		where = append(where, "starts_with(action,$"+strconv.Itoa(len(args))+")")
 	}
 	if filter.Action != "" {
 		add("action=", filter.Action)

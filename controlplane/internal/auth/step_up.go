@@ -33,16 +33,18 @@ type stepUpPolicy struct {
 }
 
 var stepUpPolicies = map[string]stepUpPolicy{
-	saveLoginSettings: {recent: true},
-	resetUserMFA:      {recent: true},
-	resetUserPassword: {},
-	bindGitHub:        {},
-	unbindGitHub:      {},
-	changeUsername:    {},
-	changePassword:    {},
-	addPasskey:        {requiresMFA: true},
-	renamePasskey:     {requiresMFA: true, recent: true},
-	revokePasskey:     {requiresMFA: true},
+	"ssh_gateway.key.add":    {},
+	"ssh_gateway.key.revoke": {},
+	saveLoginSettings:        {recent: true},
+	resetUserMFA:             {recent: true},
+	resetUserPassword:        {},
+	bindGitHub:               {},
+	unbindGitHub:             {},
+	changeUsername:           {},
+	changePassword:           {},
+	addPasskey:               {requiresMFA: true},
+	renamePasskey:            {requiresMFA: true, recent: true},
+	revokePasskey:            {requiresMFA: true},
 }
 
 // Each business endpoint derives its own scope. The browser only echoes it.
@@ -61,6 +63,14 @@ func actionScope(operation, session string, target ...string) StepUpScope {
 
 func PasswordResetScope(session string, target idgen.ID, replacement string) StepUpScope {
 	return actionScope(resetUserPassword, session, fmt.Sprint(target), replacement)
+}
+
+func SSHKeyScope(session, name, fingerprint string) StepUpScope {
+	return actionScope("ssh_gateway.key.add", session, name, fingerprint)
+}
+
+func SSHKeyRevokeScope(session string, id idgen.ID) StepUpScope {
+	return actionScope("ssh_gateway.key.revoke", session, fmt.Sprint(id))
 }
 
 func (scope StepUpScope) valid() bool {

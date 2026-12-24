@@ -42,6 +42,7 @@ try {
   await at('/login?redirect=' + encodeURIComponent(consent), 'oauth-consent')
   assert.equal(router.currentRoute.value.fullPath, consent)
   await at('/settings/authorized-apps', 'authorized-apps')
+  await at('/settings/ssh-keys', 'ssh-keys')
   await at('/settings/mcp', 'forbidden')
   await at('/users', 'forbidden')
   await at('/?view=users', 'forbidden')
@@ -141,6 +142,7 @@ try {
   await at('/settings', 'forbidden')
   await at(consent, 'forbidden')
   await at('/settings/authorized-apps', 'forbidden')
+  await at('/settings/ssh-keys', 'forbidden')
   await at('/settings/alerts', 'forbidden')
   await at('/audit-logs', 'forbidden')
   user.value = null

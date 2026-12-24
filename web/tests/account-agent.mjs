@@ -24,6 +24,13 @@ async function setup(Component, props = {}, route) {
 }
 
 try {
+  const { loginPublicKey } = await server.ssrLoadModule('/src/utils/sshGateway.ts')
+  assert.equal(loginPublicKey(' ssh-ed25519 AAAA public comment\n'), 'ssh-ed25519 AAAA')
+  for (const text of ['-----BEGIN PRIVATE KEY-----', 'ssh-dss AAAA', 'ssh-ed25519 AAAA\nssh-rsa AAAA',
+    'command="whoami" ssh-ed25519 AAAA', 'ssh-ed25519-cert-v01@openssh.com AAAA']) {
+    assert.equal(loginPublicKey(text), '')
+  }
+
   const { availableScopes, consentAccess, matchesCallback, mcpOrigin } = await server.ssrLoadModule('/src/utils/mcp.ts')
   assert.equal(mcpOrigin(' https://OPS.example.com:443/ '), 'https://ops.example.com')
   assert.equal(mcpOrigin('http://127.0.0.1:5555/'), 'http://127.0.0.1:5555')
