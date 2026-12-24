@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"os"
 	"testing"
 	"testing/fstest"
@@ -78,7 +79,7 @@ func TestSSHAccessNumberConcurrency(t *testing.T) {
 		}
 	}
 	ciCount(t, db, "SELECT count(DISTINCT connection_number) FROM ssh_access_routes WHERE host_id=1", total)
-	ciCount(t, db, "SELECT next_connection_number FROM hosts WHERE id=1", total+1)
+	ciCount(t, db, "SELECT next_connection_number FROM ssh_access_counters WHERE host_id=1", total+1)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +91,46 @@ func TestSSHAccessNumberConcurrency(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	ciCount(t, db, "SELECT next_connection_number FROM hosts WHERE id=1", total+1)
+	ciCount(t, db, "SELECT next_connection_number FROM ssh_access_counters WHERE host_id=1", total+1)
 	ciCount(t, db, "SELECT count(*) FROM ssh_access_targets WHERE ssh_connection_id=100", 0)
 	ciCount(t, db, "SELECT count(*) FROM ssh_access_targets WHERE binding='agent'", 1)
+}
+
+// The SSH service locks the audit name before inserting the connection.
+// Both transactions must be able to commit without upgrading the host lock.
+func TestSSHAccessNumberSharedHostLocks(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	ciMigrate(t, db, os.DirFS("../.."))
+	ciMustExec(t, db, `INSERT INTO hosts(id,name) VALUES(1,'a');
+ INSERT INTO credentials(id,kind,ciphertext) VALUES(1,'ssh_password','fixture')`)
+	begin := func() *sql.Tx {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback() })
+		var name string
+		if err = tx.QueryRow("SELECT name FROM hosts WHERE id=1 AND removed_at IS NULL FOR SHARE").Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	first, second := begin(), begin()
+	done := make(chan error, 2)
+	insert := func(tx *sql.Tx, id int) {
+		if _, err := tx.Exec(insertSSHRoute, id, 1); err != nil {
+			_ = tx.Rollback()
+			done <- err
+			return
+		}
+		done <- tx.Commit()
+	}
+	go insert(first, 1)
+	go insert(second, 2)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	ciCount(t, db, "SELECT count(*) FROM ssh_access_routes WHERE host_id=1", 2)
 }
