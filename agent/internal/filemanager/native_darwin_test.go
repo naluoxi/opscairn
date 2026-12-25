@@ -16,7 +16,11 @@ func TestDarwinNativeTextPreservesModesAndRejectsUnconfirmedChanges(t *testing.T
 	manager := New()
 	dir := t.TempDir()
 	filename := filepath.Join(dir, "fixture.txt")
-	if err := os.WriteFile(filename, []byte("before\n"), 0640); err != nil {
+	if err := os.WriteFile(filename, []byte("before\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Set the fixture's exact mode independently of the caller's umask.
+	if err := os.Chmod(filename, 0640); err != nil {
 		t.Fatal(err)
 	}
 	read := func() filemanagement.Response {
