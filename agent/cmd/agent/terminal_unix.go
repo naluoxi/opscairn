@@ -21,15 +21,19 @@ type terminalPTY struct {
 	exitCode    int32
 }
 
-// open 启动 shell 的 PTY。TERM 固定 xterm-256color，保证全屏程序
-// 转义序列正确；shell 选择顺序：请求指定 → $SHELL → /bin/sh。
+func terminalShell(requested, inherited, method string) string {
+	if requested != "" {
+		return requested
+	}
+	// launchd inherits the dedicated service account's non-login shell.
+	if inherited == "" || (method == "darwin-launchdaemon" && inherited == "/usr/bin/false") {
+		return "/bin/sh"
+	}
+	return inherited
+}
+
 func startTerminalPTY(shell string, cols, rows int, privateMountNamespace bool) (*terminalPTY, error) {
-	if shell == "" {
-		shell = os.Getenv("SHELL")
-	}
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+	shell = terminalShell(shell, os.Getenv("SHELL"), installMethod)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("获取终端 HOME 失败: %w", err)

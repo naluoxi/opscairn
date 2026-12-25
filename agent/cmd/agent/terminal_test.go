@@ -16,6 +16,23 @@ import (
 	"github.com/creack/pty"
 )
 
+func TestTerminalShell(t *testing.T) {
+	for _, tc := range []struct{ requested, inherited, method, want string }{
+		{"", "/usr/bin/false", "darwin-launchdaemon", "/bin/sh"},
+		{"/bin/bash", "/usr/bin/false", "darwin-launchdaemon", "/bin/bash"},
+		{"/usr/bin/false", "/bin/zsh", "darwin-launchdaemon", "/usr/bin/false"},
+		{"", "/bin/zsh", "darwin-launchd", "/bin/zsh"},
+		{"", "/usr/bin/false", "darwin-launchd", "/usr/bin/false"},
+		{"", "/usr/bin/false", "linux-systemd", "/usr/bin/false"},
+		{"", "/usr/bin/fish", "darwin-launchdaemon", "/usr/bin/fish"},
+		{"", "", "", "/bin/sh"},
+	} {
+		if got := terminalShell(tc.requested, tc.inherited, tc.method); got != tc.want {
+			t.Errorf("terminalShell(%q, %q, %q) = %q, want %q", tc.requested, tc.inherited, tc.method, got, tc.want)
+		}
+	}
+}
+
 func TestTerminalStartsInHome(t *testing.T) {
 	home := t.TempDir()
 	home, err := filepath.EvalSymlinks(home)
