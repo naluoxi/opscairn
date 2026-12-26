@@ -131,7 +131,7 @@ func (p *peer) shell(ctx context.Context, ch ssh.Channel, window size, termName 
 		}
 		defer p.selecting.Store(false)
 		if p.target.Load() == nil {
-			if err := p.selectRoute(ctx, reader, ch, window, changes, caps, &msg); err != nil {
+			if err := p.selectRoute(ctx, reader, ch, &window, changes, caps, &msg); err != nil {
 				if errors.Is(err, errUserQuit) {
 					return 0
 				}

@@ -236,7 +236,7 @@ func TestRunSelectorInteractionsAndZeroStolenBytes(t *testing.T) {
 		reader := bufio.NewReader(strings.NewReader(input))
 		changes := make(chan size)
 		msg := messagesFor("zh-CN")
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, changes, termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, changes, termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
 			username:      "demo",
 			method:        "publickey",
 			hasTOTP:       false,
@@ -270,7 +270,7 @@ func TestRunSelectorInteractionsAndZeroStolenBytes(t *testing.T) {
 		input := "/security\r003+01\rprintf ok\n"
 		reader := bufio.NewReader(strings.NewReader(input))
 		msg := messagesFor("en-US")
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
 			username:      "demo",
 			method:        "publickey",
 			hasTOTP:       true,
@@ -299,7 +299,7 @@ func TestRunSelectorInteractionsAndZeroStolenBytes(t *testing.T) {
 		input := "r\r"
 		reader := bufio.NewReader(strings.NewReader(input))
 		msg := messagesFor("en-US")
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
 			username: "demo",
 			method:   "publickey",
 			hasTOTP:  true,
@@ -330,7 +330,7 @@ func TestRunSelectorInteractionsAndZeroStolenBytes(t *testing.T) {
 		input := "\r\x1b[B\r"
 		reader := bufio.NewReader(strings.NewReader(input))
 		msg := messagesFor("en-US")
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
 			username: "demo",
 			method:   "publickey",
 			hasTOTP:  true,
@@ -362,7 +362,7 @@ func TestRunSelectorInteractionsAndZeroStolenBytes(t *testing.T) {
 		var out bytes.Buffer
 		reader := bufio.NewReader(strings.NewReader("q"))
 		msg := messagesFor("en-US")
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
 			username:      "demo",
 			method:        "publickey",
 			hasTOTP:       true,
@@ -429,7 +429,7 @@ func TestVimMotionsAndCommandMode(t *testing.T) {
 		// G -> srv-30 (online), gg -> dev-mac, Ctrl+D -> half-page down, Ctrl+U -> back to top, L -> screen bottom, Enter
 		input := "Ggg\x04\x15L\r"
 		reader := bufio.NewReader(strings.NewReader(input))
-		err := runSelector(context.Background(), reader, &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, baseCB(&bound))
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: true, utf8: true}, &msg, baseCB(&bound))
 		if err != nil {
 			t.Fatalf("unexpected err: %v", err)
 		}
@@ -444,7 +444,7 @@ func TestVimMotionsAndCommandMode(t *testing.T) {
 		msg := messagesFor("en-US")
 		input := ":offline\r:online\r:agent\r:ssh\r:noh\r:f srv-0\r:all\r:lang ja\r:help\r\x1b:bogus\r:q\r"
 		reader := bufio.NewReader(strings.NewReader(input))
-		err := runSelector(context.Background(), reader, &out, size{Cols: 100, Rows: 30}, make(chan size), termCaps{color: true, utf8: true}, &msg, baseCB(&bound))
+		err := runSelector(context.Background(), reader, &out, &size{Cols: 100, Rows: 30}, make(chan size), termCaps{color: true, utf8: true}, &msg, baseCB(&bound))
 		if !errors.Is(err, errUserQuit) {
 			t.Fatalf("expected errUserQuit from :q, got %v", err)
 		}
@@ -463,14 +463,14 @@ func TestVimMotionsAndCommandMode(t *testing.T) {
 		var bound Target
 		var out bytes.Buffer
 		msg := messagesFor("en-US")
-		err := runSelector(context.Background(), bufio.NewReader(strings.NewReader(":c dev-mac\r")), &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, baseCB(&bound))
+		err := runSelector(context.Background(), bufio.NewReader(strings.NewReader(":c dev-mac\r")), &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, baseCB(&bound))
 		if err != nil || bound.HostName != "dev-mac" {
 			t.Fatalf(":c dev-mac failed: err=%v bound=%+v", err, bound)
 		}
 
 		bound = Target{}
 		out.Reset()
-		err = runSelector(context.Background(), bufio.NewReader(strings.NewReader(":001+01\r")), &out, size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, baseCB(&bound))
+		err = runSelector(context.Background(), bufio.NewReader(strings.NewReader(":001+01\r")), &out, &size{Cols: 80, Rows: 24}, make(chan size), termCaps{color: false, utf8: true}, &msg, baseCB(&bound))
 		if err != nil || bound.HostNumber != "001" || bound.ConnectionNumber != "01" {
 			t.Fatalf(":001+01 failed: err=%v bound=%+v", err, bound)
 		}
@@ -534,32 +534,223 @@ func TestReadKeyEventEnterAndEscDoNotBlockOnPipe(t *testing.T) {
 	defer pr.Close()
 	defer pw.Close()
 	br := bufio.NewReader(pr)
+	want, got, stop := startByteReader(br)
+	defer close(stop)
+	var parser keyParser
 
-	readWithTimeout := func(send []byte, want keyKind) {
-		t.Helper()
-		done := make(chan keyResult, 1)
-		go func() {
-			ev, err := readKeyEvent(br)
-			done <- keyResult{ev: ev, err: err}
-		}()
-		if _, err := pw.Write(send); err != nil {
-			t.Fatalf("write failed: %v", err)
+	// Single '\r' returns keyEnter immediately without waiting for another byte.
+	want <- struct{}{}
+	if _, err := pw.Write([]byte{'\r'}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		if res.err != nil {
+			t.Fatal(res.err)
 		}
-		select {
-		case res := <-done:
-			if res.err != nil {
-				t.Fatalf("readKeyEvent error: %v", res.err)
-			}
-			if res.ev.kind != want {
-				t.Fatalf("got keyKind %v, want %v", res.ev.kind, want)
-			}
-		case <-time.After(200 * time.Millisecond):
-			t.Fatalf("readKeyEvent blocked on %q", send)
+		events, needMore := parser.feed(res.b, res.buffered)
+		if needMore || len(events) != 1 || events[0].kind != keyEnter {
+			t.Fatalf("unexpected enter result: events=%+v needMore=%v", events, needMore)
 		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("byte reader blocked on '\\r'")
 	}
 
-	readWithTimeout([]byte{'\r'}, keyEnter)
-	readWithTimeout([]byte{'\x1b'}, keyEsc)
+	// Standalone ESC transitions to parseEsc and flushes to keyEsc on timeout.
+	want <- struct{}{}
+	if _, err := pw.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		events, needMore := parser.feed(res.b, res.buffered)
+		if !needMore || len(events) != 0 {
+			t.Fatalf("expected parseEsc wait, got events=%+v needMore=%v", events, needMore)
+		}
+		ev, ok := parser.flushTimeout()
+		if !ok || ev.kind != keyEsc {
+			t.Fatalf("expected flushed keyEsc, got ev=%+v ok=%v", ev, ok)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("byte reader blocked on ESC")
+	}
+}
+
+func TestRefreshPreservesSelectionWhenEarlierRouteRemoved(t *testing.T) {
+	makeList := func(ids ...int64) []Target {
+		out := make([]Target, len(ids))
+		for i, id := range ids {
+			out[i] = Target{
+				HostID:           idgen.ID(id),
+				Host:             id,
+				Number:           1,
+				HostNumber:       fmt.Sprintf("%03d", id),
+				ConnectionNumber: "01",
+				HostName:         fmt.Sprintf("host-%d", id),
+				Availability:     "online",
+				Binding:          fmt.Sprintf("b%d", id),
+			}
+		}
+		return out
+	}
+	calls := 0
+	var bound Target
+	var out bytes.Buffer
+	msg := messagesFor("en-US")
+	win := size{Cols: 80, Rows: 24}
+	// Select host 3 (jj), refresh removing host 1 -> [2, 3, 4], press Enter -> must still bind host 3!
+	err := runSelector(context.Background(), bufio.NewReader(strings.NewReader("jjr\r")), &out, &win, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+		username: "demo",
+		method:   "publickey",
+		hasTOTP:  true,
+		choices: func(context.Context) ([]Target, error) {
+			calls++
+			if calls == 1 {
+				return makeList(1, 2, 3, 4), nil
+			}
+			return makeList(2, 3, 4), nil
+		},
+		bind:          func(_ context.Context, tg Target) error { bound = tg; return nil },
+		checkIdentity: func(context.Context) error { return nil },
+		touch:         func() {},
+		deny:          func() {},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if bound.HostID != 3 {
+		t.Fatalf("bound HostID = %d, want 3 (selection shifted after refresh!)", bound.HostID)
+	}
+}
+
+func TestSelectorPropagatesLatestWindowSize(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	changes := make(chan size, 1)
+	win := size{Cols: 80, Rows: 24}
+	var out bytes.Buffer
+	var bound Target
+	msg := messagesFor("en-US")
+	done := make(chan error, 1)
+	go func() {
+		done <- runSelector(context.Background(), bufio.NewReader(pr), &out, &win, changes, termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+			username: "demo",
+			method:   "publickey",
+			hasTOTP:  true,
+			choices: func(context.Context) ([]Target, error) {
+				return []Target{{HostID: 1, Host: 1, Number: 1, HostNumber: "001", ConnectionNumber: "01", HostName: "h1", Availability: "online", Binding: "b1"}}, nil
+			},
+			bind:          func(_ context.Context, tg Target) error { bound = tg; return nil },
+			checkIdentity: func(context.Context) error { return nil },
+			touch:         func() {},
+			deny:          func() {},
+		})
+	}()
+	changes <- size{Cols: 132, Rows: 42}
+	time.Sleep(30 * time.Millisecond)
+	if _, err := pw.Write([]byte{'\r'}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if bound.HostID != 1 || win.Cols != 132 || win.Rows != 42 {
+		t.Fatalf("window size not propagated: win=%+v bound=%d", win, bound.HostID)
+	}
+}
+
+func TestSplitEscapeSequencesAcrossReads(t *testing.T) {
+	t.Run("split down arrow across reads moves cursor and keeps tail", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pr.Close()
+		defer pw.Close()
+		reader := bufio.NewReader(pr)
+		var out bytes.Buffer
+		var bound Target
+		msg := messagesFor("en-US")
+		win := size{Cols: 80, Rows: 24}
+		done := make(chan error, 1)
+		go func() {
+			done <- runSelector(context.Background(), reader, &out, &win, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
+				username: "demo",
+				method:   "publickey",
+				hasTOTP:  true,
+				choices: func(context.Context) ([]Target, error) {
+					return []Target{
+						{HostID: 1, Host: 1, Number: 1, HostNumber: "001", ConnectionNumber: "01", HostName: "h1", Availability: "online", Binding: "b1"},
+						{HostID: 2, Host: 2, Number: 1, HostNumber: "002", ConnectionNumber: "01", HostName: "h2", Availability: "online", Binding: "b2"},
+					}, nil
+				},
+				bind:          func(_ context.Context, tg Target) error { bound = tg; return nil },
+				checkIdentity: func(context.Context) error { return nil },
+				touch:         func() {},
+				deny:          func() {},
+			})
+		}()
+		time.Sleep(20 * time.Millisecond)
+		for _, chunk := range [][]byte{{0x1b}, {'['}, {'B'}} {
+			if _, err := pw.Write(chunk); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if _, err := pw.Write([]byte("\rTAIL\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if bound.HostID != 2 {
+			t.Fatalf("bound HostID = %d, want 2 (split ESC [ B was broken)", bound.HostID)
+		}
+		pw.Close()
+		tail, _ := io.ReadAll(reader)
+		if string(tail) != "TAIL\n" {
+			t.Fatalf("remaining bytes = %q, want %q", string(tail), "TAIL\n")
+		}
+	})
+
+	t.Run("standalone ESC times out and clears filter then q quits", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pr.Close()
+		defer pw.Close()
+		var out bytes.Buffer
+		msg := messagesFor("en-US")
+		win := size{Cols: 80, Rows: 24}
+		done := make(chan error, 1)
+		go func() {
+			done <- runSelector(context.Background(), bufio.NewReader(pr), &out, &win, make(chan size), termCaps{color: true, utf8: true}, &msg, selectorCallbacks{
+				username: "demo",
+				method:   "publickey",
+				hasTOTP:  true,
+				choices: func(context.Context) ([]Target, error) {
+					return []Target{
+						{HostID: 1, Host: 1, Number: 1, HostNumber: "001", ConnectionNumber: "01", HostName: "alpha", Availability: "online", Binding: "b1"},
+						{HostID: 2, Host: 2, Number: 1, HostNumber: "002", ConnectionNumber: "01", HostName: "beta", Availability: "online", Binding: "b2"},
+					}, nil
+				},
+				bind:          func(context.Context, Target) error { return nil },
+				checkIdentity: func(context.Context) error { return nil },
+				touch:         func() {},
+				deny:          func() {},
+			})
+		}()
+		_, _ = pw.Write([]byte("/alpha\r"))
+		time.Sleep(20 * time.Millisecond)
+		_, _ = pw.Write([]byte{0x1b})
+		time.Sleep(90 * time.Millisecond)
+		_, _ = pw.Write([]byte("q"))
+		if err := <-done; !errors.Is(err, errUserQuit) {
+			t.Fatalf("expected errUserQuit, got %v", err)
+		}
+		if !strings.Contains(stripANSI(out.String()), "/alpha") {
+			t.Fatal("expected filter to have been applied before ESC")
+		}
+	})
 }
 
 func TestTallViewportFillsMoreThan18Rows(t *testing.T) {

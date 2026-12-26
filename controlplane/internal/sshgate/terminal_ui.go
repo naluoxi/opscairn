@@ -442,6 +442,12 @@ func matchesScope(t Target, scope string) bool {
 }
 
 func (m *menuState) applyFilter(keepTarget *Target) {
+	// Copy before clearing m.filtered because keepTarget may alias an element of it.
+	var keep Target
+	hasKeep := keepTarget != nil
+	if hasKeep {
+		keep = *keepTarget
+	}
 	q := strings.ToLower(m.filter)
 	m.filtered = m.filtered[:0]
 	for _, t := range m.choices {
@@ -449,9 +455,9 @@ func (m *menuState) applyFilter(keepTarget *Target) {
 			m.filtered = append(m.filtered, t)
 		}
 	}
-	if keepTarget != nil {
+	if hasKeep {
 		for i, t := range m.filtered {
-			if t.HostID == keepTarget.HostID && t.ConnectionID == keepTarget.ConnectionID {
+			if t.HostID == keep.HostID && t.ConnectionID == keep.ConnectionID {
 				m.cursor = i
 				return
 			}
@@ -1000,98 +1006,157 @@ type keyEvent struct {
 	r    rune
 }
 
-func readKeyEvent(r *bufio.Reader) (keyEvent, error) {
-	ch, _, err := r.ReadRune()
-	if err != nil {
-		return keyEvent{}, err
-	}
-	switch ch {
-	case '\r':
-		if r.Buffered() > 0 {
-			if next, err := r.Peek(1); err == nil && len(next) == 1 && next[0] == '\n' {
-				_, _ = r.ReadByte()
+const (
+	escSequenceTimeout     = 50 * time.Millisecond
+	partialSequenceTimeout = 200 * time.Millisecond
+)
+
+type parseState int
+
+const (
+	parseNormal parseState = iota
+	parseUTF8
+	parseEsc
+	parseCSI
+	parseSS3
+)
+
+type keyParser struct {
+	state    parseState
+	utf8Buf  []byte
+	csiParam []byte
+	skipLF   bool
+}
+
+func (kp *keyParser) feed(b byte, buffered int) ([]keyEvent, bool) {
+	switch kp.state {
+	case parseUTF8:
+		kp.utf8Buf = append(kp.utf8Buf, b)
+		if !utf8.FullRune(kp.utf8Buf) && len(kp.utf8Buf) < 4 {
+			return nil, true
+		}
+		r, _ := utf8.DecodeRune(kp.utf8Buf)
+		kp.utf8Buf = kp.utf8Buf[:0]
+		kp.state = parseNormal
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return []keyEvent{{kind: keyIgnore}}, false
+		}
+		return []keyEvent{{kind: keyRune, r: r}}, false
+	case parseEsc:
+		switch b {
+		case '[':
+			kp.state = parseCSI
+			kp.csiParam = kp.csiParam[:0]
+			return nil, true
+		case 'O':
+			kp.state = parseSS3
+			return nil, true
+		default:
+			kp.state = parseNormal
+			rest, needMore := kp.feed(b, buffered)
+			events := make([]keyEvent, 0, 1+len(rest))
+			events = append(events, keyEvent{kind: keyEsc})
+			events = append(events, rest...)
+			return events, needMore
+		}
+	case parseCSI:
+		if b >= 0x40 && b <= 0x7e {
+			ev := decodeCSI(string(kp.csiParam), b)
+			kp.csiParam = kp.csiParam[:0]
+			kp.state = parseNormal
+			return []keyEvent{ev}, false
+		}
+		if len(kp.csiParam) < 16 {
+			kp.csiParam = append(kp.csiParam, b)
+			return nil, true
+		}
+		kp.csiParam = kp.csiParam[:0]
+		kp.state = parseNormal
+		return []keyEvent{{kind: keyIgnore}}, false
+	case parseSS3:
+		kp.state = parseNormal
+		switch b {
+		case 'A':
+			return []keyEvent{{kind: keyUp}}, false
+		case 'B':
+			return []keyEvent{{kind: keyDown}}, false
+		case 'C':
+			return []keyEvent{{kind: keyRight}}, false
+		case 'D':
+			return []keyEvent{{kind: keyLeft}}, false
+		case 'H':
+			return []keyEvent{{kind: keyHome}}, false
+		case 'F':
+			return []keyEvent{{kind: keyEnd}}, false
+		default:
+			return []keyEvent{{kind: keyIgnore}}, false
+		}
+	default:
+		if kp.skipLF {
+			kp.skipLF = false
+			if b == '\n' {
+				return nil, false
 			}
 		}
-		return keyEvent{kind: keyEnter}, nil
-	case '\n':
-		return keyEvent{kind: keyEnter}, nil
-	case '\t':
-		return keyEvent{kind: keyTab}, nil
-	case 2:
-		return keyEvent{kind: keyCtrlB}, nil
-	case 3:
-		return keyEvent{kind: keyCtrlC}, nil
-	case 4:
-		return keyEvent{kind: keyCtrlD}, nil
-	case 6:
-		return keyEvent{kind: keyCtrlF}, nil
-	case 21:
-		return keyEvent{kind: keyCtrlU}, nil
-	case '\b', 127:
-		return keyEvent{kind: keyBackspace}, nil
-	case 0x1b:
-		if r.Buffered() == 0 {
-			return keyEvent{kind: keyEsc}, nil
+		switch b {
+		case '\r':
+			if buffered > 0 {
+				kp.skipLF = true
+			}
+			return []keyEvent{{kind: keyEnter}}, false
+		case '\n':
+			return []keyEvent{{kind: keyEnter}}, false
+		case '\t':
+			return []keyEvent{{kind: keyTab}}, false
+		case 2:
+			return []keyEvent{{kind: keyCtrlB}}, false
+		case 3:
+			return []keyEvent{{kind: keyCtrlC}}, false
+		case 4:
+			return []keyEvent{{kind: keyCtrlD}}, false
+		case 6:
+			return []keyEvent{{kind: keyCtrlF}}, false
+		case 21:
+			return []keyEvent{{kind: keyCtrlU}}, false
+		case '\b', 127:
+			return []keyEvent{{kind: keyBackspace}}, false
+		case 0x1b:
+			kp.state = parseEsc
+			return nil, true
+		default:
+			if b >= 0x20 && b <= 0x7e {
+				return []keyEvent{{kind: keyRune, r: rune(b)}}, false
+			}
+			if b >= 0xc0 {
+				kp.utf8Buf = append(kp.utf8Buf[:0], b)
+				kp.state = parseUTF8
+				return nil, true
+			}
+			return []keyEvent{{kind: keyIgnore}}, false
 		}
-		return parseEscape(r)
-	default:
-		if unicode.IsPrint(ch) {
-			return keyEvent{kind: keyRune, r: ch}, nil
-		}
-		return keyEvent{kind: keyIgnore}, nil
 	}
 }
 
-func parseEscape(r *bufio.Reader) (keyEvent, error) {
-	b1, err := r.ReadByte()
-	if err != nil {
-		return keyEvent{kind: keyEsc}, nil
-	}
-	switch b1 {
-	case '[':
-		var param []byte
-		for len(param) < 16 {
-			if r.Buffered() == 0 {
-				return keyEvent{kind: keyIgnore}, nil
-			}
-			b, err := r.ReadByte()
-			if err != nil {
-				return keyEvent{kind: keyIgnore}, nil
-			}
-			if b >= 0x40 && b <= 0x7e {
-				return decodeCSI(string(param), b), nil
-			}
-			param = append(param, b)
-		}
-		return keyEvent{kind: keyIgnore}, nil
-	case 'O':
-		if r.Buffered() == 0 {
-			return keyEvent{kind: keyIgnore}, nil
-		}
-		b2, err := r.ReadByte()
-		if err != nil {
-			return keyEvent{kind: keyIgnore}, nil
-		}
-		switch b2 {
-		case 'A':
-			return keyEvent{kind: keyUp}, nil
-		case 'B':
-			return keyEvent{kind: keyDown}, nil
-		case 'C':
-			return keyEvent{kind: keyRight}, nil
-		case 'D':
-			return keyEvent{kind: keyLeft}, nil
-		case 'H':
-			return keyEvent{kind: keyHome}, nil
-		case 'F':
-			return keyEvent{kind: keyEnd}, nil
-		default:
-			return keyEvent{kind: keyIgnore}, nil
-		}
+func (kp *keyParser) flushTimeout() (keyEvent, bool) {
+	switch kp.state {
+	case parseEsc:
+		kp.state = parseNormal
+		return keyEvent{kind: keyEsc}, true
+	case parseCSI, parseSS3, parseUTF8:
+		kp.state = parseNormal
+		kp.csiParam = kp.csiParam[:0]
+		kp.utf8Buf = kp.utf8Buf[:0]
+		return keyEvent{kind: keyIgnore}, false
 	default:
-		_ = r.UnreadByte()
-		return keyEvent{kind: keyEsc}, nil
+		return keyEvent{}, false
 	}
+}
+
+func (kp *keyParser) timeout() time.Duration {
+	if kp.state == parseEsc {
+		return escSequenceTimeout
+	}
+	return partialSequenceTimeout
 }
 
 func decodeCSI(param string, final byte) keyEvent {
@@ -1123,17 +1188,18 @@ func decodeCSI(param string, final byte) keyEvent {
 	return keyEvent{kind: keyIgnore}
 }
 
-type keyResult struct {
-	ev  keyEvent
-	err error
+type byteResult struct {
+	b        byte
+	buffered int
+	err      error
 }
 
-// startKeyReader only reads from r when requested via wantKey. Closing stop
+// startByteReader only reads from r when requested via want. Closing stop
 // exits the goroutine cleanly once the final key has been processed, ensuring
 // zero bytes are ever stolen from r before handoff to the remote PTY.
-func startKeyReader(r *bufio.Reader) (want chan struct{}, got chan keyResult, stop chan struct{}) {
+func startByteReader(r *bufio.Reader) (want chan struct{}, got chan byteResult, stop chan struct{}) {
 	want = make(chan struct{})
-	got = make(chan keyResult)
+	got = make(chan byteResult)
 	stop = make(chan struct{})
 	go func() {
 		for {
@@ -1144,9 +1210,10 @@ func startKeyReader(r *bufio.Reader) (want chan struct{}, got chan keyResult, st
 				if !ok {
 					return
 				}
-				ev, err := readKeyEvent(r)
+				b, err := r.ReadByte()
+				res := byteResult{b: b, buffered: r.Buffered(), err: err}
 				select {
-				case got <- keyResult{ev: ev, err: err}:
+				case got <- res:
 				case <-stop:
 					return
 				}
@@ -1312,8 +1379,8 @@ func (m *menuState) visibleRowCount() int {
 	return n
 }
 
-func (p *peer) selectRoute(ctx context.Context, r *bufio.Reader, w io.Writer, initial size, changes <-chan size, caps termCaps, msg *termMessages) error {
-	return runSelector(ctx, r, w, initial, changes, caps, msg, selectorCallbacks{
+func (p *peer) selectRoute(ctx context.Context, r *bufio.Reader, w io.Writer, window *size, changes <-chan size, caps termCaps, msg *termMessages) error {
+	return runSelector(ctx, r, w, window, changes, caps, msg, selectorCallbacks{
 		username:      p.Username,
 		method:        p.method,
 		hasTOTP:       p.HasTOTP,
@@ -1325,7 +1392,7 @@ func (p *peer) selectRoute(ctx context.Context, r *bufio.Reader, w io.Writer, in
 	})
 }
 
-func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size, changes <-chan size, caps termCaps, msg *termMessages, cb selectorCallbacks) error {
+func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, window *size, changes <-chan size, caps termCaps, msg *termMessages, cb selectorCallbacks) error {
 	fetch, cancel := context.WithTimeout(ctx, 4*time.Second)
 	choices, err := cb.choices(fetch)
 	cancel()
@@ -1338,7 +1405,7 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 		method:   cb.method,
 		hasTOTP:  cb.hasTOTP,
 		choices:  choices,
-		window:   initial,
+		window:   *window,
 		caps:     caps,
 		msg:      *msg,
 	}
@@ -1366,8 +1433,29 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 		return err
 	}
 
-	want, got, stop := startKeyReader(r)
+	want, got, stop := startByteReader(r)
 	defer close(stop)
+	var parser keyParser
+	var escTimer *time.Timer
+	var escTimerCh <-chan time.Time
+	stopEscTimer := func() {
+		if escTimer != nil {
+			if !escTimer.Stop() {
+				select {
+				case <-escTimer.C:
+				default:
+				}
+			}
+			escTimer = nil
+		}
+		escTimerCh = nil
+	}
+	defer stopEscTimer()
+	startEscTimer := func(d time.Duration) {
+		stopEscTimer()
+		escTimer = time.NewTimer(d)
+		escTimerCh = escTimer.C
+	}
 
 	refresh := func(showMsg bool) {
 		keep := m.selectedTarget()
@@ -1500,42 +1588,10 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 		}
 	}
 
-	for {
-		select {
-		case want <- struct{}{}:
-		case win := <-changes:
-			m.window = win
-			if err := draw(); err != nil {
-				return err
-			}
-			continue
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-
-		var res keyResult
-	waitKey:
-		for {
-			select {
-			case res = <-got:
-				break waitKey
-			case win := <-changes:
-				m.window = win
-				if err := draw(); err != nil {
-					return err
-				}
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-
-		if res.err != nil {
-			return res.err
-		}
+	handleEvent := func(ev keyEvent) (done bool, ret error) {
 		cb.touch()
-		ev := res.ev
 		if ev.kind == keyCtrlC {
-			return errUserQuit
+			return true, errUserQuit
 		}
 
 		if m.mode == modeHelp {
@@ -1547,10 +1603,7 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 					m.mode = modeNormal
 				}
 			}
-			if err := draw(); err != nil {
-				return err
-			}
-			continue
+			return false, draw()
 		}
 
 		if m.mode == modeCommand {
@@ -1585,20 +1638,17 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 				m.mode = modeNormal
 				connected, fatal := execCommand(cmdLine)
 				if fatal != nil {
-					return fatal
+					return true, fatal
 				}
 				if connected {
-					return nil
+					return true, nil
 				}
 			case keyRune:
 				if utf8.RuneCountInString(m.cmdBuf) < 64 {
 					m.cmdBuf += string(ev.r)
 				}
 			}
-			if err := draw(); err != nil {
-				return err
-			}
-			continue
+			return false, draw()
 		}
 
 		if m.mode == modeFilter {
@@ -1640,10 +1690,7 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 					m.applyFilter(nil)
 				}
 			}
-			if err := draw(); err != nil {
-				return err
-			}
-			continue
+			return false, draw()
 		}
 
 		// modeNormal
@@ -1719,10 +1766,10 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 			}
 			connected, fatal := tryConnect(chosen)
 			if fatal != nil {
-				return fatal
+				return true, fatal
 			}
 			if connected {
-				return nil
+				return true, nil
 			}
 		case keyRune:
 			switch ev.r {
@@ -1780,7 +1827,7 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 				clampCursor()
 			case 'q', 'Q':
 				if m.directBuf == "" {
-					return errUserQuit
+					return true, errUserQuit
 				}
 			case 'r', 'R':
 				if m.directBuf == "" {
@@ -1795,8 +1842,61 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, initial size
 				}
 			}
 		}
-		if err := draw(); err != nil {
-			return err
+		return false, draw()
+	}
+
+	inFlight := false
+	for {
+		if !inFlight {
+			select {
+			case want <- struct{}{}:
+				inFlight = true
+			case win := <-changes:
+				m.window = win
+				*window = win
+				if err := draw(); err != nil {
+					return err
+				}
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+
+		select {
+		case res := <-got:
+			inFlight = false
+			stopEscTimer()
+			if res.err != nil {
+				return res.err
+			}
+			events, needMore := parser.feed(res.b, res.buffered)
+			for _, ev := range events {
+				done, ret := handleEvent(ev)
+				if done || ret != nil {
+					return ret
+				}
+			}
+			if needMore && res.buffered == 0 {
+				startEscTimer(parser.timeout())
+			}
+		case <-escTimerCh:
+			escTimer = nil
+			escTimerCh = nil
+			if ev, ok := parser.flushTimeout(); ok {
+				done, ret := handleEvent(ev)
+				if done || ret != nil {
+					return ret
+				}
+			}
+		case win := <-changes:
+			m.window = win
+			*window = win
+			if err := draw(); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }
