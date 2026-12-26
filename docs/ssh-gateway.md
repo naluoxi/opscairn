@@ -26,7 +26,7 @@ Public keys identify an account. Its current Agent terminal and individual SSH t
 
 Open **Connection commands**, choose a route, and compare the server fingerprint with the one shown by OpenSSH before trusting it. The username before the first `+` is your OpsCairn login. An Agent runs a shell as its service account. A saved SSH connection uses its configured remote account and verified host key.
 
-Use `username+host+connection` with the [access numbers](hosts.md#ssh-access-numbers). Leading zeros are optional. With the username and host number, the gateway selects the only authorized route or displays a menu. Offline routes count. With just the username, use the menu to search by `/name` and select a route by number. The route stays fixed for the entire connection. Set `ControlPath none` to avoid reusing a different route.
+Use `username+host+connection` with the [access numbers](hosts.md#ssh-access-numbers). Leading zeros are optional. With the username and host number, the gateway selects the only authorized route or displays a menu. Offline routes count. With just the username, use the menu to navigate with arrow or Vim keys (`j`/`k`, `gg`/`G`, `Ctrl+D`/`Ctrl+U`, `Ctrl+F`/`Ctrl+B`, `H`/`M`/`L`), search live with `/`, open command mode with `:` (`:online`, `:offline`, `:agent`, `:ssh`, `:noh`, `:c`, `:lang`, `:help`, `:q`), refresh with `r`, or enter a route number directly. Interactive menus follow the client's SSH locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), then the account language preference, then English. The route stays fixed for the entire connection. Set `ControlPath none` to avoid reusing a different route.
 
 ## Remote commands and file transfers
 
