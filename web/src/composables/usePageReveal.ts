@@ -1,6 +1,7 @@
 import { computed, onScopeDispose } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useReveal } from '@/directives/reveal'
+import { provideMonitorTransition } from './useMonitorTransition'
 
 // Settings is one scrolling document. AI switches threads inside the chat pane.
 function pageIdentity(route: RouteLocationNormalized) {
@@ -18,6 +19,7 @@ export function usePageReveal() {
   const route = useRoute()
   const router = useRouter()
   const { vReveal, fadeOut, cancelFade } = useReveal()
+  const prepareMonitor = provideMonitorTransition()
   let destination: RouteLocationNormalized | undefined
 
   // Wait for permission checks, leave guards and lazy imports before dimming.
@@ -25,7 +27,7 @@ export function usePageReveal() {
     if (to.meta.workspace || from.meta.workspace || pageIdentity(to) === pageIdentity(from)) return
     destination = to
     // Never carry a snapshot between the console, sign-in, consent or public views.
-    await fadeOut(inConsole(from) && inConsole(to))
+    await fadeOut(inConsole(from) && inConsole(to), prepareMonitor(to, from))
   }))
   onScopeDispose(router.afterEach((to, _from, failure) => {
     if (to !== destination) return

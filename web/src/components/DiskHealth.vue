@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReveal } from '@/directives/reveal'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { locale, punctuation, tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -51,6 +52,12 @@ const clock = ref(Date.now())
 const selected = ref('')
 const detailsOpen = ref(false)
 const tab = ref('current')
+const selectedTab = ref(tab.value)
+const { vReveal, fadeOut, cancelFade } = useReveal()
+watch(selectedTab, async next => {
+  if (next === tab.value) return cancelFade()
+  if (await fadeOut()) tab.value = next
+})
 const historyToolbar = ref<HTMLElement>()
 const loading = ref(false)
 const error = ref('')
@@ -239,7 +246,7 @@ onBeforeUnmount(() => {
     <h2 class="smart-title">{{ tr('monitoring.diskHealth.ciPanJianKangSMART') }}</h2>
     <div class="smart-toolbar oc-list-toolbar">
       <SegmentedControl
-        v-model="tab"
+        v-model="selectedTab"
         class="smart-tabs"
         :aria-label="tr('monitoring.diskHealth.ciPanShuJuShiTu')"
         :options="[
@@ -255,53 +262,55 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
     </div>
-    <SmartHistory
-      v-if="tab === 'history' && historyToolbar"
-      :host-id="hostId"
-      :device-id="selected"
-      :toolbar-target="historyToolbar"
-    />
-    <template v-else>
-    <p v-if="current && (!current.enabled || (current.policy_state !== 'collecting' && label(current.policy_state)))" class="oc-muted" role="status">
-      {{ current.enabled ? label(current.policy_state) : tr('monitoring.diskHealth.ciPanCaiJiYiGuanBi') }}
-      <span v-if="!current.enabled && current.policy_state !== 'stopped' && label(current.policy_state)"> · {{ label(current.policy_state) }}</span>
-    </p>
-    <p v-if="current?.received_at && !online" class="oc-muted">
-      {{ tr('monitoring.diskHealth.agentLiXianXianShiZuiHouShuJu', { date: new Date(current.received_at).toLocaleString(locale) }) }}
-    </p>
-    <p v-if="snapshotIssue && current?.snapshot.disks.length" role="status">{{ snapshotIssue }}</p>
-    <p v-if="current?.snapshot.truncated" role="status">{{ tr('monitoring.diskHealth.deviceShuLiangChaoChuCaiJiShangXian') }}</p>
-    <CollectionState v-if="error || !current || current.enabled || current.snapshot.disks.length" class="smart-current" :loading="loading && !current" :count="current?.snapshot.disks.length ?? 0" :error="error" :empty-text="snapshotIssue || tr('monitoring.diskHealth.zanWuAvailableCiPanJianKangShuJu')" @retry="load">
-      <el-table v-responsive-table class="oc-list-surface" :data="current?.snapshot.disks ?? []" @row-click="openDetails">
-        <el-table-column class-name="oc-mobile-primary" :label="tr('monitoring.diskHealth.ciPan')" min-width="180">
-          <template #default="{ row }">
-            <el-button link type="primary" @click.stop="openDetails(row)">{{ smartIdentity(row.model) || row.path }}</el-button>
-            <div v-if="diskIdentity(row)" class="oc-muted">{{ diskIdentity(row) }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('monitoring.diskHealth.rongLiang')" width="120">
-          <template #default="{ row }">{{ value(row.capacity) }}</template>
-        </el-table-column>
-        <el-table-column :label="tr('monitoring.diskHealth.jianKang')" width="100">
-          <template #default="{ row }">{{ smartHealth(row.health) || '—' }}</template>
-        </el-table-column>
-        <el-table-column :label="tr('monitoring.diskHealth.caiJi')" min-width="192">
-          <template #default="{ row }">{{ collectionLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column :label="tr('monitoring.diskHealth.wenDu')" width="112">
-          <template #default="{ row }">
-            <span v-if="row.metrics.temperature?.value != null && temperatureExpired(row)" class="oc-muted">
-              {{ tr('monitoring.diskHealth.shangCiYiExpired', { value: value(row.metrics.temperature) }) }}
-            </span>
-            <span v-else>{{ value(row.metrics.temperature) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('monitoring.diskHealth.canKaoShouMing')" width="184">
-          <template #default="{ row }">{{ value(row.metrics.remaining_life) }}</template>
-        </el-table-column>
-      </el-table>
-    </CollectionState>
-    </template>
+    <div v-reveal:content.change="{ key: tab }">
+      <SmartHistory
+        v-if="tab === 'history' && historyToolbar"
+        :host-id="hostId"
+        :device-id="selected"
+        :toolbar-target="historyToolbar"
+      />
+      <template v-else>
+        <p v-if="current && (!current.enabled || (current.policy_state !== 'collecting' && label(current.policy_state)))" class="oc-muted" role="status">
+          {{ current.enabled ? label(current.policy_state) : tr('monitoring.diskHealth.ciPanCaiJiYiGuanBi') }}
+          <span v-if="!current.enabled && current.policy_state !== 'stopped' && label(current.policy_state)"> · {{ label(current.policy_state) }}</span>
+        </p>
+        <p v-if="current?.received_at && !online" class="oc-muted">
+          {{ tr('monitoring.diskHealth.agentLiXianXianShiZuiHouShuJu', { date: new Date(current.received_at).toLocaleString(locale) }) }}
+        </p>
+        <p v-if="snapshotIssue && current?.snapshot.disks.length" role="status">{{ snapshotIssue }}</p>
+        <p v-if="current?.snapshot.truncated" role="status">{{ tr('monitoring.diskHealth.deviceShuLiangChaoChuCaiJiShangXian') }}</p>
+        <CollectionState v-if="error || !current || current.enabled || current.snapshot.disks.length" class="smart-current" :loading="loading && !current" :count="current?.snapshot.disks.length ?? 0" :error="error" :empty-text="snapshotIssue || tr('monitoring.diskHealth.zanWuAvailableCiPanJianKangShuJu')" @retry="load">
+          <el-table v-responsive-table class="oc-list-surface" :data="current?.snapshot.disks ?? []" @row-click="openDetails">
+            <el-table-column class-name="oc-mobile-primary" :label="tr('monitoring.diskHealth.ciPan')" min-width="180">
+              <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openDetails(row)">{{ smartIdentity(row.model) || row.path }}</el-button>
+                <div v-if="diskIdentity(row)" class="oc-muted">{{ diskIdentity(row) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="tr('monitoring.diskHealth.rongLiang')" width="120">
+              <template #default="{ row }">{{ value(row.capacity) }}</template>
+            </el-table-column>
+            <el-table-column :label="tr('monitoring.diskHealth.jianKang')" width="100">
+              <template #default="{ row }">{{ smartHealth(row.health) || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="tr('monitoring.diskHealth.caiJi')" min-width="192">
+              <template #default="{ row }">{{ collectionLabel(row) }}</template>
+            </el-table-column>
+            <el-table-column :label="tr('monitoring.diskHealth.wenDu')" width="112">
+              <template #default="{ row }">
+                <span v-if="row.metrics.temperature?.value != null && temperatureExpired(row)" class="oc-muted">
+                  {{ tr('monitoring.diskHealth.shangCiYiExpired', { value: value(row.metrics.temperature) }) }}
+                </span>
+                <span v-else>{{ value(row.metrics.temperature) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="tr('monitoring.diskHealth.canKaoShouMing')" width="184">
+              <template #default="{ row }">{{ value(row.metrics.remaining_life) }}</template>
+            </el-table-column>
+          </el-table>
+        </CollectionState>
+      </template>
+    </div>
     <FormDialog
       v-model="detailsOpen"
       :title="smartIdentity(disk?.model) || disk?.path || tr('monitoring.diskHealth.ciPanXiangQing')"

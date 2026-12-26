@@ -166,6 +166,52 @@
   to { opacity: 1; }
 }
 
+/* Only the selected dashboard card and its matching detail header participate.
+   Paint their surface on the moving box so metric text never stretches. */
+:is(.monitor-card, .monitor-heading)[data-oc-shared] {
+  view-transition-name: oc-monitor-panel;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:is(.monitor-card, .monitor-heading)[data-oc-shared] .host-icon {
+  view-transition-name: oc-monitor-icon;
+}
+
+[data-oc-shared] :is(.monitor-name, .monitor-host-title) {
+  view-transition-name: oc-monitor-name;
+}
+
+::view-transition-group(oc-monitor-panel),
+::view-transition-group(oc-monitor-icon),
+::view-transition-group(oc-monitor-name) {
+  z-index: 2;
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-group(oc-monitor-panel) {
+  z-index: 1;
+  overflow: clip;
+  border-radius: 8px;
+  background: var(--wallpaper-reading-surface, var(--oc-surface));
+  box-shadow: inset 0 0 0 1px var(--oc-border);
+}
+
+::view-transition-old(oc-monitor-panel),
+::view-transition-new(oc-monitor-panel) {
+  height: 100%;
+  object-fit: none;
+  object-position: top left;
+  animation-duration: 120ms;
+  animation-fill-mode: both;
+}
+
+::view-transition-new(oc-monitor-panel) {
+  animation-delay: 260ms;
+}
+
 @property --oc-sweep-angle {
   syntax: "<angle>";
   inherits: false;
