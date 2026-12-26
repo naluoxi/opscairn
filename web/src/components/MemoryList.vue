@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { locale, tr } from '@/i18n'
+import { useListTable } from '@/composables/useListTable'
+import { useReveal, waitForCrossfade } from '@/directives/reveal'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { memoryApi, type MemoryEmbeddingAction, type MemoryEmbeddingStatus, type MemoryEntry, type MemoryKind, type MemoryRevision } from '@/apis/memory'
@@ -16,7 +18,9 @@ import MemoryEditor from './MemoryEditor.vue'
 import MemoryEntryContent from './MemoryEntryContent.vue'
 import ResourceSelect from './ResourceSelect.vue'
 
-const props = defineProps<{ kind: MemoryKind; hostId?: string; hosts: Host[] }>()
+const props = defineProps<{ kind: MemoryKind; hostId?: string; hosts: Host[]; hostsLoading?: boolean }>()
+useListTable('listTable')
+
 const { user } = useAuth()
 const canCreate = computed(() => props.kind === 'personal'
   ? !!user.value && user.value.id !== '0'
@@ -25,7 +29,7 @@ const hostNames = computed(() => Object.fromEntries(props.hosts.map(host => [hos
 const items = ref<MemoryEntry[]>([])
 const search = ref('')
 const includeDeleted = ref(false)
-const loading = ref(false)
+const loading = ref(!!props.hostsLoading)
 const error = ref('')
 const nextOffset = ref<number | null>()
 const opened = ref(false)
@@ -37,7 +41,12 @@ const editing = ref(false)
 const editEntry = ref<MemoryEntry>()
 const busy = ref(false)
 const tab = ref('content')
+const { vReveal, fadeOut, cancelFade } = useReveal()
+const { vReveal: vRevision, fadeOut: fadeRevision, cancelFade: cancelRevision } = useReveal()
+const switching = ref(false)
 const history = ref<MemoryRevision[]>([])
+const historyLoading = ref(false)
+const historyError = ref('')
 const selectedRevision = ref<MemoryRevision>()
 const revisionContent = ref<HTMLElement>()
 const panelLoading = ref(false)
@@ -84,7 +93,7 @@ function invalidate(error: unknown) {
 }
 
 async function refresh(append = false, quiet = false) {
-  if (disposed || (props.kind === 'machine' && !props.hostId)) return
+  if (disposed || props.hostsLoading || (props.kind === 'machine' && !props.hostId)) return
   if (!quiet) {
     clearTimeout(searchTimer)
     searchTimer = undefined
@@ -157,7 +166,7 @@ watch(search, () => {
   searchTimer = setTimeout(() => void refresh(), 300)
 })
 watch(includeDeleted, () => void refresh())
-watch(() => [props.kind, props.hostId], () => {
+watch(() => [props.kind, props.hostId, props.hostsLoading], () => {
   opened.value = false
   editing.value = false
   selected.value = undefined
@@ -210,6 +219,7 @@ async function open(entry: Pick<MemoryEntry, 'id'>) {
 
 async function close(done: () => void) {
   if (!(await canDiscard(readersDirty.value, busy.value))) return
+  cancelTabChange()
   detailRequest?.abort()
   panelRequest?.abort()
   done()
@@ -242,52 +252,78 @@ function entryInvalidated() {
   void refresh()
 }
 
-async function changeTab(next: string | number, previous: string | number) {
-  if (busy.value) return false
-  if (previous === 'readers' && !(await canDiscard(readersDirty.value))) return false
-  readers.value = [...savedReaders.value]
+function cancelTabChange() {
+  if (!switching.value) return
   panelRequest?.abort()
-  panelError.value = ''
-  selectedRevision.value = undefined
-  if (next === 'history') void loadHistory()
-  if (next === 'readers') void loadReaders()
-  return true
+  cancelFade()
+  switching.value = false
 }
 
-async function loadHistory() {
+function startPanelRequest() {
+  panelRequest?.abort()
+  panelLoading.value = false
+  historyLoading.value = false
+  panelRequest = new AbortController()
+  return panelRequest
+}
+
+async function changeTab(next: string | number, previous: string | number) {
+  if (next === tab.value) return true
+  if (busy.value) return false
+  if (previous === 'readers' && !(await canDiscard(readersDirty.value))) return false
+  cancelRevision()
+  const request = startPanelRequest()
+  switching.value = true
+  try {
+    // Keep the visible tab intact until the destination has data or an error.
+    if (next === 'history') await loadHistory(request)
+    if (next === 'readers') await loadReaders(request)
+    if (request.signal.aborted || request !== panelRequest || !selected.value || busy.value) return false
+    if (next === 'readers' && (!selected.value.can_write || selected.value.deleted_at)) return false
+    if (!await fadeOut()) return false
+    if (previous === 'readers') readers.value = [...savedReaders.value]
+    selectedRevision.value = undefined
+    return true
+  } finally {
+    if (request === panelRequest) switching.value = false
+  }
+}
+
+async function loadHistory(request = startPanelRequest()) {
   if (!selected.value) return
-  const request = new AbortController()
-  panelRequest = request
-  panelLoading.value = true
-  panelError.value = ''
+  historyLoading.value = true
+  historyError.value = ''
   history.value = []
   try {
     const result = await memoryApi.history(selected.value.id, request.signal)
-    if (!disposed && request === panelRequest) history.value = result.items
+    if (!disposed && request === panelRequest && !request.signal.aborted) history.value = result.items
   } catch (cause) {
     if (request.signal.aborted || request !== panelRequest) return
-    panelError.value = formError(cause, tr('memory.memoryList.liShiVersionLoadFailed'))
+    historyError.value = formError(cause, tr('memory.memoryList.liShiVersionLoadFailed'))
     invalidate(cause)
   } finally {
-    if (request === panelRequest) panelLoading.value = false
+    if (request === panelRequest) historyLoading.value = false
   }
 }
 
 async function viewRevision(revision: MemoryRevision) {
+  if (revision.version === selectedRevision.value?.version) cancelRevision()
+  else if (selectedRevision.value && !await fadeRevision()) return
   selectedRevision.value = revision
   await nextTick()
   if (window.matchMedia('(max-width: 1024px)').matches) {
-    revisionContent.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    // The outgoing snapshot stays at its original screen coordinates.
+    await waitForCrossfade()
+    if (!opened.value || tab.value !== 'history' || selectedRevision.value?.version !== revision.version) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    revisionContent.value?.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' })
   }
 }
 
-async function loadReaders() {
+async function loadReaders(request = startPanelRequest()) {
   if (!selected.value) return
   readersSaved.value = false
   const id = selected.value.id
-  panelRequest?.abort()
-  const request = new AbortController()
-  panelRequest = request
   panelLoading.value = true
   panelError.value = ''
   readerUsers.value = []
@@ -389,7 +425,7 @@ async function restore(revision?: MemoryRevision) {
 
 <template>
   <div class="oc-collection">
-    <div class="oc-toolbar oc-list-toolbar">
+    <div class="oc-toolbar oc-list-toolbar" :inert="hostsLoading">
       <el-input v-model="search" :placeholder="tr('memory.memoryList.searchContent')" clearable class="oc-search" @keyup.enter="refresh()">
         <template #prefix><AppIcon name="search" :size="16" /></template>
       </el-input>
@@ -416,7 +452,7 @@ async function restore(revision?: MemoryRevision) {
       @retry="refresh()"
       @clear="search = ''"
     >
-      <el-table v-responsive-table class="oc-list-surface" v-loading="loading" :data="items" row-key="id" @row-click="open">
+      <el-table ref="listTable" v-responsive-table class="oc-list-surface" v-loading="loading" :data="items" row-key="id" @row-click="open">
         <el-table-column class-name="oc-mobile-primary" :label="tr('memory.entry.content')" min-width="300">
           <template #default="{ row }">
             <button class="memory-summary" @click.stop="open(row)">{{ row.content }}</button>
@@ -485,17 +521,24 @@ async function restore(revision?: MemoryRevision) {
       @retry="detailId && open({ id: detailId })"
     >
       <template v-if="selected">
-        <el-tabs v-model="tab" :before-leave="changeTab">
-          <el-tab-pane :label="tr('memory.memoryList.content')" name="content">
+        <el-tabs v-model="tab" :before-leave="changeTab" :aria-busy="switching" @tab-click="cancelTabChange">
+          <el-tab-pane
+            v-reveal:content.change="{ key: tab, ready: tab === 'content' }"
+            :label="tr('memory.memoryList.content')" name="content"
+          >
             <MemoryEntryContent :entry="selected" :host-names="hostNames" />
           </el-tab-pane>
-          <el-tab-pane :label="tr('memory.memoryList.liShiVersion')" name="history">
+          <el-tab-pane
+            v-reveal:content.change="{ key: tab, ready: tab === 'history' && !historyLoading }"
+            :inert="switching"
+            :label="tr('memory.memoryList.liShiVersion')" name="history"
+          >
             <CollectionState
-              :loading="panelLoading"
-              :error="panelError"
+              :loading="historyLoading"
+              :error="historyError"
               :count="history.length"
               :empty-text="tr('memory.memoryList.zanWuLiShiVersion')"
-              @retry="loadHistory"
+              @retry="loadHistory()"
             >
               <el-table
                 v-responsive-table
@@ -522,7 +565,12 @@ async function restore(revision?: MemoryRevision) {
                   </template>
                 </el-table-column>
               </el-table>
-              <div v-if="selectedRevision" ref="revisionContent" class="revision-content">
+              <div
+                v-if="selectedRevision"
+                ref="revisionContent"
+                v-revision:content="{ key: selectedRevision.version }"
+                class="revision-content"
+              >
                 <MemoryEntryContent :entry="selectedRevision.entry" :host-names="hostNames" />
                 <el-button
                   v-if="selected.can_write && selectedRevision.version !== selected.version"
@@ -535,6 +583,8 @@ async function restore(revision?: MemoryRevision) {
           </el-tab-pane>
           <el-tab-pane
             v-if="kind === 'environment' && selected.can_write && !selected.deleted_at"
+            v-reveal:content.change="{ key: tab, ready: tab === 'readers' && !panelLoading }"
+            :inert="switching"
             :label="tr('memory.memoryList.gongXiangUser')"
             name="readers"
           >
@@ -545,7 +595,7 @@ async function restore(revision?: MemoryRevision) {
               :error="!readersReady ? panelError : ''"
               :count="readerUsers.length"
               :empty-text="tr('memory.memoryList.zanWuPuTongUser')"
-              @retry="loadReaders"
+              @retry="loadReaders()"
             >
               <el-form label-position="top" :disabled="busy || panelLoading">
                 <el-form-item :label="tr('memory.memoryList.yunXuReadDeUser')">
@@ -578,7 +628,7 @@ async function restore(revision?: MemoryRevision) {
           v-if="selected?.can_write && !selected.deleted_at"
           link
           type="danger"
-          :disabled="busy || !!detailError"
+          :disabled="busy || switching || !!detailError"
           @click="remove"
         >{{ tr('memory.memoryList.delete') }}</el-button>
         <span class="footer-spacer" />
@@ -587,10 +637,10 @@ async function restore(revision?: MemoryRevision) {
           v-if="selected?.can_write && selected.deleted_at"
           type="primary"
           :loading="busy"
-          :disabled="!!detailError"
+          :disabled="switching || !!detailError"
           @click="restore()"
         >{{ tr('memory.memoryList.restoreMemory') }}</el-button>
-        <el-button v-else-if="selected?.can_write" type="primary" :disabled="busy || !!detailError" @click="edit">{{ tr('memory.memoryList.edit') }}</el-button>
+        <el-button v-else-if="selected?.can_write" type="primary" :disabled="busy || switching || !!detailError" @click="edit">{{ tr('memory.memoryList.edit') }}</el-button>
       </div>
     </template>
   </el-drawer>
