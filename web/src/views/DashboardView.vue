@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { useReveal } from '@/directives/reveal'
 import { locale, tr } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { hostApi } from '@/apis/hosts'
-import { alertsApi, type AlertEvent } from '@/apis/alerts'
+import type { AlertEvent } from '@/apis/alerts'
+import { dashboardAlerts, matchesMonitor, monitorPanel, monitorState, useMonitorCard, type AssetState } from '@/composables/useMonitorTransition'
 import { dashboardApi, type DashboardStorage, type DashboardTraffic } from '@/apis/dashboard'
 import type { Host } from '@/apis/types'
 import { formatNetworkRates, isNetworkRate } from '@/networkRates'
@@ -16,16 +18,22 @@ import DashboardAssetStatus from '@/components/DashboardAssetStatus.vue'
 import DashboardStorageCard from '@/components/DashboardStorage.vue'
 import DashboardTrafficCards from '@/components/DashboardTraffic.vue'
 
-type AssetState = 'healthy' | 'alerting' | 'offline'
-
+const dashboard = useTemplateRef<HTMLElement>('dashboard')
+const monitor = useMonitorCard()
+const initial = monitor?.take()
+const restore = initial?.restore
+let firstHosts = initial?.hosts
+let firstAlerts = initial?.alerts
 const hosts = ref<Host[]>([])
-const search = ref('')
-const statusFilter = ref<AssetState>()
+const search = ref(restore?.search ?? '')
+const statusFilter = ref(restore?.status)
+const selectedStatus = ref(restore?.status)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const alertItems = shallowRef<AlertEvent[]>()
 const alertsFailed = ref(false)
 const alertHosts = shallowRef<Set<string>>()
 const activeHostsFailed = ref(false)
-const requests = new AbortController()
+const requests = initial?.controller ?? new AbortController()
 let alertTimer: ReturnType<typeof setTimeout> | undefined
 const loading = ref(true)
 const failed = ref(false)
@@ -42,8 +50,8 @@ const assetStates = computed(() => {
   const counts = { healthy: 0, alerting: 0, offline: 0 }
   const byHost = new Map<string, AssetState>()
   for (const host of deployed.value) {
-    if (host.online && !alertHosts.value) continue
-    const status = !host.online ? 'offline' : alertHosts.value?.has(host.host_id) ? 'alerting' : 'healthy'
+    const status = monitorState(host, alertHosts.value)
+    if (!status) continue
     byHost.set(host.host_id, status)
     counts[status]++
   }
@@ -73,10 +81,7 @@ const traffic = computed(() => {
 })
 const filtered = computed(() =>
   deployed.value
-    .filter((host) =>
-      `${host.name} ${host.address}`.toLowerCase().includes(search.value.toLowerCase()),
-    )
-    .filter(host => !statusFilter.value || assetStates.value.byHost.get(host.host_id) === statusFilter.value)
+    .filter(host => matchesMonitor(host, search.value, statusFilter.value, assetStates.value.byHost.get(host.host_id)))
     .sort((a, b) => rank(a) - rank(b))
     .map(host => {
       const system = host.latest_metric?.details?.system
@@ -99,10 +104,9 @@ function shareRefresh(load: () => Promise<void>) {
 }
 
 const refreshAlerts = shareRefresh(async () => {
-  const [events, active] = await Promise.allSettled([
-    alertsApi.events({ state: 'active', limit: 3 }, requests.signal),
-    alertsApi.activeHostIDs(requests.signal),
-  ])
+  const result = firstAlerts ?? dashboardAlerts(requests.signal)
+  firstAlerts = undefined
+  const [events, active] = await result
   if (requests.signal.aborted) return
   alertsFailed.value = events.status === 'rejected'
   alertItems.value = events.status === 'fulfilled' ? events.value.items : undefined
@@ -112,7 +116,9 @@ const refreshAlerts = shareRefresh(async () => {
 
 const refreshHosts = shareRefresh(async () => {
   try {
-    const result = await hostApi.list(requests.signal)
+    const request = firstHosts ?? hostApi.list(requests.signal)
+    firstHosts = undefined
+    const result = await request
     if (requests.signal.aborted) return
     hosts.value = result
     failed.value = false
@@ -154,8 +160,13 @@ function retryDashboard() {
   return Promise.all([refreshHosts(), refreshAlerts(), refreshTraffic(), refreshStorage()])
 }
 
-function filterStatus(status: AssetState) {
-  statusFilter.value = statusFilter.value === status ? undefined : status
+async function filterStatus(status?: AssetState) {
+  const next = selectedStatus.value === status ? undefined : status
+  selectedStatus.value = next
+  if (next === statusFilter.value) cancelFade()
+  else if (!await fadeOut()) return
+  if (status === undefined) search.value = ''
+  statusFilter.value = next
 }
 
 async function poll() {
@@ -168,8 +179,20 @@ async function pollAlerts() {
   if (!requests.signal.aborted) alertTimer = setTimeout(pollAlerts, 30000)
 }
 onMounted(() => {
-  void poll()
-  void pollAlerts()
+  const loaded = Promise.all([poll(), pollAlerts()])
+  const main = dashboard.value?.closest('.app-main')
+  if (restore && main) {
+    // Anchor to the card even if the list reordered. Never override user input
+    // while a slow refresh is still in flight.
+    const scroll = main.scrollTop
+    void loaded.then(async () => {
+      await nextTick()
+      if (requests.signal.aborted || main.scrollTop !== scroll ||
+          search.value !== restore.search || selectedStatus.value !== restore.status) return
+      const card = monitorPanel(main, restore.id)
+      if (card) main.scrollTop += card.getBoundingClientRect().top - main.getBoundingClientRect().top - restore.offset
+    })
+  }
   void refreshTraffic()
   void refreshStorage()
   trafficTimer = setInterval(refreshTraffic, 60000)
@@ -183,7 +206,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="oc-page dashboard">
+  <section ref="dashboard" class="oc-page dashboard">
     <el-alert
       v-if="failed && updated"
       :title="tr('monitoring.dashboardView.refreshFailedXianShiShangCiShuJu', { updated: updated.toLocaleTimeString(locale) })"
@@ -196,7 +219,7 @@ onUnmounted(() => {
         class="overview-metric"
         :counts="assetStatus"
         :failed="failed || (online.length > 0 && activeHostsFailed)"
-        :selected="statusFilter"
+        :selected="selectedStatus"
         @select="filterStatus"
       />
       <section class="overview-metric overview-cpu">
@@ -223,7 +246,7 @@ onUnmounted(() => {
       </section>
     </div>
 
-    <div class="dashboard-columns">
+    <div class="dashboard-columns dashboard-traffic">
       <DashboardTrafficCards :history="trafficHistory" :hosts="hosts" :failed="trafficFailed" />
     </div>
     <div class="dashboard-columns">
@@ -275,6 +298,7 @@ onUnmounted(() => {
         </el-input>
       </header>
       <CollectionState
+        v-reveal:content.change="{ key: statusFilter }"
         :clear-label="tr('monitoring.dashboardView.qingChuShaiXuan')"
         :loading="loading"
         :error="failed && !updated ? tr('monitoring.dashboardView.monitoringLoadFailed') : ''"
@@ -282,13 +306,15 @@ onUnmounted(() => {
         :searching="!!search || statusFilter !== undefined"
         :empty-text="tr('monitoring.dashboardView.zanWuKeJianAsset')"
         @retry="retryDashboard"
-        @clear="search = ''; statusFilter = undefined"
+        @clear="filterStatus()"
       >
         <div v-loading="loading" class="monitor-grid">
           <RouterLink
             v-for="{ host, rates, address, platform, architecture } in filtered"
             :key="host.host_id"
             :to="`/monitoring/${host.host_id}`"
+            :data-monitor-id="host.host_id"
+            @click.capture="monitor?.select($event, host.host_id, search, statusFilter)"
             :aria-label="tr('monitoring.dashboardView.chaKanMonitoringXiangQing', { name: host.name, description: tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') })"
             :title="tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline')"
             :class="['monitor-card', { stale: !host.online, 'no-sample': !host.latest_metric }]"
@@ -456,7 +482,14 @@ onUnmounted(() => {
 .dashboard-columns {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr);
+  /* Reserve the alert preview and storage rows even when stacked. */
+  grid-auto-rows: minmax(160px, auto);
   gap: 16px;
+}
+
+.dashboard-traffic {
+  /* Chart with axes and legend, or five ranked hosts. */
+  grid-auto-rows: minmax(328px, auto);
 }
 
 .dashboard-alerts {
@@ -655,6 +688,8 @@ onUnmounted(() => {
 
 .monitor-name {
   display: block;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -799,6 +834,11 @@ onUnmounted(() => {
 }
 
 @media (max-width: 600px) {
+  .dashboard-traffic {
+    /* The ranking uses larger touch targets on narrow screens. */
+    grid-template-rows: minmax(328px, auto) minmax(360px, auto);
+  }
+
   .overview-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

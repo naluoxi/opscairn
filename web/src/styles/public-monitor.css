@@ -7,8 +7,12 @@
 }
 
 .public-monitor.with-wallpaper {
-  --board-panel: rgb(255 255 255 / 95%);
   isolation: isolate;
+}
+
+.public-monitor.with-wallpaper,
+:root.oc-crossfade:has(.public-monitor.with-wallpaper) {
+  --board-panel: rgb(255 255 255 / 95%);
 }
 
 :where(.public-monitor) .public-wallpaper {
@@ -86,6 +90,11 @@
 
 :where(.public-monitor) .public-body {
   padding-bottom: 48px;
+}
+
+:where(.public-monitor) .public-body[aria-busy="true"] :is(a, button),
+:where(.public-monitor) .trend-grid[aria-busy="true"] {
+  cursor: progress;
 }
 
 :where(.public-monitor) .board-hero {
@@ -269,6 +278,12 @@
 :where(.public-monitor) .node-heading .oc-cell-icon,
 :where(.public-monitor) .node-identity .oc-cell-icon {
   flex: none;
+}
+
+:where(.public-monitor) .node-identity .oc-cell-icon {
+  width: 40px;
+  height: 40px;
+  --host-icon-size: 28px;
 }
 
 :where(.public-monitor) .node-state {
@@ -512,6 +527,11 @@
   min-width: 0;
 }
 
+/* Reserve the responsive plot dimensions before the first samples arrive. */
+:where(.public-monitor) .awaiting-history :is(.chart-plot, .network-history-note) {
+  visibility: hidden;
+}
+
 :where(.public-monitor) .trend-panel .chart-header {
   margin: 0;
 }
@@ -743,10 +763,14 @@
     font-weight: 600;
   }
   :where(.public-monitor) .trend-grid {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Keep inactive plots measured at the same width when switching metrics. */
+  :where(.public-monitor) .trend-panel {
+    grid-area: 1 / 1;
   }
   :where(.public-monitor) .trend-panel:not(.active) {
-    display: none;
+    visibility: hidden;
   }
 }
 
@@ -761,6 +785,129 @@
   :where(.public-monitor) .detail-network th,
   :where(.public-monitor) .detail-network tbody td {
     font-size: 12px;
+  }
+}
+
+/* Only the metrics bar inherits the card surface. The identity travels above it. */
+.public-card[data-oc-shared],
+[data-oc-shared] .detail-metrics {
+  view-transition-name: oc-public-panel;
+  background: transparent;
+  border-color: transparent;
+  transition: none;
+}
+
+[data-oc-shared] .detail-hero { view-transition-name: oc-public-hero; }
+[data-public-node][data-oc-shared] .host-icon { view-transition-name: oc-public-icon; }
+[data-public-node][data-oc-shared] :is(h1, h3) { view-transition-name: oc-public-name; }
+[data-oc-shared] .node-state { view-transition-name: oc-public-state; }
+[data-oc-shared] [data-public-metric="cpu"] { view-transition-name: oc-public-cpu; }
+[data-oc-shared] [data-public-metric="memory"] { view-transition-name: oc-public-memory; }
+[data-oc-shared] [data-public-metric="disk"] { view-transition-name: oc-public-disk; }
+
+::view-transition-group(oc-public-panel),
+::view-transition-group(oc-public-icon),
+::view-transition-group(oc-public-name),
+::view-transition-group(oc-public-state),
+::view-transition-group(oc-public-cpu),
+::view-transition-group(oc-public-memory),
+::view-transition-group(oc-public-disk) {
+  z-index: 2;
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-group(oc-public-panel) {
+  z-index: 1;
+  overflow: clip;
+  border-radius: var(--oc-radius-dialog);
+  background: var(--board-panel, var(--oc-surface));
+  box-shadow: inset 0 0 0 1px var(--oc-border);
+}
+
+/* Keep the back link and system facts out of the title's path. */
+::view-transition-group(oc-public-hero) {
+  animation: none;
+}
+
+::view-transition-old(oc-public-hero) {
+  animation-duration: 60ms;
+  animation-fill-mode: both;
+}
+
+::view-transition-new(oc-public-hero) {
+  animation-duration: 140ms;
+  animation-delay: 220ms;
+  animation-fill-mode: both;
+}
+
+::view-transition-old(oc-public-name),
+::view-transition-new(oc-public-name),
+::view-transition-old(oc-public-state),
+::view-transition-new(oc-public-state) {
+  animation-duration: 120ms;
+}
+
+::view-transition-image-pair(oc-public-cpu),
+::view-transition-image-pair(oc-public-memory),
+::view-transition-image-pair(oc-public-disk) {
+  overflow: clip;
+}
+
+/* Keep the readings at their natural size. Percentages give way to capacity
+   values as the columns reach their destinations, including the two-row grid. */
+::view-transition-old(oc-public-panel),
+::view-transition-new(oc-public-panel),
+::view-transition-old(oc-public-cpu),
+::view-transition-new(oc-public-cpu),
+::view-transition-old(oc-public-memory),
+::view-transition-new(oc-public-memory),
+::view-transition-old(oc-public-disk),
+::view-transition-new(oc-public-disk) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+  animation-duration: 80ms;
+  animation-delay: 70ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0.8, 1);
+  animation-fill-mode: both;
+}
+
+::view-transition-old(oc-public-panel) {
+  animation-duration: 120ms;
+  animation-delay: 0ms;
+}
+
+::view-transition-new(oc-public-panel) {
+  animation-duration: 120ms;
+  animation-delay: 240ms;
+}
+
+/* On return, clear the network and long capacity values before the columns shrink. */
+:root:has(.public-card[data-oc-shared])::view-transition-old(oc-public-panel) {
+  animation-duration: 60ms;
+}
+
+:root:has(.public-card[data-oc-shared])::view-transition-old(oc-public-memory),
+:root:has(.public-card[data-oc-shared])::view-transition-old(oc-public-disk) {
+  animation-delay: 0ms;
+}
+
+:root:has(.public-card[data-oc-shared])::view-transition-new(oc-public-memory),
+:root:has(.public-card[data-oc-shared])::view-transition-new(oc-public-disk) {
+  animation-delay: 25ms;
+}
+
+/* In the two-row detail grid, route the lower row below the CPU bar. */
+@media (max-width: 1100px) {
+  ::view-transition-image-pair(oc-public-memory),
+  ::view-transition-image-pair(oc-public-disk) {
+    animation: oc-public-capacity 380ms linear both;
+  }
+
+  @keyframes oc-public-capacity {
+    0%, 90%, 100% { translate: 0 0; }
+    23% { translate: 0 20px; }
   }
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import SegmentedControl from '@/components/SegmentedControl.vue'
+import { useReveal } from '@/directives/reveal'
 import { tr } from '@/i18n'
 import * as consoleRuntime from '@/consoleRuntime'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -32,7 +33,11 @@ function monitoringLink(event: AlertEvent) {
 }
 const { user } = useAuth()
 const canManage = computed(() => user.value?.role === 'admin' && user.value.id !== '0')
-const state = ref<AlertState>('active')
+const route = useRoute()
+const state = ref<AlertState>(typeof route.query.event === 'string' ? 'all' : 'active')
+const displayedState = ref(state.value)
+const changingState = computed(() => state.value !== displayedState.value)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const hostId = ref('')
 const kind = ref('')
 const settingsOpen = ref(false)
@@ -50,11 +55,14 @@ let disposed = false
 
 async function load() {
   listing?.abort()
+  cancelFade()
   const controller = new AbortController()
   listing = controller
   loading.value = true
-  error.value = ''
-  items.value = []
+  if (!changingState.value) {
+    error.value = ''
+    items.value = []
+  }
   selected.value = undefined
   try {
     const [page, visibleHosts] = await Promise.all([
@@ -62,16 +70,22 @@ async function load() {
       hostApi.list(controller.signal),
     ])
     if (disposed || listing !== controller) return
+    if (changingState.value && !await fadeOut()) return
+    error.value = ''
     items.value = page.items
     nextBefore.value = page.next_before_id
     hosts.value = visibleHosts
   } catch (cause) {
     if (controller.signal.aborted || listing !== controller) return
+    items.value = []
     error.value = formError(cause, tr('alerts.alertsView.alertJiLuLoadFailed'))
     hosts.value = []
     nextBefore.value = null
   } finally {
-    if (listing === controller) loading.value = false
+    if (listing === controller) {
+      displayedState.value = state.value
+      loading.value = false
+    }
   }
 }
 
@@ -102,11 +116,9 @@ function next() {
   void load()
 }
 
-const route = useRoute()
 const linkedEventError = ref('')
 onMounted(async () => {
   const id = route.query.event
-  if (typeof id === 'string') state.value = 'all'
   await load()
   const controller = listing
   if (typeof id !== 'string' || !controller || controller.signal.aborted || disposed) return
@@ -165,12 +177,15 @@ onBeforeUnmount(() => {
         <RouterLink v-if="canManage" to="/settings/alerts" class="oc-text-link">{{ tr('alerts.alertsView.alertSettings') }}</RouterLink>
       </div>
     </div>
-    <CollectionState :clear-label="tr('alerts.alertsView.qingChuShaiXuan')"
-      :loading="loading"
+    <CollectionState
+      v-reveal:content.change="{ key: displayedState }"
+      :clear-label="tr('alerts.alertsView.qingChuShaiXuan')"
+      :loading="loading && !changingState"
+      :inert="changingState"
       :error="error"
       :count="items.length"
       :searching="Boolean(hostId || kind)"
-      :empty-text="state === 'active' ? tr('alerts.alertsView.zanWuJinXingZhongDeAlert') : tr('alerts.alertsView.zanWuAlertJiLu')"
+      :empty-text="displayedState === 'active' ? tr('alerts.alertsView.zanWuJinXingZhongDeAlert') : tr('alerts.alertsView.zanWuAlertJiLu')"
       @retry="load"
       @clear="reset"
     >
@@ -191,7 +206,7 @@ onBeforeUnmount(() => {
           </div>
         </li>
       </ul>
-      <el-table v-else v-responsive-table class="oc-list-surface" v-loading="loading" :data="items" row-key="id" :aria-label="tr('alerts.alertsView.alertJiLu')">
+      <el-table v-else v-responsive-table class="oc-list-surface" :data="items" row-key="id" :aria-label="tr('alerts.alertsView.alertJiLu')">
         <el-table-column class-name="oc-mobile-primary" :label="tr('alerts.alertsView.asset')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <RouterLink :to="monitoringLink(row)" class="oc-text-link">{{ row.host_name }}</RouterLink>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { tr } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
+import { useReveal } from '@/directives/reveal'
+import { useMonitorCard } from '@/composables/useMonitorTransition'
 import * as consoleRuntime from '@/consoleRuntime'
 import { hostApi } from '@/apis/hosts'
 import { bytes, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
@@ -11,15 +13,23 @@ import type { Host } from '@/apis/types'
 import MetricChart from '@/components/MetricChart.vue'
 import NetworkHistoryChart from '@/components/NetworkHistoryChart.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import HostIcon from '@/components/HostIcon.vue'
 import DiskHealth from '@/components/DiskHealth.vue'
 
 const route = useRoute()
+const detail = useTemplateRef<HTMLElement>('detail')
+const initial = useMonitorCard()?.take()
+const requests = initial?.controller ?? new AbortController()
+let firstHosts = initial?.hosts
 const host = ref<Host>()
 const loading = ref(true)
 const failed = ref(false)
 const historyLoading = ref(false)
 const historyFailed = ref(false)
 const range = ref(1)
+const displayedRange = ref(range.value)
+const { vReveal, fadeOut, cancelFade } = useReveal()
+let historyRequest = 0
 const points = ref<HistoryPoint[]>([])
 const activeSample = shallowRef<HistoryPoint>()
 const historyCharts = ref<HTMLElement>()
@@ -56,7 +66,9 @@ const loads = [
 
 async function refresh() {
   try {
-    host.value = (await hostApi.list()).find((item) => item.host_id === route.params.hostId)
+    const request = firstHosts ?? hostApi.list(requests.signal)
+    firstHosts = undefined
+    host.value = (await request).find((item) => item.host_id === route.params.hostId)
     failed.value = !host.value
   } catch {
     failed.value = true
@@ -66,27 +78,31 @@ async function refresh() {
 }
 
 async function loadHistory() {
+  const request = ++historyRequest
+  const hours = range.value
+  cancelFade()
   activeSample.value = undefined
   historyLoading.value = true
   historyFailed.value = false
   const until = Date.now()
-  const from = until - range.value * 3600000
+  const from = until - hours * 3600000
   try {
-    points.value = (
-      await monitoringApi.history(
-        String(route.params.hostId),
-        new Date(from),
-        new Date(until),
-      )
-    ).points
+    const result = await monitoringApi.history(String(route.params.hostId), new Date(from), new Date(until))
+    if (stopped || request !== historyRequest) return
+    if (hours !== displayedRange.value && !await fadeOut()) return
+    points.value = result.points
+    displayedRange.value = hours
     start.value = from
     end.value = until
   } catch {
+    if (stopped || request !== historyRequest) return
     points.value = []
     historyFailed.value = true
   } finally {
-    activeSample.value = undefined
-    historyLoading.value = false
+    if (request === historyRequest) {
+      activeSample.value = undefined
+      historyLoading.value = false
+    }
   }
 }
 
@@ -101,6 +117,8 @@ async function poll() {
   if (!stopped) timer = setTimeout(poll, 3000)
 }
 onMounted(() => {
+  const main = detail.value?.closest('.app-main')
+  if (main) main.scrollTop = 0
   document.addEventListener('pointerdown', dismissHistorySample, { passive: true })
   void poll()
   void loadHistory()
@@ -108,17 +126,19 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('pointerdown', dismissHistorySample)
   stopped = true
+  requests.abort()
   clearTimeout(timer)
 })
 </script>
 
 <template>
-  <section v-loading="loading" class="oc-page">
-    <header class="oc-page-header">
-      <div>
-        <h2 v-if="host?.name" class="monitor-host-title">{{ host.name }}</h2>
+  <section ref="detail" v-loading="loading" :aria-busy="loading" class="oc-page monitor-detail">
+    <header v-if="host" class="oc-page-header oc-panel monitor-heading" :data-monitor-id="host.host_id">
+      <div class="oc-cell-identity">
+        <HostIcon :icon-key="host.icon_key" framed />
+        <h2 class="monitor-host-title">{{ host.name }}</h2>
       </div>
-      <consoleRuntime.HostMonitoringActions v-if="consoleRuntime.HostMonitoringActions && host" :host="host" />
+      <consoleRuntime.HostMonitoringActions v-if="consoleRuntime.HostMonitoringActions" :host="host" />
     </header>
     <el-alert
       v-if="failed"
@@ -247,36 +267,38 @@ onUnmounted(() => {
           {{ tr('monitoring.monitoringView.refreshLiShi') }}
         </el-button>
       </div>
-      <el-alert
-        v-if="historyFailed"
-        :title="tr('monitoring.monitoringView.liShiShuJuLoadFailedQingZhongShi')"
-        type="error"
-        :closable="false"
-      />
-      <p v-else-if="!points.length" class="history-empty" role="status">
-        {{ historyLoading ? tr('monitoring.monitoringView.ongoingReadLiShiCaiYang') : tr('monitoring.monitoringView.ciTimeDuanZanWuCaiYang') }}
-      </p>
-      <div v-else ref="historyCharts">
-        <div v-loading="historyLoading" class="oc-panel data-panel">
-          <MetricChart v-model:sample="activeSample" detail :points="points" :series="resources" :start="start" :end="end" percent />
-        </div>
-        <div v-loading="historyLoading" class="oc-panel data-panel">
-          <MetricChart v-model:sample="activeSample" detail :points="points" :series="loads" :start="start" :end="end" />
-        </div>
-        <div v-loading="historyLoading" class="oc-panel data-panel">
-          <NetworkHistoryChart
-            v-if="networkChart.points.length"
-            v-model:sample="activeSample"
-            :chart="networkChart"
-            detail
-            :rate-series="[
-              { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: 'var(--oc-network-upload)' },
-              { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: 'var(--oc-network-download)' },
-            ]"
-            :start="start"
-            :end="end"
-          />
-          <p v-else class="oc-collection-state">{{ tr('monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang') }}</p>
+      <div v-reveal:content.change="{ key: displayedRange }" class="history-content" :aria-busy="historyLoading">
+        <el-alert
+          v-if="historyFailed"
+          :title="tr('monitoring.monitoringView.liShiShuJuLoadFailedQingZhongShi')"
+          type="error"
+          :closable="false"
+        />
+        <p v-else-if="!points.length" class="history-empty" role="status">
+          {{ historyLoading && range === displayedRange ? tr('monitoring.monitoringView.ongoingReadLiShiCaiYang') : tr('monitoring.monitoringView.ciTimeDuanZanWuCaiYang') }}
+        </p>
+        <div v-else ref="historyCharts">
+          <div class="oc-panel data-panel">
+            <MetricChart v-model:sample="activeSample" detail :points="points" :series="resources" :start="start" :end="end" percent />
+          </div>
+          <div class="oc-panel data-panel">
+            <MetricChart v-model:sample="activeSample" detail :points="points" :series="loads" :start="start" :end="end" />
+          </div>
+          <div class="oc-panel data-panel">
+            <NetworkHistoryChart
+              v-if="networkChart.points.length"
+              v-model:sample="activeSample"
+              :chart="networkChart"
+              detail
+              :rate-series="[
+                { key: 'net_uplink_send', name: tr('monitoring.monitoringView.shangLianFaSong'), color: 'var(--oc-network-upload)' },
+                { key: 'net_uplink_recv', name: tr('monitoring.monitoringView.shangLianJieShou'), color: 'var(--oc-network-download)' },
+              ]"
+              :start="start"
+              :end="end"
+            />
+            <p v-else class="oc-collection-state">{{ tr('monitoring.monitoringView.ciShiDuanZanWuYiLianCaiYang') }}</p>
+          </div>
         </div>
       </div>
       <div v-if="host.latest_metric" class="oc-panel data-panel">
@@ -339,9 +361,29 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.monitor-detail[aria-busy="true"] {
+  min-height: 96px;
+}
+
+.monitor-heading {
+  padding: 16px 20px;
+}
+
+.monitor-heading .oc-cell-identity {
+  min-width: 0;
+  gap: 10px;
+}
+
+.monitor-heading .host-icon {
+  width: 38px;
+  height: 38px;
+  --host-icon-size: 27px;
+}
+
 .monitor-host-title {
-  margin: 0;
   font-size: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .detail-grid {
   display: grid;

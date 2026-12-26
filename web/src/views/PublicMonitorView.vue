@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchEffect } from 'vue'
+import { useReveal } from '@/directives/reveal'
+import { RouterLink } from 'vue-router'
 import { locale, tr } from '@/i18n'
-import {
-  publicMonitorApi,
-  type MonitorWallpapers,
-  type PublicBoard,
-  type PublicNodeDetail,
-} from '@/apis/publicMonitor'
+import { publicMonitorApi } from '@/apis/publicMonitor'
 import { bytes } from '@/apis/monitoring'
 import { formatNetworkRates } from '@/networkRates'
 import { reportTime } from '@/publicMonitorMetrics'
@@ -20,31 +16,62 @@ import PublicNodeCard from '@/components/PublicNodeCard.vue'
 import PublicMonitorTrends from '@/components/PublicMonitorTrends.vue'
 import '@/styles/public-monitor.css'
 
-const route = useRoute()
-const key = computed(() => String(route.params.key || ''))
-const {
-  value: board,
-  updated,
-  error,
-  refresh,
-} = usePublicMonitorPoll<PublicBoard | { node: PublicNodeDetail; wallpapers: MonitorWallpapers }>(
-  () => key.value,
-  async (signal) => {
-    if (!key.value) return publicMonitorApi.overview(signal)
-    return publicMonitorApi.detail(key.value, signal)
-  },
-  3000,
-)
+const { vReveal, fadeOut, cancelFade } = useReveal()
+const body = useTemplateRef<HTMLElement>('body')
+const topbar = useTemplateRef<HTMLElement>('topbar')
+let origin: { key: string; top: number; scroll: number } | undefined
+
+function nodePanel(id: string) {
+  return body.value?.querySelector<HTMLElement>(`[data-public-node="${CSS.escape(id)}"]`) ?? undefined
+}
+
+function fadeBoard(sharedKey?: string) {
+  if (!sharedKey || (key.value && origin?.key !== sharedKey)) return fadeOut()
+  return fadeOut(true, () => {
+    const panel = nodePanel(sharedKey)
+    const box = panel?.getBoundingClientRect()
+    const header = topbar.value?.getBoundingClientRect().bottom ?? 0
+    if (box && box.bottom > header && box.top < window.innerHeight) return panel
+  })
+}
+
+const { key, navigating, hidden, value: board, updated, error, refresh } = usePublicMonitorPoll(fadeBoard, cancelFade)
 const node = computed(() => (board.value && 'node' in board.value ? board.value.node : undefined))
 const overview = computed(() => (board.value && 'nodes' in board.value ? board.value : undefined))
 const liveRates = computed(() => formatNetworkRates(overview.value?.totals))
+watch(key, async (current, previous) => {
+  if (!previous) {
+    const box = nodePanel(current)?.getBoundingClientRect()
+    origin = box && { key: current, top: box.top, scroll: window.scrollY }
+  }
+  await nextTick()
+  if (current) return window.scrollTo(0, 0)
+  // Anchor to the same node even if the list reorders or the grid reflows.
+  const box = nodePanel(previous)?.getBoundingClientRect()
+  if (origin && origin.key === previous && box) {
+    const top = Math.min(origin.top, window.innerHeight - box.height)
+    window.scrollTo(0, window.scrollY + box.top - top)
+  } else {
+    window.scrollTo(0, origin?.scroll ?? 0)
+  }
+  origin = undefined
+})
+
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)
 function updateViewport() {
   mobile.value = mobileMedia.matches
 }
-onMounted(() => mobileMedia.addEventListener('change', updateViewport))
-onBeforeUnmount(() => mobileMedia.removeEventListener('change', updateViewport))
+const previousRestoration = window.history.scrollRestoration
+onMounted(() => {
+  // Back must not scroll the outgoing detail while the overview is still loading.
+  window.history.scrollRestoration = 'manual'
+  mobileMedia.addEventListener('change', updateViewport)
+})
+onBeforeUnmount(() => {
+  window.history.scrollRestoration = previousRestoration
+  mobileMedia.removeEventListener('change', updateViewport)
+})
 const wallpaper = computed(() => {
   const id = board.value?.wallpapers[mobile.value ? 'mobile' : 'desktop']
   return id ? publicMonitorApi.wallpaper(id) : undefined
@@ -67,7 +94,7 @@ watchEffect(() => {
 
 <template>
   <div class="public-monitor" :class="{ 'with-wallpaper': wallpaper }">
-    <header class="public-topbar">
+    <header ref="topbar" class="public-topbar">
       <div class="public-width">
         <RouterLink to="/status" class="public-brand" aria-label="OpsCairn"><BrandLogo /></RouterLink>
         <span class="public-title">{{ tr('monitoring.public.title') }}</span>
@@ -81,7 +108,12 @@ watchEffect(() => {
     <div v-if="wallpaper" class="public-wallpaper" aria-hidden="true">
       <img :src="wallpaper" alt="" />
     </div>
-    <main class="public-width public-body">
+    <main
+      ref="body"
+      v-reveal:page="{ key, ready: !!board || !!error }"
+      class="public-width public-body"
+      :aria-busy="navigating || (!board && !error)"
+    >
       <div v-if="!board" class="board-message" :role="error ? 'alert' : 'status'">
         {{
           error === 'unavailable'
@@ -95,7 +127,7 @@ watchEffect(() => {
         }}</el-button>
         <RouterLink v-if="key && error" to="/status">{{ tr('monitoring.public.overview') }}</RouterLink>
       </div>
-      <template v-else-if="node">
+      <div v-else-if="node" class="public-node-detail" :data-public-node="node.key">
         <div class="board-hero detail-hero">
           <RouterLink to="/status" class="public-back"
             ><AppIcon name="arrowLeft" :size="15" />{{ tr('monitoring.public.overview') }}</RouterLink
@@ -123,7 +155,7 @@ watchEffect(() => {
           </dl>
         </div>
         <PublicNodeMetrics :node="node" />
-      </template>
+      </div>
       <template v-else-if="overview">
         <div class="board-hero">
           <h1>{{ tr('monitoring.public.overview') }}</h1>
@@ -191,7 +223,7 @@ watchEffect(() => {
         :key="key"
         :node-key="key"
         :node="node"
-        :revoked="error === 'unavailable'"
+        :paused="hidden || !!error"
         @unavailable="refresh"
       />
     </main>

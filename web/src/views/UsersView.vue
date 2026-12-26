@@ -5,11 +5,13 @@ import DatabaseGrantControl from '@/components/DatabaseGrantControl.vue'
 import DatabaseEngineIcon from '@/components/DatabaseEngineIcon.vue'
 import { databaseEngineLabel } from '@/apis/databases'
 import { tr } from '@/i18n'
+import { useListTable } from '@/composables/useListTable'
+import { useReveal } from '@/directives/reveal'
 import { useActionFeedback } from '@/utils/useActionFeedback'
 import MFAResetDialog from '@/components/MFAResetDialog.vue'
 import ActionVerificationDialog from '@/components/ActionVerificationDialog.vue'
 import PasswordChange from '@/components/PasswordChange.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { confirmDialog, useAlertDialog } from '@/utils/dialogs'
 import { userApi, type Grant, type UserDatabaseGrant, type UserUpdate } from '@/apis/users'
@@ -43,6 +45,8 @@ interface GrantRow {
   docker_control: boolean
 }
 
+useListTable('listTable')
+
 const { user: currentUser } = useAuth()
 const users = ref<User[]>([])
 let refreshRevision = 0
@@ -74,6 +78,8 @@ type GrantPane = 'assets' | 'databases'
 
 const granting = ref(false)
 const grantPane = ref<GrantPane>('assets')
+const visiblePane = ref(grantPane.value)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const grantPanes = computed(() => [
   { value: 'assets' as const, label: tr('account.usersView.asset') },
   { value: 'databases' as const, label: tr('database.databasesView.database') },
@@ -87,6 +93,11 @@ const paneState = reactive({
   databases: { loading: false, ready: false, error: '' },
 })
 let grantLoad = 0
+
+watch([granting, grantPane, () => paneState[grantPane.value].loading], async ([open, next, loading]) => {
+  if (!open || next === visiblePane.value || loading) return cancelFade()
+  if (await fadeOut()) visiblePane.value = next
+})
 
 const assetPayload = computed<Grant[]>(() => grantRows.value.filter((row) => row.visible).map((row) => ({
   host_id: row.host_id,
@@ -226,7 +237,7 @@ async function save() {
 async function openGrants(user: User) {
   grantLoad++
   target.value = user
-  grantPane.value = 'assets'
+  grantPane.value = visiblePane.value = 'assets'
   grantRows.value = []
   databaseRows.value = []
   databaseBaseline.value = new Map()
@@ -347,7 +358,7 @@ async function saveGrants() {
         </div>
       </div>
       <CollectionState :loading="loading" :error="failed ? tr('account.usersView.userListLoadFailed') : ''" :count="users.length" :empty-text="tr('account.usersView.zanWuUser')" @retry="refresh">
-        <el-table class="oc-list-surface" v-responsive-table v-loading="loading" :data="users" :empty-text="tr('account.usersView.zanWuUser')">
+        <el-table ref="listTable" class="oc-list-surface" v-responsive-table v-loading="loading" :data="users" :empty-text="tr('account.usersView.zanWuUser')">
           <el-table-column class-name="oc-mobile-primary" prop="username" :label="tr('account.usersView.username')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="tr('account.usersView.jiaoSe')" width="130">
             <template #default="{ row }">
@@ -472,9 +483,15 @@ async function saveGrants() {
         v-model="grantPane"
         :options="grantPanes"
         :disabled="saving"
+        :aria-busy="grantPane !== visiblePane"
         :aria-label="tr('account.usersView.grantTitle', { name: target?.username ?? '' })"
       />
-      <section v-show="grantPane === 'assets'" class="grant-panel">
+      <section
+        v-show="visiblePane === 'assets'"
+        v-reveal:content.change="{ key: visiblePane, ready: visiblePane === 'assets' }"
+        :inert="grantPane !== visiblePane"
+        class="grant-panel"
+      >
         <el-alert v-if="paneState.assets.ready && paneState.assets.error" :title="paneState.assets.error" type="error" :closable="false" class="oc-form-error" />
         <CollectionState :loading="paneState.assets.loading" :error="!paneState.assets.ready ? paneState.assets.error : ''" :count="grantRows.length" :empty-text="tr('account.usersView.zanWuAsset')" @retry="target && loadGrants('assets', target)">
           <el-table v-responsive-table v-loading="paneState.assets.loading" :data="grantRows" class="grant-table oc-list-surface" :empty-text="tr('account.usersView.zanWuAsset')">
@@ -524,7 +541,12 @@ async function saveGrants() {
         </CollectionState>
       </section>
 
-      <section v-show="grantPane === 'databases'" class="grant-panel">
+      <section
+        v-show="visiblePane === 'databases'"
+        v-reveal:content.change="{ key: visiblePane, ready: visiblePane === 'databases' }"
+        :inert="grantPane !== visiblePane"
+        class="grant-panel"
+      >
         <el-alert v-if="paneState.databases.ready && paneState.databases.error" :title="paneState.databases.error" type="error" :closable="false" class="oc-form-error" />
         <p v-if="databaseRows.some((row) => row.engine === 'oracle')" class="database-grant-note">{{ tr('database.databasesView.oracleAccessNote') }}</p>
         <CollectionState :loading="paneState.databases.loading" :error="!paneState.databases.ready ? paneState.databases.error : ''" :count="databaseRows.length" :empty-text="tr('database.databasesView.zanWuKeFangWenDeDatabaseConnection')" @retry="target && loadGrants('databases', target)">

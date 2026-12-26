@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReveal } from '@/directives/reveal'
 import { locale, tr } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { TableInstance } from 'element-plus'
@@ -34,6 +35,8 @@ const inputPath = ref(props.initialPath ?? '/')
 const entries = ref<PersonalSpaceEntry[]>([])
 const history = useDirectoryHistory()
 const loading = ref(true)
+const changingDirectory = ref(false)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const loadError = ref('')
 const alertDialog = useAlertDialog()
 const operationBusy = ref(false)
@@ -73,22 +76,27 @@ async function load(path = currentPath.value, historyIndex?: number, resetHistor
   if (!status.value?.enabled) return
   personalTable.value?.clearSelection()
   listing?.abort()
+  cancelFade()
   const request = new AbortController()
   listing = request
+  const target = path.startsWith('/') ? path : `/${path}`
+  changingDirectory.value = target !== currentPath.value
   loading.value = true
   loadError.value = ''
   try {
-    const result = await personalSpaceApi.list(path.startsWith('/') ? path : `/${path}`, request.signal)
+    const result = await personalSpaceApi.list(target, request.signal)
     if (disposed || request !== listing) return
+    const directory = result.path.startsWith('/') ? result.path : `/${result.path}`
+    if (directory !== currentPath.value && !await fadeOut()) return
     entries.value = result.entries
-    currentPath.value = result.path.startsWith('/') ? result.path : `/${result.path}`
+    currentPath.value = directory
     inputPath.value = currentPath.value
     if (resetHistory) history.reset()
     history.commit(currentPath.value, historyIndex)
   } catch (error) {
     if (!request.signal.aborted && request === listing) loadError.value = formError(error, tr('files.personalFilePane.directoryLoadFailed'))
   } finally {
-    if (request === listing) loading.value = false
+    if (request === listing) loading.value = changingDirectory.value = false
   }
 }
 
@@ -251,7 +259,9 @@ watch(clipboardChange, change => {
   const endpoint = { kind: 'personal' as const, path: currentPath.value }
   if ([change.source, change.destination].some(item => sameFileEndpoint(item, endpoint) && item.path === currentPath.value)) void load()
 })
+let initialLoad: Promise<void>
 defineExpose({
+  whenReady: () => initialLoad,
   currentDirectory: currentPath,
   destination: computed(() => !blocked.value && inputPath.value === currentPath.value ? { kind: 'personal' as const, path: currentPath.value } : undefined),
   selectedFiles: computed(() => selection.value.map(({ name, directory }) => ({ name, directory, path: join(currentPath.value, name) }))),
@@ -259,7 +269,7 @@ defineExpose({
   refreshDirectory: refresh,
 })
 onMounted(() => {
-  void refresh()
+  initialLoad = refresh()
   window.addEventListener('beforeunload', beforeUnload)
 })
 onUnmounted(() => {
@@ -301,8 +311,10 @@ onUnmounted(() => {
         <input ref="picker" type="file" class="file-picker" :aria-label="tr('files.personalFilePane.chooseShangChuanFile')" @change="upload" />
       </div>
       <CollectionState
+        v-reveal:content.change="{ key: currentPath }"
         class="space-list"
-        :loading="loading || statusLoading"
+        :loading="(loading && !changingDirectory) || statusLoading"
+        :inert="changingDirectory"
         :error="statusError || loadError"
         :count="tableEntries.length"
         :unavailable="status && !status.enabled ? tr('files.personalFilePane.geRenSpaceWeiEnable') : ''"
@@ -312,7 +324,7 @@ onUnmounted(() => {
         <el-table
           v-responsive-table
           ref="personalTable"
-          v-loading="loading"
+          v-loading="loading && !changingDirectory"
           :data="tableEntries"
           :row-class-name="fileRowClass"
           class="file-manager-table"

@@ -54,15 +54,29 @@ watchPostEffect((onCleanup) => {
   if (!header.value || !legend.value) return
   const row = header.value
   const items = [title.value, legend.value, readout.value].filter(item => item !== undefined)
-  const observer = new ResizeObserver(() => {
+  function measure() {
     // Observe the legend's contents so moving the legend to a new row does not change its measured width.
     const widths = items.map(item => item.getBoundingClientRect().width).filter(width => width > 0)
     const gap = parseFloat(getComputedStyle(row).columnGap)
     wrapLegend.value = widths.length > 1
       && widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1) > row.getBoundingClientRect().width
+  }
+  // Size the first snapshot now. Subsequent wraps resize the observed row,
+  // so apply them outside the ResizeObserver notification cycle.
+  measure()
+  let frame = 0
+  const observer = new ResizeObserver(() => {
+    if (frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      measure()
+    })
   })
   for (const item of [row, ...items]) observer.observe(item)
-  onCleanup(() => observer.disconnect())
+  onCleanup(() => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  })
 })
 
 function sampleValue(point: T, key: string) {

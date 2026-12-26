@@ -117,7 +117,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
   controller.value?.abort()
 })
-defineExpose({ requestClose })
+defineExpose({ requestClose, whenReady: () => left.value?.whenReady() })
 </script>
 
 <template>

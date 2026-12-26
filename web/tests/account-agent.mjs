@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 import { createSSRApp } from 'vue'
-import { routeLocationKey } from 'vue-router'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { renderToString } from '@vue/server-renderer'
 
 const server = await createSSRTestServer()
 const previousWindow = globalThis.window
 globalThis.window = new EventTarget()
 
-async function setup(Component, props = {}, route) {
+async function setup(Component, props = {}, router) {
   const originalRender = Component.ssrRender
   Component.ssrRender = () => {}
   let state
   try {
     const app = createSSRApp(Component, props)
-    if (route) app.provide(routeLocationKey, route)
+    if (router) app.use(router)
     app.mixin({ created() { if (this.$options === Component || this.$options.__name === Component.__name) state = this.$.setupState } })
     await renderToString(app)
     return state
@@ -277,7 +277,12 @@ try {
     return { redirect_uri: 'https://wrong.example.com/callback' }
   }
   const openConsent = async () => {
-    const state = await setup(Consent, {}, { query: { request_id: requestID } })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/oauth/consent', name: 'oauth-consent', component: Consent }],
+    })
+    await router.push({ name: 'oauth-consent', query: { request_id: requestID } })
+    const state = await setup(Consent, {}, router)
     await state.load()
     return state
   }

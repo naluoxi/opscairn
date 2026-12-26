@@ -51,11 +51,12 @@ onBeforeUnmount(() => request?.abort())
     </header>
     <CollectionState :loading="loading" :error="error" :count="1" @retry="loadHosts">
       <MemoryList
-        v-if="!loading && !error"
+        v-if="!error"
         :key="`${kind}:${hostId ?? ''}`"
         :kind="kind"
         :host-id="hostId"
         :hosts="hosts"
+        :hosts-loading="loading"
       />
     </CollectionState>
   </section>

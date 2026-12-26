@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { locale, punctuation, tr } from '@/i18n'
+import { useReveal } from '@/directives/reveal'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { hostApi } from '@/apis/hosts'
@@ -27,6 +28,8 @@ const hostsLoading = ref(true)
 const hostsError = ref('')
 const allAssets = 'all'
 const selected = ref(allAssets)
+const hostChange = ref(0)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const host = computed(() => hosts.value.find(item => item.host_id === selected.value))
 type DockerRow = DockerContainer & { target: Host; sampled_at?: string }
 interface AssetContainers {
@@ -80,6 +83,14 @@ const ready = (target: Host) => {
 const availableHosts = computed(() =>
   hosts.value.filter(target => assetResult(target)?.engine?.code !== 'socket_missing'),
 )
+async function selectHost(id: string) {
+  if (id === selected.value) return cancelFade()
+  if (!await fadeOut()) return
+  if (busy.value || (id !== allAssets && !availableHosts.value.some(target => target.host_id === id))) return cancelFade()
+  selected.value = id
+  hostChange.value++
+}
+
 const selectedHosts = computed(() => host.value ? [host.value] : availableHosts.value)
 const sampledAt = computed(() => selectedHosts.value.some(target => assetResult(target)?.sampledAt))
 const truncatedHosts = computed(() => selectedHosts.value.filter(target => assetResult(target)?.truncated))
@@ -461,8 +472,9 @@ onBeforeUnmount(() => {
   <section class="oc-page docker-page">
     <div class="docker-toolbar oc-list-toolbar">
       <ResourceSelect
-        v-model="selected"
+        :model-value="selected"
         class="docker-host"
+        @update:model-value="selectHost"
         :aria-label="tr('docker.dockerView.dockerAsset')"
         filterable
         :placeholder="tr('docker.dockerView.chooseLinuxAgentAsset')"
@@ -509,6 +521,7 @@ onBeforeUnmount(() => {
       {{ target.name }} · {{ tr('docker.dockerView.jinLieChuQian200GeQiYuContainer') }}
     </p>
     <CollectionState
+      v-reveal:content.change="{ key: hostChange }"
       :loading="hostsLoading || loading"
       :error="hostsError"
       :unavailable="!visible.length ? selectedIssue : ''"

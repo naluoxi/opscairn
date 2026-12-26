@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { isAxiosError } from 'axios'
 import { locale, tr } from '@/i18n'
+import { useListTable } from '@/composables/useListTable'
+import { useReveal } from '@/directives/reveal'
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { FormInstance } from 'element-plus'
@@ -34,6 +36,8 @@ import CollectionState from '@/components/CollectionState.vue'
 import ResourceSelect from '@/components/ResourceSelect.vue'
 import { canDiscard, formError, requiredText, useDraft, validateAndFocus } from '@/utils/forms'
 
+useListTable('listTable')
+
 const { user } = useAuth()
 const router = useRouter()
 const admin = computed(() => user.value?.role === 'admin' && user.value.id !== '0')
@@ -52,6 +56,8 @@ const search = ref('')
 const treeSearch = ref('')
 const groupsExpanded = ref(false)
 const selected = ref('all')
+const displayedGroup = ref(selected.value)
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const loading = ref(true)
 const failed = ref(false)
 const editing = ref(false)
@@ -103,12 +109,19 @@ const canMove = computed(() =>
 const groupNames = computed(() => new Map(groups.value.map((group) => [group.id, group.name])))
 const selectedGroup = computed(() => groups.value.find((group) => group.id === selected.value))
 const title = computed(() =>
-  selected.value === 'all'
+  displayedGroup.value === 'all'
     ? tr('assets.hostsView.quanBuAsset')
-    : selected.value === 'ungrouped'
+    : displayedGroup.value === 'ungrouped'
       ? tr('assets.hostsView.ungrouped')
-      : (selectedGroup.value?.name ?? tr('assets.hostsView.quanBuAsset')),
+      : (groupNames.value.get(displayedGroup.value) ?? tr('assets.hostsView.quanBuAsset')),
 )
+
+async function selectGroup(id: string) {
+  if (id === selected.value) return
+  selected.value = id
+  if (id === displayedGroup.value) return cancelFade()
+  if (await fadeOut()) displayedGroup.value = id
+}
 
 function descendants(id: string): Set<string> {
   const result = new Set([id])
@@ -119,12 +132,12 @@ function descendants(id: string): Set<string> {
 }
 
 const filtered = computed(() => {
-  const ids = descendants(selected.value)
+  const ids = descendants(displayedGroup.value)
   const query = search.value.toLowerCase()
   return hosts.value.filter((host) => {
     const inGroup =
-      selected.value === 'all' ||
-      (selected.value === 'ungrouped' ? !host.group_id : !!host.group_id && ids.has(host.group_id))
+      displayedGroup.value === 'all' ||
+      (displayedGroup.value === 'ungrouped' ? !host.group_id : !!host.group_id && ids.has(host.group_id))
     return (
       inGroup && `${host.name} ${host.address} ${host.description}`.toLowerCase().includes(query)
     )
@@ -271,7 +284,7 @@ async function deleteGroup() {
   if (!confirmed) return
   try {
     await assetApi.deleteGroup(group.id)
-    selected.value = 'all'
+    await selectGroup('all')
     await refresh()
   } catch (cause) {
     void showAlert(formError(cause, tr('assets.hostsView.deleteResultWeiConfirmQingRefreshZuHeShi')), tr('assets.hostsView.deleteFenZuName', { name: group.name }))
@@ -488,7 +501,7 @@ async function saveGrant() {
         <div class="group-navigation">
           <button
             :class="['group-link', { selected: selected === 'all' }]"
-            @click="selected = 'all'"
+            @click="selectGroup('all')"
           >
             <AppIcon name="server" :size="16" />
             <span>{{ tr('assets.hostsView.quanBuAsset') }}</span>
@@ -496,7 +509,7 @@ async function saveGrant() {
           </button>
           <button
             :class="['group-link', { selected: selected === 'ungrouped' }]"
-            @click="selected = 'ungrouped'"
+            @click="selectGroup('ungrouped')"
           >
             <AppIcon name="folder" :size="16" />
             <span>{{ tr('assets.hostsView.ungrouped') }}</span>
@@ -510,7 +523,7 @@ async function saveGrant() {
             highlight-current
             default-expand-all
             :expand-on-click-node="false"
-            @node-click="(node: AssetGroup) => (selected = node.id)"
+            @node-click="(node: AssetGroup) => selectGroup(node.id)"
           >
             <template #default="{ data }">
               <div class="group-node">
@@ -540,7 +553,7 @@ async function saveGrant() {
           </el-tooltip>
         </div>
       </aside>
-      <div class="asset-content">
+      <div v-reveal:content.change="{ key: displayedGroup }" class="asset-content">
         <div class="oc-toolbar oc-list-toolbar">
           <strong class="table-heading">{{ title }}</strong>
           <el-input
@@ -559,7 +572,7 @@ async function saveGrant() {
           </el-button>
         </div>
         <CollectionState :loading="loading" :error="failed ? tr('assets.hostsView.assetLoadFailed') : ''" :count="filtered.length" :searching="!!search" :empty-text="tr('assets.hostsView.currentFenZuZanWuKeJianAsset')" @retry="refresh" @clear="search = ''">
-          <el-table class="oc-list-surface"
+          <el-table ref="listTable" class="oc-list-surface"
             v-responsive-table
             v-loading="loading"
             :data="filtered"
@@ -637,7 +650,7 @@ async function saveGrant() {
             </el-table-column>
           </el-table>
         </CollectionState>
-        <div v-if="!failed && !loading && (search || selected !== 'all')" class="table-footer">
+        <div v-if="!failed && !loading && (search || displayedGroup !== 'all')" class="table-footer">
           <span>{{ tr('assets.hostsView.taiAsset', { count: filtered.length }) }}</span>
         </div>
       </div>

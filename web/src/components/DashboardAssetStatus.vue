@@ -182,7 +182,11 @@ h2 {
 }
 
 .asset-status-message {
-  margin: 12px 0 0;
+  /* Match the three status filters before the host counts arrive. */
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  margin: 7px 0 0;
   color: var(--oc-muted);
   font-size: 12px;
 }
@@ -211,6 +215,10 @@ h2 {
 
   .asset-status-summary {
     grid-template-columns: 60px minmax(0, 1fr);
+  }
+
+  .asset-status-message {
+    min-height: 60px;
   }
 
   .asset-status-ring strong {

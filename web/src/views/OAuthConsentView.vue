@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
+import { usePageReveal } from '@/composables/usePageReveal'
 import { RouterLink, useRoute } from 'vue-router'
 import { mcpApi, type ConsentRequest, type GrantAccess } from '@/apis/mcp'
 import AppIcon from '@/components/AppIcon.vue'
@@ -10,6 +11,7 @@ import { tr, type MessageKey } from '@/i18n'
 import { useAuth } from '@/stores/auth'
 import { availableScopes, callbackURL, consentAccess, matchesCallback, scopeLabels, scopeTargets } from '@/utils/mcp'
 
+const { vReveal } = usePageReveal()
 const { user } = useAuth()
 const { request_id } = useRoute().query
 const requestID = typeof request_id === 'string' ? request_id : ''
@@ -120,7 +122,7 @@ onScopeDispose(() => {
 
 <template>
   <main class="consent-page">
-    <article aria-labelledby="consent-title">
+    <article v-reveal:page aria-labelledby="consent-title">
       <header>
         <BrandLogo />
         <span>{{ tr('account.loginView.username') }} <bdi>{{ user?.username }}</bdi></span>

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { locale, tr } from '@/i18n'
+import { useListTable } from '@/composables/useListTable'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { auditApi, type AuditFilters, type AuditLog, type AuditOptions } from '@/apis/audit'
 import { auditAction, auditActor, auditBusinessDetails, auditOutcome, auditResourceName, auditResourceType, auditSummary } from '@/auditPresentation'
 import { useAuth } from '@/stores/auth'
 import ResourceSelect from '@/components/ResourceSelect.vue'
 import CollectionState from '@/components/CollectionState.vue'
+
+useListTable('listTable')
 
 const { user } = useAuth()
 const storageKey = `opscairn:audit-filters:${user.value?.id}`
@@ -246,7 +249,7 @@ onBeforeUnmount(() => {
       @retry="load"
       @clear="reset"
     >
-      <el-table v-responsive-table class="audit-table oc-list-surface" :data="items" row-key="id" :aria-label="tr('audit.auditLogView.shenJiJiLu')">
+      <el-table ref="listTable" v-responsive-table class="audit-table oc-list-surface" :data="items" row-key="id" :aria-label="tr('audit.auditLogView.shenJiJiLu')">
         <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.time')" min-width="180">
           <template #default="{ row }">
             <time :datetime="row.created_at" :title="row.created_at">{{ formatTime(row.created_at) }}</time>

@@ -14,6 +14,7 @@
     "test:i18n": "node tests/i18n.mjs",
     "test:i18n-browser": "node tests/i18n-browser.mjs",
     "test:router": "node tests/router.mjs",
+    "test:page-motion-browser": "node tests/page-motion-browser.mjs",
     "test:dialogs": "node tests/dialogs.mjs",
     "test:audit": "node tests/audit-presentation.mjs",
     "test:audit-browser": "node tests/audit-browser.mjs",
