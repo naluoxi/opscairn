@@ -130,9 +130,11 @@ func (p *peer) admit(ctx context.Context) error {
 	// The user lock serializes quota checks across Panel processes, including
 	// simultaneous public key logins and password resets.
 	var one int
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(octet_length(u.totp_secret),0)>0 FROM users u JOIN ssh_gateway_server s ON s.singleton
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(octet_length(u.totp_secret),0)>0, coalesce(l.locale,'')
+ FROM users u JOIN ssh_gateway_server s ON s.singleton
+ LEFT JOIN user_locale_preferences l ON l.user_id=u.id
  WHERE u.id=$1 AND u.enabled AND u.ssh_access_enabled AND u.username=$2 AND u.security_version=$3 AND u.removed_at IS NULL
- AND s.enabled AND s.version=$4 FOR UPDATE OF u`, p.ID, p.Username, p.Version, p.cfg.Version).Scan(&p.HasTOTP)
+ AND s.enabled AND s.version=$4 FOR UPDATE OF u`, p.ID, p.Username, p.Version, p.cfg.Version).Scan(&p.HasTOTP, &p.User.Locale)
 	if err != nil {
 		return err
 	}

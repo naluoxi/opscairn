@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,12 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"golang.org/x/crypto/ssh"
 )
+
+var testANSIRegexp = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+func stripTestANSI(b []byte) []byte {
+	return testANSIRegexp.ReplaceAll(b, nil)
+}
 
 func gateVault(t *testing.T, accounts *auth.Service) *credential.Vault {
 	t.Helper()
@@ -408,10 +415,17 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 		cmd := client(tc.prefix, "-tt")
 		cmd.Stdin = strings.NewReader(tc.selection + "printf 'OPS_%s ' GATE; stty size; exit 7\n")
 		out, err := cmd.CombinedOutput()
+		plain := stripTestANSI(out)
 		var exit *exec.ExitError
 		warning := []byte("WARNING: TOTP is disabled")
-		if bytes.Count(out, warning) != 1 || !bytes.HasPrefix(out, warning) {
-			t.Fatal("expected one TOTP warning before the menu and remote PTY")
+		if tc.prefix != "" {
+			if bytes.Count(plain, warning) != 1 || !bytes.HasPrefix(bytes.TrimLeft(plain, " "), append([]byte("[!] "), warning...)) {
+				t.Fatalf("expected one TOTP warning before remote PTY for %q: %.300q", tc.prefix, plain)
+			}
+		} else {
+			if bytes.Count(plain, warning) < 1 || !bytes.Contains(plain, []byte("/ __ \\____")) {
+				t.Fatalf("expected TOTP warning and logo in menu for %q: %.300q", tc.prefix, plain)
+			}
 		}
 		if !errors.As(err, &exit) || exit.ExitCode() != 7 || !bytes.Contains(out, []byte("OPS_GATE 24 80")) {
 			t.Fatalf("OpenSSH terminal %q: %v %.300q", tc.prefix, err, out)
@@ -618,4 +632,98 @@ func TestGatewayBindFailureAndRecovery(t *testing.T) {
 	if f.save(t, cfg).HostKey != v.HostKey {
 		t.Fatal("changed host key on enable")
 	}
+}
+
+func TestGatewayLocaleEnvAndFallback(t *testing.T) {
+	f := gateRoleFixture(t)
+	cfg := gateConfig(t, f.gate, f.admin)
+	v := f.save(t, cfg)
+	signer, _ := f.addKey(t)
+	authKey := ssh.PublicKeys(signer)
+
+	// 1. SendEnv LANG=zh_CN.UTF-8 overrides empty account preference.
+	t.Run("ssh env overrides preference", func(t *testing.T) {
+		c, err := gateDial(t, v, f.admin.Username+"+001+01", authKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		s, err := c.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var out bytes.Buffer
+		s.Stdout = &out
+		if err := s.Setenv("LANG", "zh_CN.UTF-8"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Wait()
+		plain := string(stripTestANSI(out.Bytes()))
+		if !strings.Contains(plain, "已通过 OpsCairn 连接") || !strings.Contains(plain, "当前账号未启用 TOTP") {
+			t.Fatalf("expected zh-CN direct connect output, got: %q", plain)
+		}
+	})
+
+	// 2. Saved account locale preference used when SSH sends no LANG.
+	t.Run("account preference fallback", func(t *testing.T) {
+		if _, err := f.db.Exec(`INSERT INTO user_locale_preferences(user_id, locale) VALUES($1, 'zh-CN')
+			ON CONFLICT(user_id) DO UPDATE SET locale=EXCLUDED.locale`, f.admin.ID); err != nil {
+			t.Fatal(err)
+		}
+		c, err := gateDial(t, v, f.admin.Username+"+001+01", authKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		s, err := c.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var out bytes.Buffer
+		s.Stdout = &out
+		if err := s.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Wait()
+		plain := string(stripTestANSI(out.Bytes()))
+		if !strings.Contains(plain, "已通过 OpsCairn 连接") {
+			t.Fatalf("expected saved zh-CN preference fallback, got: %q", plain)
+		}
+	})
+
+	// 3. Non-interactive exec stays byte-clean even when SendEnv LANG is sent.
+	t.Run("non-interactive env stays clean", func(t *testing.T) {
+		c, err := gateDial(t, v, f.admin.Username+"+001+01", authKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		s, err := c.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var out bytes.Buffer
+		s.Stdout = &out
+		if err := s.Setenv("LANG", "zh_CN.UTF-8"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Start("echo hi"); err == nil {
+			_ = s.Wait()
+		}
+		if out.Len() != 0 {
+			t.Fatalf("non-interactive exec must not print UI/banner bytes: %q", out.Bytes())
+		}
+	})
 }

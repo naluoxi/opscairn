@@ -78,8 +78,12 @@ func TestGatewayAccountSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = shell.Wait()
-		if !bytes.HasPrefix(out.Bytes(), []byte("WARNING: TOTP is disabled")) || !bytes.Contains(out.Bytes(), []byte("public internet")) {
-			t.Fatal("missing interactive TOTP warning")
+		plain := stripTestANSI(out.Bytes())
+		if !bytes.Contains(plain, []byte("WARNING: TOTP is disabled")) || !bytes.Contains(plain, []byte("public internet")) {
+			t.Fatalf("missing interactive TOTP warning: %q", plain)
+		}
+		if !bytes.HasPrefix(bytes.TrimLeft(plain, " "), []byte("[!] WARNING: TOTP is disabled")) {
+			t.Fatalf("TOTP warning should appear before upstream output: %q", plain)
 		}
 	}
 	f.live(t, f.admin, 3)
