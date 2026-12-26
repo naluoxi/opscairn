@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { tr } from '@/i18n'
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { useReveal } from '@/directives/reveal'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { personalSpaceApi, type PersonalSpaceStatus } from '@/apis/personalSpace'
 import { bytes } from '@/apis/monitoring'
@@ -16,20 +17,39 @@ const excess = computed(() => status.value ? Number(status.value.used_bytes) - N
 const loading = ref(true)
 const error = ref('')
 const split = ref(false)
+const { vReveal, fadeOut, cancelFade } = useReveal()
+const switchingLayout = ref(false)
 const viewport = window.matchMedia('(max-width: 1023px)')
 const mobile = ref(viewport.matches)
 const managerActive = computed(() => mobile.value || split.value)
 function updateViewport() {
+  cancelFade()
   if (mobile.value && !viewport.matches) split.value = true
   mobile.value = viewport.matches
 }
 const personal = ref<InstanceType<typeof PersonalFilePane>>()
 const dual = ref<InstanceType<typeof DualFileManager>>()
 const active = computed(() => managerActive.value ? dual.value : personal.value)
+// Only an explicit layout choice animates this region, never a resize or directory change.
+const layoutChange = ref(0)
 async function changeLayout(value: boolean) {
-  if (value === split.value || !(await active.value?.requestClose())) return
-  split.value = value
-  if (!value) void personal.value?.refreshDirectory()
+  if (value === split.value || switchingLayout.value) return
+  if (!await active.value?.requestClose() || mobile.value) return
+  // Stage the destination directory without waiting for remote asset discovery.
+  switchingLayout.value = true
+  try {
+    if (value) {
+      await nextTick()
+      await dual.value?.whenReady()
+    } else {
+      await personal.value?.refreshDirectory()
+    }
+    if (!active.value || mobile.value || !await fadeOut()) return
+    layoutChange.value++
+    split.value = value
+  } finally {
+    switchingLayout.value = false
+  }
 }
 async function refresh() {
   loading.value = true
@@ -79,9 +99,24 @@ onBeforeUnmount(() => viewport.removeEventListener('change', updateViewport))
         ]"
       />
     </header>
-    <CollectionState class="space-body" :loading="loading" :error="error" :unavailable="!managerActive && status && !status.enabled ? tr('personal-space.personalSpaceView.geRenSpaceWeiEnable') : ''" :count="1" @retry="refresh">
-      <div class="space-content">
-        <DualFileManager v-if="managerActive" ref="dual" :compact="mobile" :personal-directory="personal?.currentDirectory" @copied="refresh" />
+    <CollectionState
+      v-reveal:content.change="{ key: layoutChange }"
+      class="space-body"
+      :loading="loading"
+      :error="error"
+      :unavailable="!managerActive && status && !status.enabled ? tr('personal-space.personalSpaceView.geRenSpaceWeiEnable') : ''"
+      :count="1"
+      @retry="refresh"
+    >
+      <div class="space-content" :inert="switchingLayout">
+        <DualFileManager
+          v-if="managerActive || switchingLayout"
+          v-show="managerActive"
+          ref="dual"
+          :compact="mobile"
+          :personal-directory="personal?.currentDirectory"
+          @copied="refresh"
+        />
         <PersonalFilePane v-if="status?.enabled" v-show="!managerActive" ref="personal" @status="status = $event" />
       </div>
     </CollectionState>

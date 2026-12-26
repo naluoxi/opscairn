@@ -42,6 +42,7 @@ async function requestClose() {
 }
 
 defineExpose({
+  whenReady: () => personal.value?.whenReady(),
   destination,
   selectedFiles: computed(() => (isPersonal.value ? personal.value?.selectedFiles : files.value?.selectedFiles) ?? []),
   requestClose,
