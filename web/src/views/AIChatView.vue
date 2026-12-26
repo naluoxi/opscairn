@@ -2,8 +2,9 @@
 import { locale, punctuation, tr, type MessageKey } from '@/i18n'
 import * as consoleRuntime from '@/consoleRuntime'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
-import { onBeforeRouteUpdate, routeLocationKey, routerKey } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, routeLocationKey, routerKey, type RouteLocationNormalized } from 'vue-router'
 import { isAxiosError, isCancel } from 'axios'
+import { useReveal } from '@/directives/reveal'
 import { ChatDisplayError, chatErrorKey, turnErrorText } from '@/ai/chatErrors'
 import { useAlertDialog, confirmDialog, promptDialog } from '@/utils/dialogs'
 import {
@@ -574,8 +575,13 @@ const menuConversation = ref('')
 const mutating = ref(false)
 const search = ref('')
 const showArchived = ref(false)
+const { vReveal, fadeOut, cancelFade } = useReveal()
+const conversationView = ref(0)
 const loading = ref(false)
 const modelsLoading = ref(false)
+// The thread is readable while input and execution metadata are still loading.
+const threadLoaded = ref(false)
+const chatReady = computed(() => !props.embedded && (!loading.value || threadLoaded.value))
 const modelsFailed = ref(false)
 const historyLoading = ref(false)
 const historyFailed = ref(false)
@@ -952,10 +958,18 @@ async function load() {
   await Promise.all([modelsReady, selectRequestedConversation(modelsReady)])
 }
 
-async function selectRequestedConversation(modelsReady?: Promise<void>) {
+interface PendingChat {
+  route: RouteLocationNormalized
+  request: AbortController
+  item?: AIConversation
+  turns?: AITurn[]
+  error?: unknown
+}
+let pendingChat: PendingChat | undefined
+
+async function selectRequestedConversation(modelsReady?: Promise<void>, prepared?: PendingChat) {
   if (props.embedded || !route) return
   const id = routeConversationID.value
-  if (id && current.value?.id === id) return
   resetConversation()
   const requestedSelection = selection
   const actor = user.value?.id
@@ -976,12 +990,13 @@ async function selectRequestedConversation(modelsReady?: Promise<void>) {
   }
   loading.value = true
   try {
-    const item = await aiApi.conversation(id)
+    if (prepared && !prepared.item) throw prepared.error
+    const item = prepared?.item ?? await aiApi.conversation(id)
     if (!isCurrent()) return
     if (Boolean(item.archived) !== showArchived.value) {
       void loadArchiveHistory(Boolean(item.archived))
     }
-    await select(item)
+    await select(item, prepared)
   } catch {
     if (isCurrent()) {
       conversationFailed.value = true
@@ -1135,14 +1150,14 @@ async function startConversation() {
 
 async function openConversation(item: AIConversation) {
   if (sending.value || inputSubmitting.value || inputUncertain.value) return
-  if (!props.embedded && router && routeConversationID.value !== item.id) {
+  if (!props.embedded && router && (pendingChat || routeConversationID.value !== item.id)) {
     await router.push({ name: 'ai-chat', params: { conversationId: item.id } })
   } else {
     await select(item)
   }
 }
 
-async function select(item: AIConversation) {
+async function select(item: AIConversation, prepared?: PendingChat) {
   if (sending.value || inputSubmitting.value || inputUncertain.value) return
   const request = ++selection
   clearTimeout(poll)
@@ -1166,18 +1181,23 @@ async function select(item: AIConversation) {
   error.value = ''
   conversationFailed.value = false
   turns.value = []
+  threadLoaded.value = false
   loading.value = true
   try {
-    const result = await aiApi.turns(item.id)
+    if (prepared && !prepared.turns) throw prepared.error
+    const result = prepared?.turns ?? await aiApi.turns(item.id)
     if (request !== selection || disposed) return
     replaceTurns(result)
+    threadLoaded.value = true
+    // Position long histories before the first frame, without waiting for secondary requests.
+    if (!props.embedded) void scrollToEnd()
     if (compacting.value || runningTurn.value?.sequence !== undefined) schedulePoll()
     observeExecution()
     await Promise.all([refreshInputs(), refreshExecution()])
     if (request !== selection || conversationFailed.value || disposed) return
     reasoning.value = item.reasoning ?? ''
     thinkingBudget.value = item.thinking_budget ?? 0
-    await scrollToEnd()
+    await scrollToEnd(Boolean(props.embedded))
     schedulePoll()
   } catch (cause) {
     if (request === selection && !disposed) {
@@ -1211,7 +1231,7 @@ function scheduleTitles(attempt = 0) {
 
 async function newConversation(replace = false) {
   if (active.value || inputSubmitting.value || inputUncertain.value) return
-  if (!props.embedded && router && (routeConversationID.value || route?.query.alert_event)) {
+  if (!props.embedded && router && (pendingChat || routeConversationID.value || route?.query.alert_event)) {
     const location = { name: 'ai-chat', params: { conversationId: 'new' } }
     await (replace ? router.replace(location) : router.push(location))
   } else {
@@ -1221,6 +1241,7 @@ async function newConversation(replace = false) {
 
 function resetConversation() {
   loading.value = false
+  threadLoaded.value = false
   historyOpen.value = false
   selection++
   clearTimeout(poll)
@@ -2095,10 +2116,46 @@ watch(() => user.value?.id, () => {
 }, { flush: 'sync' })
 
 if (!props.embedded && router) {
-  onBeforeRouteUpdate((to, from) => {
-    if (from.params.conversationId === to.params.conversationId && !to.query.alert_event) return true
+  const blocked = () => sending.value || inputSubmitting.value || inputUncertain.value
+  function cancelPendingChat() {
+    if (!pendingChat) return
+    pendingChat.request.abort()
+    pendingChat = undefined
+    cancelFade()
+  }
+  onBeforeRouteLeave(cancelPendingChat)
+  const unregister = router.afterEach((to, from, failure) => {
+    if (failure && (pendingChat?.route === to || to.fullPath === from.fullPath)) cancelPendingChat()
+  })
+  onBeforeUnmount(unregister)
+  onBeforeRouteUpdate(async (to, from) => {
+    cancelPendingChat()
+    const id = String(to.params.conversationId)
+    const newDiagnosis = id === 'new' && to.query.alert_event && to.query.alert_event !== from.query.alert_event
+    if (from.params.conversationId === id && !newDiagnosis) return true
     if (from.params.conversationId === 'new' && to.params.conversationId === current.value?.id) return true
-    return !sending.value && !inputSubmitting.value && !inputUncertain.value
+    if (blocked()) return false
+
+    // Keep the current thread readable until both the destination and its messages are ready.
+    historyOpen.value = false
+    const actor = user.value?.id
+    const next: PendingChat = { route: to, request: new AbortController() }
+    pendingChat = next
+    if (id !== 'new') {
+      try {
+        next.item = await aiApi.conversation(id)
+        if (next !== pendingChat || disposed) return
+        if (actor !== user.value?.id) return false
+        next.turns = await aiApi.turns(id, next.request.signal)
+      } catch (cause) {
+        next.error = cause
+      }
+    }
+    if (next !== pendingChat || disposed) return
+    if (blocked() || actor !== user.value?.id) return false
+    await fadeOut()
+    if (next !== pendingChat || disposed) return
+    return !blocked() && actor === user.value?.id
   })
 }
 
@@ -2115,8 +2172,13 @@ onMounted(() => {
   const ready = load()
   if (!props.embedded && route) {
     watch([routeConversationID, () => route.query.alert_event], ([id, event], [previousID]) => {
+      const prepared = pendingChat
+      pendingChat = undefined
+      // Replacing /new with the ID of the conversation just created keeps the same view.
+      if (id && current.value?.id === id) return
       if (id !== previousID || event) {
-        void selectRequestedConversation(event && modelsLoading.value ? ready : undefined)
+        conversationView.value++
+        void selectRequestedConversation(event && modelsLoading.value ? ready : undefined, prepared)
       }
     })
   }
@@ -2300,7 +2362,8 @@ onBeforeUnmount(() => {
       </Teleport>
       <div
         ref="scrollPane"
-        v-loading="loading"
+        v-reveal:content.change="{ key: conversationView, ready: chatReady }"
+        v-loading="loading && !chatReady"
         :element-loading-background="embedded ? undefined : 'transparent'"
         class="chat-scroll"
         :inert="historyOverlay && historyOpen"
@@ -2313,7 +2376,7 @@ onBeforeUnmount(() => {
           <p>{{ tr('ai.aiChatView.sessionLoadFailed') }}</p>
           <el-button @click="current ? select(current) : selectRequestedConversation()">{{ tr('ai.aiChatView.againJiaZaiSession') }}</el-button>
         </div>
-        <div v-else-if="!turns.length && !loading" class="chat-empty">
+        <div v-else-if="!turns.length && (!loading || chatReady)" class="chat-empty">
           <BrandLogo class="assistant-mark" variant="icon" />
           <h1>{{ modelsLoading || models.length ? tr('ai.aiChatView.youShenMeYunWeiWenYaoTaoLun') : tr('ai.aiChatView.zanWuAvailableModel') }}</h1>
           <RouterLink
@@ -3538,14 +3601,6 @@ html.personal-page-wallpaper .composer {
 }
 .composer:focus-within {
   border-color: #98b5e0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ai-workbench:not(.embedded) .chat-scroll > :deep(.el-loading-mask) {
-    transition: none;
-  }
-  .ai-workbench:not(.embedded) .chat-scroll > :deep(.el-loading-mask .el-loading-spinner :is(.circular, .path)) {
-    animation: none;
-  }
 }
 .composer textarea {
   width: 100%;

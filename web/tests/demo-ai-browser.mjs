@@ -105,6 +105,7 @@ async function worker(page) {
 }
 
 async function verifyScenarios(locale, labels) {
+  const reducedMotion = locale === 'zh-CN' ? 'reduce' : 'no-preference'
   const context = await browser.newContext({ viewport: { width: 1440, height: 930 }, reducedMotion: 'reduce' })
   const unexpected = []
   context.on('request', request => {
@@ -119,8 +120,27 @@ async function verifyScenarios(locale, labels) {
     if (['warning', 'error'].includes(message.type())) unexpected.push(message.text())
   })
   try {
+    await page.addInitScript(() => {
+      window.chatReveals = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options)
+        if (/^oc-(reveal|leave)-/.test(animation.id) && location.pathname.startsWith('/ai/')) {
+          const target = ['.app-main > .ai-workbench', '.chat-scroll'].find(selector => this.matches(selector))
+          window.chatReveals.push([location.pathname, target, animation.id, animation.effect.getTiming().duration])
+        }
+        return animation
+      }
+    })
     await page.goto(origin + '/?lang=' + locale)
     await page.waitForURL(origin + '/dashboard')
+    await page.emulateMedia({ reducedMotion })
+    await page.locator('.sidebar-link[href="/ai/new"]').click()
+    await button(page, labels.host).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.chatReveals), reducedMotion === 'reduce' ? [] : [
+      ['/ai/new', '.app-main > .ai-workbench', 'oc-reveal-page', 200],
+    ], 'The welcome page reveals history, chat and composer together')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
 
     // Use a different host from the AI assistant's default report host.
     await page.goto(origin + '/workspace/1?lang=' + locale)
@@ -143,12 +163,29 @@ async function verifyScenarios(locale, labels) {
     assert.equal(await openConversation.getAttribute('target'), null)
     const href = await openConversation.getAttribute('href')
     assert.match(href, /^\/ai\/\d+$/)
+    await page.emulateMedia({ reducedMotion })
     await openConversation.click()
     await page.waitForURL(origin + href)
     await page.locator(`.turn[data-turn-id="${host.id}"]`).waitFor()
-    await navigate(page, '/ai/new')
+    await page.locator('.new-chat-row').click()
+    await page.waitForURL(origin + '/ai/new')
+    await page.locator('.history-item').first().click()
+    await page.waitForURL(origin + href)
+    await page.locator(`.turn[data-turn-id="${host.id}"]`).waitFor()
+    await page.locator('.new-chat-row').click()
+    await page.waitForURL(origin + '/ai/new')
     const diagnosis = await launch(page, labels, labels.diagnose)
     const docker = await completed(page, labels, diagnosis, diagnoseTools)
+    assert.deepEqual(await page.evaluate(() => window.chatReveals), reducedMotion === 'reduce' ? [] : [
+      [href, '.app-main > .ai-workbench', 'oc-reveal-page', 200],
+      [href, '.chat-scroll', 'oc-leave-content', 150],
+      ['/ai/new', '.chat-scroll', 'oc-reveal-content', 200],
+      ['/ai/new', '.chat-scroll', 'oc-leave-content', 150],
+      [href, '.chat-scroll', 'oc-reveal-content', 200],
+      [href, '.chat-scroll', 'oc-leave-content', 150],
+      ['/ai/new', '.chat-scroll', 'oc-reveal-content', 200],
+    ], 'First message, URL replacement and streamed updates must not replay the chat entrance')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.match(docker.tools[2].result.content, /CACHE_UPSTREAM_TIMEOUT.*report-cache-old:6379/)
     assert.equal(docker.tools[4].result.containers[0].health, 'healthy')
     assert.match(docker.tools[5].result.content, /Listening at report-cache:6379/)
