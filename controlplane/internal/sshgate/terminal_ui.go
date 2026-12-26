@@ -593,11 +593,14 @@ func computeColumns(innerWidth int, rows []Target, caps termCaps, msg termMessag
 func (m *menuState) render() string {
 	cols := int(m.window.Cols)
 	rows := int(m.window.Rows)
-	if cols < 36 {
+	if cols <= 0 {
 		cols = 80
 	}
-	if rows < 10 {
+	if rows <= 0 {
 		rows = 24
+	}
+	if cols < 36 || rows < 10 {
+		return m.renderCompact(cols, rows)
 	}
 	bc := getBoxChars(m.caps.utf8)
 	var b strings.Builder
@@ -607,9 +610,6 @@ func (m *menuState) render() string {
 		indent = ""
 	}
 	contentW := cols - len(indent)
-	if contentW < 34 {
-		contentW = 34
-	}
 	if contentW > 96 {
 		contentW = 96
 	}
@@ -897,6 +897,160 @@ func (m *menuState) render() string {
 	return b.String()
 }
 
+func (m *menuState) compactFooterLines(rows int) int {
+	hasActiveLine := m.mode == modeCommand || m.directBuf != "" || m.statusMsg != ""
+	if hasActiveLine && rows >= 6 {
+		return 2
+	}
+	return 1
+}
+
+func (m *menuState) compactVisibleRows(rows int) int {
+	used := 0
+	if rows >= 4 {
+		used++
+	}
+	if !m.hasTOTP && rows >= 5 {
+		used++
+	}
+	used += m.compactFooterLines(rows)
+	v := rows - used
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
+func (m *menuState) renderCompact(cols, rows int) string {
+	var b strings.Builder
+	linesLeft := rows
+	if m.mode == modeHelp {
+		entries := []string{
+			"OpsCairn · " + m.msg.HelpTitle,
+			"j/k gg/G ^D/^U ^F/^B H/M/L",
+			"/ filter  : cmd  r refresh",
+			":online :offline :agent :ssh",
+			":all :noh :c <r> :lang :q",
+		}
+		for i, line := range entries {
+			if i == len(entries)-1 || linesLeft == 1 {
+				b.WriteString(style(m.caps, ansiDim, truncateWidth(m.msg.HintHelp, cols, m.caps.utf8)))
+				b.WriteString("\r\n")
+				break
+			}
+			b.WriteString(truncateWidth(line, cols, m.caps.utf8))
+			b.WriteString("\r\n")
+			linesLeft--
+		}
+		if m.caps.color {
+			b.WriteString(ansiCursorHide)
+		}
+		return b.String()
+	}
+
+	if rows >= 4 {
+		hdr := "OpsCairn"
+		if cols >= 18 {
+			hdr += " · " + label(m.username)
+		}
+		if m.scope != "" && cols >= 26 {
+			hdr += " [" + m.scope + "]"
+		}
+		if m.filter != "" && cols >= 26 {
+			hdr += " /" + label(m.filter)
+		}
+		b.WriteString(style(m.caps, ansiBoldCyan, truncateWidth(hdr, cols, m.caps.utf8)))
+		b.WriteString("\r\n")
+	}
+	if !m.hasTOTP && rows >= 5 {
+		warn := "[!] " + m.msg.TOTPWarning
+		b.WriteString(style(m.caps, ansiYellow, truncateWidth(warn, cols, m.caps.utf8)))
+		b.WriteString("\r\n")
+	}
+
+	visibleRows := m.compactVisibleRows(rows)
+	m.adjustScroll(visibleRows)
+	if len(m.filtered) == 0 {
+		emptyMsg := m.msg.EmptyTargets
+		if len(m.choices) > 0 {
+			emptyMsg = m.msg.EmptyFiltered
+		}
+		b.WriteString(style(m.caps, ansiDim, truncateWidth(emptyMsg, cols, m.caps.utf8)))
+		b.WriteString("\r\n")
+	} else {
+		end := m.scroll + visibleRows
+		if end > len(m.filtered) {
+			end = len(m.filtered)
+		}
+		for i := m.scroll; i < end; i++ {
+			t := m.filtered[i]
+			selected := i == m.cursor
+			marker := "  "
+			if selected {
+				marker = "> "
+			}
+			line := marker + targetRoute(t) + " " + strings.TrimSpace(label(t.HostName))
+			if selected {
+				b.WriteString(style(m.caps, ansiSelRow, padRightWidth(line, cols, m.caps.utf8)))
+			} else if t.Availability == "offline" || t.Availability == "unavailable" {
+				b.WriteString(style(m.caps, ansiDim, truncateWidth(line, cols, m.caps.utf8)))
+			} else {
+				b.WriteString(truncateWidth(line, cols, m.caps.utf8))
+			}
+			b.WriteString("\r\n")
+		}
+	}
+
+	hint := m.msg.HintNormal
+	if m.mode == modeFilter {
+		hint = m.msg.HintFilter
+	} else if m.mode == modeCommand {
+		hint = m.msg.HintCommand
+	}
+	footerLines := m.compactFooterLines(rows)
+	if m.mode == modeCommand {
+		if footerLines == 2 {
+			b.WriteString(style(m.caps, ansiDim, truncateWidth(hint, cols, m.caps.utf8)))
+			b.WriteString("\r\n")
+		}
+		b.WriteString(truncateWidth(":"+label(m.cmdBuf), cols, m.caps.utf8))
+		if m.caps.color {
+			b.WriteString(ansiCursorShow)
+		}
+	} else if m.directBuf != "" {
+		if footerLines == 2 {
+			b.WriteString(style(m.caps, ansiDim, truncateWidth(hint, cols, m.caps.utf8)))
+			b.WriteString("\r\n")
+		}
+		b.WriteString(truncateWidth(fmt.Sprintf(m.msg.DirectPrompt, m.directBuf), cols, m.caps.utf8))
+		if m.caps.color {
+			b.WriteString(ansiCursorShow)
+		}
+	} else if m.statusMsg != "" {
+		if footerLines == 2 {
+			b.WriteString(style(m.caps, ansiDim, truncateWidth(hint, cols, m.caps.utf8)))
+			b.WriteString("\r\n")
+		}
+		msgLine := truncateWidth(m.statusMsg, cols, m.caps.utf8)
+		if m.statusErr {
+			b.WriteString(style(m.caps, ansiBoldRed, msgLine))
+		} else {
+			b.WriteString(msgLine)
+		}
+		b.WriteString("\r\n")
+		if m.caps.color {
+			b.WriteString(ansiCursorHide)
+		}
+	} else {
+		b.WriteString(style(m.caps, ansiDim, truncateWidth(hint, cols, m.caps.utf8)))
+		b.WriteString("\r\n")
+		if m.caps.color {
+			b.WriteString(ansiCursorHide)
+		}
+	}
+	return b.String()
+}
+
 func (m *menuState) renderHelp(b *strings.Builder, indent string, innerW int, bc boxChars) {
 	titleText := m.msg.HelpTitle
 	leftPlain := bc.h + " " + titleText + " "
@@ -1100,9 +1254,7 @@ func (kp *keyParser) feed(b byte, buffered int) ([]keyEvent, bool) {
 		}
 		switch b {
 		case '\r':
-			if buffered > 0 {
-				kp.skipLF = true
-			}
+			kp.skipLF = true
 			return []keyEvent{{kind: keyEnter}}, false
 		case '\n':
 			return []keyEvent{{kind: keyEnter}}, false
@@ -1138,6 +1290,7 @@ func (kp *keyParser) feed(b byte, buffered int) ([]keyEvent, bool) {
 }
 
 func (kp *keyParser) flushTimeout() (keyEvent, bool) {
+	kp.skipLF = false
 	switch kp.state {
 	case parseEsc:
 		kp.state = parseNormal
@@ -1231,31 +1384,37 @@ func popLastRune(s string) string {
 	return s[:len(s)-sz]
 }
 
-func findDirectTarget(username, input string, choices []Target) *Target {
+func matchDirectTarget(username, input string, choices []Target) (found *Target, ambiguous bool) {
 	wanted, err := ParseLogin(username + "+" + input)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	var found *Target
 	for i := range choices {
 		t := &choices[i]
 		if wanted.Host == t.Host && (wanted.Connection == 0 || wanted.Connection == t.Number) {
 			if found != nil {
-				return nil
+				return nil, true
 			}
 			found = t
 		}
 	}
-	return found
+	return found, false
 }
 
 func (m *menuState) pageSize() int {
+	cols := int(m.window.Cols)
 	rows := int(m.window.Rows)
-	if rows < 10 {
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
 		rows = 24
 	}
+	if cols < 36 || rows < 10 {
+		return m.compactVisibleRows(rows)
+	}
 	reserved := 9
-	if int(m.window.Cols) >= 52 && rows >= 18 {
+	if cols >= 52 && rows >= 18 {
 		reserved = 14
 	}
 	if !m.hasTOTP {
@@ -1304,8 +1463,8 @@ func findTargetByArg(username, arg string, choices []Target) (found *Target, amb
 	if arg == "" {
 		return nil, false
 	}
-	if t := findDirectTarget(username, arg, choices); t != nil {
-		return t, false
+	if isRouteSyntax(arg) {
+		return matchDirectTarget(username, arg, choices)
 	}
 	lower := strings.ToLower(arg)
 	// Exact hostname match first.
@@ -1517,7 +1676,13 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, window *size
 			return false, nil
 		}
 		if isRouteSyntax(line) {
-			return tryConnect(findDirectTarget(cb.username, line, m.choices))
+			chosen, ambiguous := matchDirectTarget(cb.username, line, m.choices)
+			if ambiguous {
+				m.statusMsg = m.msg.MsgAmbiguous
+				m.statusErr = true
+				return false, nil
+			}
+			return tryConnect(chosen)
 		}
 		cmd, rest, _ := strings.Cut(line, " ")
 		cmd = strings.ToLower(cmd)
@@ -1759,8 +1924,14 @@ func runSelector(ctx context.Context, r *bufio.Reader, w io.Writer, window *size
 		case keyEnter:
 			var chosen *Target
 			if m.directBuf != "" {
-				chosen = findDirectTarget(cb.username, m.directBuf, m.choices)
+				var ambiguous bool
+				chosen, ambiguous = matchDirectTarget(cb.username, m.directBuf, m.choices)
 				m.directBuf = ""
+				if ambiguous {
+					m.statusMsg = m.msg.MsgAmbiguous
+					m.statusErr = true
+					return false, draw()
+				}
 			} else {
 				chosen = m.selectedTarget()
 			}

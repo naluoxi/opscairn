@@ -831,3 +831,121 @@ func TestCommandLineOnLastLineWithVimColors(t *testing.T) {
 		t.Fatalf("expected Vim bold red error on status line, got tail: %q", errRaw[len(errRaw)-80:])
 	}
 }
+
+func TestNarrowAndShortTerminalRespectsActualDimensions(t *testing.T) {
+	choices := make([]Target, 30)
+	for i := range choices {
+		choices[i] = Target{
+			HostID:           idgen.ID(i + 1),
+			Host:             int64(i + 1),
+			Number:           1,
+			HostNumber:       fmt.Sprintf("%03d", i+1),
+			ConnectionNumber: "01",
+			HostName:         fmt.Sprintf("long-hostname-%02d", i+1),
+			Availability:     "online",
+			Binding:          "b",
+		}
+	}
+	for _, win := range []size{{Cols: 32, Rows: 8}, {Cols: 24, Rows: 6}} {
+		m := &menuState{
+			username: "demo",
+			method:   "publickey",
+			hasTOTP:  false,
+			choices:  choices,
+			cursor:   14,
+			window:   win,
+			caps:     termCaps{color: true, utf8: true},
+			msg:      messagesFor("zh-CN"),
+		}
+		m.applyFilter(nil)
+		plain := stripANSI(m.render())
+		lines := strings.Split(strings.TrimSuffix(plain, "\r\n"), "\r\n")
+		if len(lines) > int(win.Rows) {
+			t.Fatalf("viewport %+v overflowed rows: got %d\n%s", win, len(lines), plain)
+		}
+		for i, line := range lines {
+			if w := displayWidth(line); w > int(win.Cols) {
+				t.Fatalf("viewport %+v line %d overflowed cols: width=%d > %d (%q)", win, i, w, win.Cols, line)
+			}
+		}
+		if !strings.Contains(plain, "015+01") {
+			t.Fatalf("viewport %+v hid selected route 015+01:\n%s", win, plain)
+		}
+	}
+}
+
+func TestSplitCRLFEmitSingleEnter(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	var out bytes.Buffer
+	var bound Target
+	msg := messagesFor("en-US")
+	win := size{Cols: 80, Rows: 24}
+	done := make(chan error, 1)
+	go func() {
+		done <- runSelector(context.Background(), bufio.NewReader(pr), &out, &win, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+			username: "demo",
+			method:   "publickey",
+			hasTOTP:  true,
+			choices: func(context.Context) ([]Target, error) {
+				return []Target{{HostID: 1, Host: 1, Number: 1, HostNumber: "001", ConnectionNumber: "01", HostName: "dev-mac", Availability: "online", Binding: "b1"}}, nil
+			},
+			bind:          func(_ context.Context, tg Target) error { bound = tg; return nil },
+			checkIdentity: func(context.Context) error { return nil },
+			touch:         func() {},
+			deny:          func() {},
+		})
+	}()
+	if _, err := pw.Write([]byte(":online\r")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := pw.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := pw.Write([]byte(":q\r")); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, errUserQuit) {
+		t.Fatalf("expected errUserQuit (split LF must not trigger accidental connect), got err=%v bound=%+v", err, bound)
+	}
+	if bound.HostID != 0 {
+		t.Fatalf("split LF unexpectedly connected to host %d", bound.HostID)
+	}
+}
+
+func TestAmbiguousNumericRouteDoesNotFallbackToHostname(t *testing.T) {
+	choices := []Target{
+		{HostID: 1, Host: 1, Number: 1, HostNumber: "001", ConnectionNumber: "01", HostName: "alpha", Availability: "online", Binding: "b1"},
+		{HostID: 1, Host: 1, Number: 2, HostNumber: "001", ConnectionNumber: "02", HostName: "alpha", ConnectionID: 20, ConnectionName: "ops", RemoteUser: "ops", Availability: "unknown", Binding: "b2"},
+		{HostID: 2, Host: 2, Number: 1, HostNumber: "002", ConnectionNumber: "01", HostName: "backup-001", Availability: "online", Binding: "b3"},
+	}
+	if got, ambiguous := findTargetByArg("demo", "001", choices); got != nil || !ambiguous {
+		t.Fatalf("findTargetByArg(001) = (%+v, %v), want (nil, true)", got, ambiguous)
+	}
+	var bound Target
+	var out bytes.Buffer
+	msg := messagesFor("en-US")
+	win := size{Cols: 80, Rows: 24}
+	err := runSelector(context.Background(), bufio.NewReader(strings.NewReader(":c 001\r:q\r")), &out, &win, make(chan size), termCaps{color: false, utf8: true}, &msg, selectorCallbacks{
+		username:      "demo",
+		method:        "publickey",
+		hasTOTP:       true,
+		choices:       func(context.Context) ([]Target, error) { return choices, nil },
+		bind:          func(_ context.Context, tg Target) error { bound = tg; return nil },
+		checkIdentity: func(context.Context) error { return nil },
+		touch:         func() {},
+		deny:          func() {},
+	})
+	if !errors.Is(err, errUserQuit) {
+		t.Fatalf("expected errUserQuit, got %v (bound=%+v)", err, bound)
+	}
+	if bound.HostID != 0 {
+		t.Fatalf("ambiguous :c 001 connected to host %d", bound.HostID)
+	}
+	if !strings.Contains(out.String(), msg.MsgAmbiguous) {
+		t.Fatalf("expected ambiguous route message, got:\n%s", out.String())
+	}
+}
