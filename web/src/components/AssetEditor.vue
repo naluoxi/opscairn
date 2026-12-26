@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr } from '@/i18n'
+import { useReveal } from '@/directives/reveal'
 import { computed, reactive, ref, watch } from 'vue'
 import type { FormInstance } from 'element-plus'
 import { assetApi, groupTree, type AssetGroup, type AssetInput } from '@/apis/assets'
@@ -15,6 +16,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; changed: [] }>
 const savedHost = ref<Pick<Host, 'host_id' | 'name' | 'address'>>()
 const id = computed(() => savedHost.value?.host_id)
 const tab = ref('basic')
+const { vReveal, fadeOut, cancelFade } = useReveal()
 const saving = ref(false)
 const form = reactive<AssetInput & { icon_key: string }>({ icon_key: '', name: '', address: '', description: '', group_id: null, allow_personal_space_mount: false, smart_enabled: false })
 const formRef = ref<FormInstance>()
@@ -26,6 +28,7 @@ const tree = computed(() => groupTree(props.groups))
 watch(
   () => props.modelValue,
   (open) => {
+    cancelFade()
     if (!open) return
     savedHost.value = props.host
     tab.value = 'basic'
@@ -67,8 +70,12 @@ async function close() {
   }
 }
 
-function changeTab() {
-  return !saving.value && !sshBusy.value
+async function changeTab(next: string | number) {
+  if (next === tab.value) return true
+  if (saving.value || sshBusy.value || !await fadeOut()) return false
+  if (props.modelValue && !saving.value && !sshBusy.value) return true
+  cancelFade()
+  return false
 }
 </script>
 
@@ -84,8 +91,8 @@ function changeTab() {
     :close-on-press-escape="!saving && !sshBusy"
     :show-close="!saving && !sshBusy"
   >
-    <el-tabs v-model="tab" class="editor-tabs" :before-leave="changeTab">
-      <el-tab-pane :label="tr('assets.assetEditor.jiBenInformation')" name="basic">
+    <el-tabs v-model="tab" class="editor-tabs" :before-leave="changeTab" @tab-click="cancelFade()">
+      <el-tab-pane v-reveal:content.change="{ key: tab, ready: tab === 'basic' }" :label="tr('assets.assetEditor.jiBenInformation')" name="basic">
         <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" class="oc-form-error" />
         <el-form ref="formRef" :model="form" :rules="{ name: [requiredText(() => tr('assets.assetEditor.assetName'))] }" label-position="top" :disabled="saving">
           <el-form-item :label="tr('assets.assetEditor.assetName')" prop="name">
@@ -138,7 +145,7 @@ function changeTab() {
 
         </el-form>
       </el-tab-pane>
-      <el-tab-pane label="SSH" name="ssh" :disabled="!id">
+      <el-tab-pane v-reveal:content.change="{ key: tab, ready: tab === 'ssh' }" label="SSH" name="ssh" :disabled="!id">
         <SSHConnectionList
           v-if="id && tab === 'ssh'"
           :key="id"
@@ -148,13 +155,13 @@ function changeTab() {
           @busy="sshBusy = $event"
         />
       </el-tab-pane>
-      <el-tab-pane label="RDP" name="rdp" :disabled="!id">
+      <el-tab-pane v-reveal:content.change="{ key: tab, ready: tab === 'rdp' }" label="RDP" name="rdp" :disabled="!id">
         <DesktopConnectionList v-if="savedHost && tab === 'rdp'" :host="savedHost" protocol="rdp" @busy="sshBusy = $event" @changed="emit('changed')" />
       </el-tab-pane>
-      <el-tab-pane label="VNC" name="vnc" :disabled="!id">
+      <el-tab-pane v-reveal:content.change="{ key: tab, ready: tab === 'vnc' }" label="VNC" name="vnc" :disabled="!id">
         <DesktopConnectionList v-if="savedHost && tab === 'vnc'" :host="savedHost" protocol="vnc" @busy="sshBusy = $event" @changed="emit('changed')" />
       </el-tab-pane>
-      <el-tab-pane label="Agent" name="agent" :disabled="!id">
+      <el-tab-pane v-reveal:content.change="{ key: tab, ready: tab === 'agent' }" label="Agent" name="agent" :disabled="!id">
         <AgentEnrollment
           v-if="id && tab === 'agent'"
           :key="id"

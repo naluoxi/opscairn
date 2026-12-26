@@ -26,3 +26,20 @@ const activePage = ref<{ openCreate(): void } | null>(null)
     </RouterView>
   </div>
 </template>
+
+<style scoped>
+/* Give the desktop group sidebar its visible height before rows arrive. */
+@media (min-width: 1101px) {
+  .oc-page:has(> .asset-page) {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .asset-page {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
