@@ -110,6 +110,60 @@
   :root {
     --oc-sidebar-duration: 0ms;
   }
+
+  .el-loading-mask {
+    transition: none;
+  }
+
+  .el-loading-spinner :is(.circular, .path) {
+    animation: none;
+  }
+}
+
+/* The content entrance replaces the loading mask's exit, not subsequent refreshes. */
+[data-oc-revealing] .el-loading-mask.el-loading-fade-leave-active {
+  transition: none;
+  visibility: hidden;
+}
+
+/* Keep the wallpaper, sidebar and header live. The two captures stay at
+   their own positions even when the destination has a different height. */
+:root.oc-crossfade {
+  view-transition-name: none;
+}
+
+[data-oc-snapshot="outgoing"] {
+  view-transition-name: oc-outgoing;
+}
+
+[data-oc-snapshot="incoming"] {
+  view-transition-name: oc-incoming;
+}
+
+:root.oc-crossfade::view-transition {
+  pointer-events: none;
+  isolation: isolate;
+  clip-path: inset(var(--oc-crossfade-insets));
+}
+
+::view-transition-group(oc-outgoing),
+::view-transition-group(oc-incoming) {
+  animation: none;
+  mix-blend-mode: plus-lighter;
+}
+
+::view-transition-old(oc-outgoing),
+::view-transition-new(oc-incoming) {
+  animation: oc-crossfade 120ms cubic-bezier(0.2, 0, 0.8, 1) both;
+}
+
+::view-transition-old(oc-outgoing) {
+  animation-direction: reverse;
+}
+
+@keyframes oc-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @property --oc-sweep-angle {

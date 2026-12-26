@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { selectLoginLocale, tr } from '@/i18n'
+import { usePageReveal } from '@/composables/usePageReveal'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { loginDestination } from '@/router'
@@ -11,6 +12,7 @@ import BrandLogo from '@/components/BrandLogo.vue'
 import LanguagePicker from '@/components/LanguagePicker.vue'
 import VerificationDialog from '@/components/VerificationDialog.vue'
 
+const { vReveal } = usePageReveal()
 const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
@@ -180,7 +182,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="login-page">
     <LanguagePicker class="login-language" :disabled="loading" @select="selectLoginLocale" />
-    <form class="login-card" @submit.prevent="onSubmit">
+    <form v-reveal:page class="login-card" @submit.prevent="onSubmit">
       <div class="brand"><BrandLogo variant="horizontal" class="login-logo" /></div>
       <h1 class="login-title" aria-live="polite">{{ confirmedNotice || tr('account.loginView.signIn') }}</h1>
       <el-input

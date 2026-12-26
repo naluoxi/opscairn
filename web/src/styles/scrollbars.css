@@ -34,6 +34,10 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* An outgoing scroll thumb can otherwise outlive a shrinking dialog. */
+:root.oc-crossfade .oc-scrollbar-thumb:not(.is-visible) {
+  transition: none;
+}
 .oc-scrollbar-thumb-y {
   width: 9px;
   height: var(--oc-thumb-length);

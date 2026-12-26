@@ -3,6 +3,7 @@ import { locale, tr, type Locale } from '@/i18n'
 import * as consoleRuntime from '@/consoleRuntime'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { usePageReveal } from '@/composables/usePageReveal'
 import { workspaceURL } from './workspace'
 import { useAuth } from '@/stores/auth'
 import AppIcon from './components/AppIcon.vue'
@@ -25,6 +26,7 @@ import { aiHistoryDrawerKey, useDrawerSwipe } from '@/utils/drawerSwipe'
 const route = useRoute()
 const router = useRouter()
 const isWorkspace = computed(() => route.meta.workspace === true)
+const { vReveal, pageKey } = usePageReveal()
 const { user, ready, setLanguage } = useAuth()
 const changingLanguage = ref(false)
 const alertDialog = useAlertDialog()
@@ -187,15 +189,6 @@ watch(() => route.fullPath, () => {
   aiHistoryOpen.value = false
   closeNavigation()
 })
-watch(activeNavigationPath, (current, previous, onCleanup) => {
-  const page = mainContent.value?.firstElementChild
-  if (!current || !previous || !page || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const fade = page.animate([{ opacity: 0.8 }, { opacity: 1 }], {
-    duration: 110,
-    easing: 'ease-out',
-  })
-  onCleanup(() => fade.cancel())
-}, { flush: 'post' })
 onMounted(() => navigationMedia.addEventListener('change', updateNavigationViewport))
 onBeforeUnmount(() => navigationMedia.removeEventListener('change', updateNavigationViewport))
 
@@ -385,7 +378,7 @@ watch(user, (current, previous) => {
           </template>
         </div>
       </header>
-      <main ref="mainContent" class="app-main" :class="{ 'app-main-chat': route.name === 'ai-chat' }">
+      <main ref="mainContent" v-reveal:page.child="{ key: pageKey }" class="app-main" :class="{ 'app-main-chat': route.name === 'ai-chat' }">
         <RouterView />
       </main>
     </div>
