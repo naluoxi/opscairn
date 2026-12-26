@@ -20,7 +20,7 @@ const load = computed(() =>
 <template>
   <div class="detail-metrics">
     <dl class="detail-resources">
-      <div>
+      <div data-public-metric="cpu">
         <dt>CPU</dt>
         <dd>{{ percent(node.cpu) }}</dd>
       </div>
@@ -30,10 +30,11 @@ const load = computed(() =>
       </div>
       <div
         v-for="item in [
-          { label: tr('monitoring.dashboardView.neiCun'), capacity: node.memory_capacity },
-          { label: tr('monitoring.dashboardView.ciPan'), capacity: node.disk_capacity },
+          { key: 'memory', label: tr('monitoring.dashboardView.neiCun'), capacity: node.memory_capacity },
+          { key: 'disk', label: tr('monitoring.dashboardView.ciPan'), capacity: node.disk_capacity },
         ]"
-        :key="item.label"
+        :key="item.key"
+        :data-public-metric="item.key"
       >
         <dt>{{ item.label }}</dt>
         <dd v-if="item.capacity" class="capacity-value">

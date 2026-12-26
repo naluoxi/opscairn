@@ -14,7 +14,7 @@ const rates = computed(() => formatNetworkRates(props.node))
 </script>
 
 <template>
-  <RouterLink class="public-card" :to="{ name: 'public-monitor', params: { key: node.key } }">
+  <RouterLink class="public-card" :data-public-node="node.key" :to="{ name: 'public-monitor', params: { key: node.key } }">
     <div class="node-heading">
       <HostIcon :icon-key="node.icon" framed />
       <h3>{{ node.name }}</h3>
@@ -23,7 +23,7 @@ const rates = computed(() => formatNetworkRates(props.node))
       </span>
     </div>
     <div class="node-resources">
-      <div v-for="metric in resourceMetrics" :key="metric.key" class="node-resource">
+      <div v-for="metric in resourceMetrics" :key="metric.key" class="node-resource" :data-public-metric="metric.key">
         <span>{{ metric.label() }}</span>
         <strong>{{ percent(node[metric.key]) }}</strong>
         <div class="resource-track" aria-hidden="true">

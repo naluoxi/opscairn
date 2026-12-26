@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReveal } from '@/directives/reveal'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { tr } from '@/i18n'
@@ -10,10 +11,28 @@ import { livePoint, trimMonitorHistory } from '@/publicMonitorHistory'
 import MetricChart from './MetricChart.vue'
 import NetworkHistoryChart from './NetworkHistoryChart.vue'
 
-const props = defineProps<{ nodeKey: string; node?: PublicNode; revoked: boolean }>()
+const props = defineProps<{ nodeKey: string; node?: PublicNode; paused: boolean }>()
 const emit = defineEmits<{ unavailable: [] }>()
-const hours = ref(1)
+const initialHours = 1
+const hours = ref(initialHours)
 const active = ref('cpu')
+const { vReveal, fadeOut, cancelFade } = useReveal()
+
+// A metric click and an arriving history response can share the same exit.
+let leaving: Promise<boolean> | undefined
+function leaveCharts() {
+  return leaving ??= fadeOut().finally(() => { leaving = undefined })
+}
+
+let requestedMetric = active.value
+async function changeMetric(metric: string) {
+  requestedMetric = metric
+  if (metric === active.value) {
+    cancelFade()
+    return
+  }
+  if (await leaveCharts()) active.value = requestedMetric
+}
 const windows = [
   [1, 'monitoring.monitoringView.value1XiaoShi'],
   [6, 'monitoring.monitoringView.value6XiaoShi'],
@@ -22,6 +41,7 @@ const windows = [
   [720, 'monitoring.monitoringView.value30Tian'],
 ] as const
 const points = shallowRef<ChartPoint[]>([])
+const displayedHours = ref<number>()
 const end = ref(0)
 const historyWindowStart = ref(0)
 const ready = ref(false)
@@ -29,30 +49,40 @@ const error = ref(false)
 const retry = ref(0)
 let cutoff = 0
 let disconnected = false
-const start = computed(() => end.value - hours.value * 3600000)
+const start = computed(() => end.value - (displayedHours.value ?? hours.value) * 3600000)
 
 watch(
-  [() => props.nodeKey, hours, retry, () => props.revoked],
-  async ([key, range, , revoked], _previous, cleanup) => {
+  [() => props.nodeKey, hours, retry, () => props.paused],
+  async ([key, range, , paused], previous, cleanup) => {
     const request = new AbortController()
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
     cleanup(() => {
       request.abort()
+      if (requestedMetric === active.value) cancelFade()
       clearTimeout(refreshTimer)
     })
-    points.value = []
-    cutoff = 0
+    // Keep the previous plot and its time axis together while changing range.
+    if (paused || key !== previous[0]) {
+      points.value = []
+      displayedHours.value = undefined
+      cutoff = 0
+    }
     ready.value = false
     error.value = false
     disconnected = false
-    if (revoked) return
+    if (paused) return
     async function load(refresh = false) {
       try {
         const result = await publicMonitorApi.history(key, range, request.signal)
         if (request.signal.aborted) return
+        if (displayedHours.value && range !== displayedHours.value) {
+          await leaveCharts()
+          if (request.signal.aborted) return
+        }
         cutoff = Date.parse(result.end)
         historyWindowStart.value = Date.parse(result.start)
-        const liveTail = points.value.filter(point => Date.parse(point.at) > cutoff)
+        const liveTail = refresh ? points.value.filter(point => Date.parse(point.at) > cutoff) : []
+        displayedHours.value = range
         end.value = Math.max(cutoff, Date.parse(liveTail[liveTail.length - 1]?.at ?? result.end))
         points.value = [...result.points.map((point, index, all) => ({
           ...point,
@@ -64,10 +94,17 @@ watch(
       } catch (cause) {
         if (request.signal.aborted) return
         if (isAxiosError(cause) && cause.response?.status === 404) {
+          points.value = []
+          displayedHours.value = undefined
+          ready.value = false
           emit('unavailable')
           return
         }
-        if (!refresh) error.value = true
+        if (!refresh) {
+          points.value = []
+          displayedHours.value = undefined
+          error.value = true
+        }
       }
       if (!request.signal.aborted && ready.value) {
         // Polling the latest snapshot can skip intermediate Agent reports.
@@ -137,7 +174,7 @@ const charts = computed(() => [
         :key="chart.key"
         type="button"
         :aria-pressed="active === chart.key"
-        @click="active = chart.key"
+        @click="changeMetric(chart.key)"
       >
         {{ chart.name }}
       </button>
@@ -146,10 +183,14 @@ const charts = computed(() => [
       {{ tr('monitoring.monitoringView.liShiShuJuLoadFailedQingZhongShi') }}
       <el-button @click="retry++">{{ tr('common.collectionState.retry') }}</el-button>
     </div>
-    <div v-else-if="!ready" class="board-message" role="status">
-      {{ tr('common.collectionState.loading') }}
-    </div>
-    <div v-else class="trend-grid">
+    <div
+      v-else
+      v-reveal:content.change="{ key: active + '-' + (displayedHours ?? initialHours) }"
+      class="trend-grid"
+      :class="{ 'awaiting-history': !displayedHours }"
+      :aria-busy="!ready"
+    >
+      <span v-if="!ready" class="oc-visually-hidden" role="status">{{ tr('common.collectionState.loading') }}</span>
       <article
         v-for="chart in charts"
         :key="chart.key"
