@@ -73,7 +73,7 @@ const paths: Record<string, string> = {
   scan: 'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8',
   chevronDown: 'M6 9l6 6 6-6',
   chevronLeft: 'M15 6l-6 6 6 6',
-  edit: 'M14 4l6 6 M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15z',
+  edit: 'M3 21l1-5L16 4a2.83 2.83 0 0 1 4 4L8 20z M13.5 6.5l4 4',
   archive: 'M3 3h18v5H3z M5 8v12h14V8 M10 12h4',
   trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
   shield: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-5',
