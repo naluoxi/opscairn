@@ -13,10 +13,10 @@ export const scopeLabels: Record<MCPScope, MessageKey> = {
   'ssh.certificates': 'settings.mcp.sshCertificates',
 }
 
-export function availableScopes(requested: MCPScope[]) {
-  // Editing requires a snapshot, so a write-only request cannot be used.
+export function availableScopes(supported: MCPScope[]) {
+  // File edits require a read snapshot.
   return (Object.keys(scopeLabels) as MCPScope[]).filter(scope =>
-    requested.includes(scope) && (scope !== 'files.write' || requested.includes('files.read')),
+    supported.includes(scope) && (scope !== 'files.write' || supported.includes('files.read')),
   )
 }
 

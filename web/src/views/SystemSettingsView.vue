@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
         :data-settings-section="section.name"
         class="settings-chapter"
       >
-        <h2 class="chapter-title">{{ tr(section.titleKey) }}</h2>
+        <h2 v-if="section.name !== 'authorized-apps'" class="chapter-title">{{ tr(section.titleKey) }}</h2>
         <component :is="section.view" :key="user.id" />
       </section>
     </div>

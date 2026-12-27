@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { usePageReveal } from '@/composables/usePageReveal'
 import { RouterLink, useRoute } from 'vue-router'
-import { mcpApi, type ConsentRequest, type GrantAccess } from '@/apis/mcp'
+import { mcpApi, type ConsentRequest } from '@/apis/mcp'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
-import ResourceSelect from '@/components/ResourceSelect.vue'
-import { useMCPResources } from '@/composables/useMCPResources'
+import MCPClientLogo from '@/components/MCPClientLogo.vue'
+import MCPAccessFields from '@/components/MCPAccessFields.vue'
+import MCPExpiry from '@/components/MCPExpiry.vue'
+import { useMCPAccess } from '@/composables/useMCPAccess'
 import { tr, type MessageKey } from '@/i18n'
 import { useAuth } from '@/stores/auth'
-import { availableScopes, callbackURL, consentAccess, matchesCallback, scopeLabels, scopeTargets } from '@/utils/mcp'
+import { callbackURL, matchesCallback } from '@/utils/mcp'
+import { grantDate, validExpiry } from '@/utils/mcpExpiry'
 
 const { vReveal } = usePageReveal()
 const { user } = useAuth()
@@ -17,48 +20,17 @@ const { request_id } = useRoute().query
 const requestID = typeof request_id === 'string' ? request_id : ''
 const request = ref<ConsentRequest>()
 const error = ref<MessageKey>()
+const note = ref('')
 const submitting = ref<'allow' | 'deny'>()
 const controller = new AbortController()
 let expiry: ReturnType<typeof setTimeout> | undefined
 
-// Keep the selected day in local time until the final API request.
-const today = new Date()
-const grantExpiry = ref(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30))
+const grantExpiry = ref(grantDate(30))
+const form = useMCPAccess(() => request.value?.scopes ?? [])
 function disabledDate(value: Date) {
-  const limit = Date.parse(request.value?.max_grant_expiry ?? '')
-  return !(value?.getTime() > Date.now() && value.getTime() <= limit)
+  return !validExpiry(value, request.value?.max_grant_expiry ?? '')
 }
-const grant = reactive<GrantAccess>({ scopes: [], all_resources: false, host_ids: [], database_ids: [] })
-const choices = computed(() => availableScopes(request.value?.scopes ?? []))
-watch(() => grant.scopes.includes('files.read'), readable => {
-  if (!readable) grant.scopes = grant.scopes.filter(scope => scope !== 'files.write')
-}, { flush: 'sync' })
-const selectedAll = computed(() => choices.value.length === grant.scopes.length)
-const targets = computed(() => scopeTargets(grant.scopes))
-const { hosts, databases } = useMCPResources()
-const selectors = computed(() => [
-  {
-    field: 'host_ids' as const, label: tr('settings.mcp.hosts'), list: hosts, visible: targets.value.hosts,
-    required: targets.value.requireHosts,
-  },
-  {
-    field: 'database_ids' as const, label: tr('settings.mcp.databases'), list: databases,
-    visible: targets.value.databases, required: true,
-  },
-].filter(item => item.visible))
-const access = computed(() => consentAccess(grant))
-const tooMany = computed(() => access.value.host_ids.length + access.value.database_ids.length > 1000)
-const canAllow = computed(() => !disabledDate(grantExpiry.value) && grant.scopes.length > 0 && !tooMany.value && (grant.all_resources
-  || selectors.value.every(item => !item.required || grant[item.field].length > 0)))
-
-watch(targets, (current, previous) => {
-  if (!current.hosts) grant.host_ids = []
-  if (!current.databases) grant.database_ids = []
-  if (current.hosts !== previous.hosts || current.databases !== previous.databases) grant.all_resources = false
-})
-watch([selectors, () => grant.all_resources], () => {
-  if (!grant.all_resources) for (const item of selectors.value) void item.list.load()
-})
+const canAllow = computed(() => form.valid && !disabledDate(grantExpiry.value))
 
 function expired() {
   return !request.value || !(Date.parse(request.value.expires_at) > Date.now())
@@ -95,7 +67,10 @@ async function decide(allow: boolean) {
   clearTimeout(expiry)
   submitting.value = allow ? 'allow' : 'deny'
   try {
-    const result = await mcpApi.decide(requestID, allow ? { allow, expires_at: grantExpiry.value.toISOString(), ...access.value } : { allow })
+    const text = note.value.trim()
+    const result = await mcpApi.decide(requestID, allow
+      ? { allow, ...(text && { note: text }), expires_at: grantExpiry.value.toISOString(), ...form.access }
+      : { allow })
     if (controller.signal.aborted) return
     if (!matchesCallback(request.value.redirect_uri, result.redirect_uri)) {
       error.value = 'settings.mcp.unknown'
@@ -138,8 +113,13 @@ onScopeDispose(() => {
       <p v-else-if="!request" role="status">{{ tr('common.collectionState.loading') }}</p>
       <template v-else>
         <div class="client">
-          <strong><bdi>{{ request.client_name }}</bdi></strong>
-          <p>{{ request.registration === 'cimd' ? tr('settings.mcp.cimd') : tr('settings.mcp.dcr') }}</p>
+          <div class="client-name">
+            <MCPClientLogo :registration="request.registration" :request-id="requestID" />
+            <div>
+              <strong><bdi>{{ request.client_name }}</bdi></strong>
+              <p v-if="request.registration === 'dcr'">{{ tr('settings.mcp.dcr') }}</p>
+            </div>
+          </div>
           <dl>
             <dt>{{ tr('settings.mcp.clientID') }}</dt>
             <dd dir="ltr">{{ request.client_id }}</dd>
@@ -148,69 +128,22 @@ onScopeDispose(() => {
           </dl>
         </div>
 
-        <section>
-          <div class="row">
-            <h2>{{ tr('settings.mcp.scopes') }}</h2>
-            <el-button
-              v-if="choices.length !== 1 || choices[0] !== 'ssh.certificates'"
-              link type="primary" :disabled="!!submitting" @click="grant.scopes = selectedAll ? [] : [...choices]"
-            >
-              {{ selectedAll ? tr('settings.mcp.clear') : tr('settings.mcp.select') }}
-            </el-button>
-          </div>
-          <p>{{ tr('settings.mcp.choose') }}</p>
-          <el-checkbox-group v-model="grant.scopes" class="scopes" :aria-label="tr('settings.mcp.scopes')" :disabled="!!submitting">
-            <el-checkbox
-              v-for="scope in choices" :key="scope" :value="scope"
-              :disabled="scope === 'files.write' && !grant.scopes.includes('files.read')"
-            >{{ tr(scopeLabels[scope]) }}</el-checkbox>
-          </el-checkbox-group>
-          <p v-if="grant.scopes.includes('memory')">{{ tr('settings.mcp.memoryHint') }}</p>
-        </section>
-
-        <section v-if="selectors.length">
-          <h2>{{ tr('settings.mcp.resources') }}</h2>
-          <el-checkbox v-model="grant.all_resources" :disabled="!!submitting">{{ tr('settings.mcp.all') }}</el-checkbox>
-          <template v-if="!grant.all_resources">
-            <div v-for="item in selectors" :key="item.field" class="target">
-              <label :for="item.field">{{ item.label }} {{ item.required ? '*' : '' }}</label>
-              <ResourceSelect
-                :id="item.field" v-model="grant[item.field]" multiple filterable clearable
-                :loading="item.list.state.loading" :disabled="!!submitting" :aria-label="item.label"
-                :aria-required="item.required" :placeholder="tr('settings.mcp.pick')"
-              >
-                <el-option v-for="[id, label] in item.list.state.labels" :key="id" :label="`${label} #${id}`" :value="id" />
-              </ResourceSelect>
-              <p v-if="item.list.state.failed" role="alert" class="oc-state-error">
-                {{ tr('common.forms.requestFailed') }}
-                <el-button link type="primary" @click="item.list.load">{{ tr('common.collectionState.retry') }}</el-button>
-              </p>
-            </div>
-            <p v-if="tooMany" role="alert" class="oc-state-error">{{ tr('settings.mcp.limit') }}</p>
-          </template>
-        </section>
-
-        <section class="row expiry">
-          <div>
-            <h2>{{ tr('settings.mcp.duration') }}</h2>
-            <p>{{ tr('settings.mcp.expiryHint') }}</p>
-          </div>
-          <el-date-picker
-            v-model="grantExpiry"
-            type="date"
-            :aria-label="tr('settings.mcp.duration')"
-            :clearable="false"
-            :editable="false"
-            :disabled-date="disabledDate"
-            :disabled="!!submitting"
+        <section class="grant-note">
+          <label for="grant-note">{{ tr('settings.mcp.noteOptional') }}</label>
+          <el-input
+            id="grant-note" v-model="note" maxlength="64" autocomplete="off" :disabled="!!submitting"
+            :placeholder="tr('settings.mcp.noteExample')"
           />
         </section>
+
+        <MCPAccessFields :form="form" :disabled="!!submitting" />
+        <MCPExpiry v-model="grantExpiry" :limit="request.max_grant_expiry" :disabled="!!submitting" />
         <aside>
           <AppIcon name="warning" :size="18" />
           <div>
             {{ tr('settings.mcp.warning') }}
-            <strong v-if="grant.scopes.includes('ssh.certificates')">{{ tr('settings.mcp.sshCertificateHint') }}</strong>
-            <strong v-if="grant.scopes.includes('shell')">{{ tr('settings.mcp.shellHint') }}</strong>
+            <strong v-if="form.grant.scopes.includes('ssh.certificates')">{{ tr('settings.mcp.sshCertificateHint') }}</strong>
+            <strong v-if="form.grant.scopes.includes('shell')">{{ tr('settings.mcp.shellHint') }}</strong>
           </div>
         </aside>
         <footer>
@@ -234,14 +167,15 @@ onScopeDispose(() => {
   line-height: 1.55;
 }
 article { max-width: 688px; margin: 0 auto; overflow-wrap: anywhere; }
-header, .row, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 header { padding: 20px 0; margin-bottom: 24px; border-bottom: 1px solid var(--oc-border); color: var(--oc-muted); font-size: 13px; }
 header bdi { margin-left: 4px; color: var(--oc-text); }
 .brand-logo { width: 136px; }
-h1, h2, dl, dd, p { margin: 0; }
+h1, dl, dd, p { margin: 0; }
 h1 { margin-bottom: 16px; font-size: 24px; }
-h2 { font-size: 15px; }
 .client { padding-bottom: 20px; border-bottom: 1px solid var(--oc-border); }
+.client-name { display: flex; align-items: center; gap: 12px; }
+.client-name p { margin-top: 0; }
 .client strong { font-size: 16px; }
 p, dl, aside { font-size: 13px; }
 p:not(.oc-state-error), dt { color: var(--oc-muted); }
@@ -249,12 +183,8 @@ p { margin-top: 4px; }
 dl { display: grid; grid-template-columns: fit-content(38%) 1fr; gap: 4px 14px; margin-top: 8px; }
 dd { font-family: var(--oc-mono); }
 section { margin-top: 18px; }
-.scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; margin-top: 6px; }
-.el-checkbox { height: auto; min-height: 30px; margin: 0; white-space: normal; }
-.el-checkbox :deep(.el-checkbox__label) { line-height: 1.45; }
-.expiry :deep(.el-date-editor) { width: 180px; max-width: 100%; }
-.target { margin-top: 8px; }
-.target label { display: block; margin-bottom: 4px; font-size: 13px; }
+.grant-note { padding-bottom: 18px; border-bottom: 1px solid var(--oc-border); }
+.grant-note label { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 600; }
 aside {
   display: flex;
   gap: 10px;
@@ -275,8 +205,6 @@ footer .el-button { min-width: 92px; margin: 0; }
   h1 { font-size: 21px; }
   dl { grid-template-columns: 1fr; gap: 0; }
   dt { margin-top: 4px; }
-  .scopes { grid-template-columns: 1fr; }
-  .el-checkbox { min-height: 36px; }
   footer .el-button { flex: 1; min-height: 40px; }
 }
 </style>
