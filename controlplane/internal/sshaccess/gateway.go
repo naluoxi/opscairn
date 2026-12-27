@@ -111,3 +111,43 @@ func (s *Service) pinnedClient(ctx context.Context, c Connection, credentialID i
 	}
 	return ssh.NewClient(cc, chans, reqs), nil
 }
+
+// TestRegistration authenticates with the newly created binding only. It
+// neither opens a shell nor accepts a replacement credential or host key.
+func (s *Service) TestRegistration(ctx context.Context, actor *auth.User, created Connection, check func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	if check == nil || check(ctx) != nil || created.CredentialID == nil || s.authorizeSSH(ctx, actor, created.HostID, created.ID) != nil {
+		return ErrDenied
+	}
+	var encrypted []byte
+	var binding string
+	err := s.db.QueryRowContext(ctx, `SELECT k.ciphertext,c.trust_version::text
+ FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id
+ LEFT JOIN gateway_paths p ON p.ssh_target_id=c.id
+ WHERE c.id=$1 AND c.host_id=$2 AND c.credential_id=$3 AND k.shared AND k.username=c.username
+ AND c.address=$4 AND c.port=$5 AND c.username=$6 AND c.host_key_sha256=$7
+ AND COALESCE(p.ssh_gateway_id,0)=$8 AND COALESCE(p.agent_gateway_host_id,0)=$9`, created.ID, created.HostID, *created.CredentialID, created.Address, created.Port, created.Username, created.HostKeySHA256, created.Gateway.SSH, created.Gateway.Agent).Scan(&encrypted, &binding)
+	if err != nil {
+		return ErrDenied
+	}
+	detail := credentialAudit(actor, *created.CredentialID, created.ID, created.HostID, "")
+	detail.Outcome, detail.ResourceType, detail.ConnectionName = "requested", "ssh_connection", created.Name
+	if err := s.audit.AuditEvent(ctx, actor.Username, "ssh.connection.test", strconv.FormatInt(int64(created.ID), 10), detail); err != nil {
+		return err
+	}
+	var dial dialFunc
+	if s.gateway != nil {
+		dial = func(ctx context.Context, address string, port int) (net.Conn, error) {
+			return s.gateway.DialBoundSSH(ctx, actor, created.ID, address, port, binding)
+		}
+	} else if !created.Gateway.Direct() {
+		return gateway.ErrInvalid
+	}
+	client, err := s.pinnedClient(ctx, created, *created.CredentialID, encrypted, dial)
+	if err != nil {
+		return err
+	}
+	client.Close()
+	return check(ctx)
+}

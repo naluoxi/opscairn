@@ -323,6 +323,7 @@
     "ssh.connection.credential.replace.failed": "SSH 接続認証情報置換未完了",
     "ssh.connection.delete": "SSH 接続削除",
     "ssh.connection.delete.failed": "SSH 接続削除未完了",
+    "ssh.connection.test": "SSH 接続テスト",
     "ssh.connection.update": "SSH 接続更新",
     "ssh.connection.update.failed": "SSH 接続更新未完了",
     "ssh.execution.requested": "SSH 実行セッション開始要求",

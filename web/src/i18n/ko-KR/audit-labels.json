@@ -323,6 +323,7 @@
     "ssh.connection.credential.replace.failed": "SSH 연결 자격 증명 교체 미완료",
     "ssh.connection.delete": "SSH 연결 삭제",
     "ssh.connection.delete.failed": "SSH 연결 삭제 미완료",
+    "ssh.connection.test": "SSH 연결 테스트",
     "ssh.connection.update": "SSH 연결 변경",
     "ssh.connection.update.failed": "SSH 연결 변경 미완료",
     "ssh.execution.requested": "SSH 실행 세션 열기 요청",

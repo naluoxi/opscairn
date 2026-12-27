@@ -49,11 +49,17 @@ func (s *Service) credentialAdmin(ctx context.Context, actor *auth.User) (*authz
 }
 
 func (s *Service) Credentials(ctx context.Context, actor *auth.User) ([]CredentialView, error) {
+	return s.CredentialPage(ctx, actor, 0, 0)
+}
+
+// CredentialPage preserves the management view's sort order. A zero limit
+// requests the full list used by the Web credential selector.
+func (s *Service) CredentialPage(ctx context.Context, actor *auth.User, offset, limit int) ([]CredentialView, error) {
 	if _, err := s.credentialAdmin(ctx, actor); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT k.id,k.name,k.username,k.kind,(SELECT count(*) FROM ssh_connections c WHERE c.credential_id=k.id),k.created_at
-FROM credentials k WHERE k.shared ORDER BY k.created_at DESC,k.id`)
+FROM credentials k WHERE k.shared ORDER BY k.created_at DESC,k.id LIMIT NULLIF($1::int,0) OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +75,11 @@ FROM credentials k WHERE k.shared ORDER BY k.created_at DESC,k.id`)
 	return out, rows.Err()
 }
 
-func (s *Service) CreateCredential(ctx context.Context, actor *auth.User, input CredentialInput) (_ *CredentialView, err error) {
+func (s *Service) CreateCredential(ctx context.Context, actor *auth.User, input CredentialInput) (*CredentialView, error) {
+	return s.createCredential(ctx, actor, input, nil)
+}
+
+func (s *Service) createCredential(ctx context.Context, actor *auth.User, input CredentialInput, check func(context.Context, *sql.Tx) error) (_ *CredentialView, err error) {
 	var id idgen.ID
 	detail := credentialAudit(actor, 0, 0, 0, "created")
 	detail.ResourceType = "credential"
@@ -89,7 +99,31 @@ func (s *Service) CreateCredential(ctx context.Context, actor *auth.User, input 
 	if _, err := secret.authMethod(input.Kind); err != nil {
 		return nil, err
 	}
-	id = s.ids.NewID()
+	tx, err := manager.AdminTransaction(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if check != nil {
+		if err := check(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	v, err := s.insertCredential(ctx, tx, actor, input, &detail)
+	id = detail.CredentialID
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Commit()
+	if err != nil {
+		detail.Outcome = "unknown"
+	}
+	return v, err
+}
+
+func (s *Service) insertCredential(ctx context.Context, tx *sql.Tx, actor *auth.User, input CredentialInput, detail *auth.AuditDetail) (*CredentialView, error) {
+	secret := secretData{input.Password, input.PrivateKey, input.Passphrase}
+	id := s.ids.NewID()
 	detail.CredentialID = id
 	detail.AuthenticationType = input.Kind
 	detail.ResourceName, detail.CredentialName = input.Name, input.Name
@@ -100,23 +134,14 @@ func (s *Service) CreateCredential(ctx context.Context, actor *auth.User, input 
 	}
 	defer clear(plain)
 	ciphertext := s.vault.Seal(strconv.FormatInt(int64(id), 10), plain)
-	tx, err := manager.AdminTransaction(ctx, actor)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	v := CredentialView{ID: id, Name: input.Name, Username: input.Username, Kind: input.Kind}
 	if err := tx.QueryRowContext(ctx, `INSERT INTO credentials(id,name,username,kind,ciphertext,shared) VALUES($1,$2,$3,$4,$5,true) RETURNING created_at`, id, input.Name, input.Username, input.Kind, ciphertext).Scan(&v.CreatedAt); err != nil {
 		return nil, err
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "credential.create", strconv.FormatInt(int64(id), 10), detail); err != nil {
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "credential.create", strconv.FormatInt(int64(id), 10), *detail); err != nil {
 		return nil, err
 	}
-	err = tx.Commit()
-	if err != nil {
-		detail.Outcome = "unknown"
-	}
-	return &v, err
+	return &v, nil
 }
 
 // Secrets and login identity are immutable in the MVP. Replace references
@@ -218,7 +243,28 @@ func (s *Service) sharedCredential(ctx context.Context, tx *sql.Tx, id idgen.ID)
 	return username, kind, name, err
 }
 
-func (s *Service) saveReferenced(ctx context.Context, actor *auth.User, host, id idgen.ID, req CreateRequest) (_ *Connection, err error) {
+func (s *Service) saveReferenced(ctx context.Context, actor *auth.User, host, id idgen.ID, req CreateRequest) (*Connection, error) {
+	return s.saveManaged(ctx, actor, host, id, req, nil)
+}
+
+// Register accepts a shared private key reference or creates a managed
+// password with the asset's name in the same transaction as the connection.
+func (s *Service) Register(ctx context.Context, actor *auth.User, host idgen.ID, req CreateRequest, check func(context.Context, *sql.Tx, string) error) (*Connection, error) {
+	if check == nil || req.PrivateKey != "" || req.Passphrase != "" {
+		return nil, ErrInvalid
+	}
+	if req.CredentialID == 0 {
+		req.AuthType = "ssh_password"
+		if err := validate(req); err != nil {
+			return nil, err
+		}
+	} else if req.Username != "" || req.Password != "" || req.CredentialID < 0 {
+		return nil, ErrInvalid
+	}
+	return s.saveManaged(ctx, actor, host, 0, req, check)
+}
+
+func (s *Service) saveManaged(ctx context.Context, actor *auth.User, host, id idgen.ID, req CreateRequest, check func(context.Context, *sql.Tx, string) error) (_ *Connection, err error) {
 	detail := credentialAudit(actor, 0, id, host, "connection_updated")
 	detail.ResourceType = "ssh_connection"
 	var previousName, previousUsername string
@@ -239,12 +285,30 @@ func (s *Service) saveReferenced(ctx context.Context, actor *auth.User, host, id
 	if s.vault == nil {
 		return nil, credential.ErrUnavailable
 	}
-	if req.Name == "" || len(req.Name) > 128 || !validAddress(req.Address, req.Port) || req.CredentialID <= 0 || req.Password != "" || req.PrivateKey != "" || req.Passphrase != "" {
+	if req.Name == "" || len(req.Name) > 128 || !validAddress(req.Address, req.Port) || (check == nil && (req.CredentialID <= 0 || req.Password != "")) || req.PrivateKey != "" || req.Passphrase != "" {
 		return nil, ErrInvalid
+	}
+	var key *HostKey
+	var manager *authz.Service
+	if check != nil {
+		manager, err = s.credentialAdmin(ctx, actor)
+		if err != nil {
+			return nil, err
+		}
+		// Do not hold administrator or grant locks during a network handshake.
+		key, err = s.probePath(ctx, actor, req.Gateway, req.Address, req.Port, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
+	var tx *sql.Tx
+	if manager != nil {
+		tx, err = manager.AdminTransaction(ctx, actor)
+	} else {
+		tx, err = s.db.BeginTx(ctx, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -255,14 +319,33 @@ func (s *Service) saveReferenced(ctx context.Context, actor *auth.User, host, id
 	if err := hostAuditName(ctx, tx, host, &detail); err != nil {
 		return nil, err
 	}
-	username, kind, credentialName, err := s.sharedCredential(ctx, tx, req.CredentialID)
-	if err != nil {
-		return nil, err
+	username, kind, credentialName := req.Username, "ssh_password", detail.HostName
+	if req.CredentialID != 0 {
+		username, kind, credentialName, err = s.sharedCredential(ctx, tx, req.CredentialID)
+		if err != nil {
+			return nil, err
+		}
+		if check != nil && kind != "ssh_private_key" {
+			return nil, ErrInvalid
+		}
+	}
+	if check != nil {
+		if err := check(ctx, tx, username); err != nil {
+			return nil, err
+		}
+		if req.CredentialID == 0 {
+			cd := credentialAudit(actor, 0, 0, host, "created")
+			cd.HostName, cd.ResourceType = detail.HostName, "credential"
+			v, err := s.insertCredential(ctx, tx, actor, CredentialInput{Name: credentialName, Username: username, Kind: kind, Password: req.Password}, &cd)
+			if err != nil {
+				return nil, err
+			}
+			req.CredentialID = v.ID
+		}
 	}
 	detail.CredentialID, detail.AuthenticationType = req.CredentialID, kind
 	detail.CredentialName, detail.AuthenticationUsername = credentialName, username
 	detail.ResourceType, detail.ResourceContext = "ssh_connection", username
-	var key *HostKey
 	if id != 0 {
 		var address string
 		var port int
@@ -332,6 +415,9 @@ WHERE id=$1 AND host_id=$2 RETURNING created_at`, id, host, req.Name, req.Addres
 	}
 	if err := tx.Commit(); err != nil {
 		detail.Outcome = "unknown"
+		if check != nil {
+			return &c, err
+		}
 		return nil, err
 	}
 	s.closeConnection(id)

@@ -79,13 +79,7 @@ func (s secretData) authMethod(kind string) (ssh.AuthMethod, error) {
 		if s.PrivateKey == "" || len(s.PrivateKey) > 65536 || len(s.Passphrase) > 16384 || s.Password != "" {
 			return nil, ErrInvalid
 		}
-		var signer ssh.Signer
-		var err error
-		if s.Passphrase != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase([]byte(s.PrivateKey), []byte(s.Passphrase))
-		} else {
-			signer, err = ssh.ParsePrivateKey([]byte(s.PrivateKey))
-		}
+		signer, err := s.signer()
 		if err != nil {
 			return nil, errors.New("SSH 私钥格式或口令无效")
 		}
@@ -93,6 +87,13 @@ func (s secretData) authMethod(kind string) (ssh.AuthMethod, error) {
 	default:
 		return nil, ErrInvalid
 	}
+}
+
+func (s secretData) signer() (ssh.Signer, error) {
+	if s.Passphrase != "" {
+		return ssh.ParsePrivateKeyWithPassphrase([]byte(s.PrivateKey), []byte(s.Passphrase))
+	}
+	return ssh.ParsePrivateKey([]byte(s.PrivateKey))
 }
 
 func validAddress(address string, port int) bool {
