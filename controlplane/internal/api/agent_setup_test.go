@@ -57,6 +57,11 @@ func TestAgentSetupSkillBundle(t *testing.T) {
 			t.Errorf("missing relative link to %s", file)
 		}
 	}
+	for _, term := range []string{"explicit user authorization", "Never send a private key", "Stop on refusal"} {
+		if !strings.Contains(skill, term) {
+			t.Errorf("missing administrator safety instruction %q", term)
+		}
+	}
 	gateway := read(root + "references/ssh-gateway.md")
 	forward := read(root + "references/port-forwarding.md")
 	for _, term := range []string{

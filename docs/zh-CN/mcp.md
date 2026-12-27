@@ -61,17 +61,29 @@ MCP 从 v0.3.0 开始提供。使用旧版 Panel 时，请先按[升级指南](o
 | `ssh.certificates` | 为指定主机申请临时 OpenSSH 证书，可使用终端、远程命令、文件传输和端口转发 |
 | `files.read`、`files.write` | 主机文件读取和修改，修改还需同时授权读取 |
 | `database.read`、`database.write` | 数据库只读查询、可写会话及事务 |
+| `assets.create` | 仅管理员。添加主机，为已授权的主机添加 SSH 连接并测试，密码方式会保存新凭据 |
+| `credentials.manage` | 仅管理员。列出凭据元数据、生成 SSH 密钥、读取公钥，配合 `assets.create` 引用 SSH 私钥 |
+| `database.create` | 仅管理员。查看驱动、在 Panel 安装目录中的 JDBC 驱动、添加并测试数据库连接 |
 | `memory` | 使用有权访问的个人、机器和环境记忆 |
 
 **逐次审批由外部客户端决定。** 客户端可能自动执行获准的操作。内置 AI 助手的执行模式不适用于 MCP。Shell 可行使目标账号具备的权限，包括操作文件和调用数据库客户端。建议使用受限账号，并先了解客户端的数据处理规则。工具结果可能会发送给外部模型。
 
 ## 使用工具
 
-MCP 最多提供 31 个工具。客户端根据授权、账号权限和服务配置发现可用工具。权限变更后可重新连接以刷新列表。OpsCairn 每次调用都会重新校验权限。MCP 不提供内置助手的私密输入、私密交付和个人空间工具。
+MCP 最多提供 39 个工具。客户端根据授权、账号权限和服务配置发现可用工具。权限变更后可重新连接以刷新列表。OpsCairn 每次调用都会重新校验权限。MCP 不提供内置助手的私密输入、私密交付和个人空间工具。
 
 - 先用 `asset_list` 查看资产。将返回的 ID 作为字符串使用。新任务省略 `work_id`，同一任务的后续调用传入返回的 `work_id`。重新连接后，在同一授权下仍可继续原任务。
 - 用 `asset_get_metrics` 和 `asset_get_metric_history` 查看主机指标。判断状态前请核对采样时间与 Agent 在线状态。`asset_docker_read` 还需要 Docker 查看权限。
 - `asset_smart_read` 和 `asset_smart_history` 只查询已保存的读数，不唤醒磁盘。诊断告警时，将告警事件 ID 传给 `alert_get_context`，读取相关上下文。
+
+### 管理员添加资产
+
+升级不会扩大已有授权。在**设置 → 已授权应用 → 编辑权限**中按需启用以上权限。创建权限不包含 Shell 或 SQL 执行权限。创建主机或直连数据库可以不选已有资源。添加 SSH 连接或使用网关需要授权对应主机。指定资源时，新资源需要手动加入授权范围。
+
+- 部署完成后，助手会提议登记长期使用的资源。请明确授权目标、账号、凭据保存和测试方式。生成密钥、部署公钥和安装驱动也需要明确同意，可以一次说明。外部客户端负责落实逐次确认。
+- `asset_create` 添加主机。`asset_add_ssh_connection` 使用已知账号和密码时，会在凭据管理中以主机名新建密码凭据。重命名不影响连接，删除连接后仍保留凭据。外部客户端可能记录工具参数。请勿把密码发到聊天中，客户端没有可用密码时可在 Panel 完成。
+- `credential_list` 只列出元数据。`credential_generate_ssh_key` 生成 Ed25519 或 RSA 4096 密钥，`credential_get_public_key` 读取公钥。Panel 加密保管私钥，新密钥不另设口令。工具只返回公钥、指纹和凭据信息。SSH 连接仅能按 `credential_id` 引用私钥，账号随凭据确定。
+- `database_list_drivers` 查询可用驱动。`database_install_driver` 只接受目录中的驱动 ID。`database_create_connection` 登记现有数据库。请分别检查保存结果和 `test_status`，测试失败时检查已有连接，避免重复添加。
 
 ### 使用临时 SSH 证书
 

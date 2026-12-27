@@ -62,6 +62,14 @@ The Agent file reader can open authorized application configuration files such a
 - **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
 - **Long conversations.** The conversation is compacted automatically when it reaches 90% of the model's context size. Type `/compact` to compact it yourself.
 
+## Register resources as an administrator
+
+Administrators can add hosts, SSH connections and database connections in interactive conversations. After provisioning a lasting service, the assistant can offer to register it. Explicitly authorize credential storage, key generation, public key deployment and driver installation as applicable. You can authorize the named steps together. Each new host, SSH connection, database connection, SSH key pair or driver installation requires you to click **Allow once** on its own approval card, even with **Full access permission** or **Approve for me** selected. Reviewer feedback is advisory. Listing credentials and drivers or reading a public key requires no separate approval.
+
+- SSH passwords become managed credentials named after the host. Refer to a managed SSH private key by credential ID. The Panel generates and encrypts new keys (Ed25519 by default or RSA 4096). Only the public key, fingerprint and credential metadata are returned. Never send private keys in chat.
+- If an SSH or database password is missing, enter it privately on the approval card, even in Full Access mode. This input goes only to the Panel and stays out of model context.
+- The assistant can inspect drivers and install catalog JDBC drivers with permission. PostgreSQL defaults to the built-in driver. Persistent MySQL and MariaDB sessions need executable JDBC drivers. Oracle requires JDBC. Connections are tested after saving. If a test fails, inspect the saved connection.
+
 ## Memory
 
 | Scope | Readable by | Editable by | Typical content |
