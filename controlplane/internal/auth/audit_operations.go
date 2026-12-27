@@ -58,7 +58,20 @@ func auditPageError(err error) error {
 	return ErrAuditUnavailable
 }
 
-const auditVisible = "pg_visible_in_snapshot(xmin::text::xid8, $1::text::pg_snapshot)"
+// xmin contains only the low 32 bits of the inserting transaction ID. Recover
+// its epoch relative to the current statement's last possible visible XID,
+// even if the counter wrapped between pages. Only then compare it with the
+// original page's snapshot. Keep the per-operation index usable for details.
+const auditRowVisible = `pg_visible_in_snapshot(
+   (last_xid - ((last_xid - a.xmin::text::bigint) & 4294967295))::text::xid8,
+   $1::text::pg_snapshot)`
+
+const auditVisibility = `WITH xid_bound AS MATERIALIZED (
+ SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint - 1 AS last_xid
+), visible AS NOT MATERIALIZED (
+ SELECT a.* FROM audit_logs a CROSS JOIN xid_bound
+ WHERE ` + auditRowVisible + `
+)`
 
 // Fetch summary facts only for the requested page. Repeated phases (for
 // instance thousands of files in a directory copy) are bounded by action and
@@ -77,9 +90,9 @@ func (s *Service) AuditOperations(ctx context.Context, actor *User, filter Audit
 	if len(conditions) > 0 {
 		having = " HAVING " + strings.Join(conditions, " AND ")
 	}
-	query := `WITH groups AS MATERIALIZED (
+	query := auditVisibility + `, groups AS MATERIALIZED (
  SELECT operation_key, min(created_at) AS started, max(created_at) AS latest, max(id) AS anchor, count(*) AS events
- FROM audit_logs WHERE ` + auditVisible + `
+ FROM visible
  GROUP BY operation_key` + having + `
  ), totals AS (SELECT count(*) AS total FROM groups), chosen AS (
  SELECT * FROM groups ORDER BY latest DESC,anchor DESC
@@ -89,7 +102,7 @@ func (s *Service) AuditOperations(ctx context.Context, actor *User, filter Audit
  FROM chosen CROSS JOIN totals
  CROSS JOIN LATERAL (
  SELECT DISTINCT ON (action,detail->>'outcome') id,actor,action,target,detail,created_at
- FROM audit_logs WHERE operation_key=chosen.operation_key AND ` + auditVisible + `
+ FROM visible WHERE operation_key=chosen.operation_key
  ORDER BY action,detail->>'outcome',created_at DESC,id DESC
  ) e ORDER BY latest DESC,anchor DESC,e.created_at,e.id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -138,9 +151,10 @@ func (s *Service) AuditTimeline(ctx context.Context, actor *User, id idgen.ID, p
 	if id <= 0 {
 		return result, ErrAuditQuery
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,actor,action,target,detail,created_at,count(*) OVER()
- FROM audit_logs WHERE operation_key=(SELECT operation_key FROM audit_logs WHERE id=$2 AND `+auditVisible+`)
- AND `+auditVisible+` ORDER BY created_at,id LIMIT $3 OFFSET $4`, snapshot, id, filter.Limit, int64(page-1)*int64(filter.Limit))
+	rows, err := s.db.QueryContext(ctx, auditVisibility+`
+ SELECT id,actor,action,target,detail,created_at,count(*) OVER()
+ FROM visible WHERE operation_key=(SELECT operation_key FROM visible WHERE id=$2)
+ ORDER BY created_at,id LIMIT $3 OFFSET $4`, snapshot, id, filter.Limit, int64(page-1)*int64(filter.Limit))
 	if err != nil {
 		return result, auditPageError(err)
 	}
