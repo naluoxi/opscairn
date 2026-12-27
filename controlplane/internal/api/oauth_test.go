@@ -631,6 +631,40 @@ func TestMCPOAuthRefreshResource(t *testing.T) {
 	f.assertInvalid(t, next.AccessToken)
 }
 
+func TestMCPOAuthLogoAccess(t *testing.T) {
+	f := newOAuthFixture(t)
+	f.enable(t)
+	handle, params := f.authorize(t)
+	path := "/api/oauth/consent/logo?request_id=" + handle
+	f.send(t, "GET", path, "", "", 401)
+	f.send(t, "GET", path, "", f.memberLogin, 404)
+	f.send(t, "GET", path, "", f.adminLogin, 204)
+	if _, err := f.db.Exec("UPDATE mcp_oauth_requests SET session_hash=NULL WHERE request_hash=$1", secrets.Hash(handle)); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "GET", path, "", f.memberLogin, 404)
+	f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", f.adminLogin, 200)
+	result := f.decide(t, handle, `"allow":true,"scopes":["monitor"],"all_resources":true,`+expiryField(1), f.adminLogin, 200)
+	f.send(t, "GET", path, "", f.adminLogin, 404)
+	params.Set("code", result.Get("code"))
+	tokens := f.exchange(t, params)
+	g, err := f.service.Validate(t.Context(), tokens.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path = fmt.Sprintf("/api/oauth/grants/%d/logo", g.ID)
+	f.send(t, "GET", path, "", "", 401)
+	f.send(t, "GET", path, "", f.memberLogin, 404)
+	w := f.send(t, "GET", path+"?url=https://other.example.com/ignored", "", f.adminLogin, 204)
+	if w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Fatal("logo response lacks privacy headers")
+	}
+	if err := f.service.RevokeGrant(t.Context(), f.admin, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "GET", path, "", f.adminLogin, 404)
+}
+
 func TestMCPOAuthGrantNote(t *testing.T) {
 	f := newOAuthFixture(t)
 	f.enable(t)

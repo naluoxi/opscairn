@@ -43,9 +43,11 @@ func (s *Server) registerOAuthRoutes(r *gin.Engine, api, authed *gin.RouterGroup
 	panel.GET("/settings/mcp", s.mcpSettings)
 	panel.PUT("/settings/mcp", sameOriginMutation(), s.mcpSettings)
 	panel.GET("/oauth/grants", s.mcpGrants)
+	panel.GET("/oauth/grants/:grant_id/logo", s.grantLogo)
 	panel.PUT("/oauth/grants/:grant_id/note", sameOriginMutation(), s.updateGrantNote)
 	panel.PUT("/oauth/grants/:grant_id/permissions", sameOriginMutation(), s.updateGrantPermissions)
 	panel.PUT("/oauth/grants/:grant_id/expiry", sameOriginMutation(), s.renewGrant)
+	panel.GET("/oauth/consent/logo", s.oauthEndpoint(0, s.consentLogo))
 	panel.DELETE("/oauth/grants/:grant_id", sameOriginMutation(), s.revokeGrant)
 	panel.GET("/oauth/consent", s.oauthEndpoint(0, s.consentInfo))
 	panel.POST("/oauth/consent", sameOriginMutation(), s.oauthEndpoint(0, s.consentDecision))
@@ -247,6 +249,34 @@ func (s *Server) mcpGrants(c *gin.Context) {
 		"items": items, "origin": v.Origin, "ready": v.Enabled && s.mcp != nil,
 		"max_grant_expiry": oauth.MaxGrantExpiry(time.Now()), "scopes": oauth.Scopes(),
 	})
+}
+
+func (s *Server) grantLogo(c *gin.Context) {
+	id, ok := resourceID(c, "grant_id")
+	if !ok {
+		return
+	}
+	data, err := s.oauth.GrantLogo(c.Request.Context(), actorFrom(c), id)
+	clientLogo(c, data, err)
+}
+
+func (s *Server) consentLogo(c *gin.Context, _ oauth.Settings) {
+	data, err := s.oauth.ConsentLogo(c.Request.Context(), actorFrom(c), cookieValue(c, sessionCookie), c.Query("request_id"))
+	clientLogo(c, data, err)
+}
+
+func clientLogo(c *gin.Context, data []byte, err error) {
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	c.Header("X-Content-Type-Options", "nosniff")
+	if errors.Is(err, authz.ErrNotFound) {
+		c.Status(http.StatusNotFound)
+	} else if err != nil {
+		oauthError(c, err)
+	} else if len(data) == 0 {
+		c.Status(http.StatusNoContent)
+	} else {
+		c.Data(http.StatusOK, "image/png", data)
+	}
 }
 
 func (s *Server) updateGrantNote(c *gin.Context) {

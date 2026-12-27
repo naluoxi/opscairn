@@ -15,6 +15,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
+	"github.com/naluoxi/opscairn/controlplane/internal/iconcache"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
@@ -45,6 +46,7 @@ type Service struct {
 	audit       *auth.Service
 	access      *authz.Service
 	afterRevoke func(idgen.ID)
+	logos       *iconcache.Cache
 	cimdProxy   func(context.Context) (outboundproxy.Config, error)
 }
 
@@ -72,7 +74,9 @@ func (s *Service) WithCIMDProxy(load func(context.Context) (outboundproxy.Config
 }
 
 func New(db *sql.DB, ids *idgen.Generator, audit *auth.Service, access *authz.Service) *Service {
-	return &Service{db: db, ids: ids, audit: audit, access: access}
+	s := &Service{db: db, ids: ids, audit: audit, access: access}
+	s.logos = iconcache.New(context.Background(), 64<<10, iconcache.FetchLimit, s.fetchLogo)
+	return s
 }
 
 type Settings struct {
