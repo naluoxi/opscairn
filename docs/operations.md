@@ -18,6 +18,10 @@ Time filters use the last event in each operation. Filtering by resource or acti
 
 When upgrading from database migration 021, the Panel applies 022 to generate audit grouping keys and an index. This locks and rewrites the audit table. Back up first and allow extra time and disk space for large logs. Later starts skip completed migrations. If the migration fails, the transaction rolls back. Fix the reported issue and restart the Panel to retry.
 
+## SSH login protection
+
+When upgrading from database version 022, the Panel applies migration 023 to create the policy and ban tables. New databases already include them. Later starts skip a completed migration. On failure, the transaction rolls back. Correct the reported issue and restart the Panel to retry. Existing SSH listener and authentication settings stay unchanged. Monitoring starts by default with PROXY Protocol disabled. Check the client IPs as described in [Login protection](ssh-gateway.md#login-protection) before enabling automatic bans.
+
 ## Back up
 
 A complete backup has four parts:

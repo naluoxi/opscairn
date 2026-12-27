@@ -8,7 +8,45 @@ The Panel includes an SSH server. It starts disabled. An administrator sets **Se
 
 The Panel listens on `127.0.0.1:2222` by default. In Docker, bind to `0.0.0.0` inside the container and publish the port on a trusted interface. Set the public host and port to the endpoint clients use.
 
-Use a separate TCP listener for a load balancer. An HTTP reverse proxy for `/api/` only carries the management requests. Check for **Listening** before connecting. If the port is busy, release it or choose another. The Panel retries automatically.
+Configure load balancers to forward SSH over TCP. An HTTP reverse proxy for `/api/` only carries management requests. Check for **Listening** before connecting. If the port is busy, release it or choose another. The Panel retries automatically.
+
+## Login protection
+
+Administrators can manage source IPs under **Settings → SSH server → Login protection**. The gateway includes Fail2Ban-style protection for new inbound SSH connections. Policy changes, bans and releases require identity verification and take effect on the local gateway without interrupting established sessions or forwards. The host firewall stays unchanged and web administration remains available.
+
+### Direct and proxied SSH on one port
+
+PROXY Protocol starts disabled. When enabled, the gateway uses the actual TCP peer to choose how to handle each connection on the same SSH port, such as `2222`.
+
+- **Trusted proxies** must send one valid v1 or v2 TCP header within three seconds. The gateway rejects missing, duplicate or malformed headers and headers without a client address. It uses the reported client IP for rate limits, counting and bans. Audit entries also show the TCP peer.
+- **Other peers** must speak SSH directly. The TCP peer is the client IP. The gateway rejects attempts to send a PROXY header.
+
+Enter only the proxy IPs or dedicated CIDRs that the Panel sees, one per line. PROXY headers do not authenticate their sender. If a Docker bridge or NAT gives ordinary clients and the proxy the same address, preserve distinct sources or isolate the network before enabling trust. Never trust the shared address. HTTP reverse proxy settings are independent.
+
+For example, if the Panel sees only frpc at `192.0.2.10`, trust `192.0.2.10/32` and enable PROXY Protocol. Set `transport.proxyProtocolVersion = "v2"` on the [SSH mapping in frpc](https://gofrp.org/en/docs/features/common/realip/). New connections through the proxy will fail while the two configurations disagree. Keep web access available, test both paths and check the client IP and TCP peer in the audit log before enabling automatic bans.
+
+### Port mapping and source addresses on Synology DSM
+
+On some DSM Container Manager installations, `docker-proxy` opens a new connection to the container for a published SSH port such as `2222/tcp`. Both direct LAN connections and connections through frpc can then show the Docker bridge gateway as their **TCP peer**. Banning that address could block new connections for everyone. **Never trust a shared bridge address as a proxy.** Doing so would let direct clients sharing that address claim another client's IP.
+
+1. Keep **Monitor** mode enabled. Connect directly from another LAN device and then through FRP. Compare the **TCP peer** and **Client IP** in the audit details for both SSH logins.
+2. If both paths show the same bridge address, check destination NAT (DNAT) for that port on DSM. On iptables systems, `0 references` in `iptables -t nat -L DOCKER -n -v` means no other rule jumps to that chain. Check the inbound rules and packet counters to see whether traffic reaches the port's DNAT rule. A listening `docker-proxy` process alone cannot tell you which path traffic takes.
+3. Restore source-preserving DNAT for just the SSH gateway port or isolate the proxy endpoint. Verify that the TCP peer is the LAN client for direct connections and a dedicated frpc address for FRP connections. Only then trust that address and enable PROXY Protocol on both ends. Confirm the **Client IP** for FRP traffic is the external client's address before enabling automatic bans.
+
+DNAT preserves the address of the peer connecting to DSM. For FRP connections, frpc still needs to relay the original client IP. Recheck the port mapping and audit entries after restarting DSM, updating Container Manager or recreating the container.
+
+### Counting failures and releasing bans
+
+**Monitor** is the default. It records which IPs reach the threshold and how many connections would be blocked. **Auto-ban** enforces the threshold. **Off** stops automatic counting. Switching modes ends current observations and automatic bans. Monitoring history does not increase the duration of automatic bans.
+
+- The default threshold is five failed connections from one IP across all accounts within a rolling ten-minute window. In **Auto-ban** mode, the first ban lasts 15 minutes. Repeat bans within seven days double in duration up to 24 hours. Blocked attempts do not extend a ban. The default limit of eight pending authentications per IP applies in all modes.
+- Each connection that ends without a login counts at most once. Invalid usernames during interactive login, incorrect passwords or verification codes and identifiable signature failures count. Target access denials after login, disconnects before authentication and rate limits do not count. Successful logins leave other connections’ failures intact.
+- If a client offers only ordinary public keys and none match, the gateway records one failure as **All public keys rejected**, even if all offers were unsigned. This rule does not apply if the gateway accepts a key offer but the user cancels signing, the client offers a temporary certificate, or the user switches to interactive login.
+- Disconnecting at the password prompt does not count as a failure. Some clients submit an empty password when the user cancels the prompt. The gateway counts this as one incorrect password.
+- Exempt IPv4 or IPv6 addresses and CIDRs from automatic bans. Manual timed or permanent bans apply to individual IPs in every mode and override exemptions. Releasing a ban keeps its history, including previous automatic bans used for escalation.
+- PostgreSQL stores the policy, bans and history. Each Panel keeps its own pre-threshold counters in memory and resets them on restart or policy update. Hit counts are batched, so a crash can lose the last few seconds of hits. Audit entries record ban creation and a summary when it ends.
+
+The gateway closes a connection after five failed authentication attempts **within that connection**. For example, if the first five keys offered by `ssh-agent` do not match, the client cannot try a valid sixth key. This adds just one failure to the IP’s count. In the gateway’s `Host` entry in `~/.ssh/config`, specify the key with `IdentityFile` and set `IdentitiesOnly yes`. A ban affects new connections from everyone sharing the same source IP. Check the records in **Monitor** mode first.
 
 ## Allow account access
 
