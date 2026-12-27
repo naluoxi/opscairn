@@ -107,7 +107,7 @@ func TestAgentSetupDocuments(t *testing.T) {
 	}
 	routes := []string{start, root + "SKILL.md"}
 	var references strings.Builder
-	for _, topic := range []string{"monitoring", "shell", "ssh-gateway", "port-forwarding", "files", "databases", "memory-web", "troubleshooting"} {
+	for _, topic := range []string{"monitoring", "shell", "ssh-gateway", "port-forwarding", "files", "databases", "memory", "troubleshooting"} {
 		file := "references/" + topic + ".md"
 		if !strings.Contains(prompt, "("+testIssuer+root+file+")") {
 			t.Errorf("missing setup link to %s", file)
@@ -119,11 +119,10 @@ func TestAgentSetupDocuments(t *testing.T) {
 		t.Error("installed skill bound to one instance")
 	}
 	id := f.addDatabase(t, "setup")
-	f.configureWeb(t)
-	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts web", `["101"]`, fmt.Sprintf(`["%s"]`, id))
+	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts", `["101"]`, fmt.Sprintf(`["%s"]`, id))
 	tools := f.rpc(t, token, "", nil).Result.Tools
-	if len(tools) != 30 {
-		t.Fatalf("expected 30 tools for a grant without ssh.certificates, got %d", len(tools))
+	if len(tools) != 28 {
+		t.Fatalf("expected 28 tools for a grant without ssh.certificates, got %d", len(tools))
 	}
 	for _, tool := range tools {
 		if strings.HasPrefix(tool.Name, "ssh_") {

@@ -81,7 +81,7 @@ If this client supports Agent Skills, install the nine Markdown files listed bel
 - [references/port-forwarding.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/port-forwarding.md)
 - [references/files.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/files.md)
 - [references/databases.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/databases.md)
-- [references/memory-web.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/memory-web.md)
+- [references/memory.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/memory.md)
 - [references/troubleshooting.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/troubleshooting.md)
 
 ## Verify without changing infrastructure

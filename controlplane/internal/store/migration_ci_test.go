@@ -713,3 +713,32 @@ func TestCIMigrationGrantNotes(t *testing.T) {
 	}
 	ciCount(t, db, "SELECT count(*) FROM mcp_grants WHERE note=repeat('端',64)", 1)
 }
+
+func TestCIMigrationRetireMCPWeb(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 20))
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash) VALUES(1,'legacy','fixture');
+ INSERT INTO mcp_grants(id,user_id,security_version,client_id,client_name,scopes,all_resources,host_ids,database_ids,expires_at,issued_at,note)
+ SELECT id,1,0,'client','Legacy',scope,false,'["101"]','[]',now()+interval '1 day',now(),'keep'
+ FROM (VALUES (1,'monitor web memory'),(2,'web'),(3,'web shell'),(4,'memory web'),(5,'monitor')) AS grants(id,scope);
+ INSERT INTO mcp_web_contexts VALUES(1,'fixture'),(2,NULL);
+ INSERT INTO mcp_oauth_tokens(token_hash,grant_id,kind,expires_at)
+ VALUES ('fixture',1,'refresh',now()+interval '1 day');
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_web_version CHECK(version < 20)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM mcp_web_contexts", 2)
+	ciCount(t, db, "SELECT count(*) FROM mcp_grants WHERE revoked_at IS NULL AND 'web'=ANY(string_to_array(scopes,' '))", 4)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_web_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM pg_class WHERE relname='mcp_web_contexts'", 0)
+	ciCount(t, db, `SELECT count(*) FROM mcp_grants WHERE revoked_at IS NULL AND note='keep' AND NOT all_resources
+ AND host_ids='["101"]' AND (id, scopes) IN ((1,'monitor memory'),(3,'shell'),(4,'memory'),(5,'monitor'))`, 4)
+	ciCount(t, db, "SELECT count(*) FROM mcp_grants WHERE id=2 AND revoked_at IS NOT NULL", 1)
+	ciCount(t, db, "SELECT count(*) FROM mcp_oauth_tokens WHERE grant_id=1 AND spent_at IS NULL", 1)
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+}

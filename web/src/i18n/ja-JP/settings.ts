@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "データベースの照会",
   "settings.mcp.databaseWrite": "データベースへの書き込みとトランザクション実行",
   "settings.mcp.memory": "長期記憶の読み書き",
-  "settings.mcp.web": "ウェブ検索とページの取得",
   "settings.mcp.alerts": "アラートの詳細の表示",
   "settings.mcp.memoryHint": "ホストを選択しなくても個人と環境の記憶を利用できます。ホストに紐づく記憶にはそのホストへのアクセス権が必要です。",
   "settings.mcp.sshCertificates": "一時 SSH 証明書を発行",

@@ -67,7 +67,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	f.service.WithGrantRevocation(gate.GrantRevoked)
 	handler, err := mcpserver.New(f.db, ids, mcpserver.Services{
 		Audit: audit, Access: manager, Grants: f.service, Registry: registry,
-		Executions: executions, Extensions: extensions, Vault: vault, Gateway: gate,
+		Executions: executions, Extensions: extensions, Gateway: gate,
 	})
 	if err != nil {
 		t.Fatal(err)

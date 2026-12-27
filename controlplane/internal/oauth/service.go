@@ -36,7 +36,7 @@ var (
 
 const SSHCertificateScope = "ssh.certificates"
 
-var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts", SSHCertificateScope}
+var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "alerts", SSHCertificateScope}
 
 func Scopes() []string { return slices.Clone(scopes) }
 
@@ -205,7 +205,6 @@ func (s *Service) Expire(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM mcp_oauth_requests WHERE expires_at<=now();
 DELETE FROM mcp_oauth_clients WHERE expires_at<=now();
 DELETE FROM mcp_oauth_tokens WHERE expires_at<=now();
-DELETE FROM mcp_web_contexts c USING mcp_grants g WHERE c.grant_id=g.id AND (g.revoked_at IS NOT NULL OR g.expires_at<=now());
 DELETE FROM mcp_workspaces w USING mcp_grants g WHERE w.grant_id=g.id
  AND LEAST(g.revoked_at,g.expires_at)<now()-interval '1 day';
 DELETE FROM mcp_grants WHERE issued_at IS NULL AND created_at < now()-interval '1 hour'`)

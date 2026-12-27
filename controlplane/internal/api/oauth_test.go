@@ -211,6 +211,9 @@ func (f *oauthFixture) assertInvalid(t *testing.T, token string) {
 }
 
 func TestMCPOAuthClientScopeHints(t *testing.T) {
+	if slices.Contains(oauth.Scopes(), "web") {
+		t.Fatal("retired web scope advertised")
+	}
 	f := newOAuthFixture(t)
 	f.enable(t)
 	// The user selects both permissions, regardless of the client's hint.
@@ -329,6 +332,7 @@ func TestMCPOAuthConsentAndRotation(t *testing.T) {
 	handle, params := f.authorize(t)
 	f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", f.memberLogin, 410)
 	f.decide(t, handle, `"allow":false`, f.memberLogin, 410)
+	f.decide(t, handle, `"allow":true,"scopes":["web"],"all_resources":true,`+expiryField(1), f.adminLogin, 400)
 	f.decide(t, handle, `"allow":true,"scopes":["invalid"],"all_resources":true,`+expiryField(1), f.adminLogin, 400)
 	f.decide(t, handle, `"allow":true,"scopes":["shell"],"host_ids":["103"],`+expiryField(1), f.adminLogin, 403)
 	f.decide(t, handle, `"allow":true,"scopes":["shell"],"database_ids":["103"],`+expiryField(1), f.adminLogin, 403)

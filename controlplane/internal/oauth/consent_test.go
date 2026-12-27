@@ -45,7 +45,7 @@ func TestFileEditsRequireReadScope(t *testing.T) {
 
 func TestSSHCertificateConsentRequiresHostSelection(t *testing.T) {
 	svc := new(Service)
-	for _, scopes := range [][]string{{SSHCertificateScope}, {"web", SSHCertificateScope}, {"memory", SSHCertificateScope}} {
+	for _, scopes := range [][]string{{SSHCertificateScope}, {"memory", SSHCertificateScope}} {
 		d := Decision{ExpiresAt: time.Now().Add(time.Hour), Scopes: scopes}
 		if err := svc.checkSelection(t.Context(), nil, d); err != ErrInvalid {
 			t.Fatalf("no hosts selected: %v", err)

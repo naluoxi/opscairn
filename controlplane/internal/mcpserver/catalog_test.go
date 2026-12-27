@@ -57,10 +57,10 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("unsafe read hints for %s", name)
 		}
 	}
-	if len(seen) != 33 {
+	if len(seen) != 31 {
 		t.Fatalf("unexpected tools: %v", seen)
 	}
-	for _, name := range []string{"asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {
+	for _, name := range []string{"web_search", "web_fetch", "asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {
 		if seen[name] || authorized(oauth.Grant{Scopes: oauth.Scopes()}, name) {
 			t.Errorf("leaked tool %s", name)
 		}

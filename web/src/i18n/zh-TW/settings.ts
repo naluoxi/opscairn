@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "查詢資料庫",
   "settings.mcp.databaseWrite": "寫入資料庫與執行交易",
   "settings.mcp.memory": "讀寫長期記憶",
-  "settings.mcp.web": "搜尋與擷取網頁",
   "settings.mcp.alerts": "檢視警示內容",
   "settings.mcp.memoryHint": "不選主機也可存取個人和環境記憶。存取機器記憶或與主機關聯的記憶需要授權相應主機。",
   "settings.mcp.sshCertificates": "簽發臨時 SSH 憑證",

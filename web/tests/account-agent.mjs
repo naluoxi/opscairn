@@ -238,8 +238,7 @@ try {
   assert.deepEqual(consentAccess({ ...grant, scopes: ['memory'] }).host_ids, ['1'])
   assert.deepEqual(consentAccess({ ...grant, all_resources: true }),
     { ...grant, all_resources: true, host_ids: [], database_ids: [] })
-  assert.deepEqual(consentAccess({ ...grant, scopes: ['web'], all_resources: true }),
-    { scopes: ['web'], all_resources: false, host_ids: [], database_ids: [] })
+  assert.deepEqual(availableScopes(['web', 'memory']), ['memory'])
 
   const { passwordSizeError } = await server.ssrLoadModule('/src/password.ts')
   assert.equal(passwordSizeError('a'.repeat(12)), '')
@@ -261,7 +260,7 @@ try {
   const requestID = 'opaque-request'
   const decisions = []
   const consentRequest = {
-    user_id: '1', scopes: ['monitor', 'web'], redirect_uri: callback,
+    user_id: '1', scopes: ['monitor', 'memory'], redirect_uri: callback,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
     max_grant_expiry: new Date(Date.now() + 365 * 86400_000).toISOString(),
   }
@@ -295,7 +294,7 @@ try {
   assert.equal((await openConsent()).error, 'settings.mcp.invalid')
   consentRequest.user_id = '1'
   const consent = await openConsent()
-  assert.deepEqual(consent.choices, ['monitor', 'web'])
+  assert.deepEqual(consent.choices, ['monitor', 'memory'])
   assert.deepEqual(consent.grant.scopes, [])
   assert.equal(consent.canAllow, false)
   consent.grant.scopes = ['monitor']

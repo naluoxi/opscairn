@@ -301,7 +301,7 @@ func (s *Server) updateGrantNote(c *gin.Context) {
 }
 
 // Require complete snapshots. An omitted field must not silently remove
-// access, even when an empty selection would be valid for memory or web.
+// access, even when an empty selection would be valid for memory.
 type permissionInput struct {
 	Scopes       []string   `json:"scopes"`
 	AllResources *bool      `json:"all_resources"`

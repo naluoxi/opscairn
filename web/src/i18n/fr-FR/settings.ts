@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "Interroger les bases de données",
   "settings.mcp.databaseWrite": "Écrire des données et exécuter des transactions",
   "settings.mcp.memory": "Lire et modifier la mémoire à long terme",
-  "settings.mcp.web": "Rechercher et récupérer des pages web",
   "settings.mcp.alerts": "Consulter le contexte des alertes",
   "settings.mcp.memoryHint": "Même sans hôte, le client peut utiliser les mémoires personnelles et d’environnement. Les mémoires liées à un hôte nécessitent un accès à cet hôte.",
   "settings.mcp.sshCertificates": "Émettre des certificats SSH temporaires",

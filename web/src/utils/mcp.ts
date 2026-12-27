@@ -9,7 +9,6 @@ export const scopeLabels: Record<MCPScope, MessageKey> = {
   'database.read': 'settings.mcp.databaseRead',
   'database.write': 'settings.mcp.databaseWrite',
   memory: 'settings.mcp.memory',
-  web: 'settings.mcp.web',
   alerts: 'settings.mcp.alerts',
   'ssh.certificates': 'settings.mcp.sshCertificates',
 }

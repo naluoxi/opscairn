@@ -52,9 +52,8 @@ func (f *mcpFixture) startGateway(t *testing.T) sshgate.Settings {
 
 func TestMCPCertificateCatalog(t *testing.T) {
 	f := newMCPFixture(t)
-	f.configureWeb(t)
 	db := f.addDatabase(t, "ssh-catalog")
-	legacy := "monitor shell files.read files.write database.read database.write memory alerts web"
+	legacy := "monitor shell files.read files.write database.read database.write memory alerts"
 	token := func(scope string) string {
 		return f.issueWithDatabases(t, f.admin, scope, `["101"]`, fmt.Sprintf(`["%s"]`, db))
 	}
@@ -73,10 +72,10 @@ func TestMCPCertificateCatalog(t *testing.T) {
 		t.Fatal("disabled issuer advertised")
 	}
 	f.startGateway(t)
-	if got := names(previous); len(got) != 30 || slices.Contains(got, "ssh_issue_certificate") {
+	if got := names(previous); len(got) != 28 || slices.Contains(got, "ssh_issue_certificate") {
 		t.Fatal("legacy grant changed", got)
 	}
-	if got := names(token(legacy + " " + oauth.SSHCertificateScope)); len(got) != 33 {
+	if got := names(token(legacy + " " + oauth.SSHCertificateScope)); len(got) != 31 {
 		t.Fatal("incomplete catalog", got)
 	}
 	want := []string{"asset_list", "asset_list_execution_targets", "ssh_issue_certificate", "ssh_list_certificates", "ssh_revoke_certificate"}
@@ -100,7 +99,7 @@ func TestMCPCertificateCatalog(t *testing.T) {
 	if got := names(cert); !slices.Equal(got, []string{"asset_list", "ssh_list_certificates", "ssh_revoke_certificate"}) {
 		t.Fatal("disabled account still advertises SSH access", got)
 	}
-	if got := names(previous); len(got) != 30 {
+	if got := names(previous); len(got) != 28 {
 		t.Fatal("SSH access switch changed the original MCP catalog", got)
 	}
 	data, _ = f.invoke(t, mixed, "asset_list_execution_targets", map[string]any{"host_id": "101"})

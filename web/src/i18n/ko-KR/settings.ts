@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "데이터베이스 조회",
   "settings.mcp.databaseWrite": "데이터베이스 쓰기 및 트랜잭션 실행",
   "settings.mcp.memory": "장기 메모리 읽기 및 수정",
-  "settings.mcp.web": "웹 검색 및 페이지 가져오기",
   "settings.mcp.alerts": "알림 세부 정보 조회",
   "settings.mcp.memoryHint": "호스트를 선택하지 않아도 개인 및 환경 메모리를 사용할 수 있습니다. 특정 호스트와 연결된 메모리에는 해당 호스트 권한이 필요합니다.",
   "settings.mcp.sshCertificates": "임시 SSH 인증서 발급",

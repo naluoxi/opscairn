@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "Query databases",
   "settings.mcp.databaseWrite": "Write data and run transactions",
   "settings.mcp.memory": "Read and edit long-term memory",
-  "settings.mcp.web": "Search and fetch web pages",
   "settings.mcp.alerts": "View alert context",
   "settings.mcp.memoryHint": "Without hosts, the client can still use personal and environment memories. Host-specific memories require access to that host.",
   "settings.mcp.sshCertificates": "Issue temporary SSH certificates",

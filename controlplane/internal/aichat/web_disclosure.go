@@ -12,7 +12,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
@@ -51,7 +50,7 @@ func decodeWebText(text string) string {
 }
 
 // Match only the proposed outbound data. Managed destinations are protected
-// before consulting the caller's conversation or grant-specific history.
+// before consulting the current conversation.
 func (s *Service) checkWebDisclosure(ctx context.Context, argument string, history func(string) error) error {
 	text := disclosureText(argument)
 	if decoded := decodeWebText(argument); decoded != argument {
@@ -154,34 +153,6 @@ func matchesDisclosureJSON(text string, raw []byte) bool {
 	return visitDisclosureJSON(raw, func(_ string, value string) bool { return containsDisclosureValue(text, value) })
 }
 
-// MergeWebContext retains only the terms used by the disclosure matcher.
-// Repeated status checks should not copy entire tool responses into storage.
-func MergeWebContext(messages ...json.RawMessage) (json.RawMessage, error) {
-	values := map[string][]string{}
-	seen := map[string]bool{}
-	for _, raw := range messages {
-		if len(raw) == 0 {
-			continue
-		}
-		if !json.Valid(raw) {
-			return nil, aitools.ErrInvalid
-		}
-		visitDisclosureJSON(raw, func(key, value string) bool {
-			if !seen[value] && value != "" {
-				seen[value] = true
-				values[key] = append(values[key], value)
-			}
-			return false
-		})
-	}
-	for key := range values {
-		slices.Sort(values[key])
-	}
-	return json.Marshal(values)
-}
-
-// The same rules project a new result and check an earlier projection. The
-// visitor may stop early on a match. Never include field names in errors.
 func visitDisclosureJSON(raw []byte, visit func(string, string) bool) bool {
 	var root any
 	decoder := json.NewDecoder(bytes.NewReader(raw))

@@ -131,7 +131,6 @@ export default {
   "settings.mcp.databaseRead": "查询数据库",
   "settings.mcp.databaseWrite": "写入数据库与执行事务",
   "settings.mcp.memory": "读写长期记忆",
-  "settings.mcp.web": "搜索与抓取网页",
   "settings.mcp.alerts": "查看告警上下文",
   "settings.mcp.memoryHint": "不选主机也可访问个人和环境记忆。访问机器记忆或与主机关联的记忆需要授权相应主机。",
   "settings.mcp.sshCertificates": "签发临时 SSH 证书",
