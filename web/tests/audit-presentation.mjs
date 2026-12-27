@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { auditCodeOptions, auditLabelPack, auditLocales } from './audit-code-fixture.mjs'
+import { auditCodeOptions, auditLabelPack, auditLocales, auditToolCodes } from './audit-code-fixture.mjs'
 import { createSSRTestServer } from './ssr-test-server.mjs'
 
 const optionCodes = await auditCodeOptions()
+const tools = await auditToolCodes()
 assert.deepEqual(optionCodes.sources, [{ value: 'mcp' }, { value: 'ssh_gateway' }])
 const packs = new Map(await Promise.all(auditLocales.map(async locale => [locale, await auditLabelPack(locale)])))
 const auditSource = packs.get('zh-CN')
@@ -27,16 +28,49 @@ assert.deepEqual(Object.keys(auditSource.resources).sort(), optionCodes.resource
 
 const server = await createSSRTestServer()
 try {
-  const { auditAction, auditActor, auditBusinessDetails, auditOutcome, auditResourceName, auditResourceType, auditSummary } = await server.ssrLoadModule('/src/auditPresentation.ts')
-  const { applyAccountLocale, languageOptions } = await server.ssrLoadModule('/src/i18n/index.ts')
+  const { auditAction, auditActor, auditBusinessDetails, auditDuration, auditOutcome, auditResourceName, auditResourceType, auditSummary } = await server.ssrLoadModule('/src/auditPresentation.ts')
+  const { applyAccountLocale, languageOptions, tr } = await server.ssrLoadModule('/src/i18n/index.ts')
   const { auditLabel } = await server.ssrLoadModule('/src/i18n/auditLabels.ts')
   assert.deepEqual(languageOptions.map(({ value }) => value).sort(), [...auditLocales].sort())
   for (const [locale, pack] of packs) {
     applyAccountLocale(locale)
+    const toolLabel = (name, action = 'ai.tool') => auditSummary({ execution_label: name }, action)
+    const unknown = tr('ai.aiActivity.unknownTool')
+    for (const name of tools.names) {
+      const label = toolLabel(name)
+      assert.ok(label && label !== unknown && label !== name, `${locale} missing tool ${name}`)
+      for (const action of ['ai.tool', 'mcp.tool']) {
+        const detail = { version: 1, execution_label: name, outcome: 'succeeded' }
+        assert.equal(toolLabel(name, action), label)
+        assert.equal(toolLabel(name, action + '.start'), label)
+        assert.equal(toolLabel(name, action + '.finish'), label)
+        const fields = auditBusinessDetails({ action, detail })
+        assert.equal(fields.filter(row => row.value === label).length, 1, `${locale} ${action} ${name}`)
+        assert.equal(detail.execution_label, name, 'technical identifier must stay intact')
+      }
+    }
+    for (const [legacy, name] of tools.aliases) {
+      assert.equal(toolLabel(legacy), toolLabel(name), `${locale} alias ${legacy}`)
+    }
+    for (const name of ['future_tool', '__proto__', 'constructor']) assert.equal(toolLabel(name), unknown)
+    assert.equal(toolLabel(undefined), '')
+    assert.equal(toolLabel('asset_execute_shell', 'agent.update'), '')
     for (const [group, labels] of Object.entries(pack)) {
       for (const [code, label] of Object.entries(labels)) {
         assert.equal(auditLabel(group, code), label, `${locale}: ${group}.${code}`)
       }
+    }
+    for (const grouped of [
+      'ai.chat', 'ai.title', 'ai.tool', 'mcp.tool', 'database.sql', 'database.transaction', 'database.result.edit',
+      'database.result.close', 'database.result.fetch', 'database.driver.install', 'execution', 'execution.session',
+      'execution.file_undo', 'execution.private_input', 'terminal', 'ssh.terminal', 'ssh.session', 'ssh.forward',
+      'ssh.status', 'rdp', 'vnc', 'gateway', 'ssh_gateway.session', 'ssh_gateway.exec', 'ssh_gateway.sftp',
+      'ssh_gateway.listen', 'ssh_gateway.forward', 'ssh_gateway.reverse', 'agent.update', 'smart.raw.read',
+      'alert.webhook.test', 'files.transfer', 'ai.docker.read', 'mcp.docker.read',
+      ...Object.keys(pack.actions).filter(key => /^(files|docker|personal_space)\..+\.(completed|result)$/.test(key))
+        .map(key => key.slice(0, key.lastIndexOf('.'))),
+    ]) {
+      assert.notEqual(auditAction(grouped), pack.messages.unidentifiedAction, `${locale} ${grouped}`)
     }
     for (const [phase, outcome] of [['requested', 'requested'], ['completed', 'succeeded'], ['failed', 'failed'], ['outcome_unknown', 'unknown']]) {
       const action = 'docker.restart.' + phase
@@ -81,6 +115,17 @@ try {
     }
   }
   applyAccountLocale('zh-CN')
+  assert.equal(auditDuration(), '')
+  assert.equal(auditDuration(0), '0 ms')
+  assert.equal(auditDuration(126), '126 ms')
+  assert.equal(auditDuration(8300), '8.3 s')
+  assert.equal(auditDuration(65000), '01:05')
+  assert.equal(auditDuration(3661000), '1:01:01')
+  assert.equal(auditOutcome('terminal', { outcome: 'unknown' }, 'closed'), '已关闭')
+  assert.equal(auditOutcome('execution', { outcome: 'requested' }, 'pending'), '待审批')
+  assert.equal(auditOutcome('files.transfer', { outcome: 'failed' }, 'partial'), '部分成功')
+  assert.equal(auditSummary({ context: 'completed=2 total=3 skipped=1' }, 'files.transfer'), '已完成 2/3 项，跳过 1 项')
+  assert.equal(auditSummary({ context: 'completed=2 total=3 skipped=1' }, 'ai.chat'), '')
   const item = {
     id: '1001', actor: 'alice', action: 'ssh.connection.update', target: '2001',
     created_at: '2026-10-26T12:00:00Z',
@@ -97,10 +142,19 @@ try {
     detail: { version: 1, outcome: 'succeeded', resource_type: 'mcp_grant', resource_name: 'CLI client',
       execution_label: 'asset_get_metrics', context: 'client_id=example grant_id=42 work_id=fixture' },
   }
-  assert.equal(auditSummary(mcp.detail), 'asset_get_metrics')
+  assert.equal(auditSummary(mcp.detail), '读取最新指标')
   const mcpDetails = auditBusinessDetails(mcp)
   assert.equal(mcpDetails.find(row => row.label === 'MCP 客户端')?.value, 'CLI client')
-  assert.equal(mcpDetails.find(row => row.label === 'MCP 工具')?.value, 'asset_get_metrics')
+  assert.equal(mcpDetails.find(row => row.label === 'MCP 工具')?.value, '读取最新指标')
+  for (const [execution_label, title] of [
+    ['asset_execute_shell', '执行 Shell 命令'], ['asset_edit_file', '编辑主机文件'],
+    ['database_execute_sql', '执行 SQL'], ['execution_get_output', '获取执行结果'],
+  ]) assert.equal(auditSummary({ execution_label }, 'ai.tool'), title)
+  const denied = { ...mcp.detail, outcome: 'denied', reason_code: 'access_denied' }
+  assert.equal(auditSummary(denied, 'mcp.tool'), auditSource.reasons.access_denied)
+  assert.ok(auditBusinessDetails({ ...mcp, detail: denied }).some(row => row.value === '读取最新指标'))
+  const upgrade = { ...item, action: 'agent.update', detail: { execution_label: 'scheduled by operator' } }
+  assert.ok(auditBusinessDetails(upgrade).some(row => row.value === 'scheduled by operator'))
   assert.equal(JSON.stringify(mcpDetails).includes('grant_id'), false)
   assert.equal(auditSummary({ ...mcp.detail, resource_type: 'asset' }), '')
   const details = auditBusinessDetails(item)

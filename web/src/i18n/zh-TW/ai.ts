@@ -131,6 +131,8 @@ export default {
   "ai.aiActivity.readZuiXinZhiBiao": "讀取最新指標",
   "ai.aiActivity.reviewing": "正在自動審查",
   "ai.aiActivity.saveMemory": "儲存記憶",
+  "ai.aiActivity.listBackground": "查看背景工作",
+  "ai.aiActivity.unknownTool": "無法辨識的工具",
   "ai.aiActivity.searchWangYe": "搜尋網頁",
   "ai.aiActivity.shangXiaWenYiYaSuo": "上下文已壓縮",
   "ai.aiActivity.siKaoZhong": "思考中",

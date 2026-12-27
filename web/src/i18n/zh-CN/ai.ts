@@ -314,6 +314,8 @@ export default {
   "ai.ai.executeStatusConnectionYiZhongDuan": "执行状态连接已中断",
   "ai.ai.liuLanQiUnsupportedLiuShiXiangYing": "浏览器不支持流式响应",
   "ai.ai.xiangYingGuoDa": "响应过大",
+  "ai.aiActivity.listBackground": "查看后台任务",
+  "ai.aiActivity.unknownTool": "未识别的工具",
   "ai.aiActivity.searchWangYe": "搜索网页",
   "ai.aiActivity.readWangYe": "读取网页",
   "ai.aiActivity.queryExecuteConnection": "查询执行连接",

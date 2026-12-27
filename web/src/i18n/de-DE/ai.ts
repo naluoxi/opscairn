@@ -131,6 +131,8 @@ export default {
   "ai.aiActivity.readZuiXinZhiBiao": "Aktuelle Metriken lesen",
   "ai.aiActivity.reviewing": "Automatische Prüfung läuft",
   "ai.aiActivity.saveMemory": "Gedächtnis speichern",
+  "ai.aiActivity.listBackground": "Hintergrundaufgaben anzeigen",
+  "ai.aiActivity.unknownTool": "Unbekanntes Tool",
   "ai.aiActivity.searchWangYe": "Web durchsuchen",
   "ai.aiActivity.shangXiaWenYiYaSuo": "Kontext komprimiert",
   "ai.aiActivity.siKaoZhong": "Nachdenken",
