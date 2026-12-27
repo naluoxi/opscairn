@@ -40,7 +40,10 @@ func (s *Service) Exchange(ctx context.Context, v Settings, params url.Values) (
 	if !validParams(params) || params.Get("client_id") == "" || params.Has("client_secret") {
 		return TokenResponse{}, ErrInvalid
 	}
-	if params.Get("resource") != v.Origin+ResourcePath {
+	// A refresh can only renew its original single-resource grant. Changing
+	// the issuer revokes all grants. Never accept an explicit different target.
+	if (params.Get("grant_type") != "refresh_token" || params.Has("resource")) &&
+		params.Get("resource") != v.Origin+ResourcePath {
 		return TokenResponse{}, ErrInvalidTarget
 	}
 	var kind, token string

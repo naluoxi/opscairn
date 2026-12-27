@@ -524,3 +524,51 @@ func TestMCPOAuthAtomicAuditAndIssuerChange(t *testing.T) {
 		t.Fatal("in-flight registration accepted after issuer changed")
 	}
 }
+
+// A missing refresh resource means the already-bound resource. Neither an
+// explicit mismatch nor a missing resource in an earlier step is equivalent.
+func TestMCPOAuthRefreshResource(t *testing.T) {
+	f := newOAuthFixture(t)
+	f.enable(t)
+	auth := url.Values{"client_id": {f.client}, "response_type": {"code"}, "redirect_uri": {testCallback},
+		"code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"}}
+	expectTargetError := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		var result struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Error != "invalid_target" {
+			t.Fatal("expected invalid_target")
+		}
+	}
+	expectTargetError(f.send(t, "GET", "/api/oauth/authorize?"+auth.Encode(), "", "", 400))
+	const endpoint = "/api/oauth/token"
+	code := f.grantCode(t)
+	code.Del("resource")
+	expectTargetError(f.send(t, "POST", endpoint, code.Encode(), "", 400))
+	code.Set("resource", testResource)
+	tokens := f.exchange(t, code)
+	grant, err := f.service.Validate(t.Context(), tokens.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := url.Values{"grant_type": {"refresh_token"}, "client_id": {f.client}, "refresh_token": {tokens.RefreshToken}}
+	for _, v := range []string{"", testResource + "/", "https://other.example.com/api/mcp"} {
+		refresh.Set("resource", v)
+		expectTargetError(f.send(t, "POST", endpoint, refresh.Encode(), "", 400))
+	}
+	refresh["resource"] = []string{testResource, testResource}
+	f.send(t, "POST", endpoint, refresh.Encode(), "", 400)
+	refresh.Del("resource")
+	refresh.Set("client_id", "different")
+	f.send(t, "POST", endpoint, refresh.Encode(), "", 400)
+	refresh.Set("client_id", f.client)
+	next := f.exchange(t, refresh)
+	f.assertInvalid(t, tokens.AccessToken)
+	renewed, err := f.service.Validate(t.Context(), next.AccessToken)
+	if err != nil || renewed.ID != grant.ID || renewed.ClientID != grant.ClientID || !slices.Equal(renewed.Scopes, grant.Scopes) || !renewed.ExpiresAt.Equal(grant.ExpiresAt) {
+		t.Fatal("refresh changed the original grant")
+	}
+	f.send(t, "POST", endpoint, refresh.Encode(), "", 400)
+	f.assertInvalid(t, next.AccessToken)
+}
