@@ -19,7 +19,7 @@ The Panel reads `/etc/opscairn/config.yaml`, which the Compose file mounts read-
 | `server.trusted_proxies` | | `[]` | Proxy IP addresses or CIDRs trusted to supply `X-Forwarded-For` for authentication rate limiting. An empty list uses the TCP peer address. |
 | `agent.tls_listen` | | `:9091` | Agent connections over mutual TLS |
 | `agent.tls_sans` | | `["localhost", "127.0.0.1"]` | IP addresses and DNS names in the Panel's TLS certificate. List every address Agents use to reach the Panel. |
-| `agent.listen` | `AGENT_LISTEN` | `:9090` | Plaintext Agent listener for local development. Bind it to loopback in production. |
+| `agent.listen` | `AGENT_LISTEN` | `127.0.0.1:9090` | Plaintext Agent listener for local development. An explicit `:9090` still listens on all interfaces. Set an empty string to disable it. |
 | `agent.online_threshold_seconds` | | `30` | Time without a heartbeat before a host shows as offline |
 | `enrollment.agent_endpoint` | `ENROLLMENT_AGENT_ENDPOINT` | | The `host:port` Agents connect to. Required to install Agents from the console. |
 | `enrollment.public_url` | `ENROLLMENT_PUBLIC_URL` | The address the browser uses | Panel URL for CA retrieval and development scripts |

@@ -82,7 +82,7 @@ func runAgent(lifetime context.Context) {
 	token := flag.String("token", "", "一次性令牌，用于首次注册或重新接入")
 	statePath := flag.String("state", "", "运行凭据保存路径（默认：可执行文件同目录的 agent-state.json）")
 	caPath := flag.String("ca", "", "可信渠道预置的控制端 CA PEM 路径（首次 TLS 注册必需）")
-	plaintext := flag.Bool("plaintext", false, "强制明文传输（仅本地开发，配 :9090 明文监听）")
+	plaintext := flag.Bool("plaintext", false, "强制明文传输（仅本地开发，控制端默认监听 127.0.0.1:9090）")
 	showVersion := flag.Bool("version", false, "输出 Agent 版本后退出")
 	enrollOnly := flag.Bool("enroll-only", false, "保存或验证 Agent 身份后退出")
 	showBuildCommit := flag.Bool("build-commit", false, "输出 Agent 构建源码提交后退出")

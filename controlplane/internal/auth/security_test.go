@@ -83,13 +83,24 @@ func newSecurityFixture(t *testing.T) *securityFixture {
 	}
 	return &securityFixture{db, s, u, password, session}
 }
+
+func (f *securityFixture) execOne(t *testing.T, query string, args ...any) {
+	t.Helper()
+	result, err := f.db.Exec(query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("expected one affected row, got %d (%v)", n, err)
+	}
+}
+
 func (f *securityFixture) seedTOTP(t *testing.T) {
 	t.Helper()
 	secret := f.svc.vault.Seal(totpAAD(f.user.ID), []byte(testSecret))
-	if _, err := f.db.Exec(`UPDATE users SET totp_secret=$2,totp_last_step=-1,security_version=security_version+1,security_changed_at=clock_timestamp() WHERE id=$1`, f.user.ID, secret); err != nil {
-		t.Fatal(err)
-	}
+	f.execOne(t, `UPDATE users SET totp_secret=$2,totp_last_step=-1,security_version=security_version+1,security_changed_at=clock_timestamp() WHERE id=$1`, f.user.ID, secret)
 }
+
 func otpCode(t *testing.T, secret string, at time.Time) string {
 	t.Helper()
 	code, err := totp.GenerateCode(secret, at)
@@ -177,53 +188,91 @@ func TestTOTPConfirmationAndRestrictedLogin(t *testing.T) {
 }
 
 func TestTOTPCrossPanelConcurrencyExpiryAndReset(t *testing.T) {
-	f := newSecurityFixture(t)
-	f.seedTOTP(t)
-	ctx := context.Background()
-	other := NewService(f.db, time.Hour, 4, f.svc.ids)
-	other.ConfigureSecurity(f.svc.security, f.svc.vault)
-	pending := make([]string, 2)
-	for i := range pending {
+	ctx := t.Context()
+	begin := func(t *testing.T, f *securityFixture) string {
+		t.Helper()
 		_, token, err := f.svc.Authenticate(ctx, f.user.Username, f.password)
-		if !errors.Is(err, ErrSecondFactor) {
+		if !errors.Is(err, ErrSecondFactor) || token == "" {
+			t.Fatal("expected a pending second factor", err)
+		}
+		return token
+	}
+	t.Run("concurrent consumption", func(t *testing.T) {
+		f := newSecurityFixture(t)
+		f.seedTOTP(t)
+		other := NewService(f.db, time.Hour, 4, f.svc.ids)
+		if err := other.ConfigureSecurity(f.svc.security, f.svc.vault); err != nil {
 			t.Fatal(err)
 		}
-		pending[i] = token
-	}
-	code := otpCode(t, testSecret, time.Now())
-	var wg sync.WaitGroup
-	outcomes := make(chan error, 2)
-	for i, s := range []*Service{f.svc, other} {
-		wg.Add(1)
-		go func(i int, s *Service) {
-			defer wg.Done()
-			_, _, err := s.FinishOTPLogin(ctx, pending[i], code)
-			outcomes <- err
-		}(i, s)
-	}
-	wg.Wait()
-	close(outcomes)
-	successes := 0
-	for err := range outcomes {
-		if err == nil {
-			successes++
-		} else if !errors.Is(err, ErrFactor) {
-			t.Fatal(err)
+		pending := []string{begin(t, f), begin(t, f)}
+		if pending[0] == pending[1] {
+			t.Fatal("concurrent logins require distinct pending flows")
+		}
+		code := otpCode(t, testSecret, time.Now())
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		outcomes := make(chan error, 2)
+		for i, s := range []*Service{f.svc, other} {
+			wg.Go(func() {
+				<-start
+				_, _, err := s.FinishOTPLogin(ctx, pending[i], code)
+				outcomes <- err
+			})
+		}
+		close(start)
+		wg.Wait()
+		close(outcomes)
+		successes := 0
+		for err := range outcomes {
+			if err == nil {
+				successes++
+			} else if !errors.Is(err, ErrFactor) {
+				t.Fatal(err)
+			}
+		}
+		if successes != 1 {
+			t.Fatal("OTP consumption was not atomic across Panels")
+		}
+	})
+
+	checkRejected := func(t *testing.T, f *securityFixture, pending string) {
+		t.Helper()
+		code := otpCode(t, testSecret, time.Now())
+		if _, token, err := f.svc.FinishOTPLogin(ctx, pending, code); !errors.Is(err, ErrFactor) || token != "" {
+			t.Fatal("expected stale login to fail without a session", err)
+		}
+		// The same OTP must still work on a fresh flow for this account.
+		user, token, err := f.svc.FinishOTPLogin(ctx, begin(t, f), code)
+		if err != nil || user == nil || user.ID != f.user.ID {
+			t.Fatal("fresh login failed with the same OTP", err)
+		}
+		if sessionUser, err := f.svc.ResolveSession(ctx, token); err != nil || sessionUser == nil || sessionUser.ID != f.user.ID {
+			t.Fatal("fresh login did not establish a session", err)
 		}
 	}
-	if successes != 1 {
-		t.Fatal("OTP consumption was not atomic across Panels")
-	}
-	_, token, _ := f.svc.Authenticate(ctx, f.user.Username, f.password)
-	f.db.Exec(`UPDATE auth_flows SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, secrets.Hash(token))
-	if _, _, err := f.svc.FinishOTPLogin(ctx, token, code); !errors.Is(err, ErrFactor) {
-		t.Fatal("expired pending accepted")
-	}
-	_, token, _ = f.svc.Authenticate(ctx, f.user.Username, f.password)
-	f.db.Exec(`UPDATE users SET password_hash=password_hash||'changed' WHERE id=$1`, f.user.ID)
-	if _, _, err := f.svc.FinishOTPLogin(ctx, token, code); !errors.Is(err, ErrFactor) {
-		t.Fatal("stale password flow survived reset")
-	}
+	t.Run("expired flow", func(t *testing.T) {
+		f := newSecurityFixture(t)
+		f.seedTOTP(t)
+		pending := begin(t, f)
+		f.execOne(t, `UPDATE auth_flows SET expires_at=clock_timestamp()-interval '1 minute'
+WHERE id=$1 AND user_id=$2 AND purpose='mfa' AND expires_at>clock_timestamp()`, secrets.Hash(pending), f.user.ID)
+		checkRejected(t, f, pending)
+	})
+	t.Run("password changed", func(t *testing.T) {
+		f := newSecurityFixture(t)
+		f.seedTOTP(t)
+		pending := begin(t, f)
+		f.password = secrets.RandomPassword()
+		hash, err := f.svc.HashPassword(f.password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.execOne(t, `UPDATE users SET password_hash=$2 WHERE id=$1`, f.user.ID, string(hash))
+		if flow, err := f.svc.pendingFlow(ctx, pending); err != nil || flow == nil || flow.UserID != f.user.ID {
+			t.Fatal("expected the original flow to still exist and be unexpired", err)
+		}
+		checkRejected(t, f, pending)
+	})
 }
 
 func TestPasskeyTOTPGuardsAndRecovery(t *testing.T) {

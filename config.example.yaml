@@ -42,10 +42,10 @@ personal_space:
   default_capacity_bytes: 10737418240
   disconnect_grace_seconds: 60
 
-# Agent gRPC listeners. Port 9090 uses plaintext for development. Port 9091 uses mTLS
-# for production connections.
+# Agent gRPC listeners. Plaintext is limited to loopback by default for local development.
+# Use mTLS on port 9091 for production connections.
 agent:
-  listen: ":9090"
+  listen: "127.0.0.1:9090"
   tls_listen: ":9091"
   # Include every IP address or DNS name that Agents use to reach the Panel in the
   # certificate's subject alternative names so Agents can verify the server.
