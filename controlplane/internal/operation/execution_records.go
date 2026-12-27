@@ -78,7 +78,14 @@ JOIN ai_tool_calls tc ON tc.id=o.tool_id WHERE tc.turn_id=$1 AND o.action='perso
 	if err := checkUnresolvedResource(ctx, tx, conversation, sealed.Action, sealed.Binding.Resource, 0); err != nil {
 		return view, err
 	}
-	if newSession {
+	if sealed.Binding.Resource.Kind == "registration" {
+		if sealed.Request.Registration == nil || newSession || sealed.Binding.ID != 0 {
+			return view, ErrExecution
+		}
+		if err := checkRegistrationCall(ctx, tx, actor.ID, conversation, tool, sealed.Action); err != nil {
+			return view, err
+		}
+	} else if newSession {
 		if err := s.insertSession(ctx, tx, actor, token, conversation, sealed.Binding); err != nil {
 			return view, err
 		}
@@ -89,7 +96,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 FOR UPDATE
 			return view, ErrExecution
 		}
 	}
-	if sealed.Action != "get_execution_status" && sealed.Action != "get_database_session_context" && sealed.Action != "close_execution_session" {
+	if sealed.Binding.ID != 0 && sealed.Action != "get_execution_status" && sealed.Action != "get_database_session_context" && sealed.Action != "close_execution_session" {
 		var unknown bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_operations
 WHERE execution_session_id=$1 AND status IN ('running','unknown'))`, sealed.Binding.ID).Scan(&unknown); err != nil || unknown {
@@ -98,7 +105,7 @@ WHERE execution_session_id=$1 AND status IN ('running','unknown'))`, sealed.Bind
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO execution_operations
 (id,user_id,session_hash,conversation_id,tool_id,execution_session_id,action,encrypted_request,request_sha256,mode,policy_version,session_revision,requires_approval,mandatory,reason,decision,status,expires_at)
-VALUES($1,$2,$3,$4,NULLIF($5::bigint,0),$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+VALUES($1,$2,$3,$4,NULLIF($5::bigint,0),NULLIF($6::bigint,0),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		view.ID, actor.ID, secrets.Hash(token), conversation, tool, view.SessionID, view.Action, ciphertext, view.Digest,
 		mode, version, sealed.Binding.Revision, risk.Approval, risk.Mandatory, risk.Code, view.Decision, view.Status, view.ExpiresAt)
 	if err != nil {
@@ -213,25 +220,35 @@ func (s *ExecutionService) consume(ctx context.Context, actor *auth.User, token 
 		if copyOrder == nil || order != *copyOrder {
 			return executionFailure("copy_order_changed", "复制请求已变化，请重新发起")
 		}
-		if requiresApproval {
-			// A cross-asset decision must come from the signed-in user.
-			var confirmed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE actor=$1 AND created_at >= now() - interval '10 minutes' AND action='execution.approval.allowed' AND target=$2)`, actor.Username, fmt.Sprint(operation)).Scan(&confirmed); err != nil {
-				return err
+	}
+	registration := binding.Resource.Kind == "registration"
+	if registration || (action == "personal_copy_file" && requiresApproval) {
+		// Only a decision by the signed-in user creates this audit event.
+		var confirmed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE actor=$1 AND created_at >= now() - interval '10 minutes' AND action='execution.approval.allowed' AND target=$2)`, actor.Username, fmt.Sprint(operation)).Scan(&confirmed); err != nil {
+			return err
+		}
+		if !confirmed {
+			if registration {
+				return executionFailure("registration_confirmation_required", "此操作需要本人确认")
 			}
-			if !confirmed {
-				return executionFailure("copy_confirmation_required", "复制需要本人确认")
-			}
+			return executionFailure("copy_confirmation_required", "复制需要本人确认")
 		}
 	}
 	if err := checkUnresolvedResource(ctx, tx, conversation, action, binding.Resource, operation); err != nil {
 		return err
 	}
+	if registration {
+		if err := checkRegistrationCall(ctx, tx, actor.ID, conversation, tool, action); err != nil {
+			return err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE execution_operations SET status='running',started_at=now()
 WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND decision='allowed'
 AND status='prepared' AND expires_at>now() AND policy_version=$5 AND session_revision=$6
-AND EXISTS(SELECT 1 FROM execution_sessions WHERE id=$7 AND revision=$6 AND state IN ('opening','active','lost'))`,
-		operation, conversation, actor.ID, secrets.Hash(token), version, binding.Revision, binding.ID)
+AND (($8 AND execution_session_id IS NULL AND $7::bigint=0) OR
+     (NOT $8 AND execution_session_id=$7 AND EXISTS(SELECT 1 FROM execution_sessions WHERE id=$7 AND revision=$6 AND state IN ('opening','active','lost'))))`,
+		operation, conversation, actor.ID, secrets.Hash(token), version, binding.Revision, binding.ID, registration)
 	if err != nil {
 		return err
 	}

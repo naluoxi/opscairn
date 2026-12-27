@@ -133,16 +133,18 @@ func (s *Server) registerAIExecutionRoutes(ai *gin.RouterGroup) {
 			return
 		}
 		var in struct {
-			ID      idgen.ID `json:"id"`
-			Digest  string   `json:"digest"`
-			Approve *bool    `json:"approve"`
+			ID                   idgen.ID `json:"id"`
+			Digest               string   `json:"digest"`
+			Approve              *bool    `json:"approve"`
+			RegistrationPassword string   `json:"registration_password,omitempty"`
 		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
 		if c.ShouldBindJSON(&in) != nil || in.ID <= 0 || in.Approve == nil {
 			aiError(c, aichat.ErrInvalid)
 			return
 		}
 		token, _ := c.Cookie(sessionCookie)
-		if err := s.ai.Execution().Decide(c.Request.Context(), actorFrom(c), token, id, in.ID, in.Digest, *in.Approve); err != nil {
+		if err := s.ai.Execution().DecideWithPassword(c.Request.Context(), actorFrom(c), token, id, in.ID, in.Digest, *in.Approve, in.RegistrationPassword); err != nil {
 			aiError(c, err)
 			return
 		}

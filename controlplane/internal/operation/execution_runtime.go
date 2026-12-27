@@ -32,7 +32,7 @@ func decodeExecution(raw json.RawMessage) (ExecutionRequest, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil {
+	if decoder.Decode(&request) != nil || request.Registration != nil {
 		return request, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	if decoder.Decode(new(any)) != io.EOF {

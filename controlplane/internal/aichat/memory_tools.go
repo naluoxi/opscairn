@@ -174,7 +174,15 @@ func (s *Service) checkRefs(ctx context.Context, actor *auth.User, refs []aitool
 	memories := []idgen.ID{}
 	resources := make([]aitools.Ref, 0, len(refs))
 	for _, ref := range refs {
-		if ref.Kind == "memory" {
+		if ref.Kind == "registration" {
+			admin, err := s.access.IsAdmin(ctx, actor)
+			if err != nil {
+				return err
+			}
+			if !admin || actor.ID != ref.ID {
+				return aitools.ErrContextRevoked
+			}
+		} else if ref.Kind == "memory" {
 			memories = append(memories, ref.ID)
 		} else {
 			resources = append(resources, ref)

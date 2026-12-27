@@ -646,8 +646,13 @@ func (s *streamCollector) accept(data []byte) error {
 					if call == nil {
 						return ErrIncomplete
 					}
-					s.calls = append(s.calls, aitools.Call{ID: call.ID, Name: call.Name, Arguments: json.RawMessage(call.Arguments)})
-					toolCalls = append(toolCalls, map[string]any{"id": call.ID, "type": "function", "function": map[string]any{"name": call.Name, "arguments": call.Arguments}})
+					invocation := aitools.Call{ID: call.ID, Name: call.Name, Arguments: json.RawMessage(call.Arguments)}
+					s.calls = append(s.calls, invocation)
+					arguments := call.Arguments
+					if aitools.IsRegistrationTool(call.Name) {
+						arguments = string(registrationArguments(invocation))
+					}
+					toolCalls = append(toolCalls, map[string]any{"id": call.ID, "type": "function", "function": map[string]any{"name": call.Name, "arguments": arguments}})
 				}
 				message["tool_calls"] = toolCalls
 			} else if len(s.chatCalls) > 0 {
@@ -1048,6 +1053,30 @@ func (s *streamCollector) accept(data []byte) error {
 // Canonical completed blocks are authoritative. In particular Responses must
 // preserve every reasoning item rather than reconstructing it from summaries.
 func (s *streamCollector) finalize() error {
+	// Keep original inputs only for dispatch. Project by block index to
+	// preserve signed thinking, IDs and the order of mixed tool batches.
+	var projected []json.RawMessage
+	collect := func(index int, call aitools.Call) error {
+		s.calls = append(s.calls, call)
+		if !aitools.IsRegistrationTool(call.Name) {
+			return nil
+		}
+		if projected == nil && json.Unmarshal(s.native, &projected) != nil {
+			return ErrIncomplete
+		}
+		var fields map[string]json.RawMessage
+		if index >= len(projected) || json.Unmarshal(projected[index], &fields) != nil {
+			return ErrIncomplete
+		}
+		public := registrationArguments(call)
+		if s.protocol == "responses" {
+			fields["arguments"], _ = json.Marshal(string(public))
+		} else {
+			fields["input"] = public
+		}
+		projected[index], _ = json.Marshal(fields)
+		return nil
+	}
 	if s.protocol == "responses" {
 		var items []struct {
 			Type      string `json:"type"`
@@ -1103,7 +1132,9 @@ func (s *streamCollector) finalize() error {
 				if !s.allowTools {
 					return ErrIncomplete
 				}
-				s.calls = append(s.calls, aitools.Call{ID: item.CallID, Name: item.Name, Arguments: json.RawMessage(item.Arguments)})
+				if err := collect(outputIndex, aitools.Call{ID: item.CallID, Name: item.Name, Arguments: json.RawMessage(item.Arguments)}); err != nil {
+					return err
+				}
 			default:
 				return ErrIncomplete
 			}
@@ -1121,7 +1152,9 @@ func (s *streamCollector) finalize() error {
 				var id, name string
 				json.Unmarshal(block["id"], &id)
 				json.Unmarshal(block["name"], &name)
-				s.calls = append(s.calls, aitools.Call{ID: id, Name: name, Arguments: block["input"]})
+				if err := collect(index, aitools.Call{ID: id, Name: name, Arguments: block["input"]}); err != nil {
+					return err
+				}
 			}
 			if kind == "thinking" {
 				json.Unmarshal(block["signature"], &signature)
@@ -1136,6 +1169,9 @@ func (s *streamCollector) finalize() error {
 	}
 	if err := validateCalls(s.calls); err != nil {
 		return err
+	}
+	if projected != nil {
+		s.native, _ = json.Marshal(projected)
 	}
 	if s.output.Len() == 0 && len(s.calls) == 0 {
 		return ErrIncomplete

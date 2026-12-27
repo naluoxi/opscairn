@@ -275,7 +275,7 @@ async function chooseMode(mode: ExecutionMode) {
   }
 }
 
-async function decide(operation: ExecutionApproval, approve: boolean, items: PersonalSelection[] = []) {
+async function decide(operation: ExecutionApproval, approve: boolean, items: PersonalSelection[] = [], registrationPassword?: string) {
   const id = current.value?.id
   if (!id || deciding.value || conversationFailed.value || stopping.value) return
   const key = decisionKey(id, operation)
@@ -286,6 +286,8 @@ async function decide(operation: ExecutionApproval, approve: boolean, items: Per
   try {
     if (operation.action === 'personal_request_access') {
       await aiApi.decidePersonalAccess(id, operation.tool_id, approve, items)
+    } else if (approve && operation.request.registration?.needs_credentials) {
+      await aiApi.decide(id, operation, true, registrationPassword)
     } else {
       await aiApi.decide(id, operation, approve)
     }

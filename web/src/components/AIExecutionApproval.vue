@@ -3,6 +3,7 @@ import { tr } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import AIPersonalFilePicker from './AIPersonalFilePicker.vue'
 import type { ExecutionApproval, PersonalSelection } from '@/apis/ai'
+import { registrationActions, registrationFields } from '@/ai/registration'
 import { automaticReviewPending, humanDecisionPending } from '@/ai/approval'
 import AppIcon from './AppIcon.vue'
 import AIFileDiff from './AIFileDiff.vue'
@@ -13,7 +14,7 @@ const props = defineProps<{
   busy: boolean
   embedded?: boolean
 }>()
-const emit = defineEmits<{ decide: [operation: ExecutionApproval, approve: boolean, items?: PersonalSelection[]] }>()
+const emit = defineEmits<{ decide: [operation: ExecutionApproval, approve: boolean, items?: PersonalSelection[], registrationPassword?: string] }>()
 const pending = computed(() =>
   props.operation.decision === 'pending' && props.operation.status === 'prepared',
 )
@@ -38,7 +39,22 @@ const description = computed(() =>
   labels[props.operation.action] || props.operation.action,
 )
 const reason = computed(() => props.operation.request.reason?.trim())
+const registration = computed(() => props.operation.request.registration)
+const password = ref<HTMLInputElement>()
+const hasPassword = ref(false)
+watch(() => props.operation.id, () => { hasPassword.value = false })
+function decide(approve: boolean) {
+  if (props.busy) return
+  const input = password.value
+  const secret = approve && registration.value?.needs_credentials ? input?.value : undefined
+  if (approve && registration.value?.needs_credentials && !secret) return
+  if (input) input.value = ''
+  hasPassword.value = false
+  if (secret) emit('decide', props.operation, true, undefined, secret)
+  else emit('decide', props.operation, approve)
+}
 const requestFields = computed(() => {
+  if (registration.value) return registrationFields(registration.value)
   const copy = props.operation.request.personal_copy
   if (copy) {
     const connection = copy.agent_id ? `Agent#${copy.agent_id}` : `SSH#${copy.connection_id}`
@@ -80,6 +96,8 @@ const reviewStatus = computed(() => review.value?.status || props.operation.revi
 const manual = computed(() => !props.embedded && humanDecisionPending(props.operation) &&
   !pendingPicker.value && !pendingCopy.value)
 const prompt = computed(() => {
+  if (registration.value && Object.prototype.hasOwnProperty.call(registrationActions, props.operation.action))
+    return tr(registrationActions[props.operation.action]![0])
   if (reason.value) return reason.value
   if (props.operation.action === 'execute_shell')
     return tr('ai.aiExecutionApproval.keYiRangWoYunXingMingLingMa')
@@ -216,7 +234,7 @@ const state = computed(() => {
     <div :class="{ 'request-body': pending && !embedded }" :tabindex="manual ? 0 : undefined">
       <template v-if="manual">
         <h3>{{ prompt }}</h3>
-        <div class="request-target">
+        <div v-if="!registration" class="request-target">
           <details v-if="connectionName || operation.target_account" class="target-details">
             <summary :title="tr('ai.aiExecutionApproval.chaKanExecuteMuBiaoXiangQing')">
               <bdi>{{ targetName || tr('ai.aiExecutionApproval.executeMuBiao') }}</bdi>
@@ -253,12 +271,21 @@ const state = computed(() => {
       </div>
       <p v-if="!manual && !embedded && reason" class="execution-reason">{{ tr('ai.aiExecutionApproval.yuanYin', { reason }) }}</p>
       <pre v-if="!manual && !embedded && code">{{ code }}</pre>
-      <dl v-if="requestFields.length && ((!embedded && !manual) || operation.request.personal_copy)" class="execution-parameters">
+      <dl v-if="requestFields.length && ((!embedded && !manual) || operation.request.personal_copy || registration)" class="execution-parameters">
         <template v-for="field in requestFields" :key="field.label">
           <dt>{{ field.label }}</dt>
-          <dd>{{ field.value }}</dd>
+          <dd><bdi>{{ field.value }}</bdi></dd>
         </template>
       </dl>
+      <p v-if="manual && registration?.auth_type === 'password'" class="request-description">{{ tr('ai.registration.savedPassword') }}</p>
+      <label v-if="manual && registration?.needs_credentials" class="registration-password">
+        {{ tr('credentials.credentialsView.signInMiMa') }}
+        <span class="password-input">
+          <AppIcon name="lock" :size="16" aria-hidden="true" />
+          <input :key="operation.id" ref="password" type="password" autocomplete="new-password"
+            :disabled="busy" required maxlength="8192" @input="hasPassword = !!password?.value" />
+        </span>
+      </label>
       <AIFileDiff v-if="operation.file_diff" :diff="operation.file_diff" />
       <template v-if="manual && (reviewStatus || operation.mandatory)">
         <p v-if="decisionNote" class="request-review-reason" role="status">{{ brief(decisionNote) }}</p>
@@ -293,9 +320,9 @@ const state = computed(() => {
     </div>
     <footer v-if="!embedded && pending && (reviewStatus !== 'reviewing' || advice)">
       <slot name="queue" />
-      <button :disabled="busy" @click="$emit('decide', operation, false)">{{ tr('ai.aiExecutionApproval.juJue') }}</button>
+      <button :disabled="busy" @click="decide(false)">{{ tr('ai.aiExecutionApproval.juJue') }}</button>
       <button v-if="pendingCopy" class="approve" :disabled="busy" @click="copyDialog = true">{{ tr('ai.aiExecutionApproval.heDuiCopy') }}</button>
-      <button v-else class="approve" :disabled="busy" @click="$emit('decide', operation, true)">{{ tr('ai.aiExecutionApproval.yunXuYiCi') }}</button>
+      <button v-else class="approve" :disabled="busy || (registration?.needs_credentials && !hasPassword)" @click="decide(true)">{{ tr('ai.aiExecutionApproval.yunXuYiCi') }}</button>
     </footer>
   </component>
   <ConfirmDialog v-if="pendingCopy" :model-value="copyDialog" :title="tr('ai.aiExecutionApproval.copyDaoLingYiAsset')" :confirm-text="tr('ai.aiExecutionApproval.confirmCopy')" :cancel-text="tr('ai.aiExecutionApproval.juJueCopy')"
@@ -458,6 +485,33 @@ header > span {
 .execution-reason {
   margin: 8px 0 0;
   overflow-wrap: anywhere;
+}
+.registration-password {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 2px;
+  color: var(--oc-secondary);
+}
+.password-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  color: var(--oc-muted);
+  min-width: 0;
+  border-radius: 6px;
+  border: 1px solid var(--oc-border);
+  background: var(--oc-surface);
+}
+.password-input:focus-within { border-color: var(--oc-primary); }
+.password-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  background: transparent;
+  color: var(--oc-text);
+  border: 0;
+  outline: none;
 }
 .execution-parameters {
   display: grid;

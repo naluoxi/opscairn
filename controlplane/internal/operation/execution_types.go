@@ -26,6 +26,7 @@ var ErrExecution = errors.New("执行会话、批准或参数已失效")
 var ErrPending = errors.New("执行未获得批准")
 
 type ExecutionRequest struct {
+	Registration   *RegistrationPreview         `json:"registration,omitempty"`
 	PersonalSource *fileaccess.PersonalSnapshot `json:"personal_source,omitempty"`
 	PersonalCopy   *fileaccess.PersonalCopy     `json:"personal_copy,omitempty"`
 	ExecutionID    idgen.ID                     `json:"execution_id,omitempty"`
@@ -153,6 +154,7 @@ type executionHub interface {
 }
 
 type ExecutionService struct {
+	registrationInputs sync.Map // operation ID -> one-use password channel
 	personalFiles      PersonalFileCopier
 	reviewer           ApprovalReviewer
 	workers            sync.WaitGroup
