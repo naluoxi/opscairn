@@ -14,6 +14,7 @@ export interface MCPSettings {
 }
 
 export type MCPScope =
+  | 'assets.create' | 'database.create' | 'credentials.manage'
   | 'monitor' | 'shell' | 'files.read' | 'files.write'
   | 'database.read' | 'database.write' | 'memory' | 'alerts' | 'ssh.certificates'
 

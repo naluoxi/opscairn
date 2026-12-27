@@ -114,7 +114,7 @@ func (s *Service) Consent(ctx context.Context, actor *auth.User, session, handle
 	if actor == nil || actor.ID <= 0 || session == "" || len(handle) != 64 {
 		return Consent{}, ErrInvalid
 	}
-	v := Consent{UserID: actor.ID, Scopes: Scopes()}
+	v := Consent{UserID: actor.ID, Scopes: ScopesFor(actor)}
 	err := s.db.QueryRowContext(ctx, `UPDATE mcp_oauth_requests SET session_hash=$2
 WHERE request_hash=$1 AND expires_at>now() AND (session_hash IS NULL OR session_hash=$2)
 AND EXISTS(SELECT 1 FROM sessions WHERE id=$2 AND user_id=$3 AND expires_at>now() AND revoked_at IS NULL)
@@ -161,11 +161,15 @@ func (s *Service) checkPermissions(ctx context.Context, actor *auth.User, d Gran
 			return ErrInvalidScope
 		}
 	}
+	adminOnly := slices.ContainsFunc(d.Scopes, adminScope)
+	if adminOnly && (actor == nil || actor.Role != "admin") {
+		return authz.ErrDenied
+	}
 	if slices.Contains(d.Scopes, SSHCertificateScope) && !d.AllResources && len(d.HostIDs) == 0 {
 		return ErrInvalid
 	}
 	n := len(d.HostIDs) + len(d.DatabaseIDs)
-	if n > 1000 || d.AllResources && n != 0 || !d.AllResources && n == 0 && !slices.Contains(d.Scopes, "memory") {
+	if n > 1000 || d.AllResources && n != 0 || !d.AllResources && n == 0 && !adminOnly && !slices.Contains(d.Scopes, "memory") {
 		return ErrInvalid
 	}
 	if len(d.HostIDs) > 0 {
@@ -215,15 +219,20 @@ func (s *Service) Decide(ctx context.Context, v Settings, actor *auth.User, sess
 		return "", err
 	}
 	var securityVersion int64
+	var role string
 	err = tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (
-  SELECT u.security_version,s.expires_at FROM users u JOIN sessions s ON u.id=s.user_id
+  SELECT u.security_version,u.role,s.expires_at FROM users u JOIN sessions s ON u.id=s.user_id
   WHERE s.id=$1 AND u.id=$2 AND s.revoked_at IS NULL AND u.enabled AND u.removed_at IS NULL FOR SHARE OF u,s
-) SELECT security_version FROM locked WHERE expires_at>clock_timestamp()`, secrets.Hash(session), actor.ID).Scan(&securityVersion)
+) SELECT security_version,role FROM locked WHERE expires_at>clock_timestamp()`, secrets.Hash(session), actor.ID).Scan(&securityVersion, &role)
 	if err == sql.ErrNoRows {
 		return "", authz.ErrDenied
 	}
 	if err != nil {
 		return "", err
+	}
+
+	if *d.Allow && role != "admin" && slices.ContainsFunc(d.Scopes, adminScope) {
+		return "", authz.ErrDenied
 	}
 
 	var id, name, uri, challenge, state string

@@ -21,6 +21,15 @@ import (
 // Only these names can be exported. Adding an internal assistant tool never
 // grants it to existing external clients.
 var permissions = map[string][]string{
+	aitools.AssetCreateTool:              {oauth.AssetsCreateScope},
+	aitools.AssetAddSSHConnectionTool:    {oauth.AssetsCreateScope},
+	aitools.DatabaseListDriversTool:      {oauth.DatabaseCreateScope},
+	aitools.DatabaseInstallDriverTool:    {oauth.DatabaseCreateScope},
+	aitools.DatabaseCreateConnectionTool: {oauth.DatabaseCreateScope},
+	aitools.CredentialGenerateSSHKeyTool: {oauth.CredentialsManageScope},
+	aitools.CredentialListTool:           {oauth.CredentialsManageScope},
+	aitools.CredentialGetPublicKeyTool:   {oauth.CredentialsManageScope},
+
 	"asset_list":                    {"monitor", "shell", "files.read", oauth.SSHCertificateScope},
 	"asset_list_execution_targets":  {"shell", oauth.SSHCertificateScope},
 	"ssh_issue_certificate":         {oauth.SSHCertificateScope},
@@ -59,9 +68,19 @@ type tool struct {
 	action          string
 	schema          *jsonschema.Resolved
 	certificateView *tool
+	passwordOnly    *tool
+}
+
+// Registration may reference existing hosts and gateways only within the
+// selected resources. Neither creation scope authorizes running a shell.
+func registrationTargets(g oauth.Grant) bool {
+	return (g.AllResources || len(g.HostIDs) != 0) && (g.HasScope(oauth.AssetsCreateScope) || g.HasScope(oauth.DatabaseCreateScope))
 }
 
 func authorized(g oauth.Grant, name string) bool {
+	if (name == "asset_list" || name == "asset_list_execution_targets") && registrationTargets(g) {
+		return true
+	}
 	if name == "asset_edit_file" && !g.HasScope("files.read") {
 		return false
 	}
@@ -72,6 +91,7 @@ func catalog() ([]tool, error) {
 	var tools []tool
 	definitions := append(aitools.LatestDefinitions(), aitools.AlertDefinitions()...)
 	definitions = append(definitions, certificateDefinitions()...)
+	definitions = append(definitions, aitools.RegistrationDefinitions()...)
 	for _, def := range definitions {
 		if _, ok := permissions[def.Name]; !ok {
 			continue
@@ -81,7 +101,7 @@ func catalog() ([]tool, error) {
 			version = aitools.AlertVersion
 		}
 		action, ok := aitools.BackendAction(version, def.Name)
-		if certificateTool(def.Name) {
+		if certificateTool(def.Name) || aitools.IsRegistrationTool(def.Name) {
 			action, ok = def.Name, true
 		}
 		if !ok {
@@ -94,8 +114,23 @@ func catalog() ([]tool, error) {
 		// Approval prompts belong to the client. Private channels are specific
 		// to the built-in assistant and have no MCP representation.
 		for _, key := range []string{"description", "reason", "private_output", "private_input_ref", "input_purpose", "credential_ref"} {
+			if key == "description" && def.Name == aitools.AssetCreateTool {
+				continue // This describes the host, not an approval prompt.
+			}
 			delete(schema.Properties, key)
 			schema.Required = slices.DeleteFunc(schema.Required, func(prop string) bool { return prop == key })
+		}
+		// MCP has no private-entry dialog. Require credentials in this call.
+		switch def.Name {
+		case aitools.AssetAddSSHConnectionTool:
+			schema.OneOf = []*jsonschema.Schema{
+				{Required: []string{"username", "password"}, Not: &jsonschema.Schema{Required: []string{"credential_id"}}},
+				{Required: []string{"credential_id"}, Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+					{Required: []string{"username"}}, {Required: []string{"password"}},
+				}}},
+			}
+		case aitools.DatabaseCreateConnectionTool:
+			schema.Required = append(schema.Required, "password")
 		}
 		schema.Properties["work_id"] = &jsonschema.Schema{Type: "string", Pattern: "^[a-f0-9]{48}$", Description: "Reuse the work_id returned by the previous tool in this task. Omit to start separate work."}
 		if strings.HasPrefix(def.Name, "execution_") || slices.Contains(schema.Required, "session_id") {
@@ -113,6 +148,22 @@ func catalog() ([]tool, error) {
 			mcp: sdk.Tool{Name: def.Name, Description: def.Description, InputSchema: &schema,
 				Annotations: annotations(def.Name)},
 			action: action, schema: resolved,
+		}
+		// Keep the declared schema and actual validator in sync. Using a
+		// shared private key requires a second, explicit delegation.
+		if def.Name == aitools.AssetAddSSHConnectionTool {
+			view, password := t, schema
+			password.Properties = maps.Clone(schema.Properties)
+			delete(password.Properties, "credential_id")
+			password.OneOf = nil
+			password.Required = append(slices.Clone(schema.Required), "username", "password")
+			view.schema, err = password.Resolve(nil)
+			if err != nil {
+				return nil, err
+			}
+			view.mcp.InputSchema = &password
+			t.passwordOnly = &view
+			t.mcp.Description += " Alternatively specify credential_id of an authorized shared SSH private key from credential_list. Omit username and password when using a key."
 		}
 		// Shell-only clients retain the original input schema and validator.
 		if def.Name == "asset_list_execution_targets" {
@@ -184,6 +235,16 @@ func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool,
 			for _, name := range []string{"database_execute_sql", "database_begin_transaction", "database_commit_transaction", "database_rollback_transaction", "database_get_session_context", "execution_get_status", "execution_close_session"} {
 				allow[name] = true
 			}
+		}
+	}
+	if s.registration != nil {
+		for _, t := range s.tools {
+			if name := t.mcp.Name; aitools.IsRegistrationTool(name) && authorized(g, name) {
+				allow[name] = name != aitools.AssetAddSSHConnectionTool || registrationTargets(g)
+			}
+		}
+		if registrationTargets(g) {
+			allow["asset_list_execution_targets"] = true
 		}
 	}
 	if g.HasScope("memory") && s.extensions.MemoryAvailable() {

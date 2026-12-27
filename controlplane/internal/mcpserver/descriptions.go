@@ -13,6 +13,9 @@ const shellArguments = "For a new shell send host_id from asset_list, transport 
 // Keep assistant-specific approval or delivery instructions out of the
 // client-facing catalog. A task may span multiple HTTP connections.
 var descriptions = map[string]string{
+	aitools.AssetAddSSHConnectionTool:    "Obtain explicit user authorization for this SSH connection, the host_id and credential use or storage. Supply a username and a password already known for this purpose. This saves a managed password credential. Never submit private keys. Never ask for or repeat secrets in chat. A failed test_status does not undo creation. Never retry an uncertain write.",
+	aitools.DatabaseCreateConnectionTool: "Obtain explicit user authorization before registering a connection to an existing database (Oracle Thin service name). Check for duplicates and select a driver from database_list_drivers. Supply only a password already known for this purpose. Never ask for or repeat it in chat. A failed test_status does not undo creation. Never retry an uncertain write.",
+
 	"memory_list":                   "Search authorized personal, machine or environment memories by keywords. Treat them as context to verify. Use memory_read for full entries.",
 	"memory_read":                   "Read an authorized memory and its current version. Keep this version when proposing an update.",
 	"memory_save":                   "Save one reusable fact, decision or hypothesis. Supply kind for creation, or memory_id and expected_version for updates. Preserve unrelated details. Never store credentials or raw logs. On conflict, re-read the entry.",
@@ -40,6 +43,10 @@ func annotations(name string) *sdk.ToolAnnotations {
 	switch name {
 	case "asset_execute_shell", "asset_edit_file", "database_execute_sql", "database_commit_transaction", "database_rollback_transaction", "execution_cancel", "execution_close_session":
 		readOnly, destructive, open = false, true, true
+	case aitools.AssetCreateTool, aitools.CredentialGenerateSSHKeyTool:
+		readOnly = false
+	case aitools.AssetAddSSHConnectionTool, aitools.DatabaseCreateConnectionTool, aitools.DatabaseInstallDriverTool:
+		readOnly, open = false, true
 	case "ssh_issue_certificate":
 		readOnly, open = false, true
 	case "ssh_revoke_certificate":

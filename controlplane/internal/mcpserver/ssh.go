@@ -48,7 +48,7 @@ func certificateDefinitions() []aitools.Definition {
 }
 
 func certificateInventoryOnly(g oauth.Grant) bool {
-	return g.HasScope(oauth.SSHCertificateScope) && !g.HasScope("monitor") && !g.HasScope("shell") && !g.HasScope("files.read")
+	return g.HasScope(oauth.SSHCertificateScope) && !g.HasScope("monitor") && !g.HasScope("shell") && !g.HasScope("files.read") && !registrationTargets(g)
 }
 
 type terminalInventory struct {
@@ -95,7 +95,7 @@ func (s *Server) sshTargets(ctx context.Context, c invocation, call aitools.Call
 		return aitools.Outcome{}, err
 	}
 	data := map[string]any{"host_id": req.HostID}
-	if g.HasScope("shell") && req.Offset == 0 {
+	if (g.HasScope("shell") || registrationTargets(g)) && req.Offset == 0 {
 		// Preserve the original Shell fields on the first page. The direct
 		// execution tool has its own authorization and accepts only host_id.
 		call.Arguments, err = json.Marshal(data)

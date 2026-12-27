@@ -11,6 +11,9 @@ export const scopeLabels: Record<MCPScope, MessageKey> = {
   memory: 'settings.mcp.memory',
   alerts: 'settings.mcp.alerts',
   'ssh.certificates': 'settings.mcp.sshCertificates',
+  'assets.create': 'settings.mcp.assetsCreate',
+  'database.create': 'settings.mcp.databaseCreate',
+  'credentials.manage': 'settings.mcp.credentialsManage',
 }
 
 export function availableScopes(supported: MCPScope[]) {
@@ -26,7 +29,7 @@ export function scopeTargets(scopes: MCPScope[]) {
   )
   return {
     requireHosts,
-    hosts: requireHosts || scopes.includes('memory'),
+    hosts: requireHosts || scopes.includes('memory') || scopes.includes('assets.create') || scopes.includes('database.create'),
     databases: scopes.some(scope => scope === 'database.read' || scope === 'database.write'),
   }
 }

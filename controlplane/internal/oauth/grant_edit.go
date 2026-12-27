@@ -69,6 +69,9 @@ func (s *Service) UpdateGrantPermissions(ctx context.Context, actor *auth.User, 
 	if err != nil {
 		return AuthorizedApp{}, err
 	}
+	if app.Actor.Role != "admin" && slices.ContainsFunc(next.Scopes, adminScope) {
+		return AuthorizedApp{}, authz.ErrDenied
+	}
 	if !previous.Matches(app.Grant) {
 		return AuthorizedApp{}, ErrConflict
 	}

@@ -34,11 +34,32 @@ var (
 	ErrDisabled      = errors.New("mcp_disabled")
 )
 
-const SSHCertificateScope = "ssh.certificates"
+const (
+	SSHCertificateScope    = "ssh.certificates"
+	AssetsCreateScope      = "assets.create"
+	DatabaseCreateScope    = "database.create"
+	CredentialsManageScope = "credentials.manage"
+)
 
-var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "alerts", SSHCertificateScope}
+var scopes = []string{
+	"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "alerts",
+	SSHCertificateScope, AssetsCreateScope, DatabaseCreateScope, CredentialsManageScope,
+}
 
 func Scopes() []string { return slices.Clone(scopes) }
+
+func adminScope(scope string) bool {
+	return scope == AssetsCreateScope || scope == DatabaseCreateScope || scope == CredentialsManageScope
+}
+
+// ScopesFor limits Panel consent and editing to the owner's role. Protocol
+// metadata advertises the full set without assuming a logged-in user.
+func ScopesFor(actor *auth.User) []string {
+	if actor == nil || actor.Role != "admin" {
+		return slices.DeleteFunc(Scopes(), adminScope)
+	}
+	return Scopes()
+}
 
 type Service struct {
 	db          *sql.DB

@@ -34,7 +34,7 @@ type Grant struct {
 }
 
 func (g Grant) HasScope(scope string) bool {
-	return slices.Contains(g.Scopes, scope)
+	return slices.Contains(g.Scopes, scope) && (!adminScope(scope) || g.Actor != nil && g.Actor.Role == "admin")
 }
 
 func (g Grant) AllowsHost(id idgen.ID) bool {
@@ -93,6 +93,10 @@ func scanGrant(row interface{ Scan(...any) error }, extra ...any) (Grant, error)
 		return Grant{}, err
 	}
 	g.Scopes = strings.Fields(scope)
+	// Roles can change without invalidating an otherwise active grant.
+	if g.Actor.Role != "admin" {
+		g.Scopes = slices.DeleteFunc(g.Scopes, adminScope)
+	}
 	g.Registration = registration(g.ClientID)
 	return g, nil
 }
@@ -250,4 +254,14 @@ func LockIssuedGrant(ctx context.Context, tx *sql.Tx, grant Grant) (Grant, error
 	}
 	return scanGrant(tx.QueryRowContext(ctx, selectGrant+
 		" AND g.issued_at IS NOT NULL AND g.id=$1 AND u.id=$2 FOR UPDATE OF u FOR SHARE OF g", grant.ID, grant.Actor.ID))
+}
+
+// CheckTx holds the live role and delegation stable while a resource is
+// registered. Unlike credential issuance this needs no exclusive user lock.
+func (s *Service) CheckTx(ctx context.Context, tx *sql.Tx, id idgen.ID) (Grant, error) {
+	live, err := scanGrant(tx.QueryRowContext(ctx, selectGrant+" AND g.issued_at IS NOT NULL AND g.id=$1 FOR SHARE OF u,g", id))
+	if err == nil && !live.ExpiresAt.After(time.Now()) {
+		return Grant{}, ErrInvalidGrant
+	}
+	return live, err
 }

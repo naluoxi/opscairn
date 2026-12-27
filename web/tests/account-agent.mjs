@@ -271,7 +271,7 @@ try {
   }
   const requestID = 'opaque-request'
   const decisions = []
-  const scopes = ['monitor', 'shell', 'files.read', 'files.write', 'database.read', 'database.write', 'memory', 'alerts', 'ssh.certificates']
+  const scopes = ['monitor', 'shell', 'files.read', 'files.write', 'database.read', 'database.write', 'memory', 'alerts', 'ssh.certificates', 'assets.create', 'database.create', 'credentials.manage']
   const consentRequest = {
     user_id: '1', scopes, redirect_uri: callback,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
@@ -444,6 +444,17 @@ try {
   databaseApi.list = async () => [{ id: '7', name: 'Test', database: 'dev', address: 'localhost', port: 5432 }]
   const { useMCPAccess } = await server.ssrLoadModule('/src/composables/useMCPAccess.ts')
   const effects = effectScope()
+  const adminAccess = effects.run(() => useMCPAccess(() => scopes))
+  adminAccess.grant.scopes = ['credentials.manage']
+  assert.equal(adminAccess.fields.length, 0)
+  assert.equal(adminAccess.valid, true)
+  for (const create of ['assets.create', 'database.create']) {
+    adminAccess.grant.scopes = [create]
+    assert.equal(adminAccess.valid, true, 'Direct registration supports an empty selection')
+    assert.deepEqual(adminAccess.fields.map(item => [item.field, item.required]), [['host_ids', false]])
+    adminAccess.grant.scopes = [create, 'shell']
+    assert.equal(adminAccess.valid, false, 'Shell still requires hosts')
+  }
   const changing = effects.run(() => useMCPAccess(() => scopes, allHosts))
   changing.grant.scopes = ['monitor', 'files.write']
   assert.deepEqual(changing.grant.scopes, ['monitor'], 'File write must follow file read')
