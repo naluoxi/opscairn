@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
+	"github.com/naluoxi/opscairn/controlplane/internal/iconcache"
 	"github.com/naluoxi/opscairn/controlplane/internal/publicnet"
 	"golang.org/x/net/publicsuffix"
 )
@@ -284,7 +285,7 @@ type tavilyClient struct {
 func (s *Service) WithWebSearch() *Service {
 	s.web = newTavilyClient()
 	s.faviconClient = newFaviconClient()
-	s.favicons = newFaviconCache(s.backgroundCtx, s.fetchSourceIcon)
+	s.favicons = iconcache.New(s.backgroundCtx, faviconMaxResponse, 900*time.Millisecond, s.fetchSourceIcon)
 	return s
 }
 

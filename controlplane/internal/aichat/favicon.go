@@ -20,10 +20,12 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
+	"github.com/naluoxi/opscairn/controlplane/internal/iconcache"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
 
+const faviconMaxResponse = 32 * 1024
 const googleFaviconEndpoint = "https://www.google.com/s2/favicons"
 
 // Identical placeholder bytes observed from multiple S2 no-icon responses.
@@ -71,7 +73,7 @@ AND COALESCE(NULLIF(src->>'origin_id', ''), src->>'id')=$3 LIMIT 1`, turn, actor
 	if host == "" {
 		return nil, nil
 	}
-	return s.favicons.get(ctx, host), nil
+	return s.favicons.Get(ctx, host), nil
 }
 
 func faviconHostname(sourceURL string) string {
@@ -110,7 +112,7 @@ func newFaviconClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
 	transport.MaxResponseHeaderBytes = 16 * 1024
-	return &http.Client{Transport: transport, Timeout: faviconFetchLimit}
+	return &http.Client{Transport: transport, Timeout: iconcache.FetchLimit}
 }
 
 func googleIconRedirect(request *http.Request, via []*http.Request, host string) error {

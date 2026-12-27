@@ -19,6 +19,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
+	"github.com/naluoxi/opscairn/controlplane/internal/iconcache"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
@@ -37,7 +38,7 @@ type Service struct {
 	settings         *systemsettings.Service
 	web              *tavilyClient
 	faviconClient    *http.Client
-	favicons         *faviconCache
+	favicons         *iconcache.Cache
 	execution        *operation.ExecutionService
 	memory           memoryBackend
 	tools            toolRegistry
