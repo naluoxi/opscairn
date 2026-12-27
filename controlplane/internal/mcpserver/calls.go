@@ -17,6 +17,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
+	"github.com/naluoxi/opscairn/controlplane/internal/registration"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 )
@@ -110,6 +111,10 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 
 func (s *Server) check(ctx context.Context, g oauth.Grant, name string) error {
 	live, err := s.grants.Check(ctx, g.ID)
+	return checkLive(g, name, live, err)
+}
+
+func checkLive(g oauth.Grant, name string, live oauth.Grant, err error) error {
 	// A tool may remain available under a different scope or a smaller
 	// resource set. Do not return data computed with the old selectors.
 	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) ||
@@ -134,10 +139,19 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	check := func(ctx context.Context) error { return s.check(ctx, g, c.name) }
 	scoped := s.registry.Scoped(g, check)
 	call := aitools.Call{ID: strconv.FormatInt(int64(c.id), 10), Name: t.action, Arguments: args}
-	c.direct = operation.IsExecutionTool(t.action)
+	isRegistration := aitools.IsRegistrationTool(c.name)
+	c.direct = !isRegistration && operation.IsExecutionTool(t.action)
 	isMemory := aitools.IsMemoryTool(aitools.LatestExecutionVersion, c.name)
 	var out aitools.Outcome
 	switch {
+	case isRegistration:
+		out, err = s.registration.Execute(ctx, g.Actor, call, registration.Access{
+			Check: check, AllowsHost: g.AllowsHost,
+			CheckTx: func(ctx context.Context, tx *sql.Tx) error {
+				live, err := s.grants.CheckTx(ctx, tx, g.ID)
+				return checkLive(g, c.name, live, err)
+			},
+		})
 	case certificateTool(c.name):
 		out, err = s.certificateCall(ctx, c.grant, call)
 	case c.name == "asset_list_execution_targets" && g.HasScope(oauth.SSHCertificateScope):
@@ -169,7 +183,16 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	if err != nil {
 		return t.toolError(err)
 	}
-	if isMemory {
+	if isRegistration {
+		// Creation returns a receipt, not access to the new resource. Never
+		// expand a limited selection or require it to include a brand-new ID.
+		if err = check(ctx); err != nil {
+			return t.toolError(err)
+		}
+		if out.Failed {
+			return result(out.Data, true)
+		}
+	} else if isMemory {
 		if check(ctx) != nil || s.extensions.CheckMemory(ctx, g.Actor, out.Refs, g) != nil {
 			return t.toolError(aitools.ErrContextRevoked)
 		}

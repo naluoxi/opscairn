@@ -25,6 +25,28 @@ try {
     model_version: '3', reviewed_at: '2026-10-25T14:00:00Z',
   }
   const render = operation => renderToString(createSSRApp(Approval, { operation, busy: false }))
+  const registration = {
+    name: 'QA', host_id: '6', address: '2001:db8::1', port: 22, username: 'qa',
+    needs_credentials: true, auth_type: 'password', gateway: { agent_host_id: '8' },
+    password: 'sentinel-should-not-render', private_key: 'sentinel-should-not-render',
+  }
+  const preview = await render({ ...base, action: 'asset_add_ssh_connection', request: { registration } })
+  for (const text of ['添加 SSH 连接', '[2001:db8::1]:22', 'Agent #8', 'qa', '凭据管理', 'type="password"', 'autocomplete="new-password"'])
+    assert.ok(preview.includes(text), text)
+  assert.doesNotMatch(preview, /sentinel|仅提交给/)
+  assert.match(preview, /登录密码.*<svg.*type="password"/s)
+  const sshKey = await render({ ...base, action: 'asset_add_ssh_connection',
+    request: { registration: { auth_type: 'private_key', credential_id: '54' } } })
+  assert.match(sshKey, /SSH 私钥.*#54/s)
+  assert.doesNotMatch(sshKey, /type="password"/)
+  const full = await render({ ...base, mode: 'full', mandatory: true, action: 'database_install_driver',
+    request: { registration: { driver_id: 'postgresql-42.7.14' } } })
+  assert.match(full, /安装数据库驱动.*拒绝.*允许一次/s)
+  assert.doesNotMatch(full, /type="password"/)
+  const summary = toolPresentation({ name: 'asset_add_ssh_connection', arguments: registration,
+    result: { status: 'created', connection_id: '9', test_status: 'failed' } }, {})
+  assert.doesNotMatch(JSON.stringify(summary), /sentinel/)
+  assert.ok(summary.messages.some(text => text.includes('连接已保存，测试失败')))
   const shellCall = { name: 'asset_execute_shell', arguments: base.request }
   for (const status of ['completed', 'failed']) {
     const result = { status, execution_id: 'test-execution', result: { outcome_known: true, exit_code: status === 'failed' ? 1 : 0 } }

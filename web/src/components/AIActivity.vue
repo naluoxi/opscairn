@@ -4,6 +4,7 @@ import { computed, nextTick, ref, watch, watchEffect } from 'vue'
 import { activitySummaryTitleLimit, canonicalToolName, toolStateCode, toolStateLabel, toolSummary, type ActivitySegment } from '@/ai/activity'
 import { executionOutput, progressForTool, type ExecutionSnapshots } from '@/ai/execution'
 import { toolOutcomeCode, toolOutcomeLabel, toolPresentation } from '@/ai/toolPresentation'
+import { registrationActions } from '@/ai/registration'
 import { credentialArtifact, credentialDownloadURL } from '@/ai/credentialArtifact'
 import { automaticReviewPending } from '@/ai/approval'
 import type { AIPhase, AIToolCall, ExecutionApproval } from '@/apis/ai'
@@ -42,6 +43,7 @@ function commandOutput(tool: AIToolCall) {
     : ''
 }
 const actions: Record<string, [label: MessageKey, icon: string]> = {
+  ...registrationActions,
   web_search: ['ai.aiActivity.searchWangYe', 'globe'],
   web_fetch: ['ai.aiActivity.readWangYe', 'globe'],
   list_execution_targets: ['ai.aiActivity.queryExecuteConnection', 'server'],

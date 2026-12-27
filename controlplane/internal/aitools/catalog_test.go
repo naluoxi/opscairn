@@ -3,10 +3,53 @@ package aitools
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
+
+func TestRegistrationCatalog(t *testing.T) {
+	for _, def := range LatestDefinitions() {
+		if IsRegistrationTool(def.Name) {
+			t.Fatalf("administrator tool %q in unconditional catalog", def.Name)
+		}
+	}
+	seen := map[string]bool{}
+	for _, def := range RegistrationDefinitions() {
+		if seen[def.Name] || !IsRegistrationTool(def.Name) {
+			t.Fatalf("unexpected registration tool %q", def.Name)
+		}
+		seen[def.Name] = true
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Required   []string                   `json:"required"`
+		}
+		if json.Unmarshal(def.Parameters, &schema) != nil || schema.Properties == nil {
+			t.Fatalf("invalid schema for %s", def.Name)
+		}
+		for _, field := range []string{"private_key", "passphrase", "url", "registration_password"} {
+			if _, ok := schema.Properties[field]; ok {
+				t.Fatalf("unexpected %s input for %s", field, def.Name)
+			}
+		}
+		for _, key := range schema.Required {
+			if key == "password" {
+				t.Fatalf("private approval input unavailable for %s", def.Name)
+			}
+		}
+		switch def.Name {
+		case CredentialListTool, CredentialGetPublicKeyTool, DatabaseListDriversTool:
+		default:
+			if !strings.Contains(def.Description, "explicit user authorization") {
+				t.Fatalf("missing consent instruction for %s", def.Name)
+			}
+		}
+	}
+	if len(seen) != 8 {
+		t.Fatalf("got %d registration tools", len(seen))
+	}
+}
 
 func TestVersionedCatalogDispatch(t *testing.T) {
 	catalogs := map[int][]Definition{Version: Definitions(), AlertVersion: AlertDefinitions()}

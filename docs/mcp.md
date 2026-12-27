@@ -61,17 +61,29 @@ The consent page lists all supported permissions with none selected by default. 
 | `ssh.certificates` | Temporary OpenSSH access to the selected hosts, including terminals, commands, file transfers and port forwarding |
 | `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
+| `assets.create` | Administrators only. Add hosts and save and test SSH connections on authorized hosts, including new password credentials |
+| `credentials.manage` | Administrators only. List credential metadata, generate SSH keys, read public keys and use managed SSH keys with `assets.create` |
+| `database.create` | Administrators only. Inspect drivers, install catalog JDBC drivers on the Panel and add and test database connections |
 | `memory` | Authorized personal, machine and environment memories |
 
 **Your client controls approval prompts.** It may run authorized operations automatically. The built-in assistant's execution mode does not apply. Shell commands can exercise the remote account's permissions, including access to files and database clients. Use a restricted account and check the client's data policy. Tool results may go to an external model.
 
 ## Use the tools
 
-Your client can discover up to 31 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
+Your client can discover up to 39 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
 
 - Start with `asset_list`. Use the returned IDs as strings. Omit `work_id` for a new task and pass the returned `work_id` on subsequent calls. A new transport connection can continue the task under the same grant.
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
 - `asset_smart_read` and `asset_smart_history` use stored readings without waking disks. For an alert, supply its event ID to `alert_get_context` to inspect read-only diagnostic context.
+
+### Register resources as an administrator
+
+Existing grants do not gain these scopes on upgrade. Edit permissions in **Settings → Authorized apps**. Creation grants no Shell or SQL execution rights. A host or direct database connection can be added without selecting existing resources. SSH connections and gateways require the corresponding host. For a limited grant, select new resources explicitly before accessing them.
+
+- After provisioning a lasting service, the assistant can offer to register it. Explicitly authorize the target, account, credential storage and connection test. Key generation, public key deployment and driver installation also need consent. You can approve the named steps together. Per-action confirmation depends on the external client.
+- `asset_create` adds a host. With a known username and password, `asset_add_ssh_connection` creates a managed password credential named after the host. Renaming it keeps the connection intact. Removing the connection leaves the credential available. External clients may retain tool arguments. Avoid sharing passwords in chat. Finish in the Panel if the client lacks credentials.
+- `credential_list` lists metadata only. `credential_generate_ssh_key` creates an Ed25519 or RSA 4096 key pair. The Panel encrypts the private key without an extra passphrase. `credential_get_public_key` retrieves the public key and fingerprint. Only managed SSH private keys can be referenced by `credential_id` and the credential determines the account.
+- Inspect `database_list_drivers` before using `database_install_driver` with a catalog ID or registering an existing database with `database_create_connection`. Check the saved ID separately from `test_status`. Investigate a failed test before making further changes.
 
 ### Use a temporary SSH certificate
 

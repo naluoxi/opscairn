@@ -34,6 +34,7 @@ const selectedAll = computed(() => props.form.choices.length === grant.scopes.le
         >{{ form.originalScopes.has(scope) ? '−' : '+' }}</span>
       </el-checkbox>
     </el-checkbox-group>
+    <p v-if="grant.scopes.includes('assets.create') || grant.scopes.includes('database.create')">{{ tr('settings.mcp.creationHint') }}</p>
     <p v-if="grant.scopes.includes('memory')">{{ tr('settings.mcp.memoryHint') }}</p>
   </section>
 

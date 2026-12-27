@@ -276,6 +276,28 @@ export interface PersonalSelection {
   version: string
 }
 
+// Safe preview only. Passwords are submitted separately, never echoed in a request.
+export interface RegistrationPreview {
+  name?: string
+  address?: string
+  port?: number
+  description?: string
+  group_id?: string
+  host_id?: string
+  username?: string
+  credential_id?: string
+  credential_name?: string
+  algorithm?: string
+  engine?: string
+  database?: string
+  tls_mode?: string
+  jdbc_driver_id?: string
+  driver_id?: string
+  gateway?: { agent_host_id?: string; ssh_connection_id?: string }
+  auth_type?: 'password' | 'private_key'
+  needs_credentials?: boolean
+}
+
 export interface ExecutionApproval {
   target_account?: string
   id: string
@@ -285,6 +307,7 @@ export interface ExecutionApproval {
   target: string
   connection_name?: string
   request: {
+    registration?: RegistrationPreview
     description?: string
     reason?: string
     cwd?: string
@@ -406,11 +429,14 @@ export const aiApi = {
       method: 'POST',
       data: { tool_id: tool, allow, items },
     }),
-  decide: (id: string, operation: ExecutionApproval, approve: boolean) =>
+  decide: (id: string, operation: ExecutionApproval, approve: boolean, registrationPassword?: string) =>
     request<void>({
       url: `/api/ai/conversations/${id}/execution/decisions`,
       method: 'POST',
-      data: { id: operation.id, digest: operation.digest, approve },
+      data: {
+        id: operation.id, digest: operation.digest, approve,
+        registration_password: approve && operation.request.registration?.needs_credentials ? registrationPassword : undefined,
+      },
     }),
   models: (manage = false) =>
     request<AIModel[]>({

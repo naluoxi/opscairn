@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
@@ -15,6 +16,7 @@ import (
 )
 
 type sealedExecution struct {
+	RegistrationID  idgen.ID                       `json:"registration_tool_id,omitempty"`
 	ResultVersion   resultVersion                  `json:"result_version,omitempty"`
 	Action          string                         `json:"action"`
 	Request         ExecutionRequest               `json:"request"`
@@ -165,6 +167,11 @@ func (s *ExecutionService) canAccessBinding(ctx context.Context, actor *auth.Use
 
 func (s *ExecutionService) canAccessResource(ctx context.Context, actor *auth.User, resource ResourceRef) (bool, error) {
 	switch resource.Kind {
+	case "registration":
+		if actor == nil || actor.ID != resource.ID {
+			return false, nil
+		}
+		return s.access.IsAdmin(ctx, actor)
 	case "host":
 		return s.access.CanAccessHost(ctx, actor, resource.ID)
 	case "database":
@@ -280,6 +287,10 @@ ORDER BY o.id DESC LIMIT 100`, conversation, actor.ID, secrets.Hash(token))
 }
 
 func (s *ExecutionService) Decide(ctx context.Context, actor *auth.User, token string, conversation, operation idgen.ID, digest string, approve bool) error {
+	return s.DecideWithPassword(ctx, actor, token, conversation, operation, digest, approve, "")
+}
+
+func (s *ExecutionService) DecideWithPassword(ctx context.Context, actor *auth.User, token string, conversation, operation idgen.ID, digest string, approve bool, password string) error {
 	if err := s.identity(ctx, actor, token); err != nil {
 		return err
 	}
@@ -302,6 +313,16 @@ WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND reques
 		return err
 	}
 	if sealed.PolicyDenied || sealed.PolicyVersion != storedVersion {
+		return ErrExecution
+	}
+	var input chan string
+	if approve && sealed.Request.Registration != nil && sealed.Request.Registration.NeedsCredentials {
+		ch, ok := s.registrationInputs.Load(operation)
+		if !ok || len(password) == 0 || len(password) > 8192 || strings.ContainsRune(password, 0) {
+			return ErrExecution
+		}
+		input = ch.(chan string)
+	} else if password != "" {
 		return ErrExecution
 	}
 	if sealed.ReviewPurpose != "advice" {
@@ -338,7 +359,14 @@ AND policy_version=$3`, operation, decision, version)
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), auth.UserAudit(actor.ID, decisionOutcome(decision), "")); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// Only the single winner of the pending -> allowed transition can send.
+	if input != nil {
+		input <- password
+	}
+	return nil
 }
 
 func (s *ExecutionService) Recover(ctx context.Context) error {

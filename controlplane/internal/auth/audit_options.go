@@ -366,6 +366,7 @@ var auditActionCodes = []string{
 	"ssh.connection.credential.replace.failed",
 	"ssh.connection.delete",
 	"ssh.connection.delete.failed",
+	"ssh.connection.test",
 	"ssh.connection.update",
 	"ssh.connection.update.failed",
 	"ssh.execution.requested",

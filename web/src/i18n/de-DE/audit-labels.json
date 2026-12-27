@@ -323,6 +323,7 @@
     "ssh.connection.credential.replace.failed": "Ersetzen der SSH-Anmeldedaten nicht abgeschlossen",
     "ssh.connection.delete": "SSH-Verbindung löschen",
     "ssh.connection.delete.failed": "Löschen der SSH-Verbindung nicht abgeschlossen",
+    "ssh.connection.test": "SSH-Verbindung testen",
     "ssh.connection.update": "SSH-Verbindung ändern",
     "ssh.connection.update.failed": "Änderung der SSH-Verbindung nicht abgeschlossen",
     "ssh.execution.requested": "Öffnen einer SSH-Ausführungssitzung angefordert",

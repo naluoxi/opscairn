@@ -218,3 +218,28 @@ func TestCancelledArtifactDownloadCanBeRetriedExplicitly(t *testing.T) {
 		t.Fatal("unknown coordinate accepted")
 	}
 }
+
+func TestDriverGrantRevokedBeforePublication(t *testing.T) {
+	store, id, body := storeFixture(t)
+	var downloaded bool
+	store.client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		downloaded = true
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})}
+	denied := errors.New("grant revoked")
+	_, err := store.InstallChecked(t.Context(), id, func(ctx context.Context) error {
+		if !downloaded {
+			t.Fatal("expected publication check after download")
+		}
+		return denied
+	})
+	if !errors.Is(err, denied) {
+		t.Fatal("revoked install", err)
+	}
+	if _, err := store.Available(id); err == nil {
+		t.Fatal("published after revocation")
+	}
+	if _, err := store.Install(t.Context(), id); err != nil {
+		t.Fatal("explicit new installation", err)
+	}
+}

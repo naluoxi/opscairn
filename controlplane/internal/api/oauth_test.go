@@ -109,6 +109,11 @@ func (f *oauthFixture) authorize(t *testing.T) (string, url.Values) {
 
 func (f *oauthFixture) authorizeWithScope(t *testing.T, scope ...string) (string, url.Values) {
 	t.Helper()
+	return f.authorizeAs(t, f.admin, f.adminLogin, scope...)
+}
+
+func (f *oauthFixture) authorizeAs(t *testing.T, actor *auth.User, login string, scope ...string) (string, url.Values) {
+	t.Helper()
 	verifier := secrets.RandomHex(32)
 	digest := sha256.Sum256([]byte(verifier))
 	authorize := url.Values{
@@ -123,10 +128,10 @@ func (f *oauthFixture) authorizeWithScope(t *testing.T, scope ...string) (string
 		t.Fatal("unsafe SPA redirect")
 	}
 	handle := target.Query().Get("request_id")
-	w = f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", f.adminLogin, 200)
+	w = f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", login, 200)
 	var req oauth.Consent
 	if json.Unmarshal(w.Body.Bytes(), &req) != nil || req.ClientID != f.client || req.RedirectURI != testCallback ||
-		req.MaxGrantExpiry.Before(time.Now().AddDate(0, 11, 0)) || req.Registration != "dcr" || req.UserID != f.admin.ID || !slices.Equal(req.Scopes, oauth.Scopes()) {
+		req.MaxGrantExpiry.Before(time.Now().AddDate(0, 11, 0)) || req.Registration != "dcr" || req.UserID != actor.ID || !slices.Equal(req.Scopes, oauth.ScopesFor(actor)) {
 		t.Fatal("consent identity, redirect or permission catalog mismatch")
 	}
 	return handle, url.Values{"grant_type": {"authorization_code"}, "client_id": {f.client}, "redirect_uri": {testCallback},

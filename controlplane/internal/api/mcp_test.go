@@ -18,13 +18,16 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
+	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/mcpserver"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
+	"github.com/naluoxi/opscairn/controlplane/internal/registration"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
@@ -47,15 +50,18 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	}
 	audit := auth.NewService(f.db, time.Hour, 4, ids)
 	manager := authz.NewService(f.db, audit, ids)
-	inv := inventory.NewStore(f.db, ids)
+	inv := inventory.NewStore(f.db, ids).WithManagement(manager, audit)
 	hub := agentapi.NewHub()
 	vault, err := credential.New(base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	databases := dbworkspace.New(f.db, ids, vault, manager, audit)
+	ssh := sshaccess.NewService(f.db, ids, vault, manager, audit)
+	paths := gateway.New(f.db, manager, audit, hub, ssh.GatewayClient)
+	ssh.WithGateway(paths)
+	databases := dbworkspace.New(f.db, ids, vault, manager, audit).WithGateway(paths)
 	t.Cleanup(databases.CloseTransactions)
-	executions := operation.NewExecutionService(f.db, ids, vault, manager, audit, hub, nil, databases)
+	executions := operation.NewExecutionService(f.db, ids, vault, manager, audit, hub, ssh, databases)
 	t.Cleanup(executions.Close)
 	reads := operation.NewReadService(manager, audit, databases).WithDocker(inv, hub)
 	alerts := monitoralerts.NewService(f.db, ids, manager, audit, nil).WithMetrics(inv)
@@ -68,6 +74,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	handler, err := mcpserver.New(f.db, ids, mcpserver.Services{
 		Audit: audit, Access: manager, Grants: f.service, Registry: registry,
 		Executions: executions, Extensions: extensions, Gateway: gate,
+		Registration: registration.New(f.db, manager, inv, ssh, databases),
 	})
 	if err != nil {
 		t.Fatal(err)

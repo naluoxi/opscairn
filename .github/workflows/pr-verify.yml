@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # Include the PR merge commit's base for the skill version check.
+          fetch-depth: 0 # Include release tags and the base branch's history.
       - name: Install CI system dependencies
         run: |
           apt-get update
@@ -34,11 +34,16 @@ jobs:
           chown -R opscairn-ci:opscairn-ci "$GITHUB_WORKSPACE"
       - name: Verify with disposable PostgreSQL
         env:
-          OPSCAIRN_SKILLS_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           exec runuser --user opscairn-ci -- bash -euo pipefail -c '
             # The personal-space tests require private temporary directories.
             umask 077
+            # Unreleased Skill edits can share a version. Release candidates count
+            # as releases. In a fork without tags, --always falls back to the PR base.
+            OPSCAIRN_SKILLS_BASE=$(git describe --tags --first-parent --abbrev=0 --always --match "v[0-9]*.[0-9]*.[0-9]*" "$PR_BASE_SHA")
+            export OPSCAIRN_SKILLS_BASE
+            echo "Checking Skill version against $OPSCAIRN_SKILLS_BASE"
             python3 scripts/ci/tools.py --output "$HOME/opscairn-tools.env"
             source "$HOME/opscairn-tools.env"
             export GOPROXY=https://proxy.golang.org,direct

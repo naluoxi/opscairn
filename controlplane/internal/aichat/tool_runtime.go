@@ -154,6 +154,9 @@ func safeToolError(err error) aitools.Outcome {
 	webCode, webMessage, webReason := PublicWebError(err)
 	stop := false
 	switch {
+	case errors.Is(err, operation.ErrOutcomeUnknown):
+		code, message = "outcome_unknown", "未取得执行结果，请先核实实际状态，勿重复执行"
+		stop = true
 	case errors.Is(err, memory.ErrOutcomeUnknown):
 		code, message, reasonCode = "outcome_unknown", "请先检查本轮记忆记录，避免重复提交", "memory_outcome_unknown"
 		stop = true
@@ -227,6 +230,8 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 	viewArgs := call.Arguments
 	if isWebTool(call.Name) {
 		viewArgs = json.RawMessage(`{}`)
+	} else if aitools.IsRegistrationTool(call.Name) {
+		viewArgs = registrationArguments(call)
 	}
 	view := ToolView{ID: s.ids.NewID(), CallID: call.ID, Name: call.Name, Arguments: viewArgs, Status: "running", CreatedAt: time.Now().UTC()}
 	encrypted := s.vault.Seal(fmt.Sprintf("ai-tool-args:%d", view.ID), viewArgs)
@@ -264,6 +269,8 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 			}
 			outcome, toolErr = web.execute(r.ctx, call)
 		}
+	} else if aitools.IsRegistrationTool(call.Name) {
+		outcome, toolErr = r.executeRegistration(call, view, emit)
 	} else if !declared || r.turn.Source != "user" && aitools.IsPersonalTool(call.Name) {
 		toolErr = aitools.ErrInvalid
 	} else if aitools.IsMemoryTool(r.toolVersion, call.Name) {
@@ -432,6 +439,11 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		if err := r.authorized(r.ctx); err != nil {
 			return total, err
 		}
+		if step == 0 || r.canRegister {
+			if err := r.prepareRegistration(&options); err != nil {
+				return total, err
+			}
+		}
 		if _, err := r.includeSteering(&options, emit, false); err != nil {
 			return total, err
 		}
@@ -514,7 +526,7 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 			if operation.SupportsPersonalCopy(r.toolVersion) && aitools.IsPersonalTool(call.Name) {
 				copyWorkflow = true
 			}
-			hasExecution = hasExecution || aitools.IsExecutionTool(r.toolVersion, call.Name) || memoryMutation(call.Name)
+			hasExecution = hasExecution || aitools.IsExecutionTool(r.toolVersion, call.Name) || memoryMutation(call.Name) || aitools.IsRegistrationTool(call.Name)
 		}
 		for index, call := range next.calls {
 			if copyWorkflow && (!copyWorkflowTool(call.Name) || finalResponseOnly) {
@@ -554,7 +566,7 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 				return total, err
 			}
 			if outcomes[index].Stop {
-				finalResponseOnly = finalResponseOnly || memoryMutation(next.calls[index].Name)
+				finalResponseOnly = finalResponseOnly || memoryMutation(next.calls[index].Name) || aitools.IsRegistrationTool(next.calls[index].Name)
 				for remaining := index + 1; remaining < len(outcomes); remaining++ {
 					outcomes[remaining] = aitools.Outcome{Data: json.RawMessage(`{"started":false,"error":{"code":"not_started_after_unknown_outcome"}}`), Failed: true}
 				}

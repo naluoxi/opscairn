@@ -16,9 +16,16 @@ import (
 // The callback must not capture a bearer token or a request context.
 func (s *Server) direct(ctx context.Context, c invocation, call aitools.Call) (aitools.Outcome, error) {
 	g := c.grant
+	listTargets := call.Name == "list_execution_targets"
 	check := func(ctx context.Context, scope string, ref operation.ResourceRef) error {
 		live, err := s.grants.Check(ctx, g.ID)
-		if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !live.HasScope(scope) {
+		if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID {
+			return aitools.ErrContextRevoked
+		}
+		// Only the read-only gateway lookup can substitute registration for
+		// shell scope. Apply the same host selector and live account checks.
+		gatewayLookup := listTargets && scope == "shell" && ref.Kind == "host" && registrationTargets(live)
+		if !live.HasScope(scope) && !gatewayLookup {
 			return aitools.ErrContextRevoked
 		}
 		switch ref.Kind {

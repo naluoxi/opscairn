@@ -9,6 +9,17 @@ try {
   const { toolPresentation } = await server.ssrLoadModule('/src/ai/toolPresentation.ts')
   const { turnApprovals } = await server.ssrLoadModule('/src/ai/approval.ts')
   const { default: Activity } = await server.ssrLoadModule('/src/components/AIActivity.vue')
+  const key = toolPresentation({ name: 'credential_generate_ssh_key', arguments: { name: 'qa', username: 'ops' },
+    result: { public_key: 'ssh-ed25519 test', fingerprint: 'SHA256:test', credential_id: '42', private_key: 'sentinel' } }, {})
+  assert.equal(key.code.text, 'ssh-ed25519 test')
+  assert.ok(key.fields.some(field => field.value === '42'))
+  assert.doesNotMatch(JSON.stringify(key), /sentinel/)
+  const credentials = toolPresentation({ name: 'credential_list', arguments: {},
+    result: { credentials: [{ credential_id: '42', name: 'node', username: 'ops', kind: 'ssh_private_key', private_key: 'sentinel' }] } }, {})
+  assert.deepEqual(credentials.tables[0].rows, [['42', 'node', 'ops', 'SSH 私钥']])
+  const drivers = toolPresentation({ name: 'database_list_drivers', arguments: {},
+    result: { drivers: [{ id: 'builtin', engine: 'postgres', status: 'installed', executable: true }] } }, {})
+  assert.deepEqual(drivers.tables[0].rows, [['postgres', 'builtin', '内置驱动']])
   const copyTool = { name: 'personal_copy_file', arguments: {} }
   const emptyCopy = toolPresentation({ ...copyTool, result: { bytes: 0 } }, {})
   assert.ok(emptyCopy.fields.some(field => field.label === '已复制' && field.value === '0 字节'))

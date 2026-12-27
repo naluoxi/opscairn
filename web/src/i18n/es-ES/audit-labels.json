@@ -323,6 +323,7 @@
     "ssh.connection.credential.replace.failed": "Reemplazo de credenciales de conexión SSH no completado",
     "ssh.connection.delete": "Eliminar conexión SSH",
     "ssh.connection.delete.failed": "Eliminación de conexión SSH no completada",
+    "ssh.connection.test": "Probar conexión SSH",
     "ssh.connection.update": "Modificar conexión SSH",
     "ssh.connection.update.failed": "Modificación de conexión SSH no completada",
     "ssh.execution.requested": "Solicitar la apertura de una sesión de ejecución SSH",

@@ -15,10 +15,11 @@ func TestExplicitExternalCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	admin := oauth.Grant{Actor: &auth.User{Role: "admin"}, Scopes: oauth.Scopes()}
 	seen := map[string]bool{}
 	for _, item := range tools {
 		name := item.mcp.Name
-		if seen[name] || !authorized(oauth.Grant{Scopes: oauth.Scopes()}, name) || authorized(oauth.Grant{}, name) {
+		if seen[name] || !authorized(admin, name) || authorized(oauth.Grant{}, name) {
 			t.Fatalf("bad scope or duplicate %q", name)
 		}
 		seen[name] = true
@@ -27,7 +28,7 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("invalid envelope for %s", name)
 		}
 		for _, key := range []string{"description", "reason", "private_output", "private_input_ref", "input_purpose", "credential_ref"} {
-			if _, ok := schema.Properties[key]; ok {
+			if _, ok := schema.Properties[key]; ok && !(key == "description" && name == "asset_create") {
 				t.Fatalf("internal field %s on %s", key, name)
 			}
 		}
@@ -36,6 +37,14 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("missing tool hints for %s", name)
 		}
 		switch name {
+		case "asset_create", "asset_add_ssh_connection", "database_create_connection", "database_install_driver", "credential_generate_ssh_key":
+			if annotations.ReadOnlyHint || annotations.IdempotentHint || *annotations.DestructiveHint || *annotations.OpenWorldHint != (name != "asset_create" && name != "credential_generate_ssh_key") {
+				t.Errorf("incorrect registration hints for %s", name)
+			}
+			if !strings.Contains(item.mcp.Description, "explicit user authorization") || strings.Contains(item.mcp.Description, "private entry") {
+				t.Errorf("incorrect external consent guidance for %s", name)
+			}
+			continue
 		case "ssh_issue_certificate", "ssh_revoke_certificate":
 			revoke := name == "ssh_revoke_certificate"
 			if annotations.ReadOnlyHint || annotations.IdempotentHint != revoke || *annotations.DestructiveHint != revoke || !*annotations.OpenWorldHint {
@@ -57,11 +66,11 @@ func TestExplicitExternalCatalog(t *testing.T) {
 			t.Fatalf("unsafe read hints for %s", name)
 		}
 	}
-	if len(seen) != 31 {
+	if len(seen) != 39 {
 		t.Fatalf("unexpected tools: %v", seen)
 	}
 	for _, name := range []string{"web_search", "web_fetch", "asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session", "list_assets"} {
-		if seen[name] || authorized(oauth.Grant{Scopes: oauth.Scopes()}, name) {
+		if seen[name] || authorized(admin, name) {
 			t.Errorf("leaked tool %s", name)
 		}
 	}

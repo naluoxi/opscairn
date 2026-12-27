@@ -247,7 +247,7 @@ func (s *Server) mcpGrants(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{
 		"items": items, "origin": v.Origin, "ready": v.Enabled && s.mcp != nil,
-		"max_grant_expiry": oauth.MaxGrantExpiry(time.Now()), "scopes": oauth.Scopes(),
+		"max_grant_expiry": oauth.MaxGrantExpiry(time.Now()), "scopes": oauth.ScopesFor(actorFrom(c)),
 	})
 }
 

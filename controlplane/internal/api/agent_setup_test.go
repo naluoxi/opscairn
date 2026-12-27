@@ -57,6 +57,11 @@ func TestAgentSetupSkillBundle(t *testing.T) {
 			t.Errorf("missing relative link to %s", file)
 		}
 	}
+	for _, term := range []string{"explicit user authorization", "Never send a private key", "Stop on refusal"} {
+		if !strings.Contains(skill, term) {
+			t.Errorf("missing administrator safety instruction %q", term)
+		}
+	}
 	gateway := read(root + "references/ssh-gateway.md")
 	forward := read(root + "references/port-forwarding.md")
 	for _, term := range []string{
@@ -142,10 +147,10 @@ func TestAgentSetupDocuments(t *testing.T) {
 		t.Error("installed skill bound to one instance")
 	}
 	id := f.addDatabase(t, "setup")
-	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts", `["101"]`, fmt.Sprintf(`["%s"]`, id))
+	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts assets.create database.create credentials.manage", `["101"]`, fmt.Sprintf(`["%s"]`, id))
 	tools := f.rpc(t, token, "", nil).Result.Tools
-	if len(tools) != 28 {
-		t.Fatalf("expected 28 tools for a grant without ssh.certificates, got %d", len(tools))
+	if len(tools) != 36 {
+		t.Fatalf("expected 36 tools for a grant without ssh.certificates, got %d", len(tools))
 	}
 	for _, tool := range tools {
 		if strings.HasPrefix(tool.Name, "ssh_") {

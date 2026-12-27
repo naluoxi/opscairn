@@ -23,6 +23,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
+	"github.com/naluoxi/opscairn/controlplane/internal/registration"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 )
@@ -35,6 +36,7 @@ type activeRun struct {
 }
 
 type Service struct {
+	registration     *registration.Service
 	settings         *systemsettings.Service
 	web              *tavilyClient
 	faviconClient    *http.Client
@@ -761,6 +763,7 @@ type Run struct {
 	steeringThrough idgen.ID
 	webCatalog      webCatalog
 	webAvailable    bool
+	canRegister     bool
 }
 
 func (s *Service) Start(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, input string, options ...SendOptions) (*Run, error) {

@@ -2,6 +2,7 @@ import { punctuation, tr } from '@/i18n'
 import { formatNetworkRates, isNetworkRate } from '@/networkRates'
 
 import type { AIExecutionProgress, AIToolCall, AIWebSource } from '@/apis/ai'
+import { registrationActions, registrationFields } from './registration'
 import { canonicalToolName } from './activity'
 import { isWebToolSource } from './webSources'
 
@@ -146,6 +147,40 @@ export function toolPresentation(
       message(memoryError ?? error.message)
     message(data.message)
     message(result.error)
+  }
+
+  if (Object.prototype.hasOwnProperty.call(registrationActions, name)) {
+    view.fields.push(...registrationFields(args))
+    field('ID', data.connection_id ?? data.database_id ?? data.host_id)
+    if (data.credential_id && !args.credential_id) field(tr('ai.credentialArtifact.pingJu'), data.credential_id)
+    if (typeof data.public_key === 'string' && (name === 'credential_generate_ssh_key' || name === 'credential_get_public_key')) {
+      field('SHA256', data.fingerprint)
+      view.code = { label: tr('settings.sshGateway.keys'), text: data.public_key }
+    }
+    if (data.test_status === 'passed') message(tr('database.databasesView.connectionSuccess'))
+    if (data.test_status === 'failed') message(tr('ai.registration.testFailed'))
+    if (name === 'credential_list' && Array.isArray(data.credentials)) {
+      if (data.next_offset != null) message(tr('ai.toolPresentation.haiYouGengDuoResult'))
+      view.tables.push({
+        columns: ['ID', tr('credentials.credentialsView.credentialName'), tr('ai.private.username'), tr('credentials.credentialsView.renZhengType')],
+        rows: data.credentials.map(record).map(item => [
+          cell(item.credential_id), cell(item.name), cell(item.username),
+          item.kind === 'ssh_private_key' ? tr('credentials.credentialsView.sshSiYao') : tr('credentials.credentialsView.zhangHaoMiMa'),
+        ]),
+      })
+    }
+    if (name === 'database_list_drivers' && Array.isArray(data.drivers)) {
+      view.tables.push({
+        columns: [tr('database.databasesView.databaseType'), tr('database.databasesView.databaseQuDong'), tr('ai.toolPresentation.status')],
+        rows: data.drivers.map(record).map(item => [
+          cell(item.engine), cell(item.id),
+          item.id === 'builtin' ? tr('database.databasesView.neiZhiQuDong')
+            : item.status === 'damaged' ? tr('database.databasesView.xiaoYanFailed')
+              : item.status !== 'installed' ? tr('database.databasesView.weiXiaZai')
+                : item.executable ? tr('database.databasesView.yiXiaZai') : tr('database.databasesView.zanBuKeExecute'),
+        ]),
+      })
+    }
   }
 
   if (name === 'web_search') {

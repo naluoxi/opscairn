@@ -178,6 +178,9 @@ func approvalReviewRequest(model Model, input operation.ReviewInput) (Model, str
 		return Model{}, "", ErrInvalid
 	}
 	model.SystemPrompt = approvalReviewPrompt
+	if input.Request.Registration != nil {
+		model.SystemPrompt += "\n\nRegistration changes Panel inventory or credentials. Require explicit authorization for the specific target and action, including saving credentials, generating an SSH key, adding a connection, or installing a driver. Authorizing deployment or database initialization alone does not grant any of these. A single clear request may cover several actions. Credential values are intentionally omitted. Check the destination, account, transport, gateway and persistence against the authorized scope. Key generation does not authorize deploying the public key."
+	}
 	return model, string(encoded), nil
 }
 

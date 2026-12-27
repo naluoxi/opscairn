@@ -54,6 +54,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
+	"github.com/naluoxi/opscairn/controlplane/internal/registration"
 	"github.com/naluoxi/opscairn/controlplane/internal/spaceowner"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
@@ -305,6 +306,8 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		}
 		defer databases.CloseTransactions()
 		apiServer.WithDatabase(databases)
+		registrations := registration.New(db, manager, invStore, sshService, databases)
+		chat.WithRegistration(registrations)
 		reads := operation.NewReadService(manager, authSvc, databases).WithDocker(invStore, hub)
 		registry := aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts)
 		chat.WithTools(registry)
@@ -314,7 +317,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		}
 		defer executions.Close()
 		mcp, err := mcpserver.New(db, ids, mcpserver.Services{
-			Audit: authSvc, Access: manager, Grants: mcpOAuth, Registry: registry,
+			Audit: authSvc, Access: manager, Grants: mcpOAuth, Registry: registry, Registration: registrations,
 			Executions: executions, Extensions: chat, Gateway: sshServer,
 		})
 		if err != nil {
