@@ -104,13 +104,19 @@ func (f *oauthFixture) enable(t *testing.T) {
 
 func (f *oauthFixture) authorize(t *testing.T) (string, url.Values) {
 	t.Helper()
+	return f.authorizeWithScope(t, "monitor shell offline_access database.read")
+}
+
+func (f *oauthFixture) authorizeWithScope(t *testing.T, scope ...string) (string, url.Values) {
+	t.Helper()
 	verifier := secrets.RandomHex(32)
 	digest := sha256.Sum256([]byte(verifier))
 	authorize := url.Values{
 		"client_id": {f.client}, "response_type": {"code"}, "redirect_uri": {testCallback}, "resource": {testResource},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"},
-		"state": {"opaque+state/=="}, "scope": {"monitor shell offline_access database.read"},
+		"state": {"opaque+state/=="},
 	}
+	authorize["scope"] = scope
 	w := f.send(t, "GET", "/api/oauth/authorize?"+authorize.Encode(), "", "", 302)
 	target, err := url.Parse(w.Header().Get("Location"))
 	if err != nil || target.IsAbs() || target.Path != "/oauth/consent" || len(target.Query()) != 1 {
@@ -120,8 +126,8 @@ func (f *oauthFixture) authorize(t *testing.T) (string, url.Values) {
 	w = f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", f.adminLogin, 200)
 	var req oauth.Consent
 	if json.Unmarshal(w.Body.Bytes(), &req) != nil || req.ClientID != f.client || req.RedirectURI != testCallback ||
-		req.MaxGrantExpiry.Before(time.Now().AddDate(0, 11, 0)) || req.Registration != "dcr" || req.UserID != f.admin.ID || !slices.Equal(req.Scopes, []string{"monitor", "shell", "database.read"}) {
-		t.Fatal("consent identity, redirect or requested scope mismatch")
+		req.MaxGrantExpiry.Before(time.Now().AddDate(0, 11, 0)) || req.Registration != "dcr" || req.UserID != f.admin.ID || !slices.Equal(req.Scopes, oauth.Scopes()) {
+		t.Fatal("consent identity, redirect or permission catalog mismatch")
 	}
 	return handle, url.Values{"grant_type": {"authorization_code"}, "client_id": {f.client}, "redirect_uri": {testCallback},
 		"resource": {testResource}, "code_verifier": {verifier}}
@@ -183,9 +189,14 @@ func (f *oauthFixture) grantCode(t *testing.T) url.Values {
 
 func (f *oauthFixture) exchange(t *testing.T, params url.Values) oauth.TokenResponse {
 	t.Helper()
+	return f.exchangeScope(t, params, "monitor")
+}
+
+func (f *oauthFixture) exchangeScope(t *testing.T, params url.Values, wantScope string) oauth.TokenResponse {
+	t.Helper()
 	w := f.send(t, "POST", "/api/oauth/token", params.Encode(), "", 200)
 	var tokens oauth.TokenResponse
-	if json.Unmarshal(w.Body.Bytes(), &tokens) != nil || tokens.TokenType != "Bearer" || tokens.Scope != "monitor" ||
+	if json.Unmarshal(w.Body.Bytes(), &tokens) != nil || tokens.TokenType != "Bearer" || tokens.Scope != wantScope ||
 		tokens.AccessToken == "" || tokens.RefreshToken == "" || tokens.ExpiresIn <= 0 || tokens.ExpiresIn > 3600 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("bad token response")
 	}
@@ -197,6 +208,53 @@ func (f *oauthFixture) assertInvalid(t *testing.T, token string) {
 	if _, err := f.service.Validate(t.Context(), token); !errors.Is(err, oauth.ErrInvalidGrant) {
 		t.Fatalf("expected invalid credential, got %v", err)
 	}
+}
+
+func TestMCPOAuthClientScopeHints(t *testing.T) {
+	f := newOAuthFixture(t)
+	f.enable(t)
+	// The user selects both permissions, regardless of the client's hint.
+	// Unknown tokens are permitted here, not in a user's consent decision.
+	for _, hint := range [][]string{nil, {""}, {"monitor"}, {"legacy:client offline_access"}, {"monitor web"}, {"files.write"}} {
+		handle, params := f.authorizeWithScope(t, hint...)
+		approved := f.decide(t, handle, `"allow":true,"scopes":["monitor","memory"],"all_resources":true,`+expiryField(7), f.adminLogin, 200)
+		params.Set("code", approved.Get("code"))
+		params["scope"] = hint
+		first := f.exchangeScope(t, params, "monitor memory")
+		refresh := url.Values{"grant_type": {"refresh_token"}, "client_id": {f.client}, "refresh_token": {first.RefreshToken}, "scope": hint}
+		next := f.exchangeScope(t, refresh, "monitor memory")
+		g, err := f.service.Validate(t.Context(), next.AccessToken)
+		if err != nil || !slices.Equal(g.Scopes, []string{"monitor", "memory"}) {
+			t.Fatal("client scope changed consent")
+		}
+	}
+}
+
+func TestMCPOAuthMalformedScope(t *testing.T) {
+	f := newOAuthFixture(t)
+	f.enable(t)
+	authorize := url.Values{"client_id": {f.client}, "resource": {testResource}, "response_type": {"code"}, "redirect_uri": {testCallback},
+		"code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"}}
+	code := f.grantCode(t)
+	token := f.exchange(t, f.grantCode(t))
+	refresh := url.Values{"grant_type": {"refresh_token"}, "client_id": {f.client}, "refresh_token": {token.RefreshToken}}
+	for _, bad := range [][]string{{"monitor", "shell"}, {"monitor  shell"}, {`bad"scope`}, {`bad\scope`}, {"monitor\tshell"}} {
+		authorize["scope"], code["scope"], refresh["scope"] = bad, bad, bad
+		for _, w := range []*httptest.ResponseRecorder{
+			f.send(t, "GET", "/api/oauth/authorize?"+authorize.Encode(), "", "", 400),
+			f.send(t, "POST", "/api/oauth/token", code.Encode(), "", 400),
+			f.send(t, "POST", "/api/oauth/token", refresh.Encode(), "", 400),
+		} {
+			if !strings.Contains(w.Body.String(), `"error":"invalid_request"`) {
+				t.Fatal("unexpected malformed scope error")
+			}
+		}
+	}
+	// Invalid syntax must not consume a code or rotate a refresh token.
+	code.Del("scope")
+	refresh.Del("scope")
+	f.exchange(t, code)
+	f.exchange(t, refresh)
 }
 
 func TestMCPSettingsAndDiscovery(t *testing.T) {
@@ -246,7 +304,7 @@ func TestMCPSettingsAndDiscovery(t *testing.T) {
 	}
 	f.send(t, "POST", "/api/oauth/register", `{"redirect_uris":["javascript:alert(1)"]}`, "", 400)
 	f.send(t, "POST", "/api/oauth/register", `{"redirect_uris":["https://example.org/callback"],"token_endpoint_auth_method":"client_secret_basic"}`, "", 400)
-	for _, query := range []string{"client_id=x", "scope=escalate", "response_type=token", "code_challenge_method=plain",
+	for _, query := range []string{"client_id=x", "response_type=token", "code_challenge_method=plain",
 		"redirect_uri=http://127.0.0.1:4000/other", "resource=https://attacker.example.org/api/mcp", "response_mode=fragment", "resource=", "request_uri=https://other.example.com", "code_challenge=bad"} {
 		base := url.Values{"client_id": {f.client}, "resource": {testResource}, "response_type": {"code"}, "redirect_uri": {testCallback},
 			"code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"}}
@@ -271,7 +329,7 @@ func TestMCPOAuthConsentAndRotation(t *testing.T) {
 	handle, params := f.authorize(t)
 	f.send(t, "GET", "/api/oauth/consent?request_id="+handle, "", f.memberLogin, 410)
 	f.decide(t, handle, `"allow":false`, f.memberLogin, 410)
-	f.decide(t, handle, `"allow":true,"scopes":["memory"],"all_resources":true,`+expiryField(1), f.adminLogin, 400)
+	f.decide(t, handle, `"allow":true,"scopes":["invalid"],"all_resources":true,`+expiryField(1), f.adminLogin, 400)
 	f.decide(t, handle, `"allow":true,"scopes":["shell"],"host_ids":["103"],`+expiryField(1), f.adminLogin, 403)
 	f.decide(t, handle, `"allow":true,"scopes":["shell"],"database_ids":["103"],`+expiryField(1), f.adminLogin, 403)
 
@@ -294,7 +352,7 @@ func TestMCPOAuthConsentAndRotation(t *testing.T) {
 	f.decide(t, handle, `"allow":false`, f.adminLogin, 410)
 	params.Set("code", approved.Get("code"))
 	for field, bad := range map[string]string{"client_id": "other", "redirect_uri": "http://127.0.0.1:5555/callback?instance=ops",
-		"resource": "https://other.example.org/api/mcp", "code_verifier": secrets.RandomHex(32), "scope": "shell"} {
+		"resource": "https://other.example.org/api/mcp", "code_verifier": secrets.RandomHex(32)} {
 		original := params.Get(field)
 		params.Set(field, bad)
 		f.send(t, "POST", "/api/oauth/token", params.Encode(), "", 400)
@@ -571,4 +629,76 @@ func TestMCPOAuthRefreshResource(t *testing.T) {
 	}
 	f.send(t, "POST", endpoint, refresh.Encode(), "", 400)
 	f.assertInvalid(t, next.AccessToken)
+}
+
+func TestMCPOAuthGrantNote(t *testing.T) {
+	f := newOAuthFixture(t)
+	f.enable(t)
+	handle, exchange := f.authorize(t)
+	fields := `"allow":true,"scopes":["monitor"],"all_resources":true,` + expiryField(7) + `,"note":`
+	for _, invalid := range []string{"a\nb", strings.Repeat("端", 65)} {
+		f.decide(t, handle, fields+fmt.Sprintf("%q", invalid), f.adminLogin, 400)
+	}
+	result := f.decide(t, handle, fields+`"  office-fixture  "`, f.adminLogin, 200)
+	if strings.Contains(result.Encode(), "office-fixture") {
+		t.Fatal("note in callback")
+	}
+	exchange.Set("code", result.Get("code"))
+	tokens := f.exchange(t, exchange)
+	g, err := f.service.Validate(t.Context(), tokens.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second authorization of the same client starts without a note.
+	f.exchange(t, f.grantCode(t))
+	const list = "/api/oauth/grants"
+	check := func(want string) {
+		t.Helper()
+		var got struct {
+			Items []oauth.AuthorizedApp `json:"items"`
+		}
+		if json.Unmarshal(f.send(t, "GET", list, "", f.adminLogin, 200).Body.Bytes(), &got) != nil || len(got.Items) != 2 || got.Items[1].ID != g.ID || got.Items[1].Note != want || got.Items[0].Note != "" {
+			t.Fatal("incorrect grant notes")
+		}
+	}
+	check("office-fixture")
+	path := fmt.Sprintf("%s/%d/note", list, g.ID)
+	const update = `{"previous_note":"office-fixture","note":"home-fixture"}`
+	f.send(t, "PUT", path, update, "", 401)
+	f.send(t, "PUT", path, update, f.memberLogin, 400)
+	if strings.Contains(f.send(t, "GET", list, "", f.memberLogin, 200).Body.String(), "office-fixture") {
+		t.Fatal("other user saw note")
+	}
+	for _, bad := range []string{`{}`, `{"previous_note":"office-fixture","note":null}`, `{"previous_note":"office-fixture","note":"line\nbreak"}`, `{"previous_note":"office-fixture","note":"a","scopes":[]}`} {
+		f.send(t, "PUT", path, bad, f.adminLogin, 400)
+	}
+	f.send(t, "PUT", path, update, f.adminLogin, 200)
+	check("home-fixture")
+	f.send(t, "PUT", path, `{"previous_note":"office-fixture","note":"stale"}`, f.adminLogin, 409)
+	refresh := url.Values{"client_id": {f.client}, "grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}}
+	renewed := f.exchange(t, refresh)
+	if _, err := f.service.Validate(t.Context(), renewed.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	check("home-fixture")
+	var count int
+	var leak bool
+	if err := f.db.QueryRow(`SELECT count(*) FILTER (WHERE action='mcp.grant.note'),bool_or(row_to_json(a)::text LIKE '%-fixture%') FROM audit_logs a`).Scan(&count, &leak); err != nil || leak || count != 1 {
+		t.Fatal("unexpected grant note audit", err)
+	}
+	const clear = `{"previous_note":"home-fixture","note":""}`
+	if _, err := f.db.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT reject_note CHECK(action <> 'mcp.grant.note') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", path, clear, f.adminLogin, 503)
+	check("home-fixture")
+	if _, err := f.db.Exec("ALTER TABLE audit_logs DROP CONSTRAINT reject_note"); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", path, clear, f.adminLogin, 200)
+	check("")
+	if err := f.service.RevokeGrant(t.Context(), f.admin, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", path, update, f.adminLogin, 400)
 }

@@ -412,3 +412,83 @@ func TestGatewayCertificatePagesAndGrantRevocation(t *testing.T) {
 		t.Fatal("certificate lookup by client key", err)
 	}
 }
+
+func TestGatewayCertificateGrantNarrowing(t *testing.T) {
+	f := gateRoleFixture(t)
+	cfg := f.save(t, gateConfig(t, f.gate, f.admin))
+	f.configureCA(t, true, false)
+	ids, err := idgen.New(405)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := oauth.New(f.db, ids, f.accounts, f.access).WithGrantRevocation(f.gate.GrantRevoked)
+	grant := f.certificateGrant(t, f.admin, 77)
+	other := f.certificateGrant(t, f.admin, 78)
+	if _, err := f.db.Exec(`UPDATE mcp_grants SET scopes='ssh.certificates memory',all_resources=true,host_ids='[]' WHERE id=$1`, grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	grant, err = service.Check(t.Context(), grant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, signer, _ := f.signedLogin(t, grant)
+	c, err := gateDial(t, cfg, out.Login, ssh.PublicKeys(signer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	second, key, _ := f.signedLogin(t, other)
+	unrelated, err := gateDial(t, cfg, second.Login, ssh.PublicKeys(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unrelated.Close()
+	f.live(t, f.admin, 2)
+	// A second host has a historical certificate under the same grant.
+	if _, err := f.db.Exec(`INSERT INTO ssh_gateway_certificates
+ (id,user_id,grant_id,host_id,host_name,connection_number,remote_user,binding,login,fingerprint,certificate_hash,issued_at,expires_at)
+ SELECT 79,user_id,grant_id,12,'other',connection_number,remote_user,binding,login,'other',certificate_hash,issued_at,expires_at
+ FROM ssh_gateway_certificates WHERE id=$1`, out.CertificateID); err != nil {
+		t.Fatal(err)
+	}
+	// Narrow to the certificate's host. It must stay connected.
+	kept := oauth.GrantPermissions{Scopes: grant.Scopes, HostIDs: []idgen.ID{11}}
+	if _, err := service.UpdateGrantPermissions(t.Context(), f.admin, grant.ID, grant.Permissions(), kept); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.gate.GrantCertificates(t.Context(), grant, sshgate.CertificateQuery{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != out.CertificateID {
+		t.Fatal("certificate history did not follow the new host selection", err)
+	}
+	if err := f.gate.RevokeGrantCertificate(t.Context(), grant, 79); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal("certificate on a removed host still manageable", err)
+	}
+	if _, _, err := c.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+		t.Fatal("disconnected a retained host", err)
+	}
+	memoryOnly := oauth.GrantPermissions{Scopes: []string{"memory"}}
+	if _, err := service.UpdateGrantPermissions(t.Context(), f.admin, grant.ID, kept, memoryOnly); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, c)
+	f.live(t, f.admin, 1)
+	// Re-adding access must allow fresh issuance without reviving old keys.
+	restored, err := service.UpdateGrantPermissions(t.Context(), f.admin, grant.ID, memoryOnly, grant.Permissions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = f.gate.GrantCertificates(t.Context(), restored.Grant, sshgate.CertificateQuery{})
+	if err != nil || len(page.Items) != 2 || page.Items[0].Status != "revoked" || page.Items[1].Status != "revoked" {
+		t.Fatal("restoring access revived revoked credentials", err)
+	}
+	f.signedLogin(t, restored.Grant)
+	if after, err := gateDial(t, cfg, out.Login, ssh.PublicKeys(signer)); err == nil {
+		after.Close()
+		t.Fatal("stale certificate accepted")
+	}
+	if _, _, err := unrelated.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+		t.Fatal("disconnected another grant", err)
+	}
+	unrelated.Close()
+	f.live(t, f.admin, 0)
+}

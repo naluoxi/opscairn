@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
@@ -42,6 +43,9 @@ func (s *Server) registerOAuthRoutes(r *gin.Engine, api, authed *gin.RouterGroup
 	panel.GET("/settings/mcp", s.mcpSettings)
 	panel.PUT("/settings/mcp", sameOriginMutation(), s.mcpSettings)
 	panel.GET("/oauth/grants", s.mcpGrants)
+	panel.PUT("/oauth/grants/:grant_id/note", sameOriginMutation(), s.updateGrantNote)
+	panel.PUT("/oauth/grants/:grant_id/permissions", sameOriginMutation(), s.updateGrantPermissions)
+	panel.PUT("/oauth/grants/:grant_id/expiry", sameOriginMutation(), s.renewGrant)
 	panel.DELETE("/oauth/grants/:grant_id", sameOriginMutation(), s.revokeGrant)
 	panel.GET("/oauth/consent", s.oauthEndpoint(0, s.consentInfo))
 	panel.POST("/oauth/consent", sameOriginMutation(), s.oauthEndpoint(0, s.consentDecision))
@@ -239,7 +243,92 @@ func (s *Server) mcpGrants(c *gin.Context) {
 	if !v.Enabled {
 		v.Origin = ""
 	}
-	c.JSON(200, gin.H{"items": items, "origin": v.Origin, "ready": v.Enabled && s.mcp != nil})
+	c.JSON(200, gin.H{
+		"items": items, "origin": v.Origin, "ready": v.Enabled && s.mcp != nil,
+		"max_grant_expiry": oauth.MaxGrantExpiry(time.Now()), "scopes": oauth.Scopes(),
+	})
+}
+
+func (s *Server) updateGrantNote(c *gin.Context) {
+	id, ok := resourceID(c, "grant_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Note     *string `json:"note"`
+		Previous *string `json:"previous_note"`
+	}
+	if !readLimitedJSON(c, &input, true) || input.Note == nil || input.Previous == nil {
+		oauthError(c, oauth.ErrInvalid)
+		return
+	}
+	note, err := s.oauth.UpdateGrantNote(c.Request.Context(), actorFrom(c), id, *input.Previous, *input.Note)
+	if err != nil {
+		oauthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"note": note})
+}
+
+// Require complete snapshots. An omitted field must not silently remove
+// access, even when an empty selection would be valid for memory or web.
+type permissionInput struct {
+	Scopes       []string   `json:"scopes"`
+	AllResources *bool      `json:"all_resources"`
+	HostIDs      []idgen.ID `json:"host_ids"`
+	DatabaseIDs  []idgen.ID `json:"database_ids"`
+}
+
+func (p permissionInput) complete() bool {
+	return p.Scopes != nil && p.AllResources != nil && p.HostIDs != nil && p.DatabaseIDs != nil
+}
+
+func (p permissionInput) permissions() oauth.GrantPermissions {
+	return oauth.GrantPermissions{
+		Scopes: p.Scopes, AllResources: *p.AllResources, HostIDs: p.HostIDs, DatabaseIDs: p.DatabaseIDs,
+	}
+}
+
+func (s *Server) updateGrantPermissions(c *gin.Context) {
+	id, ok := resourceID(c, "grant_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		permissionInput
+		Previous permissionInput `json:"previous"`
+	}
+	if !readLimitedJSON(c, &input, true) || !input.complete() || !input.Previous.complete() {
+		oauthError(c, oauth.ErrInvalid)
+		return
+	}
+	app, err := s.oauth.UpdateGrantPermissions(c.Request.Context(), actorFrom(c), id, input.Previous.permissions(), input.permissions())
+	if err != nil {
+		oauthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, app)
+}
+
+func (s *Server) renewGrant(c *gin.Context) {
+	id, ok := resourceID(c, "grant_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Previous  time.Time `json:"previous_expires_at"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if !readLimitedJSON(c, &input, true) || input.Previous.IsZero() || input.ExpiresAt.IsZero() {
+		oauthError(c, oauth.ErrInvalid)
+		return
+	}
+	app, err := s.oauth.RenewGrant(c.Request.Context(), actorFrom(c), id, input.Previous, input.ExpiresAt)
+	if err != nil {
+		oauthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, app)
 }
 
 func (s *Server) revokeGrant(c *gin.Context) {

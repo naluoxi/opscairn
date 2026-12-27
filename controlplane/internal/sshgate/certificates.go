@@ -49,6 +49,13 @@ func (s *Service) GrantCertificates(ctx context.Context, g oauth.Grant, query Ce
 	return s.certificates(ctx, g.Actor, g.ID, query)
 }
 
+// Personal settings ($2 = 0) retain certificate history. MCP clients can
+// only manage certificates for hosts still covered by their own grant.
+const certificateScopeFilter = `($2::bigint=0 OR (cert.grant_id=$2 AND EXISTS (
+ SELECT 1 FROM mcp_grants g WHERE g.id=cert.grant_id AND g.revoked_at IS NULL
+ AND g.expires_at>clock_timestamp() AND 'ssh.certificates'=ANY(string_to_array(g.scopes,' '))
+ AND (g.all_resources OR g.host_ids ? cert.host_id::text))))`
+
 func (s *Service) certificates(ctx context.Context, actor *auth.User, grant idgen.ID, query CertificateQuery) (CertificatePage, error) {
 	if actor == nil || actor.ID <= 0 {
 		return CertificatePage{}, authz.ErrDenied
@@ -60,11 +67,11 @@ func (s *Service) certificates(ctx context.Context, actor *auth.User, grant idge
 	// The last visible serial is the cursor. Resolve it within the same
 	// owner, grant and filter. Multiple certificates can share a second.
 	rows, err := s.db.QueryContext(ctx, `SELECT id,login,host_name,ssh_connection_id IS NULL,remote_user,client_name,
- fingerprint,issued_at,expires_at,status FROM ssh_gateway_certificate_status
- WHERE user_id=$1 AND ($2::bigint=0 OR grant_id=$2) AND ($5::text='' OR fingerprint=$5)
+ fingerprint,issued_at,expires_at,status FROM ssh_gateway_certificate_status cert
+ WHERE user_id=$1 AND `+certificateScopeFilter+` AND ($5::text='' OR fingerprint=$5)
  AND ($4::bigint=0 OR (issued_at,id) < (
-    SELECT issued_at,id FROM ssh_gateway_certificates WHERE id=$4 AND user_id=$1
-    AND ($2=0 OR grant_id=$2) AND ($5='' OR fingerprint=$5)))
+    SELECT issued_at,id FROM ssh_gateway_certificates cert WHERE id=$4 AND user_id=$1
+    AND `+certificateScopeFilter+` AND ($5='' OR fingerprint=$5)))
  ORDER BY issued_at DESC,id DESC LIMIT $3`, actor.ID, grant, size+1, query.Cursor, query.Fingerprint)
 	if err != nil {
 		return CertificatePage{}, err
@@ -116,8 +123,8 @@ func (s *Service) revokeCertificate(ctx context.Context, actor *auth.User, grant
 	var source idgen.ID
 	var fp, login string
 	var revoked bool
-	err = tx.QueryRowContext(ctx, `SELECT grant_id,fingerprint,login,revoked_at IS NOT NULL FROM ssh_gateway_certificates
- WHERE id=$1 AND user_id=$2 AND ($3::bigint=0 OR grant_id=$3) FOR UPDATE`, id, actor.ID, grant).
+	err = tx.QueryRowContext(ctx, `SELECT grant_id,fingerprint,login,revoked_at IS NOT NULL FROM ssh_gateway_certificates cert
+ WHERE id=$3 AND user_id=$1 AND `+certificateScopeFilter+` FOR UPDATE`, actor.ID, grant, id).
 		Scan(&source, &fp, &login, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authz.ErrDenied
@@ -176,8 +183,8 @@ func (s *Service) closeCertificateSessions(ids []string) {
 }
 
 // GrantRevoked runs after the OAuth transaction commits. Wake certificate
-// sessions after a global change so connections on newly issued grants are
-// left alone. Peers on other Panels retain periodic database revalidation.
+// sessions after a partial restriction or global change so connections
+// that are still authorized stay open. Peers on other Panels retain periodic database revalidation.
 func (s *Service) GrantRevoked(grant idgen.ID) {
 	if s.runtime == nil {
 		return

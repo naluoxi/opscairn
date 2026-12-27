@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -47,17 +49,37 @@ const activeGrant = `g.revoked_at IS NULL AND g.expires_at>now()
 AND u.enabled AND u.removed_at IS NULL AND u.security_version=g.security_version
 AND EXISTS(SELECT 1 FROM mcp_settings WHERE enabled)`
 
-const selectGrant = `SELECT g.id,g.client_id,g.client_name,g.scopes,g.all_resources,g.host_ids,g.database_ids,
-g.created_at,g.expires_at,g.last_used_at,u.id,u.username,u.nickname,u.role,u.enabled,u.created_at
+const grantColumns = `SELECT g.id,g.client_id,g.client_name,g.scopes,g.all_resources,g.host_ids,g.database_ids,
+g.created_at,g.expires_at,g.last_used_at,u.id,u.username,u.nickname,u.role,u.enabled,u.created_at`
+const grantFrom = `
 FROM mcp_grants g JOIN users u ON u.id=g.user_id
 WHERE ` + activeGrant
 
-func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
+const selectGrant = grantColumns + grantFrom
+const selectApp = grantColumns + ",g.note,g.issued_at IS NOT NULL" + grantFrom + visibleGrant
+
+// Only the owner's settings view needs the note. Keep it off the grant
+// returned by token validation and passed to MCP operations.
+type AuthorizedApp struct {
+	Grant
+	Note   string `json:"note"`
+	Issued bool   `json:"issued"`
+}
+
+func scanApp(row interface{ Scan(...any) error }) (AuthorizedApp, error) {
+	var app AuthorizedApp
+	var err error
+	app.Grant, err = scanGrant(row, &app.Note, &app.Issued)
+	return app, err
+}
+
+func scanGrant(row interface{ Scan(...any) error }, extra ...any) (Grant, error) {
 	g := Grant{Actor: &auth.User{}}
 	var scope string
 	var hosts, databases []byte
-	err := row.Scan(&g.ID, &g.ClientID, &g.ClientName, &scope, &g.AllResources, &hosts, &databases,
-		&g.CreatedAt, &g.ExpiresAt, &g.LastUsedAt, &g.Actor.ID, &g.Actor.Username, &g.Actor.Nickname, &g.Actor.Role, &g.Actor.Enabled, &g.Actor.CreatedAt)
+	fields := []any{&g.ID, &g.ClientID, &g.ClientName, &scope, &g.AllResources, &hosts, &databases,
+		&g.CreatedAt, &g.ExpiresAt, &g.LastUsedAt, &g.Actor.ID, &g.Actor.Username, &g.Actor.Nickname, &g.Actor.Role, &g.Actor.Enabled, &g.Actor.CreatedAt}
+	err := row.Scan(append(fields, extra...)...)
 	if err == sql.ErrNoRows {
 		return Grant{}, ErrInvalidGrant
 	}
@@ -100,23 +122,59 @@ func (s *Service) Check(ctx context.Context, id idgen.ID) (Grant, error) {
 	return scanGrant(s.db.QueryRowContext(ctx, selectGrant+" AND g.issued_at IS NOT NULL AND g.id=$1", id))
 }
 
-func (s *Service) Grants(ctx context.Context, actor *auth.User) ([]Grant, error) {
-	rows, err := s.db.QueryContext(ctx, selectGrant+` AND g.user_id=$1 AND (g.issued_at IS NOT NULL
-OR EXISTS(SELECT 1 FROM mcp_oauth_tokens t WHERE t.grant_id=g.id AND t.kind='code' AND t.expires_at>now()))
-ORDER BY g.created_at DESC,g.id DESC`, actor.ID)
+const visibleGrant = ` AND g.user_id=$1 AND (g.issued_at IS NOT NULL
+OR EXISTS(SELECT 1 FROM mcp_oauth_tokens t WHERE t.grant_id=g.id AND t.kind='code' AND t.expires_at>now()))`
+
+func (s *Service) Grants(ctx context.Context, actor *auth.User) ([]AuthorizedApp, error) {
+	rows, err := s.db.QueryContext(ctx, selectApp+` ORDER BY g.created_at DESC,g.id DESC`, actor.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Grant{}
+	items := []AuthorizedApp{}
 	for rows.Next() {
-		g, err := scanGrant(rows)
+		app, err := scanApp(rows)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, g)
+		items = append(items, app)
 	}
 	return items, rows.Err()
+}
+
+func validGrantNote(note string) bool {
+	return utf8.ValidString(note) && utf8.RuneCountInString(note) <= 64 && !strings.ContainsFunc(note, unicode.IsControl)
+}
+
+// Compare under the row lock so another tab cannot silently overwrite an edit.
+func (s *Service) UpdateGrantNote(ctx context.Context, actor *auth.User, id idgen.ID, previous, note string) (string, error) {
+	if !validGrantNote(note) {
+		return "", ErrInvalid
+	}
+	note = strings.TrimSpace(note)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	app, err := scanApp(tx.QueryRowContext(ctx, selectApp+" AND g.id=$2 FOR UPDATE OF g", actor.ID, id))
+	if err != nil {
+		return "", err
+	}
+	current, g := app.Note, app.Grant
+	if current == note {
+		return current, nil
+	}
+	if current != previous {
+		return "", ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE mcp_grants SET note=$1 WHERE id=$2", note, g.ID); err != nil {
+		return "", err
+	}
+	if err := s.auditGrant(ctx, tx, g, "mcp.grant.note", ""); err != nil {
+		return "", err
+	}
+	return note, tx.Commit()
 }
 
 // Revoking a credential invalidates the whole family immediately. A stale
@@ -135,6 +193,9 @@ func (s *Service) auditGrant(ctx context.Context, tx *sql.Tx, g Grant, action, r
 	detail := auth.UserAudit(g.Actor.ID, "succeeded", reason)
 	detail.ResourceType = "mcp_grant"
 	detail.ResourceName = g.ClientName
+	if action == "mcp.grant.renew" {
+		detail.ExpiresAt = &g.ExpiresAt
+	}
 	return s.audit.AuditEventInTx(ctx, tx, g.Actor.Username, action, fmt.Sprint(g.ID), detail)
 }
 

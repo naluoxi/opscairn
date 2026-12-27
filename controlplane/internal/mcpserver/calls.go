@@ -114,7 +114,10 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 
 func (s *Server) check(ctx context.Context, g oauth.Grant, name string) error {
 	live, err := s.grants.Check(ctx, g.ID)
-	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) {
+	// A tool may remain available under a different scope or a smaller
+	// resource set. Do not return data computed with the old selectors.
+	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) ||
+		!g.Permissions().Matches(live) {
 		return aitools.ErrContextRevoked
 	}
 	return nil

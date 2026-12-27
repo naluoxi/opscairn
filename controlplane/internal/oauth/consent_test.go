@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"net/url"
 	"testing"
 	"time"
 )
@@ -12,22 +13,29 @@ func TestGrantCalendarYear(t *testing.T) {
 		{"2027-12-01T01:00:00+08:00", "2028-11-30T17:00:00Z"},
 	} {
 		now, err := time.Parse(time.RFC3339, pair[0])
-		if err != nil || maxGrantExpiry(now).Format(time.RFC3339) != pair[1] {
+		if err != nil || MaxGrantExpiry(now).Format(time.RFC3339) != pair[1] {
 			t.Errorf("unexpected maximum expiry for %s", pair[0])
 		}
 	}
 }
+
+func TestClientScopeSyntax(t *testing.T) {
+	for _, raw := range []string{"", "offline_access", "files.write", "unknown monitor", "shell shell", "https://example.org/custom"} {
+		if !validParams(url.Values{"scope": {raw}}) {
+			t.Errorf("rejected client hint %q", raw)
+		}
+	}
+	for _, raw := range []string{" monitor", "monitor ", "monitor  web", "a\tb", "a\\b", "a\"b", "中"} {
+		if validParams(url.Values{"scope": {raw}}) {
+			t.Errorf("accepted malformed scope %q", raw)
+		}
+	}
+	if validParams(url.Values{"scope": {"monitor", "shell"}}) {
+		t.Fatal("accepted repeated scope parameter")
+	}
+}
+
 func TestFileEditsRequireReadScope(t *testing.T) {
-	for _, raw := range []string{"files.write", "monitor files.write offline_access"} {
-		if _, err := requestedScopes(raw); err != ErrInvalidScope {
-			t.Errorf("accepted write-only scope %q: %v", raw, err)
-		}
-	}
-	for _, raw := range []string{"", "monitor", "files.read", "files.write files.read", "files.read files.write offline_access"} {
-		if _, err := requestedScopes(raw); err != nil {
-			t.Errorf("rejected grant %q: %v", raw, err)
-		}
-	}
 	svc := new(Service)
 	err := svc.checkSelection(t.Context(), nil, Decision{ExpiresAt: time.Now().Add(time.Hour), AllResources: true, Scopes: []string{"files.write"}})
 	if err != ErrInvalidScope {

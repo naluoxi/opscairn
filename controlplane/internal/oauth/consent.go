@@ -31,6 +31,7 @@ type Consent struct {
 }
 
 type Decision struct {
+	Note         string     `json:"note"`
 	RequestID    string     `json:"request_id"`
 	Allow        *bool      `json:"allow"`
 	Scopes       []string   `json:"scopes"`
@@ -46,6 +47,17 @@ func validParams(params url.Values) bool {
 			return false
 		}
 	}
+	// Client scope is advisory. Validate only its wire format (RFC 6749
+	// section 3.3), never use its contents to select Panel permissions.
+	if raw := params.Get("scope"); raw != "" {
+		for token := range strings.SplitSeq(raw, " ") {
+			if token == "" || strings.ContainsFunc(token, func(r rune) bool {
+				return r < '!' || r > '~' || r == '"' || r == '\\'
+			}) {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -53,30 +65,6 @@ func validParams(params url.Values) bool {
 // access implicitly when a client asks only for writes.
 func validFileScopes(selected []string) bool {
 	return !slices.Contains(selected, "files.write") || slices.Contains(selected, "files.read")
-}
-
-func requestedScopes(raw string) ([]string, error) {
-	var result []string
-	for scope := range strings.FieldsSeq(raw) {
-		// offline_access is a client hint. The user explicitly selects the
-		// lifetime of the refreshable grant during consent.
-		if scope == "offline_access" {
-			continue
-		}
-		if !slices.Contains(scopes, scope) {
-			return nil, ErrInvalidScope
-		}
-		if !slices.Contains(result, scope) {
-			result = append(result, scope)
-		}
-	}
-	if !validFileScopes(result) {
-		return nil, ErrInvalidScope
-	}
-	if len(result) == 0 {
-		return Scopes(), nil
-	}
-	return result, nil
 }
 
 // Authorize creates a one-time handle. Only this handle is exposed to the
@@ -95,10 +83,6 @@ func (s *Service) Authorize(ctx context.Context, v Settings, params url.Values) 
 	digest, err := base64.RawURLEncoding.Strict().DecodeString(challenge)
 	if err != nil || len(digest) != 32 {
 		return "", ErrInvalid
-	}
-	requested, err := requestedScopes(params.Get("scope"))
-	if err != nil {
-		return "", err
 	}
 	c, err := s.client(ctx, id)
 	if err != nil {
@@ -120,7 +104,7 @@ func (s *Service) Authorize(ctx context.Context, v Settings, params url.Values) 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_oauth_requests
 (request_hash,client_id,client_name,redirect_uri,challenge,state,scopes,expires_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes')`, secrets.Hash(handle), c.ID, c.Name, uri, challenge,
-		params.Get("state"), strings.Join(requested, " ")); err != nil {
+		params.Get("state"), strings.Join(scopes, " ")); err != nil {
 		return "", err
 	}
 	return handle, tx.Commit()
@@ -130,28 +114,26 @@ func (s *Service) Consent(ctx context.Context, actor *auth.User, session, handle
 	if actor == nil || actor.ID <= 0 || session == "" || len(handle) != 64 {
 		return Consent{}, ErrInvalid
 	}
-	v := Consent{UserID: actor.ID}
-	var requested string
+	v := Consent{UserID: actor.ID, Scopes: Scopes()}
 	err := s.db.QueryRowContext(ctx, `UPDATE mcp_oauth_requests SET session_hash=$2
 WHERE request_hash=$1 AND expires_at>now() AND (session_hash IS NULL OR session_hash=$2)
 AND EXISTS(SELECT 1 FROM sessions WHERE id=$2 AND user_id=$3 AND expires_at>now() AND revoked_at IS NULL)
-RETURNING client_id,client_name,redirect_uri,scopes,expires_at`,
-		secrets.Hash(handle), secrets.Hash(session), actor.ID).Scan(&v.ClientID, &v.ClientName, &v.RedirectURI, &requested, &v.ExpiresAt)
+RETURNING client_id,client_name,redirect_uri,expires_at`,
+		secrets.Hash(handle), secrets.Hash(session), actor.ID).Scan(&v.ClientID, &v.ClientName, &v.RedirectURI, &v.ExpiresAt)
 	if err == sql.ErrNoRows {
 		return Consent{}, ErrExpired
 	}
 	if err != nil {
 		return Consent{}, err
 	}
-	v.Scopes = strings.Fields(requested)
-	v.MaxGrantExpiry = maxGrantExpiry(time.Now())
+	v.MaxGrantExpiry = MaxGrantExpiry(time.Now())
 	v.Registration = registration(v.ClientID)
 	return v, nil
 }
 
-// Use a calendar year rather than a fixed number of hours. AddDate rolls
+// MaxGrantExpiry uses a calendar year. AddDate rolls
 // February 29 into March, so clamp to the last day of February instead.
-func maxGrantExpiry(now time.Time) time.Time {
+func MaxGrantExpiry(now time.Time) time.Time {
 	now = now.UTC()
 	limit := now.AddDate(1, 0, 0)
 	if limit.Month() != now.Month() {
@@ -162,9 +144,15 @@ func maxGrantExpiry(now time.Time) time.Time {
 
 func (s *Service) checkSelection(ctx context.Context, actor *auth.User, d Decision) error {
 	now := time.Now()
-	if !d.ExpiresAt.After(now) || d.ExpiresAt.After(maxGrantExpiry(now)) {
+	if !d.ExpiresAt.After(now) || d.ExpiresAt.After(MaxGrantExpiry(now)) {
 		return ErrInvalid
 	}
+	return s.checkPermissions(ctx, actor, GrantPermissions{
+		Scopes: d.Scopes, AllResources: d.AllResources, HostIDs: d.HostIDs, DatabaseIDs: d.DatabaseIDs,
+	})
+}
+
+func (s *Service) checkPermissions(ctx context.Context, actor *auth.User, d GrantPermissions) error {
 	if len(d.Scopes) == 0 || len(d.Scopes) > len(scopes) || !validFileScopes(d.Scopes) {
 		return ErrInvalidScope
 	}
@@ -211,6 +199,9 @@ func (s *Service) Decide(ctx context.Context, v Settings, actor *auth.User, sess
 		return "", ErrInvalid
 	}
 	if *d.Allow {
+		if !validGrantNote(d.Note) {
+			return "", ErrInvalid
+		}
 		if err := s.checkSelection(ctx, actor, d); err != nil {
 			return "", err
 		}
@@ -235,11 +226,11 @@ func (s *Service) Decide(ctx context.Context, v Settings, actor *auth.User, sess
 		return "", err
 	}
 
-	var id, name, uri, challenge, state, requested string
+	var id, name, uri, challenge, state string
 	err = tx.QueryRowContext(ctx, `DELETE FROM mcp_oauth_requests
 WHERE request_hash=$1 AND session_hash=$2 AND expires_at>clock_timestamp()
-RETURNING client_id,client_name,redirect_uri,challenge,state,scopes`,
-		secrets.Hash(d.RequestID), secrets.Hash(session)).Scan(&id, &name, &uri, &challenge, &state, &requested)
+RETURNING client_id,client_name,redirect_uri,challenge,state`,
+		secrets.Hash(d.RequestID), secrets.Hash(session)).Scan(&id, &name, &uri, &challenge, &state)
 	if err == sql.ErrNoRows {
 		return "", ErrExpired
 	}
@@ -256,11 +247,6 @@ RETURNING client_id,client_name,redirect_uri,challenge,state,scopes`,
 	detail.ResourceName = name
 	action, target := "mcp.grant.deny", ""
 	if *d.Allow {
-		for _, scope := range d.Scopes {
-			if !slices.Contains(strings.Fields(requested), scope) {
-				return "", ErrInvalidScope
-			}
-		}
 		// Keep anonymous registrations for a day. Extend only clients
 		// that a user approved, so abandoned DCR requests age out quickly.
 		if registration(id) == "dcr" {
@@ -273,9 +259,9 @@ RETURNING client_id,client_name,redirect_uri,challenge,state,scopes`,
 		dbs, _ := json.Marshal(append([]idgen.ID{}, d.DatabaseIDs...))
 		var expires time.Time
 		err = tx.QueryRowContext(ctx, `INSERT INTO mcp_grants
-(id,user_id,security_version,client_id,client_name,scopes,all_resources,host_ids,database_ids,expires_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING expires_at`,
-			gid, actor.ID, securityVersion, id, name, strings.Join(d.Scopes, " "), d.AllResources, string(hosts), string(dbs), d.ExpiresAt).Scan(&expires)
+(id,user_id,security_version,client_id,client_name,scopes,all_resources,host_ids,database_ids,expires_at,note)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING expires_at`,
+			gid, actor.ID, securityVersion, id, name, strings.Join(d.Scopes, " "), d.AllResources, string(hosts), string(dbs), d.ExpiresAt, strings.TrimSpace(d.Note)).Scan(&expires)
 		if err != nil {
 			return "", err
 		}

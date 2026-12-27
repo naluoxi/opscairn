@@ -671,3 +671,45 @@ ALTER TABLE schema_migrations ADD CONSTRAINT reject_memory_version CHECK(version
 		t.Fatal("migration repeated on restart")
 	}
 }
+
+func migrationsBefore(t *testing.T, files fs.FS, version int) fstest.MapFS {
+	t.Helper()
+	old := fstest.MapFS{}
+	names, err := fs.Glob(files, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name >= fmt.Sprintf("migrations/%03d_", version) {
+			continue
+		}
+		raw, err := fs.ReadFile(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: raw}
+	}
+	return old
+}
+
+func TestCIMigrationGrantNotes(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 19))
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash) VALUES(1,'legacy','fixture');
+ INSERT INTO mcp_grants(id,user_id,security_version,client_id,client_name,scopes,all_resources,host_ids,database_ids,expires_at,issued_at)
+ VALUES(1,1,0,'mcp_test','Legacy','monitor',true,'[]','[]',now()+interval '1 day',now());
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_note_version CHECK(version < 19)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM information_schema.columns WHERE table_name='mcp_grants' AND column_name='note'", 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_note_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM mcp_grants WHERE id=1 AND note='' AND scopes='monitor' AND revoked_at IS NULL AND issued_at IS NOT NULL", 1)
+	ciMustExec(t, db, "UPDATE mcp_grants SET note=repeat('端',64)")
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+	ciCount(t, db, "SELECT count(*) FROM mcp_grants WHERE note=repeat('端',64)", 1)
+}

@@ -2013,6 +2013,7 @@ CREATE TABLE mcp_grants (
     issued_at timestamptz,
     last_used_at timestamptz,
     revoked_at timestamptz,
+    note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 64),
     CHECK (NOT all_resources OR (host_ids = '[]' AND database_ids = '[]'))
 );
 CREATE INDEX idx_mcp_grants_owner ON mcp_grants(user_id, created_at DESC) WHERE revoked_at IS NULL;

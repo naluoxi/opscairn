@@ -49,7 +49,8 @@ type Service struct {
 }
 
 // WithGrantRevocation registers a local consumer before serving requests.
-// A zero grant ID signals that a settings change invalidated prior grants.
+// A nonzero ID revokes a whole grant. Zero asks consumers to recheck live
+// permissions after a partial restriction or a global settings change.
 func (s *Service) WithGrantRevocation(notify func(idgen.ID)) *Service {
 	s.afterRevoke = notify
 	return s
