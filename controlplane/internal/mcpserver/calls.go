@@ -10,7 +10,6 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -99,9 +98,6 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 	if _, err = tx.ExecContext(ctx, "UPDATE mcp_tool_calls SET status=$2,resource_refs=$3,finished_at=now() WHERE id=$1", c.id, status, string(refs)); err != nil {
 		return err
 	}
-	if err = s.remember(ctx, tx, c, refs, out.Data); err != nil {
-		return err
-	}
 	detail := c.audit(status, out.Refs)
 	if c.direct {
 		executionAudit(&detail, out.Data)
@@ -114,7 +110,10 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 
 func (s *Server) check(ctx context.Context, g oauth.Grant, name string) error {
 	live, err := s.grants.Check(ctx, g.ID)
-	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) {
+	// A tool may remain available under a different scope or a smaller
+	// resource set. Do not return data computed with the old selectors.
+	if err != nil || live.Actor.ID != g.Actor.ID || live.ClientID != g.ClientID || !authorized(live, name) ||
+		!g.Permissions().Matches(live) {
 		return aitools.ErrContextRevoked
 	}
 	return nil
@@ -147,8 +146,6 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 		out, err = s.sshInventory(ctx, g, call, check)
 	case isMemory:
 		out, err = s.extensions.ExecuteMemory(ctx, g.Actor, call, g, check)
-	case webCall(c.name):
-		out, err = s.extensions.ExecutePublicWeb(ctx, g.Actor, call, s.history(g.ID), check)
 	case c.direct:
 		out, err = s.direct(ctx, c, call)
 	default:
@@ -183,16 +180,6 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 }
 
 func (t tool) toolError(err error) *sdk.CallToolResult {
-	if code, message, reason := aichat.PublicWebError(err); code != "" {
-		detail := map[string]string{"code": code, "message": message}
-		if reason != "" {
-			detail["reason_code"] = reason
-		}
-		if category := aichat.PublicWebErrorCategory(err); category != "" {
-			detail["category"] = category
-		}
-		return result(map[string]any{"error": detail}, true)
-	}
 	switch {
 	case errors.Is(err, sshgate.ErrConflict):
 		return failure("key_conflict", "Use ssh_list_certificates to check whether this key has already been used. Never reuse a personal key.")

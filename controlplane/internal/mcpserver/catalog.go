@@ -52,8 +52,6 @@ var permissions = map[string][]string{
 	"memory_read":                   {"memory"},
 	"memory_save":                   {"memory"},
 	"memory_delete":                 {"memory"},
-	aitools.WebSearchTool:           {"web"},
-	aitools.WebFetchTool:            {"web"},
 }
 
 type tool struct {
@@ -73,7 +71,6 @@ func authorized(g oauth.Grant, name string) bool {
 func catalog() ([]tool, error) {
 	var tools []tool
 	definitions := append(aitools.LatestDefinitions(), aitools.AlertDefinitions()...)
-	definitions = append(definitions, aitools.WebDefinitions()...)
 	definitions = append(definitions, certificateDefinitions()...)
 	for _, def := range definitions {
 		if _, ok := permissions[def.Name]; !ok {
@@ -84,7 +81,7 @@ func catalog() ([]tool, error) {
 			version = aitools.AlertVersion
 		}
 		action, ok := aitools.BackendAction(version, def.Name)
-		if webCall(def.Name) || certificateTool(def.Name) {
+		if certificateTool(def.Name) {
 			action, ok = def.Name, true
 		}
 		if !ok {
@@ -193,9 +190,6 @@ func (s *Server) available(ctx context.Context, g oauth.Grant) (map[string]bool,
 		for _, name := range []string{"memory_list", "memory_read", "memory_save", "memory_delete"} {
 			allow[name] = true
 		}
-	}
-	if g.HasScope("web") && s.extensions.WebAvailable(ctx) {
-		allow[aitools.WebSearchTool], allow[aitools.WebFetchTool] = true, true
 	}
 	return allow, nil
 }

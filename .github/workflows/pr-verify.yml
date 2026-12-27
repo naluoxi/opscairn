@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # Include the PR merge commit's base for the skill version check.
       - name: Install CI system dependencies
         run: |
           apt-get update
@@ -32,6 +33,8 @@ jobs:
           useradd --create-home opscairn-ci
           chown -R opscairn-ci:opscairn-ci "$GITHUB_WORKSPACE"
       - name: Verify with disposable PostgreSQL
+        env:
+          OPSCAIRN_SKILLS_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           exec runuser --user opscairn-ci -- bash -euo pipefail -c '
             # The personal-space tests require private temporary directories.

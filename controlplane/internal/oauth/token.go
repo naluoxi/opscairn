@@ -40,7 +40,10 @@ func (s *Service) Exchange(ctx context.Context, v Settings, params url.Values) (
 	if !validParams(params) || params.Get("client_id") == "" || params.Has("client_secret") {
 		return TokenResponse{}, ErrInvalid
 	}
-	if params.Get("resource") != v.Origin+ResourcePath {
+	// A refresh can only renew its original single-resource grant. Changing
+	// the issuer revokes all grants. Never accept an explicit different target.
+	if (params.Get("grant_type") != "refresh_token" || params.Has("resource")) &&
+		params.Get("resource") != v.Origin+ResourcePath {
 		return TokenResponse{}, ErrInvalidTarget
 	}
 	var kind, token string
@@ -94,17 +97,8 @@ FROM mcp_oauth_tokens WHERE token_hash=$1 AND grant_id=$2 AND expires_at>clock_t
 		}
 		return TokenResponse{}, ErrInvalidGrant
 	}
-	if params.Has("scope") {
-		requested, err := requestedScopes(params.Get("scope"))
-		if err != nil || len(requested) != len(g.Scopes) {
-			return TokenResponse{}, ErrInvalidScope
-		}
-		for _, scope := range requested {
-			if !g.HasScope(scope) {
-				return TokenResponse{}, ErrInvalidScope
-			}
-		}
-	}
+	// Both code exchange and refresh return the current Panel grant. Client
+	// scope hints may be stale after the owner edits an active authorization.
 	if _, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_tokens SET spent_at=now() WHERE token_hash=$1`, hash); err != nil {
 		return TokenResponse{}, err
 	}

@@ -78,9 +78,19 @@ func webCall(name, input string) aitools.Call {
 	return aitools.Call{ID: "101", Name: name, Arguments: args}
 }
 
-func emptyWebHistory(context.Context) ([]json.RawMessage, error) { return nil, nil }
+func testWebRetrieval(f *backgroundFixture) webRetrieval {
+	run := &Run{service: f.service, turn: Turn{ID: 101}}
+	return webRetrieval{
+		service: f.service,
+		check:   context.Context.Err,
+		history: func(string) error { return nil },
+		publish: func(items []WebSource) ([]WebSource, error) {
+			return run.publishWebSources(items, func(Event) error { return nil })
+		},
+	}
+}
 
-func TestPublicWebGrantSearchAndFetch(t *testing.T) {
+func TestPublicWebSearchAndFetch(t *testing.T) {
 	const page = "https://go.dev/ref/spec"
 	const private = "personal workspace history"
 	ctx := t.Context()
@@ -104,23 +114,16 @@ func TestPublicWebGrantSearchAndFetch(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"results":[{"title":"Go","url":"https://go.dev/ref/spec","raw_content":"Public content"}],"usage":{"credits":0}}`)
 	})
-	var historyBytes json.RawMessage
-	history := func(context.Context) ([]json.RawMessage, error) {
-		historyBytes = json.RawMessage(`{"name":"DSM","content":"` + private + `"}`)
-		return []json.RawMessage{historyBytes}, nil
-	}
-	out, err := f.service.ExecutePublicWeb(ctx, f.actor, webCall(aitools.WebSearchTool, publicSiteQuery), history, context.Context.Err)
+	web := testWebRetrieval(f)
+	out, err := web.execute(ctx, webCall(aitools.WebSearchTool, publicSiteQuery))
 	var result webResult
 	if err != nil || out.Failed || json.Unmarshal(out.Data, &result) != nil || len(result.Results) != 1 || result.Results[0].URL != page || result.Results[0].ID == "" ||
 		result.Credits == nil || *result.Credits != 1 {
 		t.Fatalf("invalid search result: %v", err)
 	}
-	if !bytes.Equal(historyBytes, make([]byte, len(historyBytes))) {
-		t.Fatal("disclosure history retained")
-	}
 	fetch := webCall(aitools.WebFetchTool, page+"#Packages")
 	fetch.ID = "102"
-	out, err = f.service.ExecutePublicWeb(ctx, f.actor, fetch, history, context.Context.Err)
+	out, err = web.execute(ctx, fetch)
 	var extracted webFetchResult
 	if err != nil || json.Unmarshal(out.Data, &extracted) != nil || extracted.Content != "Public content" || extracted.Source.URL != page+"#Packages" ||
 		extracted.Source.ID == "" || extracted.Source.ID == result.Results[0].ID || extracted.Credits == nil || *extracted.Credits != 0 {
@@ -128,11 +131,11 @@ func TestPublicWebGrantSearchAndFetch(t *testing.T) {
 	}
 	var hasTurns bool
 	if err := f.db.QueryRow("SELECT EXISTS(SELECT FROM ai_turns) OR EXISTS(SELECT FROM ai_tool_calls)").Scan(&hasTurns); err != nil || hasTurns || f.calls.Load() != 0 || requests.Load() != 2 {
-		t.Fatalf("external web path created chat state or misrouted requests: %v", err)
+		t.Fatalf("web retrieval created chat state or misrouted requests: %v", err)
 	}
 }
 
-func TestPublicWebGrantDisclosure(t *testing.T) {
+func TestPublicWebDisclosure(t *testing.T) {
 	f := newPublicWebFixture(t, func(w http.ResponseWriter, r *http.Request) { t.Error("private data reached upstream") })
 	ctx := t.Context()
 	dnsCalls := 0
@@ -140,11 +143,12 @@ func TestPublicWebGrantDisclosure(t *testing.T) {
 		dnsCalls++
 		return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("127.0.0.1")}, nil
 	}
-	history := func(context.Context) ([]json.RawMessage, error) {
-		return []json.RawMessage{
-			json.RawMessage(`{"assets":[{"id":"12345678901234567","name":"prod-nas"}]}`),
-			json.RawMessage(`{"nested":{"database_name":"hidden-schema","output":"disclosed private fixture\nother"}}`),
-		}, nil
+	web := testWebRetrieval(f)
+	web.history = func(text string) error {
+		if matchesDisclosureJSON(text, []byte(`{"assets":[{"id":"12345678901234567","name":"prod-nas"}],"nested":{"database_name":"hidden-schema","output":"disclosed private fixture\nother"}}`)) {
+			return errWebContext
+		}
+		return nil
 	}
 	for _, tc := range []struct{ name, argument, category string }{
 		{aitools.WebSearchTool, "site:github.com/RROrg/rr /etc/passwd", "local_path"},
@@ -159,7 +163,7 @@ func TestPublicWebGrantDisclosure(t *testing.T) {
 		{aitools.WebFetchTool, "https://docs.example.org/%68idden-schema", "protected_context"},
 		{aitools.WebFetchTool, "https://docs.example.org/?X-Amz-Signature=private-value", "credential"},
 	} {
-		out, err := f.service.ExecutePublicWeb(ctx, f.actor, webCall(tc.name, tc.argument), history, context.Context.Err)
+		out, err := web.execute(ctx, webCall(tc.name, tc.argument))
 		code, message, reason := PublicWebError(err)
 		if len(out.Data) != 0 || code != "public_input_required" || reason != "web_disclosure_rejected" || PublicWebErrorCategory(err) != tc.category ||
 			message == "" || strings.Contains(message, tc.argument) || !bytes.Contains(safeToolError(err).Data, []byte(tc.category)) {
@@ -169,37 +173,19 @@ func TestPublicWebGrantDisclosure(t *testing.T) {
 	if dnsCalls != 0 {
 		t.Fatal("rejected URL reached DNS")
 	}
-	_, err := f.service.ExecutePublicWeb(ctx, f.actor, webCall(aitools.WebFetchTool, "https://docs.example.org/"), history, context.Context.Err)
+	_, err := web.execute(ctx, webCall(aitools.WebFetchTool, "https://docs.example.org/"))
 	if _, _, reason := PublicWebError(err); reason != "web_non_public_address" || dnsCalls != 1 {
 		t.Fatal("private DNS answer allowed")
 	}
 
 	call := webCall(aitools.WebSearchTool, "public query")
-	for _, bad := range []aitools.Call{
-		{ID: "1", Name: "asset_execute_shell", Arguments: call.Arguments},
-		{Name: call.Name, Arguments: call.Arguments},
-		{ID: "1", Name: call.Name, SessionToken: "forbidden", Arguments: call.Arguments},
-		{ID: "1", Name: call.Name, Arguments: json.RawMessage(`{"query":"public","reason":"forbidden"}`)},
-	} {
-		if _, err := f.service.ExecutePublicWeb(ctx, f.actor, bad, history, context.Context.Err); !errors.Is(err, aitools.ErrInvalid) {
-			t.Errorf("malformed input accepted: %v", err)
-		}
-	}
-	for _, failed := range []bool{true, false} {
-		malformed := json.RawMessage("{")
-		_, err = f.service.ExecutePublicWeb(ctx, f.actor, call, func(context.Context) ([]json.RawMessage, error) {
-			if failed {
-				return []json.RawMessage{malformed}, errors.New("private storage failure")
-			}
-			return []json.RawMessage{malformed}, nil
-		}, context.Context.Err)
-		if err == nil || strings.Contains(err.Error(), "private storage") || malformed[0] != 0 {
-			t.Fatal("history failure did not fail closed or retained plaintext")
-		}
+	call.Arguments = json.RawMessage(`{"query":"public","reason":"forbidden"}`)
+	if _, err := web.execute(ctx, call); !errors.Is(err, aitools.ErrInvalid) {
+		t.Fatal("malformed input accepted")
 	}
 }
 
-func TestPublicWebGrantRevocation(t *testing.T) {
+func TestPublicWebRevocation(t *testing.T) {
 	var revoked atomic.Bool
 	var requests atomic.Int32
 	f := newPublicWebFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -208,50 +194,37 @@ func TestPublicWebGrantRevocation(t *testing.T) {
 		fmt.Fprint(w, `{"results":[{"title":"Go","url":"https://go.dev/ref/spec","content":"must not be delivered"}]}`)
 	})
 	ctx := t.Context()
-	check := func(context.Context) error {
+	web := testWebRetrieval(f)
+	web.check = func(context.Context) error {
 		if revoked.Load() {
-			return errors.New("private denial detail")
+			return aitools.ErrContextRevoked
 		}
 		return nil
 	}
 	search := webCall(aitools.WebSearchTool, "public papers")
 	fetch := webCall(aitools.WebFetchTool, "https://go.dev/ref/spec")
-	assertDenied := func(call aitools.Call, history func(context.Context) ([]json.RawMessage, error)) {
+	assertDenied := func(call aitools.Call) {
 		t.Helper()
-		out, err := f.service.ExecutePublicWeb(ctx, f.actor, call, history, check)
+		out, err := web.execute(ctx, call)
 		if !errors.Is(err, aitools.ErrContextRevoked) || len(out.Data) > 0 {
 			t.Fatal("request or delivery after revocation")
 		}
 	}
-	assertDenied(search, nil)
 	revoked.Store(true)
-	assertDenied(search, func(context.Context) ([]json.RawMessage, error) {
-		t.Fatal("read history despite revocation")
-		return nil, nil
-	})
-	revoked.Store(false)
-	assertDenied(search, func(context.Context) ([]json.RawMessage, error) { revoked.Store(true); return nil, nil })
+	assertDenied(search)
 	revoked.Store(false)
 	f.service.web.lookup = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 		revoked.Store(true)
 		return syntheticWebDNS(ctx, network, host)
 	}
-	assertDenied(fetch, emptyWebHistory)
+	assertDenied(fetch)
 	if requests.Load() != 0 {
 		t.Fatal("revocation before sending ignored")
 	}
 	revoked.Store(false)
-	assertDenied(search, emptyWebHistory)
+	assertDenied(search)
 	if requests.Load() != 1 {
 		t.Fatal("missing upstream request")
-	}
-	revoked.Store(false)
-	if _, err := f.db.Exec("UPDATE users SET enabled=false WHERE id=$1", f.actor.ID); err != nil {
-		t.Fatal(err)
-	}
-	assertDenied(search, emptyWebHistory)
-	if requests.Load() != 1 {
-		t.Fatal("disabled user sent a request")
 	}
 }
 
@@ -266,12 +239,13 @@ func TestPublicWebProviderErrors(t *testing.T) {
 		w.WriteHeader(http.StatusTemporaryRedirect)
 		fmt.Fprint(w, `{"error":"private provider details"}`)
 	})
-	_, err := f.service.ExecutePublicWeb(t.Context(), f.actor, webCall(aitools.WebSearchTool, "public news"), emptyWebHistory, context.Context.Err)
+	web := testWebRetrieval(f)
+	_, err := web.execute(t.Context(), webCall(aitools.WebSearchTool, "public news"))
 	code, message, reason := PublicWebError(err)
 	if requests.Load() != 1 || code != "web_provider_failed" || strings.Contains(message, "private") || reason != "" || !errors.Is(err, errWebProvider) {
 		t.Fatal("unsafe provider error or redirect followed")
 	}
-	if out, err := f.service.ExecutePublicWeb(t.Context(), f.actor, webCall(aitools.WebSearchTool, "public news"), emptyWebHistory, context.Context.Err); !errors.Is(err, errWebProvider) || len(out.Data) != 0 {
+	if out, err := web.execute(t.Context(), webCall(aitools.WebSearchTool, "public news")); !errors.Is(err, errWebProvider) || len(out.Data) != 0 {
 		t.Fatal("credential echo included in result")
 	}
 	if c, m, r := PublicWebError(errors.New("private storage error")); c != "" || m != "" || r != "" {

@@ -19,7 +19,7 @@ Use the same Codex home, server name and credential store for every step, includ
 
 - **Codex desktop** — Use this path when the user targets the app or `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` is `Codex Desktop` in the current session. Prefer the app’s bundled CLI (the executable at `CODEX_APP_RUNTIME_CLI_PATH` when available) in place of `codex` below. Run `codex features list` first. If it lists `secret_auth_storage`, use `codex -c features.secret_auth_storage=true` for the app, even when the standalone CLI default is false. Respect an explicit desktop override. If you cannot identify the matching CLI or store, use the desktop MCP settings instead.
 - **Codex CLI** — For a terminal setup, use plain `codex` with its existing configuration.
-- **Older versions** — If the feature or the listing command is unavailable, use plain commands without the override. If OAuth returns `invalid_target`, verify the exact Panel endpoint. Clients that omit the OAuth `resource` parameter need an upgrade. Stop rather than rewriting the authorization URL.
+- **Older versions** — If the feature or the listing command is unavailable, use plain commands without the override. If OAuth returns `invalid_target`, verify the exact Panel endpoint. Clients that omit the OAuth `resource` parameter during initial authorization or code exchange need an upgrade. Stop rather than rewriting the authorization URL.
 
 Keep overrides local to each command. Never edit global feature flags, copy tokens between stores or sign into both stores as a test.
 
@@ -31,6 +31,20 @@ For desktop with secret storage:
 4. Verify tool discovery in the requested client. If probing via `codex -c features.secret_auth_storage=true app-server`, initialize the JSON-RPC session, request `mcpServerStatus/list` and check the selected server’s tools. Starting the process alone does not verify access. If the app needs to reload, report verification as pending and check the app after restart before requesting another grant.
 
 For the plain CLI or a legacy client the corresponding commands are `codex mcp list`, `codex mcp add opscairn --url '{{ORIGIN}}/api/mcp'`, and only if needed `codex mcp login opscairn`.
+
+### Google Antigravity App, CLI and IDE
+
+Check `mcpServers` in the active user's `~/.gemini/config/mcp_config.json`. These clients share global configuration. Match either `serverUrl` or `url` and keep working entries. If missing, use just one of these methods for the requested client.
+
+- **App** — Open Plugins → Installed → MCP Servers → Add MCP Server → Custom. Earlier releases label Plugins as Customizations. Enter `{{ORIGIN}}/api/mcp`, name it `opscairn`, leave the OAuth client on Automatic and click Add. The Software Engineering layout exposes MCP Servers.
+- **CLI** — Check `agy mcp list`. If missing, run `agy mcp add --type http opscairn '{{ORIGIN}}/api/mcp'`. Open `/mcp` to inspect this server's status and tools.
+- **IDE** — Open the agent side panel → … → MCP Servers → Manage MCP Servers → View raw config. If missing, merge the following entry into the global `mcpServers` object and reload the server.
+
+```json
+{"opscairn":{"serverUrl":"{{ORIGIN}}/api/mcp"}}
+```
+
+If authentication is required, choose Authenticate for this entry. For these local clients the expected browser callback is `https://antigravity.google/oauth-callback`. If prompted, the user copies the code from that page into Antigravity's dedicated authorization field or CLI prompt themselves. Never collect it in chat. After reconnecting, verify the server is ready and inspect its enabled tools.
 
 ### Other clients
 
@@ -51,20 +65,20 @@ For other clients, use their native remote Streamable HTTP and OAuth support. If
 
 ## Authorize in the browser
 
-If a Codex or Claude Code authorization fails with `invalid_client`, have the administrator check whether the Panel can fetch the client metadata document. The optional CIMD proxy is under Settings → MCP server. Do not change Panel settings as part of client setup.
+If a client using a Client ID Metadata Document (CIMD) fails with `invalid_client`, have the administrator check whether the Panel can fetch the client metadata document. The optional CIMD proxy is under Settings → MCP server. Even with a proxy, the Panel needs real public DNS answers for the metadata and logo hosts. Fake-IP addresses are rejected. Do not change Panel settings as part of client setup.
 
 Let the user sign in to the Panel, verify the client and callback, select resources, permissions and an expiration date, and decide whether to allow access. The client may execute granted operations directly and send results to its model. Only the user should interact with consent. Never ask for passwords, tokens, authorization codes, redirect URLs or screenshots of credentials.
 
 Temporary SSH certificates require SSH access for your account and a separate `ssh.certificates` permission. It starts unchecked and lets the client open terminals, run commands, transfer files and forward ports in both directions on authorized hosts. Existing grants and Shell access do not include it automatically.
 
-Use the client's native browser flow. The browser must be able to reach the client's callback listener. On a headless system, use a supported remote login flow or run setup where the browser and client share loopback. If neither is possible, report that login is pending. Do not forward credentials through chat or expose a listener to the network.
+Use the client's native browser flow. For clients using a loopback redirect, the browser must be able to reach the client's callback listener. On a headless system, use a supported remote login flow or run setup where the browser and client share loopback. If neither is possible, report that login is pending. Do not forward credentials through chat or expose a listener to the network.
 
 ## Install the operations skill
 
 If this client supports Agent Skills, install the nine Markdown files listed below under a single user-level `opscairn` directory. The skill works across instances.
 
 1. Use a file download tool or an HTTP client to save each response body directly to temporary storage. Require the same trusted origin, no redirects, HTTP 200 and Markdown content. Do not retype, reformat or reconstruct the files with generated patches.
-2. Preserve the relative paths. Check all destinations before writing. Reuse identical files. Stop if a path contains a symbolic link. If installed files differ, stop, preserve local edits and offer a skill upgrade.
+2. Preserve the relative paths. Check all destinations before writing. Reuse identical files. Stop if a path contains a symbolic link. If installed files differ, stop, preserve local edits and offer the [skill update guide]({{ORIGIN}}/api/agent-setup/skills-update.md).
 3. Copy missing files from the downloads and verify each installed file byte for byte against the original response before reporting success.
 
 | Client | Usual directory |
@@ -73,6 +87,9 @@ If this client supports Agent Skills, install the nine Markdown files listed bel
 | Claude Code | `~/.claude/skills/opscairn/` |
 | OpenCode | `skills/opscairn/` under the reported config directory (normally `~/.config/opencode/skills/opscairn/`) |
 | Cursor | `~/.cursor/skills/opscairn/` |
+| Google Antigravity App, CLI and IDE | `~/.gemini/config/skills/opscairn/` (check for an active legacy IDE installation under `~/.gemini/antigravity/skills/` first) |
+
+In Antigravity CLI, run `/skills reload` after installation. In the App or IDE, check available skills and report any reload still needed.
 
 - [SKILL.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/SKILL.md)
 - [references/monitoring.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/monitoring.md)
@@ -81,9 +98,9 @@ If this client supports Agent Skills, install the nine Markdown files listed bel
 - [references/port-forwarding.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/port-forwarding.md)
 - [references/files.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/files.md)
 - [references/databases.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/databases.md)
-- [references/memory-web.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/memory-web.md)
+- [references/memory.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/memory.md)
 - [references/troubleshooting.md]({{ORIGIN}}/api/agent-setup/skills/opscairn/references/troubleshooting.md)
 
 ## Verify without changing infrastructure
 
-Use native tool discovery (`tools/list`). A restricted account may see only a subset. During setup, do not invoke operational tools, read assets, write memories, generate SSH keys, request certificates, open terminals or forward ports. Report the connection name, Panel origin, authentication state and skill location in the user's language. Count only tools actually visible to the client. If discovery needs a reload or the client only reports connection status, report tool verification as pending and explain the next check.
+Use native tool discovery (`tools/list`). A restricted account may see only a subset. During setup, do not invoke operational tools, read assets, write memories, generate SSH keys, request certificates, open terminals or forward ports. Report the connection name, Panel origin, authentication state, skill location and installed `metadata.version` in the user's language. Count only tools actually visible to the client. If discovery needs a reload or the client only reports connection status, report tool verification as pending and explain the next check.

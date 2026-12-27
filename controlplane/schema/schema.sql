@@ -2013,6 +2013,7 @@ CREATE TABLE mcp_grants (
     issued_at timestamptz,
     last_used_at timestamptz,
     revoked_at timestamptz,
+    note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 64),
     CHECK (NOT all_resources OR (host_ids = '[]' AND database_ids = '[]'))
 );
 CREATE INDEX idx_mcp_grants_owner ON mcp_grants(user_id, created_at DESC) WHERE revoked_at IS NULL;
@@ -2083,15 +2084,6 @@ ALTER TABLE memory_entry_versions
         OR (source_kind = 'ai' AND conversation_id IS NOT NULL AND turn_id IS NOT NULL AND tool_call_id <> '')
         OR (source_kind = 'mcp' AND conversation_id IS NULL AND turn_id IS NULL AND tool_call_id ~ '^[1-9][0-9]{0,18}$')
     );
-
--- Protected terms are shared across a grant, including separate work IDs.
--- A null envelope signals that the safe bound was exceeded. Never truncate
--- disclosure history and silently allow a partial comparison.
-CREATE TABLE mcp_web_contexts (
-    grant_id bigint PRIMARY KEY REFERENCES mcp_grants(id) ON DELETE CASCADE,
-    encrypted_terms bytea,
-    CHECK (encrypted_terms IS NULL OR octet_length(encrypted_terms) BETWEEN 1 AND 4194368)
-);
 
 -- Access numbers are display addresses, not authorization or resource IDs.
 ALTER TABLE hosts ADD COLUMN access_number bigint;

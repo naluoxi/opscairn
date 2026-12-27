@@ -20,17 +20,27 @@ Fetch and execute the appropriate instructions to set me up for OpsCairn from ht
 
 ![Copy the setup prompt from MCP server settings](assets/en/mcp-setup.png)
 
-The instructions cover Codex desktop, Codex CLI, Claude Code, OpenCode and Cursor. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
+The instructions cover Codex desktop, Codex CLI, Claude Code, OpenCode, Cursor and Google Antigravity. The client checks its existing connections, adds the Panel if needed, starts browser sign-in and verifies tool discovery. You choose permissions in the browser. Keep the client's existing approval settings. If configuration changes need a reload, restart the client and check the connection again. A headless client needs a supported remote login flow or a browser that can reach its loopback callback.
 
-Run setup in the Codex client you plan to use. Desktop and CLI can share a server entry but store OAuth credentials separately. The guide checks desktop feature support before adding the server, which may start sign-in automatically. Older clients can use the standard commands. If you see `invalid_target`, check the endpoint and upgrade clients that omit the OAuth `resource` parameter.
+Run setup in the Codex client you plan to use. Desktop and CLI can share a server entry but store OAuth credentials separately. The guide checks desktop feature support before adding the server, which may start sign-in automatically. Older clients can use the standard commands. If you see `invalid_target`, check the endpoint and confirm the client sends the full `resource` in both authorization and code exchange. A refresh may omit it. If supplied, it must still match the original endpoint.
 
 In OpenCode, use the `config` directory reported by `opencode debug paths` for the user configuration and its `skills/opscairn/` subdirectory for the skill. Check `opencode mcp list` and run `opencode mcp auth opscairn` only when the server needs authentication.
 
 If the server is `connected` but its tools are missing, you may need to restart the OpenCode app. A new chat can still use the old configuration. Keep the existing connection and authorization. After restarting, resume your conversation and check for tools with the configured server prefix, usually `opscairn_`.
 
+In Google Antigravity, check `mcpServers` in `~/.gemini/config/mcp_config.json` before adding a connection. In the App, use Plugins → Installed → MCP Servers → Add MCP Server → Custom and leave OAuth on Automatic. In the CLI, use `agy mcp add --type http opscairn https://panel.example.com/api/mcp` and check `/mcp`. In the IDE, use Manage MCP Servers → View raw config and set `opscairn.serverUrl` under `mcpServers`. If the browser displays a code, enter it yourself in the client's dedicated authorization prompt. Keep it out of chat.
+
 With MCP enabled, the Panel serves public setup instructions at `/api/agent-setup/prompt.md` and an optional operations skill at `/api/agent-setup/skills/opscairn/SKILL.md`. When installing the skill manually, download all linked Markdown files and preserve their relative `references/` paths. One copy can serve multiple Panels. The skill adds guidance, with no change to permissions. The server advertises light and dark PNG icons in `serverInfo.icons`. Display depends on the client.
 
 Keep the downloaded files byte-for-byte intact so later setup can recognize an existing installation and preserve local edits. Install the Codex skill in `~/.codex/skills/opscairn/`. If you set `CODEX_HOME`, use `$CODEX_HOME/skills/opscairn/` instead. This keeps the skill local to that Codex profile.
+
+### Update the operations skill
+
+Select **Update Skills** beside the setup prompt and send the prompt to the connected client. The guide at `/api/agent-setup/skills-update.md` covers all nine files, including installations without a version. It calls for backups before replacing changed files, confirmation for local edits and rollback if verification fails. The existing OAuth grant stays in place. Antigravity uses `~/.gemini/config/skills/opscairn/` by default. Run `/skills reload` in its CLI.
+
+The installed skill records its own version in `metadata.version` in `SKILL.md`. At MCP initialization, `serverInfo.version` reports the server build. The server's `instructions` include that build, the available skill version and the update URL. The two versions are independent. Clients that expose these instructions to the model can offer an optional update.
+
+With the skill loaded and memory access granted, the assistant loads all accessible personal memories on first operational use per identity and conversation. Each task starts with relevant environment and machine searches. The assistant follows related services and assets as it discovers them. Before finishing, it favors updating existing entries with verified, lasting findings and correcting stale information. Read-only tasks and requests to avoid retention skip writes.
 
 ### Manual connection
 
@@ -40,7 +50,7 @@ Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP serv
 
 Start authorization in a client you trust and sign in to the Panel in your browser. Check the account, client identity and callback address before continuing. A dynamically registered app can choose its display name. An HTTPS metadata document links an identifier to a domain, without certifying the app's behavior. Cancel unsolicited requests.
 
-Select only the capabilities you need. Choose specific hosts and databases or allow all resources you can access, including those you gain access to later. A grant can only narrow the permissions you have in OpsCairn. Select an expiration date up to one year ahead. Access ends at the start of that day in your local time zone. The default date is 30 days ahead. The browser returns a single-use code to the registered client. Never paste passwords, callback URLs or tokens into chat.
+The consent page lists all supported permissions with none selected by default. Select only the capabilities you need. Choose specific hosts and databases or allow all resources you can access, including those you gain access to later. A grant can only narrow the permissions you have in OpsCairn. Choose 30, 90 or 180 days or one year from today, or pick a date up to one year ahead. Access ends at the start of that day in your local time zone. The default date is 30 days ahead. The browser returns a single-use code to the registered client. Never paste passwords, callback URLs or tokens into chat.
 
 ![Review the client, callback URL, permissions and expiration date](assets/en/mcp-consent.png)
 
@@ -52,13 +62,12 @@ Select only the capabilities you need. Choose specific hosts and databases or al
 | `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
 | `database.read`, `database.write` | Database reads and write-capable sessions with transactions |
 | `memory` | Authorized personal, machine and environment memories |
-| `web` | Public searches and page extraction via the configured Tavily account |
 
 **Your client controls approval prompts.** It may run authorized operations automatically. The built-in assistant's execution mode does not apply. Shell commands can exercise the remote account's permissions, including access to files and database clients. Use a restricted account and check the client's data policy. Tool results may go to an external model.
 
 ## Use the tools
 
-Your client can discover up to 33 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
+Your client can discover up to 31 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
 
 - Start with `asset_list`. Use the returned IDs as strings. Omit `work_id` for a new task and pass the returned `work_id` on subsequent calls. A new transport connection can continue the task under the same grant.
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
@@ -66,7 +75,7 @@ Your client can discover up to 33 tools, depending on the grant, your account pe
 
 ### Use a temporary SSH certificate
 
-Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts in a new OAuth grant. Existing grants do not gain this permission. It works independently of MCP Shell and allows terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding under your current terminal permissions.
+Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts during initial consent or under **Settings → Authorized apps → Edit permissions**. It works independently of MCP Shell and allows terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding under your current terminal permissions.
 
 1. Use `asset_list` for host IDs and access numbers. Pass `host_id` to `asset_list_execution_targets`. Inspect `data.ssh_gateway` for the endpoint, host key, lifetime limits and available routes. If `ssh_gateway.next_offset` is present and non-null, pass it as `offset` to fetch more routes. Match the full login and remote account.
 2. Generate a one-time Ed25519 key on the device running OpenSSH. Send `ssh_issue_certificate` only the public key, `host_id`, `transport` and, for SSH, `connection_id`. Optional `ttl_seconds` starts at 60 seconds. Never give the private key to a model, the Panel or a tool.
@@ -95,22 +104,33 @@ Use `memory_list` to search and `memory_read` to verify a fact and its version. 
 
 The memory scope covers personal, machine and environment entries according to your account permissions. The grant must include the owning host and every linked host. Personal and environment memories with no linked hosts can still be available without selecting a host. Never store passwords or raw logs in memory.
 
-### Search the public web
-
-`web_search` and `web_fetch` send public queries and page URLs to Tavily using the Panel's configured account. Both tools are hidden when Tavily is unavailable. Calls can consume credits. Never include private data, credentials, signed URLs or internal addresses. Check the source and date before relying on a result.
-
-For grants that include web access, the Panel encrypts the terms used by its disclosure checks from earlier resource references and tool results. The checks span tasks and reconnects within the same grant. If the protected history becomes unreadable or exceeds 4 MiB, the Panel blocks web requests for that grant. Cleanup removes this history after revocation or expiry. These checks only cover requests sent through the Panel. An external client's own network tools are outside its control.
-
-## Review and revoke
+## Manage authorizations
 
 In **Audit log**, select **MCP only** to review grants and tool calls. Match start and finish events by call ID. A request alone does not confirm completion. The MCP audit entries omit arguments, output and access tokens. The Panel cleans up task handles and the call ledger after a grant has been expired or revoked for a day.
 
-Open **Settings → Authorized apps** to inspect scopes, selected resources, expiry and recent use. Revoke a grant if the device is lost, the client is no longer needed or a callback failed after you approved it. Revocation blocks future access but cannot undo remote changes or recall information already delivered. Disabling the service or changing the public origin invalidates all grants and pending requests.
+When granting access, you can enter a private note of up to 64 characters to distinguish devices using the same client. The note stays in your account and is never sent to the client. In **Settings → Authorized apps**, click the note or pencil to add, edit or clear it without reauthorizing.
+
+Expand a card to see the client ID, scopes, resources, grant date, most recent use and expiration. A badge marks grants expiring within seven days. After the client exchanges the authorization code for tokens, two more actions are available.
+
+- **Edit permissions** lets you add or remove permissions, change the selection of hosts and databases, or allow all resources. If all resources were selected, adding a resource type prompts you to select the range again. Changes apply to the next request, even with an existing token. Reconnect if the client caches its tool list. SSH certificates outside the new range are revoked and their connections close. Restoring access requires issuing new certificates.
+- **Renew** extends an active grant. As with initial authorization, presets count from today. Pick a date later than the current expiration and at most one year ahead. Renewal extends the active refresh token and leaves existing access token and SSH certificate deadlines unchanged. Expired or revoked grants require a new authorization.
+
+Revoke a grant if the device is lost, the client is no longer needed or a callback failed after you approved it. Revocation blocks future access but cannot undo remote changes or recall information already delivered. Disabling the service or changing the public origin invalidates all grants and pending requests.
 
 ## OAuth details
 
-The Panel publishes the authorization server and protected resource metadata at the two [discovery paths](reverse-proxy.md). It supports public clients, dynamic registration (`POST /api/oauth/register`) and HTTPS Client ID Metadata Documents. The Panel fetches public HTTPS metadata directly on port 443 and rejects redirects. Only the exact [Codex](https://chatgpt.com/oauth/codex/client.json) and [Claude Code](https://claude.ai/oauth/claude-code-client-metadata) metadata URLs can use the **Client metadata proxy (CIMD)** in **Settings → MCP server**. An explicit HTTP or SOCKS5 proxy takes precedence over the Panel’s environment proxy. This applies only when fetching those documents during authorization. Changing it leaves existing grants and MCP tool calls unaffected. Registration accepts HTTPS callbacks and HTTP loopback callbacks with a variable local port. The host, path and query must match the registration.
+The Panel publishes authorization server and protected resource metadata at the two [discovery paths](reverse-proxy.md). It supports public clients, dynamic registration (`POST /api/oauth/register`) and HTTPS Client ID Metadata Documents (CIMD). Registration accepts HTTPS callbacks and HTTP loopback callbacks with a variable local port. The host, path and query must match the registration.
+
+**Settings → MCP server → Client metadata and logo proxy (CIMD)** applies to all eligible clients. An explicit HTTP or SOCKS5 proxy takes precedence. Otherwise the Panel checks `HTTPS_PROXY` and `NO_PROXY` against the original hostname. It connects directly only when no proxy is selected. Proxy failures do not trigger direct retries. Changing this setting leaves grants and MCP tools unaffected.
+
+The Panel resolves destination names locally for both direct and proxied requests. All returned addresses must be permitted public IPs. The connection uses a validated IP with the original hostname for certificate verification. Only HTTPS on port 443 is supported and redirects are rejected. Networks using Fake-IP need to supply real public DNS answers to the Panel for both metadata and logo hosts.
+
+The consent page and authorized apps load logos from the Panel's own origin. The Panel decodes images and caches PNGs per client. Missing, unsupported or unavailable images fall back to a generic icon without interrupting authorization. Clients supply their own artwork. Check the client ID and requested permissions.
 
 Use the authorization code flow with PKCE S256 at `GET /api/oauth/authorize` and `POST /api/oauth/token`. Supply the full resource URL `https://panel.example.com/api/mcp`. A pending request lasts ten minutes and a code lasts one minute. Access tokens last at most one hour. Save the replacement refresh token after every refresh. Reusing a spent refresh token can revoke the grant. Clients can disconnect using `POST /api/oauth/revoke`.
 
-Back up PostgreSQL and the matching configuration before upgrading. The Panel applies migrations `008_mcp_oauth`, `009_mcp_tools`, `010_direct_execution`, `011_memory_mcp_source` and `012_mcp_web_context` automatically. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.
+During authorization, code exchange and refresh, the Panel checks only the syntax of the client’s `scope` parameter. Requested scope names neither limit the consent page nor grant access. Token responses report the user’s current approved scopes in `scope`, even if the client requested fewer.
+
+Back up PostgreSQL and the matching configuration before upgrading. The Panel runs migrations at startup. `019_mcp_grant_note` adds an empty note to existing grants. `020_retire_mcp_web` removes `web` from mixed grants while preserving other permissions, resource selections and valid tokens. It revokes web-only grants and drops the MCP-only `mcp_web_contexts` table and its protected terms. The built-in assistant retains web search, page extraction and disclosure checks. Refresh tool discovery or reconnect if the client still lists retired tools.
+
+If a migration fails, that step rolls back. Fix the cause and restart the Panel to retry. For rollback, stop the Panel and restore the pre-upgrade database with the matching binary and configuration. Treat a restored copy as sensitive. Disable MCP and check grants before reopening access after a restore.

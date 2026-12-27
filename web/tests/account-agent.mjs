@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createSSRTestServer } from './ssr-test-server.mjs'
-import { createSSRApp } from 'vue'
+import { createSSRApp, effectScope, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { renderToString } from '@vue/server-renderer'
 
@@ -238,8 +238,7 @@ try {
   assert.deepEqual(consentAccess({ ...grant, scopes: ['memory'] }).host_ids, ['1'])
   assert.deepEqual(consentAccess({ ...grant, all_resources: true }),
     { ...grant, all_resources: true, host_ids: [], database_ids: [] })
-  assert.deepEqual(consentAccess({ ...grant, scopes: ['web'], all_resources: true }),
-    { scopes: ['web'], all_resources: false, host_ids: [], database_ids: [] })
+  assert.deepEqual(availableScopes(['web', 'memory']), ['memory'])
 
   const { passwordSizeError } = await server.ssrLoadModule('/src/password.ts')
   assert.equal(passwordSizeError('a'.repeat(12)), '')
@@ -258,10 +257,23 @@ try {
   await auth.adoptUser({ id: '1', username: 'ordinary', role: 'user', enabled: true, locale: 'zh-CN' })
   const { default: Consent } = await server.ssrLoadModule('/src/views/OAuthConsentView.vue')
   const { mcpApi } = await server.ssrLoadModule('/src/apis/mcp.ts')
+  const { default: MCPClientLogo } = await server.ssrLoadModule('/src/components/MCPClientLogo.vue')
+  const logo = props => renderToString(createSSRApp(MCPClientLogo, props))
+  const grantLogo = await logo({ registration: 'cimd', grantId: '9007199254740993' })
+  assert.ok(grantLogo.includes('src="/api/oauth/grants/9007199254740993/logo"'))
+  assert.ok(grantLogo.includes('referrerpolicy="no-referrer"'))
+  const consentLogo = await logo({ registration: 'cimd', requestId: 'pending&another=yes' })
+  assert.ok(consentLogo.includes('src="/api/oauth/consent/logo?request_id=pending%26another%3Dyes"'))
+  for (const [props, size] of [[{ grantId: '1' }, 28], [{ requestId: 'pending' }, 32]]) {
+    const fallback = await logo({ registration: 'dcr', ...props })
+    assert.ok(fallback.includes(`<svg width="${size}" height="${size}"`))
+    assert.doesNotMatch(fallback, /<img/)
+  }
   const requestID = 'opaque-request'
   const decisions = []
+  const scopes = ['monitor', 'shell', 'files.read', 'files.write', 'database.read', 'database.write', 'memory', 'alerts', 'ssh.certificates']
   const consentRequest = {
-    user_id: '1', scopes: ['monitor', 'web'], redirect_uri: callback,
+    user_id: '1', scopes, redirect_uri: callback,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
     max_grant_expiry: new Date(Date.now() + 365 * 86400_000).toISOString(),
   }
@@ -295,12 +307,12 @@ try {
   assert.equal((await openConsent()).error, 'settings.mcp.invalid')
   consentRequest.user_id = '1'
   const consent = await openConsent()
-  assert.deepEqual(consent.choices, ['monitor', 'web'])
-  assert.deepEqual(consent.grant.scopes, [])
+  assert.deepEqual(consent.form.choices, scopes)
+  assert.deepEqual(consent.form.grant.scopes, [])
   assert.equal(consent.canAllow, false)
-  consent.grant.scopes = ['monitor']
+  consent.form.grant.scopes = ['monitor']
   assert.equal(consent.canAllow, false)
-  consent.grant.host_ids = ['42']
+  consent.form.grant.host_ids = ['42']
   assert.equal(consent.canAllow, true)
   assert.equal(consent.grantExpiry.getHours(), 0)
   assert.equal(consent.disabledDate(new Date(0)), true)
@@ -314,30 +326,31 @@ try {
   const chosen = new Date(limit.getFullYear(), limit.getMonth(), limit.getDate() - 5)
   consent.grantExpiry = chosen
   assert.equal(consent.canAllow, true)
+  consent.note = '  office laptop  '
   await Promise.all([consent.decide(true), consent.decide(true)])
   assert.equal(consent.error, 'settings.mcp.unknown')
   await consent.decide(true)
   assert.deepEqual(decisions, [{ id: requestID, decision: {
-    allow: true, expires_at: chosen.toISOString(), scopes: ['monitor'], all_resources: false, host_ids: ['42'], database_ids: [],
+    allow: true, note: 'office laptop', expires_at: chosen.toISOString(), scopes: ['monitor'], all_resources: false, host_ids: ['42'], database_ids: [],
   } }], 'The decision is never retried on a lost response')
   const declined = await openConsent()
+  declined.note = 'keep this private'
   await declined.decide(false)
   assert.deepEqual(decisions[1], { id: requestID, decision: { allow: false } })
   assert.equal(declined.error, 'settings.mcp.unknown', 'A mismatched callback must not be followed')
-  consentRequest.scopes = ['ssh.certificates']
   const certificateConsent = await openConsent()
-  assert.deepEqual(certificateConsent.choices, ['ssh.certificates'])
-  assert.deepEqual(certificateConsent.grant.scopes, [], 'Even a single requested scope requires consent')
+  assert.deepEqual(certificateConsent.form.choices, scopes)
+  assert.deepEqual(certificateConsent.form.grant.scopes, [], 'Every new consent starts unselected')
   assert.equal(certificateConsent.canAllow, false)
-  certificateConsent.grant.scopes = ['ssh.certificates']
+  certificateConsent.form.grant.scopes = ['ssh.certificates']
   assert.equal(certificateConsent.canAllow, false)
-  assert.deepEqual(certificateConsent.selectors.map(item => item.field), ['host_ids'])
-  certificateConsent.grant.all_resources = true
+  assert.deepEqual(certificateConsent.form.fields.map(item => item.field), ['host_ids'])
+  certificateConsent.form.grant.all_resources = true
   assert.equal(certificateConsent.canAllow, true)
-  certificateConsent.grant.all_resources = false
-  certificateConsent.grant.database_ids = ['7']
+  certificateConsent.form.grant.all_resources = false
+  certificateConsent.form.grant.database_ids = ['7']
   assert.equal(certificateConsent.canAllow, false)
-  certificateConsent.grant.host_ids = ['9007199254740993']
+  certificateConsent.form.grant.host_ids = ['9007199254740993']
   assert.equal(certificateConsent.canAllow, true)
   await certificateConsent.decide(true)
   assert.deepEqual(decisions[2], { id: requestID, decision: {
@@ -346,6 +359,111 @@ try {
   } })
   delete window.self
   delete window.top
+
+  const { grantDate, expiryOptions, validExpiry } = await server.ssrLoadModule('/src/utils/mcpExpiry.ts')
+  assert.equal(grantDate(1, new Date(2028, 1, 28, 18)).getDate(), 29)
+  assert.equal(grantDate(30, new Date(2026, 2, 1, 10)).getHours(), 0)
+  const presets = expiryOptions(consentRequest.max_grant_expiry, grantDate(90).toISOString())
+  assert.deepEqual(presets.map(p => p.disabled), [true, true, false, false])
+  assert.equal(presets[2].date.getTime(), grantDate(180).getTime())
+  assert.equal(presets[3].date.getTime(), grantDate(0, limit).getTime())
+  assert.equal(validExpiry(limit, consentRequest.max_grant_expiry, limit.toISOString()), false)
+  const { default: Renew } = await server.ssrLoadModule('/src/components/MCPRenewDialog.vue')
+  const renewalApp = { id: '55', expires_at: grantDate(90).toISOString() }
+  const renewals = []
+  mcpApi.renew = async (app, expires) => {
+    renewals.push({ app, expires })
+    throw { response: { status: 409 } }
+  }
+  const renewal = await setup(Renew, { app: renewalApp, limit: consentRequest.max_grant_expiry })
+  assert.equal(renewal.expiry.getTime(), grantDate(180).getTime())
+  renewal.expiry = new Date(renewalApp.expires_at)
+  await renewal.renew()
+  assert.equal(renewals.length, 0)
+  renewal.expiry = chosen
+  await Promise.all([renewal.renew(), renewal.renew()])
+  assert.equal(renewal.stale, true)
+  await renewal.renew()
+  assert.deepEqual(renewals, [{ app: renewalApp, expires: chosen.toISOString() }])
+
+  const { default: EditAccess } = await server.ssrLoadModule('/src/components/MCPAccessDialog.vue')
+  const { hostApi } = await server.ssrLoadModule('/src/apis/hosts.ts')
+  hostApi.list = async () => ['42', '9007199254740993'].map(host_id => ({ host_id, name: 'Test', address: 'localhost' }))
+  const restricted = {
+    id: '77', scopes: ['monitor', 'files.read', 'files.write', 'ssh.certificates'],
+    all_resources: false, host_ids: ['9007199254740993', '404'], database_ids: [],
+  }
+  const edits = []
+  mcpApi.updateAccess = async (original, access) => {
+    edits.push({ original, access })
+    return { ...original, ...access }
+  }
+  const editor = await setup(EditAccess, { app: restricted, scopes })
+  assert.equal(editor.canSave, false)
+  assert.deepEqual(editor.form.choices, scopes)
+  assert.deepEqual([...editor.form.fields[0].options.keys()], ['42', '9007199254740993'])
+  assert.deepEqual(editor.form.fields[0].unavailable, ['404'])
+  editor.form.grant.scopes = ['monitor', 'ssh.certificates']
+  await editor.save()
+  assert.equal(edits.length, 0, 'An unavailable host must be removed first')
+  editor.form.grant.host_ids = ['42']
+  assert.equal(editor.canSave, true, 'An authorized user can replace a host')
+  assert.equal(editor.restrictCertificates, true)
+  editor.form.grant.all_resources = true
+  assert.equal(editor.canSave, true)
+  assert.equal(editor.restrictCertificates, false, 'Moving from selected hosts to all does not narrow SSH access')
+  editor.form.grant.all_resources = false
+  editor.form.grant.scopes = ['monitor', 'shell', 'ssh.certificates']
+  assert.equal(editor.canSave, true)
+  assert.deepEqual(restricted.host_ids, ['9007199254740993', '404'], 'Editing must not modify the original')
+  await Promise.all([editor.save(), editor.save()])
+  assert.deepEqual(edits, [{ original: restricted, access: {
+    scopes: ['monitor', 'shell', 'ssh.certificates'], all_resources: false, host_ids: ['42'], database_ids: [],
+  } }])
+  const expanded = await setup(EditAccess, { app: { ...restricted, host_ids: ['42'] }, scopes })
+  expanded.form.grant.host_ids = ['42', '9007199254740993']
+  assert.equal(expanded.canSave, true)
+  assert.equal(expanded.restrictCertificates, false, 'Adding a new host leaves prior SSH access unchanged')
+  const allHosts = { ...restricted, all_resources: true, host_ids: [] }
+  const broad = await setup(EditAccess, { app: allHosts, scopes })
+  broad.form.grant.scopes = [...restricted.scopes, 'shell']
+  assert.equal(broad.canSave, true, 'An existing grant can gain another supported scope')
+  assert.equal(broad.restrictCertificates, false)
+  broad.form.grant.scopes = ['unknown']
+  assert.equal(broad.canSave, false)
+  broad.form.grant.scopes = ['monitor']
+  assert.equal(broad.canSave, true)
+  assert.equal(broad.restrictCertificates, true)
+  mcpApi.updateAccess = async () => { throw { response: { status: 409 } } }
+  await broad.save()
+  assert.equal(broad.open, true)
+  assert.equal(broad.canSave, false, 'Conflicting edits require a reload')
+
+  // SSR teardown stops watchers. Exercise resource changes in an active effect scope.
+  const { databaseApi } = await server.ssrLoadModule('/src/apis/databases.ts')
+  databaseApi.list = async () => [{ id: '7', name: 'Test', database: 'dev', address: 'localhost', port: 5432 }]
+  const { useMCPAccess } = await server.ssrLoadModule('/src/composables/useMCPAccess.ts')
+  const effects = effectScope()
+  const changing = effects.run(() => useMCPAccess(() => scopes, allHosts))
+  changing.grant.scopes = ['monitor', 'files.write']
+  assert.deepEqual(changing.grant.scopes, ['monitor'], 'File write must follow file read')
+  assert.equal(changing.grant.all_resources, true)
+  changing.grant.scopes = ['monitor', 'database.read']
+  assert.equal(changing.grant.all_resources, false, 'Adding databases cannot silently grant all databases')
+  assert.equal(changing.reselect, true)
+  assert.equal(changing.valid, false)
+  await nextTick()
+  await Promise.all(changing.fields.map(item => item.list.load()))
+  changing.grant.host_ids = ['42']
+  changing.grant.database_ids = ['7']
+  assert.equal(changing.valid, true)
+  changing.grant.all_resources = true
+  changing.grant.scopes = ['database.read']
+  assert.equal(changing.grant.all_resources, true, 'Removing a resource type preserves all for remaining resources')
+  changing.grant.scopes = ['database.read', 'monitor']
+  assert.equal(changing.grant.all_resources, false, 'Adding hosts cannot silently grant all hosts')
+  assert.equal(changing.valid, false)
+  effects.stop()
 
   const { default: Password } = await server.ssrLoadModule('/src/components/PasswordChange.vue')
   const password = await setup(Password, { modelValue: true })
@@ -451,13 +569,18 @@ try {
   const { applyAccountLocale, languageOptions } = await server.ssrLoadModule('/src/i18n/index.ts')
   const { default: MCPSetup } = await server.ssrLoadModule('/src/components/MCPSetup.vue')
   const prompts = new Set()
+  const updatePrompts = new Set()
   for (const { value } of languageOptions) {
     applyAccountLocale(value)
-    const { prompt } = await setup(MCPSetup, { origin: 'https://panel.example.com:8443' })
-    assert.ok(prompt.endsWith('https://panel.example.com:8443/api/agent-setup/prompt.md'), value)
-    prompts.add(prompt)
+    const panel = await setup(MCPSetup, { origin: 'https://panel.example.com:8443' })
+    assert.ok(panel.prompt.endsWith('https://panel.example.com:8443/api/agent-setup/prompt.md'), value)
+    prompts.add(panel.prompt)
+    panel.mode = 'update'
+    assert.ok(panel.prompt.endsWith('https://panel.example.com:8443/api/agent-setup/skills-update.md'), value)
+    updatePrompts.add(panel.prompt)
   }
   assert.equal(prompts.size, 9)
+  assert.equal(updatePrompts.size, 9)
   applyAccountLocale('zh-CN')
   const linux = {
     ...active, agent_os: 'linux', agent_version: 'v0.1.1-rc.1', auto_update_enabled: true,

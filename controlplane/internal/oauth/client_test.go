@@ -10,10 +10,12 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
+	"github.com/naluoxi/opscairn/controlplane/internal/testutil/proxyfixture"
 )
 
 func TestOAuthTrustedOrigin(t *testing.T) {
@@ -105,15 +107,21 @@ func TestOAuthClientMetadata(t *testing.T) {
 	}
 
 	ip := netip.MustParseAddr("1.1.1.1")
-	transport, err := metadataTransport([]netip.Addr{ip})
-	if err != nil || transport.Proxy != nil || transport.DialContext == nil || !transport.DisableCompression || !transport.DisableKeepAlives {
+	t.Setenv("no_proxy", "*")
+	s := &Service{}
+	_, client, err := s.publicRequest(t.Context(), original, []netip.Addr{ip}, "application/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := client.Transport.(*http.Transport)
+	if transport.Proxy != nil || transport.DialContext == nil || !transport.DisableCompression || !transport.DisableKeepAlives {
 		t.Fatal("metadata transport must pin addresses, disable proxies and bound payloads")
 	}
-	if _, err := metadataTransport(nil); err == nil {
+	if _, _, err := s.publicRequest(t.Context(), original, nil, "application/json"); err == nil {
 		t.Fatal("no addresses accepted")
 	}
 	for _, other := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fd00::1234", "fe80::1"} {
-		if _, err := metadataTransport([]netip.Addr{ip, netip.MustParseAddr(other)}); err == nil {
+		if _, _, err := s.publicRequest(t.Context(), original, []netip.Addr{ip, netip.MustParseAddr(other)}, "application/json"); err == nil {
 			t.Errorf("accepted mixed DNS answers with %q", other)
 		}
 	}
@@ -134,21 +142,31 @@ func TestOAuthClientMetadata(t *testing.T) {
 		{200, "application/json", strings.Replace(doc, "127.0.0.1", "example.org", 1), false},
 	} {
 		calls := 0
-		req, pinned, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{ip})
-		if err != nil || pinned.TLSClientConfig.ServerName != "client.example.com" || pinned.TLSClientConfig.InsecureSkipVerify {
+		req, client, err := s.publicRequest(t.Context(), original, []netip.Addr{ip}, "application/json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pinned := client.Transport.(*http.Transport)
+		if pinned.TLSClientConfig.ServerName != "client.example.com" || pinned.TLSClientConfig.InsecureSkipVerify {
 			t.Fatal("expected TLS verification against client hostname")
 		}
-		c, err := readMetadata(req, id, metadataResponse(func(r *http.Request) (*http.Response, error) {
+		client.Transport = metadataResponse(func(r *http.Request) (*http.Response, error) {
 			calls++
 			if r.Method != "GET" || r.URL.String() != "https://1.1.1.1:443/oauth/client.json" || r.Host != "client.example.com" || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 				t.Error("unsafe metadata request")
 			}
 			return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": {tc.mime}, "Location": {"https://localhost/"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
-		}))
+		})
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := parseMetadata(id, resp)
+		resp.Body.Close()
 		if calls != 1 || (err == nil) != tc.ok {
 			t.Errorf("unexpected result for status=%d mime=%s calls=%d err=%v", tc.status, tc.mime, calls, err)
 		}
-		if tc.ok && (c.ID != id || c.Name != "CLI" || !c.allowsRedirect("http://127.0.0.1:60000/callback")) {
+		if tc.ok && (c.ID != id || c.Name != "CLI" || c.LogoURI != "https://example.com/icon" || !c.allowsRedirect("http://127.0.0.1:60000/callback")) {
 			t.Error("metadata not applied")
 		}
 	}
@@ -161,103 +179,181 @@ func TestOAuthPKCEAndScopes(t *testing.T) {
 	if !validVerifier(verifier, challenge) || validVerifier(verifier, verifier) || validVerifier(verifier+"=", challenge) {
 		t.Fatal("PKCE verification failed")
 	}
-	for _, raw := range []string{"", "offline_access"} {
-		got, err := requestedScopes(raw)
-		if err != nil || !slices.Equal(got, Scopes()) {
-			t.Fatal("missing default consent choices")
-		}
-		got[0] = "bogus"
-		if slices.Contains(Scopes(), "bogus") {
-			t.Fatal("scope list mutated")
-		}
-	}
-	got, err := requestedScopes("memory web memory offline_access")
-	if err != nil || !slices.Equal(got, []string{"memory", "web"}) {
-		t.Fatal("scope deduplication failed")
-	}
-	if _, err := requestedScopes("shell admin"); !errors.Is(err, ErrInvalidScope) {
-		t.Fatal("unexpected scope accepted")
-	}
-}
-
-func TestMetadataProxyRestrictedToFixedDocuments(t *testing.T) {
-	for _, id := range []string{"https://chatgpt.com/oauth/codex/client.json", "https://claude.ai/oauth/claude-code-client-metadata"} {
-		if proxyMetadataURL(id) != id {
-			t.Fatal("missing public metadata document")
-		}
-		for _, other := range []string{id + "/", id + "?extra=1", id + "#x", id + "/../../x", strings.Replace(id, "https://", "http://", 1), strings.Replace(id, "/oauth/", ".example.org/oauth/", 1), "https://example.org/mcp.json"} {
-			if proxyMetadataURL(other) != "" {
-				t.Fatal("non-canonical client routed through proxy")
-			}
-		}
+	got := Scopes()
+	got[0] = "bogus"
+	if slices.Contains(Scopes(), "bogus") {
+		t.Fatal("scope list mutated")
 	}
 }
 
 func TestPinnedMetadataAuthority(t *testing.T) {
+	t.Setenv("no_proxy", "*")
+	s := &Service{}
 	for _, ip := range []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("2606:4700:4700::1111")} {
 		for _, path := range []string{"/a%2Fb", "//localhost/admin", "/%2f%2f127.0.0.1", "/x/../a"} {
 			original, err := metadataURL("https://example.com" + path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			req, tr, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{ip})
-			if err != nil || req.URL.Hostname() != ip.String() || req.URL.Port() != "443" || req.Host != "example.com" || req.URL.EscapedPath() != path || tr.Proxy != nil || tr.TLSClientConfig.ServerName != "example.com" {
+			req, client, err := s.publicRequest(t.Context(), original, []netip.Addr{ip}, "application/json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr := client.Transport.(*http.Transport)
+			if req.URL.Hostname() != ip.String() || req.URL.Port() != "443" || req.Host != "example.com" || req.URL.EscapedPath() != path || tr.Proxy != nil || tr.TLSClientConfig.ServerName != "example.com" {
 				t.Fatal("client document changed the validated connection authority or request path")
 			}
 		}
 	}
 	original, _ := metadataURL("https://example.com/id")
-	if _, _, err := pinnedMetadataRequest(t.Context(), original, []netip.Addr{netip.MustParseAddr("127.0.0.1")}); err == nil {
+	if _, _, err := s.publicRequest(t.Context(), original, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, "application/json"); err == nil {
 		t.Fatal("loopback address accepted")
 	}
 }
 
-func TestCIMDProxyScope(t *testing.T) {
-	ctx := context.Background()
+func TestCIMDOptionalLogo(t *testing.T) {
+	const id = "https://client.example.com/metadata"
+	const cdn = "https://cdn.example.org/logo.png?size=96"
+	for value, want := range map[string]string{
+		`"logo_uri":"` + cdn + `"`: cdn,
+		`"logo_url":"` + cdn + `"`: cdn,
+		`"logo_uri":"` + cdn + `","logo_url":"https://example.org/other.png"`: cdn,
+		`"logo_uri":"http://example.com/logo.png"`:                            "",
+		`"logo_url":"https://127.0.0.1/logo.png"`:                             "",
+		`"logo_uri":"https://example.org:999/logo.png"`:                       "",
+		`"logo_uri":"https://a:b@example.org/logo.png"`:                       "",
+		`"logo_uri":null`:         "",
+		`"logo_uri":{"bad":true}`: "",
+		`"logo_uri":123`:          "",
+	} {
+		body := `{"client_id":"` + id + `","client_name":"Test","redirect_uris":["https://example.com/cb"],` + value + `}`
+		c, err := parseMetadata(id, &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))})
+		if err != nil || c.LogoURI != want {
+			t.Errorf("logo %s: got %q, err %v", value, c.LogoURI, err)
+		}
+	}
+}
+
+func cimdProxy(t *testing.T, kind, addr string) *Service {
+	t.Helper()
 	vault, err := credential.New(base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hits := make(chan string, 2)
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "CONNECT" || r.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("qa:fixture")) {
-			t.Error("expected authenticated CONNECT")
-		}
-		hits <- r.Host
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer proxy.Close()
-	password := "fixture"
-	raw, err := outboundproxy.Update(vault, "test", nil, &outboundproxy.Input{Type: "http", Address: strings.TrimPrefix(proxy.URL, "http://"), Username: "qa", Password: &password})
+	pw := "fixture"
+	raw, err := outboundproxy.Update(vault, "test", nil, &outboundproxy.Input{Type: kind, Address: addr, Username: "qa", Password: &pw})
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
-	svc := (&Service{}).WithCIMDProxy(func(context.Context) (outboundproxy.Config, error) {
-		calls++
+	return (&Service{}).WithCIMDProxy(func(context.Context) (outboundproxy.Config, error) {
 		return outboundproxy.Open(vault, "test", raw)
 	})
-	for id, host := range map[string]string{"https://chatgpt.com/oauth/codex/client.json": "chatgpt.com:443", "https://claude.ai/oauth/claude-code-client-metadata": "claude.ai:443"} {
-		if _, err := svc.fetchMetadata(ctx, id); !errors.Is(err, ErrInvalidClient) {
-			t.Fatalf("proxy rejection: %v", err)
+}
+
+func TestCIMDProxyPinsTunnelAndAuthenticatesHostname(t *testing.T) {
+	// The proxy fixture checks the requested IP and port, then always connects
+	// to the local HTTPS server. No external connection or DNS is needed.
+	const target = "https://other.example.com/assets/logo.png?size=96"
+	original, err := publicURL(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("1.1.1.1")
+	var hits atomic.Int32
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Host != original.Host || r.TLS.ServerName != original.Hostname() || r.URL.RequestURI() != original.RequestURI() || r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Accept") != "image/png" {
+			t.Error("tunneled origin, credentials or request path mismatch")
 		}
-		select {
-		case got := <-hits:
-			if got != host {
-				t.Errorf("unexpected destination %q", got)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer origin.Close()
+	for _, kind := range []string{"http", "socks5", "environment"} {
+		t.Run(kind, func(t *testing.T) {
+			s := &Service{}
+			wireKind := kind
+			if kind == "environment" {
+				wireKind = "http"
 			}
-		default:
-			t.Error("configured proxy skipped")
+			peer := proxyfixture.StartTarget(t, wireKind, "1.1.1.1:443", origin.Listener.Addr().String(), "qa", "fixture")
+			if kind == "environment" {
+				t.Setenv("no_proxy", "1.1.1.1")
+				t.Setenv("https_proxy", "http://qa:fixture@"+peer.Address)
+			} else {
+				t.Setenv("no_proxy", "*")
+				t.Setenv("https_proxy", "invalid://ignored.example.com")
+				s = cimdProxy(t, kind, peer.Address)
+			}
+			for _, bad := range []string{"198.18.1.1", "2001:2::1", "127.0.0.1", "10.0.0.1", "fd00::1"} {
+				if _, _, err := s.publicRequest(t.Context(), original, []netip.Addr{ip, netip.MustParseAddr(bad)}, "image/png"); !errors.Is(err, ErrInvalidClient) {
+					t.Errorf("mixed DNS with %s passed", bad)
+				}
+			}
+			req, client, err := s.publicRequest(t.Context(), original, []netip.Addr{ip}, "image/png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := client.Transport.(*http.Transport)
+			if transport.Proxy == nil || transport.TLSClientConfig.InsecureSkipVerify {
+				t.Fatal("missing secure proxy route")
+			}
+			route, err := transport.Proxy(req)
+			if err != nil || route == nil || route.Host != peer.Address {
+				t.Fatal("expected fixture proxy")
+			}
+			transport.TLSClientConfig.RootCAs = origin.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Errorf("unexpected HTTP status %d", resp.StatusCode)
+			}
+		})
+	}
+	if hits.Load() != 3 {
+		t.Errorf("unexpected origin requests %d", hits.Load())
+	}
+}
+
+func TestCIMDProxyUsesOriginalDomainForBypass(t *testing.T) {
+	t.Setenv("https_proxy", "https://proxy.example.org:8443")
+	t.Setenv("no_proxy", "client.example.com")
+	for _, host := range []string{"client.example.com", "other.example.org"} {
+		original, err := metadataURL("https://" + host + "/metadata.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, client, err := (&Service{}).publicRequest(t.Context(), original, []netip.Addr{netip.MustParseAddr("1.1.1.1")}, "application/json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := client.Transport.(*http.Transport)
+		wantProxy := host == "other.example.org"
+		if (tr.Proxy != nil) != wantProxy || (tr.DialTLSContext != nil) != wantProxy || tr.TLSClientConfig.ServerName != host {
+			t.Error("unexpected route or TLS identity")
 		}
 	}
-	canceled, cancel := context.WithCancel(ctx)
-	cancel()
-	for _, id := range []string{"https://chatgpt.com/oauth/codex/client.json?x=1", "https://other.example/client.json"} {
-		if _, err := svc.fetchMetadata(canceled, id); err == nil {
-			t.Error("unexpected metadata")
+}
+
+func TestCIMDProxyNeverFallsBackOnError(t *testing.T) {
+	original, err := metadataURL("https://app.example.com/metadata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ips := []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+	t.Setenv("no_proxy", "other.example.com")
+	for _, raw := range []string{"http://bad port:99", "https://", "unknown://proxy.example.com"} {
+		t.Setenv("https_proxy", raw)
+		if _, _, err := (&Service{}).publicRequest(t.Context(), original, ips, "application/json"); !errors.Is(err, ErrInvalidClient) {
+			t.Error("invalid proxy allowed a request")
 		}
 	}
-	if calls != 2 {
-		t.Fatalf("proxy settings loaded %d times", calls)
+	s := (&Service{}).WithCIMDProxy(func(context.Context) (outboundproxy.Config, error) {
+		return outboundproxy.Config{}, outboundproxy.ErrInvalid
+	})
+	if _, _, err := s.publicRequest(t.Context(), original, ips, "application/json"); !errors.Is(err, outboundproxy.ErrInvalid) {
+		t.Error("configured proxy failure must stop the request")
 	}
 }

@@ -27,9 +27,20 @@ func (p *Peer) Close() { p.listener.Close() }
 // it can dial is the supplied loopback test listener, regardless of wire input.
 func Start(t *testing.T, kind, origin, user, password string) *Peer {
 	t.Helper()
-	host, port, err := net.SplitHostPort(origin)
+	return StartTarget(t, kind, origin, origin, user, password)
+}
+
+// StartTarget expects a specific CONNECT or SOCKS5 destination, while forwarding
+// the tunnel only to the supplied loopback fixture, never the wire destination.
+func StartTarget(t *testing.T, kind, target, origin, user, password string) *Peer {
+	t.Helper()
+	host, _, err := net.SplitHostPort(origin)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
 		t.Fatal("fixture needs a loopback test server")
+	}
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		t.Fatal(err)
 	}
 	portN, _ := strconv.Atoi(port)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -47,7 +58,7 @@ func Start(t *testing.T, kind, origin, user, password string) *Peer {
 		switch kind {
 		case "http":
 			req, err := http.ReadRequest(r)
-			if err != nil || req.Method != "CONNECT" || req.Host != origin || req.Header.Get("Authorization") != "" {
+			if err != nil || req.Method != "CONNECT" || req.Host != target || req.Header.Get("Authorization") != "" {
 				return
 			}
 			header := req.Header.Get("Proxy-Authorization")

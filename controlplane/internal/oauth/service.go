@@ -15,6 +15,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
+	"github.com/naluoxi/opscairn/controlplane/internal/iconcache"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
@@ -35,7 +36,7 @@ var (
 
 const SSHCertificateScope = "ssh.certificates"
 
-var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "web", "alerts", SSHCertificateScope}
+var scopes = []string{"monitor", "shell", "files.read", "files.write", "database.read", "database.write", "memory", "alerts", SSHCertificateScope}
 
 func Scopes() []string { return slices.Clone(scopes) }
 
@@ -45,11 +46,13 @@ type Service struct {
 	audit       *auth.Service
 	access      *authz.Service
 	afterRevoke func(idgen.ID)
+	logos       *iconcache.Cache
 	cimdProxy   func(context.Context) (outboundproxy.Config, error)
 }
 
 // WithGrantRevocation registers a local consumer before serving requests.
-// A zero grant ID signals that a settings change invalidated prior grants.
+// A nonzero ID revokes a whole grant. Zero asks consumers to recheck live
+// permissions after a partial restriction or a global settings change.
 func (s *Service) WithGrantRevocation(notify func(idgen.ID)) *Service {
 	s.afterRevoke = notify
 	return s
@@ -71,7 +74,9 @@ func (s *Service) WithCIMDProxy(load func(context.Context) (outboundproxy.Config
 }
 
 func New(db *sql.DB, ids *idgen.Generator, audit *auth.Service, access *authz.Service) *Service {
-	return &Service{db: db, ids: ids, audit: audit, access: access}
+	s := &Service{db: db, ids: ids, audit: audit, access: access}
+	s.logos = iconcache.New(context.Background(), 64<<10, iconcache.FetchLimit, s.fetchLogo)
+	return s
 }
 
 type Settings struct {
@@ -200,7 +205,6 @@ func (s *Service) Expire(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM mcp_oauth_requests WHERE expires_at<=now();
 DELETE FROM mcp_oauth_clients WHERE expires_at<=now();
 DELETE FROM mcp_oauth_tokens WHERE expires_at<=now();
-DELETE FROM mcp_web_contexts c USING mcp_grants g WHERE c.grant_id=g.id AND (g.revoked_at IS NOT NULL OR g.expires_at<=now());
 DELETE FROM mcp_workspaces w USING mcp_grants g WHERE w.grant_id=g.id
  AND LEAST(g.revoked_at,g.expires_at)<now()-interval '1 day';
 DELETE FROM mcp_grants WHERE issued_at IS NULL AND created_at < now()-interval '1 hour'`)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -22,21 +23,22 @@ func (f *mcpFixture) configureWeb(t *testing.T) {
 func TestMCPExternalCatalog(t *testing.T) {
 	f := newMCPFixture(t)
 	id := f.addDatabase(t, "catalog")
+	// Simulate a stale mixed grant even after the upgrade removes web.
 	full := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts web", `["101"]`, fmt.Sprintf(`["%s"]`, id))
 	if got := len(f.rpc(t, full, "", nil).Result.Tools); got != 28 {
-		t.Fatalf("unconfigured web tools, got %d", got)
+		t.Fatalf("unexpected MCP catalog, got %d", got)
 	}
 	f.configureWeb(t)
 	tools := f.rpc(t, full, "", nil).Result.Tools
-	if len(tools) != 30 {
-		t.Fatalf("incomplete catalog, got %d", len(tools))
+	if len(tools) != 28 {
+		t.Fatalf("provider configuration changed MCP catalog, got %d", len(tools))
 	}
 	monitor := f.issue(t, f.admin, "monitor", `["101"]`)
-	web := f.issue(t, f.admin, "web", "[]")
+	memoryOnly := f.issue(t, f.admin, "memory", "[]")
 	for _, tool := range tools {
 		// Direct calls must also fail for valid but unrelated grants.
-		limited := web
-		if tool.Name == "web_search" || tool.Name == "web_fetch" {
+		limited := memoryOnly
+		if strings.HasPrefix(tool.Name, "memory_") {
 			limited = monitor
 		}
 		f.reject(t, full, tool.Name, map[string]any{"reason": "unknown"})
@@ -47,6 +49,14 @@ func TestMCPExternalCatalog(t *testing.T) {
 	for _, name := range []string{"asset_request_private_input", "personal_request_access", "personal_read_file", "personal_copy_list", "personal_copy_file", "execution_open_session"} {
 		if f.rpc(t, full, name, map[string]any{}).Error == nil {
 			t.Errorf("internal tool exposed: %s", name)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"web_search": {"query": "public documentation"},
+		"web_fetch":  {"url": "https://example.org/"},
+	} {
+		if f.rpc(t, full, name, args).Error == nil {
+			t.Fatalf("retired tool dispatched: %s", name)
 		}
 	}
 	var calls int
@@ -86,61 +96,5 @@ func TestMCPMemoryGrantAndVersion(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT count(*)=3 AND bool_and(v.source_kind='mcp' AND c.tool LIKE 'memory_%')
  FROM memory_entry_versions v JOIN mcp_tool_calls c ON c.id::text=v.tool_call_id`).Scan(&valid); err != nil || !valid {
 		t.Fatal("memory source did not resolve to call", err)
-	}
-	if err := f.db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM mcp_web_contexts)").Scan(&valid); err != nil || !valid {
-		t.Fatal("disclosure history stored without web scope", err)
-	}
-}
-
-func TestMCPWebHistoryAcrossWorkAndCleanup(t *testing.T) {
-	f := newMCPFixture(t)
-	f.configureWeb(t)
-	grant := f.issue(t, f.admin, "monitor memory web", `["101"]`)
-	_, work := f.invoke(t, grant, "asset_list", map[string]any{})
-	const term = "Synthetic disclosure check"
-	_, other := f.invoke(t, grant, "memory_save", map[string]any{"kind": "personal", "content": term})
-	if work == other {
-		t.Fatal("independent tasks reused work ID")
-	}
-	var sealed []byte
-	if err := f.db.QueryRow("SELECT encrypted_terms FROM mcp_web_contexts").Scan(&sealed); err != nil || len(sealed) == 0 || bytes.Contains(sealed, []byte("fixture-a")) || bytes.Contains(sealed, []byte(term)) {
-		t.Fatal("unencrypted history", err)
-	}
-	// Each request omits the work ID. Both tasks remain covered by the grant.
-	for _, tc := range []struct{ name, field, value string }{
-		{"web_search", "query", term},
-		{"web_search", "query", "fixture-a documentation"},
-		{"web_fetch", "url", "https://example.org/fixture-a"},
-	} {
-		reply := f.rpc(t, grant, tc.name, map[string]any{tc.field: tc.value})
-		err := reply.Result.StructuredContent.Error
-		if !reply.Result.IsError || err == nil || err.Code != "public_input_required" || err.Reason != "web_disclosure_rejected" || err.Category != "protected_context" {
-			t.Errorf("missing disclosure rejection on %s: %v", tc.name, err)
-		}
-	}
-	for _, sql := range []string{"UPDATE mcp_web_contexts SET encrypted_terms='invalid'", "UPDATE mcp_web_contexts SET encrypted_terms=NULL"} {
-		if _, err := f.db.Exec(sql); err != nil {
-			t.Fatal(err)
-		}
-		f.reject(t, grant, "web_search", map[string]any{"query": "public documentation"})
-		f.invoke(t, grant, "asset_list", map[string]any{})
-		if err := f.db.QueryRow("SELECT encrypted_terms FROM mcp_web_contexts").Scan(&sealed); err != nil || sealed != nil {
-			t.Fatal("unrecoverable history was replaced by incomplete terms", err)
-		}
-		f.reject(t, grant, "web_search", map[string]any{"query": "public documentation"})
-	}
-	live, err := f.service.Validate(t.Context(), grant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.service.RevokeGrant(t.Context(), f.admin, live.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.service.Expire(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var rows int
-	if err := f.db.QueryRow("SELECT count(*) FROM mcp_web_contexts").Scan(&rows); err != nil || rows != 0 {
-		t.Fatal("revoked context retained", err)
 	}
 }

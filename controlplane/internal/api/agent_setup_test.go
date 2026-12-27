@@ -13,31 +13,44 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/api/agentsetup"
 )
 
 func TestAgentSetupSkillBundle(t *testing.T) {
-	const root = "agentsetup/skills/opscairn/"
+	const root = "skills/opscairn/"
 	read := func(path string) string {
 		t.Helper()
-		b, err := setupFiles.ReadFile(path)
+		b, err := agentsetup.Files.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(b)
 	}
-	prompt := read("agentsetup/prompt.md")
+	prompt := read("prompt.md")
+	update := read("skills-update.md")
 	skill := read(root + "SKILL.md")
-	files, err := fs.Glob(setupFiles, root+"references/*.md")
+	files, err := fs.Glob(agentsetup.Files, root+"references/*.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	const linkPrefix = "]({{ORIGIN}}/api/agent-setup/skills/opscairn/"
-	if len(files)+1 != 9 || strings.Count(prompt, linkPrefix) != 9 || !strings.Contains(prompt, "nine Markdown files") {
+	if len(files)+1 != 9 || !strings.Contains(prompt, "nine Markdown files") {
 		t.Fatal("expected nine skill downloads including SKILL.md")
+	}
+	for name, guide := range map[string]string{"install": prompt, "update": update} {
+		if strings.Count(guide, linkPrefix) != 9 {
+			t.Errorf("expected nine skill downloads in %s guide", name)
+		}
+		for _, term := range []string{"~/.gemini/config/skills/opscairn/", "/skills reload", "$CODEX_HOME/skills/opscairn/", "opencode debug paths", "byte for byte"} {
+			if !strings.Contains(guide, term) {
+				t.Errorf("missing %q in %s guide", term, name)
+			}
+		}
 	}
 	for _, path := range append(files, root+"SKILL.md") {
 		file := strings.TrimPrefix(path, root)
-		if strings.Count(prompt, linkPrefix+file+")") != 1 {
+		if strings.Count(prompt, linkPrefix+file+")") != 1 || strings.Count(update, linkPrefix+file+")") != 1 {
 			t.Errorf("expected one download link for %s", file)
 		}
 		if file != "SKILL.md" && !strings.Contains(skill, "("+file+")") {
@@ -69,6 +82,7 @@ func TestAgentSetupDocuments(t *testing.T) {
 	const path = "/api/agent-setup/"
 	const root = path + "skills/opscairn/"
 	const start = path + "prompt.md"
+	const upgrade = path + "skills-update.md"
 	get := func(route string) string {
 		t.Helper()
 		w := f.send(t, "GET", route, "", "", 200)
@@ -80,6 +94,15 @@ func TestAgentSetupDocuments(t *testing.T) {
 		return body
 	}
 	prompt := get(start)
+	update := get(upgrade)
+	if !strings.Contains(prompt, testIssuer+upgrade) || !strings.Contains(update, testIssuer+root+"SKILL.md") {
+		t.Fatal("missing same-origin skill upgrade links")
+	}
+	for _, term := range []string{"~/.gemini/config/mcp_config.json", "agy mcp add --type http opscairn '" + testResource + "'", "https://antigravity.google/oauth-callback", "serverUrl"} {
+		if !strings.Contains(prompt, term) {
+			t.Errorf("missing Antigravity setup guidance for %s", term)
+		}
+	}
 	if !strings.Contains(prompt, "~/.codex/skills/opscairn/") || !strings.Contains(prompt, "$CODEX_HOME/skills/opscairn/") ||
 		strings.Contains(prompt, ".agents/skills/") {
 		t.Fatal("Codex must install the skill in its own home directory")
@@ -105,9 +128,9 @@ func TestAgentSetupDocuments(t *testing.T) {
 	if !strings.HasPrefix(skill, "---\nname: opscairn\ndescription: ") {
 		t.Fatal("missing skill metadata")
 	}
-	routes := []string{start, root + "SKILL.md"}
+	routes := []string{start, upgrade, root + "SKILL.md"}
 	var references strings.Builder
-	for _, topic := range []string{"monitoring", "shell", "ssh-gateway", "port-forwarding", "files", "databases", "memory-web", "troubleshooting"} {
+	for _, topic := range []string{"monitoring", "shell", "ssh-gateway", "port-forwarding", "files", "databases", "memory", "troubleshooting"} {
 		file := "references/" + topic + ".md"
 		if !strings.Contains(prompt, "("+testIssuer+root+file+")") {
 			t.Errorf("missing setup link to %s", file)
@@ -119,11 +142,10 @@ func TestAgentSetupDocuments(t *testing.T) {
 		t.Error("installed skill bound to one instance")
 	}
 	id := f.addDatabase(t, "setup")
-	f.configureWeb(t)
-	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts web", `["101"]`, fmt.Sprintf(`["%s"]`, id))
+	token := f.issueWithDatabases(t, f.admin, "monitor shell files.read files.write database.read database.write memory alerts", `["101"]`, fmt.Sprintf(`["%s"]`, id))
 	tools := f.rpc(t, token, "", nil).Result.Tools
-	if len(tools) != 30 {
-		t.Fatalf("expected 30 tools for a grant without ssh.certificates, got %d", len(tools))
+	if len(tools) != 28 {
+		t.Fatalf("expected 28 tools for a grant without ssh.certificates, got %d", len(tools))
 	}
 	for _, tool := range tools {
 		if strings.HasPrefix(tool.Name, "ssh_") {
@@ -134,6 +156,7 @@ func TestAgentSetupDocuments(t *testing.T) {
 		}
 	}
 	f.send(t, "GET", root+"references/other.md", "", "", 404)
+	f.send(t, "GET", path+"bundle.go", "", "", 404)
 	f.send(t, "POST", start, "", "", 404)
 	for _, route := range routes {
 		r := httptest.NewRequest("GET", "https://untrusted.example"+route, nil)
@@ -156,12 +179,27 @@ func TestMCPServerIcons(t *testing.T) {
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
 	w := f.post(t, token, initialize, func(r *http.Request) { r.Header.Set("X-Forwarded-Host", "untrusted.example") }, 200)
 	var reply struct {
-		Result struct{ ServerInfo sdk.Implementation }
+		Result struct {
+			ServerInfo   sdk.Implementation
+			Instructions string
+		}
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 		t.Fatal(err)
 	}
 	info := reply.Result.ServerInfo
+	skillVersion, err := agentsetup.SkillVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Version == "" || info.Version != agentapi.ServerVersion() {
+		t.Fatalf("MCP version %q does not match the Panel", info.Version)
+	}
+	for _, term := range []string{"OpsCairn Server version: " + info.Version, "OpsCairn Skills version: " + skillVersion, "Skills update guide: " + testIssuer + "/api/agent-setup/skills-update.md"} {
+		if !strings.Contains(reply.Result.Instructions, term) {
+			t.Errorf("missing MCP server instructions %q", term)
+		}
+	}
 	if info.WebsiteURL != testIssuer || info.Name != "OpsCairn" || len(info.Icons) != 2 {
 		t.Fatal("missing MCP implementation metadata")
 	}

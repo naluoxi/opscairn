@@ -26,7 +26,7 @@ export function useMCPResources() {
   const controller = new AbortController()
   onScopeDispose(() => controller.abort())
   const hosts = resourceList(async () => new Map((await hostApi.list(controller.signal))
-    .map(host => [host.host_id, `${host.name} · ${host.address}`])))
+    .map(host => [host.host_id, [host.name, host.address].filter(Boolean).join(' · ')])))
   const databases = resourceList(async () => new Map((await databaseApi.list())
     .map(db => [db.id, `${db.name} · ${db.address}:${db.port}/${db.database}`])))
   return { hosts, databases }
