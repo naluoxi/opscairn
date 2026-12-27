@@ -8,7 +8,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/proto/sshexec"
-	"github.com/naluoxi/opscairn/proto/tcpstream"
 )
 
 // Session is a non-PTY SSH channel. CopyOutput drains stdout and stderr
@@ -72,7 +71,7 @@ func (s *Service) OpenSession(ctx context.Context, actor *auth.User, target Targ
 			if err != nil {
 				return err
 			}
-			remote = agentFiles{conn}
+			remote = &agentFiles{Conn: conn}
 			return nil
 		}
 		x, err := s.hub.OpenSSHExec(ctx, target.Binding)
@@ -117,11 +116,4 @@ func (s *leasedSession) Close() error {
 		s.err = s.Session.Close()
 	})
 	return s.err
-}
-
-type agentFiles struct{ *tcpstream.Conn }
-
-func (f agentFiles) CopyOutput(stdout, _ io.Writer) (uint32, error) {
-	_, err := io.Copy(stdout, f.Conn)
-	return 0, err
 }
