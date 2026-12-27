@@ -450,13 +450,18 @@ try {
   const { applyAccountLocale, languageOptions } = await server.ssrLoadModule('/src/i18n/index.ts')
   const { default: MCPSetup } = await server.ssrLoadModule('/src/components/MCPSetup.vue')
   const prompts = new Set()
+  const updatePrompts = new Set()
   for (const { value } of languageOptions) {
     applyAccountLocale(value)
-    const { prompt } = await setup(MCPSetup, { origin: 'https://panel.example.com:8443' })
-    assert.ok(prompt.endsWith('https://panel.example.com:8443/api/agent-setup/prompt.md'), value)
-    prompts.add(prompt)
+    const panel = await setup(MCPSetup, { origin: 'https://panel.example.com:8443' })
+    assert.ok(panel.prompt.endsWith('https://panel.example.com:8443/api/agent-setup/prompt.md'), value)
+    prompts.add(panel.prompt)
+    panel.mode = 'update'
+    assert.ok(panel.prompt.endsWith('https://panel.example.com:8443/api/agent-setup/skills-update.md'), value)
+    updatePrompts.add(panel.prompt)
   }
   assert.equal(prompts.size, 9)
+  assert.equal(updatePrompts.size, 9)
   applyAccountLocale('zh-CN')
   const linux = {
     ...active, agent_os: 'linux', agent_version: 'v0.1.1-rc.1', auto_update_enabled: true,

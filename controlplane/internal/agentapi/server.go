@@ -41,6 +41,9 @@ const enrollFullMethod = "/opscairn.agent.v1.AgentChannel/Enroll"
 // serverVersion is set by the Panel build; unversioned builds keep the dev value.
 var serverVersion = "0.0.1-dev"
 
+// ServerVersion is the same Panel build identifier sent to connected Agents.
+func ServerVersion() string { return serverVersion }
+
 type agentContextKey struct{}
 
 // Server 实现 agentv1.AgentChannelServer。
