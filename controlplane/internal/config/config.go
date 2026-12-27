@@ -121,7 +121,7 @@ func Default() Config {
 		PersonalSpace: PersonalSpace{DataDir: "/var/lib/opscairn/personal-space", DefaultCapacityBytes: 10 << 30, DisconnectGraceSeconds: 60},
 		Server:        Server{Addr: ":8080", NodeID: 1, AccessLogSlowThreshold: time.Second},
 		Agent: Agent{
-			Listen:                 ":9090",
+			Listen:                 "127.0.0.1:9090",
 			TLSListen:              ":9091",
 			TLSSANs:                []string{"localhost", "127.0.0.1"},
 			OnlineThresholdSeconds: 30,

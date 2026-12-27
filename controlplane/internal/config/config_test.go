@@ -36,7 +36,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if len(cfg.Server.TrustedProxies) != 0 {
 		t.Fatalf("unexpected trusted proxies by default: %v", cfg.Server.TrustedProxies)
 	}
-	if cfg.Agent.Listen != ":9090" || cfg.Agent.TLSListen != ":9091" {
+	if cfg.Agent.Listen != "127.0.0.1:9090" || cfg.Agent.TLSListen != ":9091" {
 		t.Errorf("Agent 监听默认值错误: %q, %q", cfg.Agent.Listen, cfg.Agent.TLSListen)
 	}
 	if cfg.Server.AccessLogAll || cfg.Server.AccessLogSlowThreshold != time.Second {
@@ -48,6 +48,29 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Database.SSLMode != "disable" {
 		t.Errorf("Database.SSLMode 默认值错误: %q", cfg.Database.SSLMode)
 	}
+}
+
+func TestAgentListenOverrides(t *testing.T) {
+	t.Setenv("AGENT_LISTEN", "")
+	if err := os.Unsetenv("AGENT_LISTEN"); err != nil {
+		t.Fatal(err)
+	}
+	path := writeConfig(t, "database: {name: opscairn, user: opscairn}\nagent: {listen: \":9090\"}\n")
+	check := func(want string) {
+		t.Helper()
+		cfg, _, err := LoadStartup(path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Agent.Listen != want {
+			t.Fatalf("agent.listen = %q, want %q", cfg.Agent.Listen, want)
+		}
+	}
+	check(":9090")
+	t.Setenv("AGENT_LISTEN", "192.0.2.10:9090")
+	check("192.0.2.10:9090")
+	t.Setenv("AGENT_LISTEN", "")
+	check("")
 }
 
 func TestTrustedProxyConfiguration(t *testing.T) {

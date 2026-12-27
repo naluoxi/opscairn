@@ -19,7 +19,7 @@ Panel 读取 `/etc/opscairn/config.yaml`，Compose 文件将部署目录中的 `
 | `server.trusted_proxies` | | `[]` | 认证限流采纳哪些代理发来的 `X-Forwarded-For`。填写代理 IP 或 CIDR，空列表按 TCP 对端地址计数。 |
 | `agent.tls_listen` | | `:9091` | Agent 双向 TLS 连接的监听地址 |
 | `agent.tls_sans` | | `["localhost", "127.0.0.1"]` | 写入 Panel TLS 证书的 IP 地址和域名，须包含 Agent 连接 Panel 时使用的全部地址 |
-| `agent.listen` | `AGENT_LISTEN` | `:9090` | 本地开发用的明文 Agent 监听地址，生产环境应绑定到回环地址 |
+| `agent.listen` | `AGENT_LISTEN` | `127.0.0.1:9090` | 本地开发用的明文 Agent 监听地址。显式配置 `:9090` 仍会监听所有网络接口，设为空字符串可关闭该监听。 |
 | `agent.online_threshold_seconds` | | `30` | 超过该时长未收到心跳时，主机显示为离线 |
 | `enrollment.agent_endpoint` | `ENROLLMENT_AGENT_ENDPOINT` | | Agent 连接的 `host:port`，从控制台安装 Agent 时必须设置 |
 | `enrollment.public_url` | `ENROLLMENT_PUBLIC_URL` | 浏览器访问控制台时使用的地址 | 主机获取公共 CA 和开发版脚本的 Panel 地址 |
