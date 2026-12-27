@@ -90,6 +90,19 @@ func (s *Store) Groups(ctx context.Context, actor *auth.User) ([]Group, error) {
 }
 
 func (s *Store) SaveHost(ctx context.Context, actor *auth.User, id idgen.ID, input HostInput) (idgen.ID, error) {
+	return s.saveHost(ctx, actor, id, input, nil)
+}
+
+// RegisterHost is create-only. Recheck the tool grant and duplicates while the
+// administrator transaction serializes changes to the inventory.
+func (s *Store) RegisterHost(ctx context.Context, actor *auth.User, input HostInput, check func(context.Context, *sql.Tx) error) (idgen.ID, error) {
+	if check == nil {
+		return 0, authz.ErrDenied
+	}
+	return s.saveHost(ctx, actor, 0, input, check)
+}
+
+func (s *Store) saveHost(ctx context.Context, actor *auth.User, id idgen.ID, input HostInput, check func(context.Context, *sql.Tx) error) (idgen.ID, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len(input.Name) > 128 || len(input.Address) > 253 || len(input.Description) > 2000 || strings.ContainsAny(input.Name+input.Address, "\x00\r\n") {
 		return 0, ErrInvalid
@@ -111,6 +124,12 @@ func (s *Store) SaveHost(ctx context.Context, actor *auth.User, id idgen.ID, inp
 		return 0, err
 	}
 	defer tx.Rollback()
+	if check != nil {
+		if err := check(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
+
 	if input.GroupID != nil {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM asset_groups WHERE id=$1)", *input.GroupID).Scan(&exists); err != nil {

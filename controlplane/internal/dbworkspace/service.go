@@ -21,7 +21,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/jdbcworker"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 var (
@@ -244,7 +243,20 @@ func validInput(in Input) bool {
 
 var ErrReadOnlyEngineChange = errors.New("remove read-only grants before changing the Oracle engine")
 
-func (s *Service) Save(ctx context.Context, actor *auth.User, id idgen.ID, in Input) (saved idgen.ID, operationErr error) {
+func (s *Service) Save(ctx context.Context, actor *auth.User, id idgen.ID, in Input) (idgen.ID, error) {
+	return s.save(ctx, actor, id, in, nil)
+}
+
+// Register is create-only. Recheck the tool grant and duplicates while the
+// administrator transaction serializes changes to the inventory.
+func (s *Service) Register(ctx context.Context, actor *auth.User, in Input, check func(context.Context, *sql.Tx) error) (idgen.ID, error) {
+	if check == nil {
+		return 0, authz.ErrDenied
+	}
+	return s.save(ctx, actor, 0, in, check)
+}
+
+func (s *Service) save(ctx context.Context, actor *auth.User, id idgen.ID, in Input, check func(context.Context, *sql.Tx) error) (saved idgen.ID, operationErr error) {
 	if in.Engine == "oracle" && in.OracleMode == "" {
 		in.OracleMode = "thin"
 	}
@@ -287,6 +299,12 @@ func (s *Service) Save(ctx context.Context, actor *auth.User, id idgen.ID, in In
 		return 0, err
 	}
 	defer tx.Rollback()
+	if check != nil {
+		if err := check(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
+
 	driverID := ""
 	if id != 0 {
 		var oldEngine string
@@ -528,6 +546,16 @@ func (s *Service) Test(ctx context.Context, actor *auth.User, id idgen.ID) error
 }
 
 func (s *Service) TestForSession(ctx context.Context, actor *auth.User, token string, id idgen.ID) (ConnectionTest, error) {
+	return s.testConnection(ctx, actor, token, id, nil)
+}
+
+// TestRegistration only probes a newly created, unmodified connection. The
+// original grant must still authorize this operation, including gateway dials.
+func (s *Service) TestRegistration(ctx context.Context, actor *auth.User, id idgen.ID, check func(context.Context) error) (ConnectionTest, error) {
+	return s.testConnection(ctx, actor, "", id, &directGrant{check: check})
+}
+
+func (s *Service) testConnection(ctx context.Context, actor *auth.User, token string, id idgen.ID, grant *directGrant) (ConnectionTest, error) {
 	if !s.Enabled() {
 		return ConnectionTest{}, ErrUnavailable
 	}
@@ -544,8 +572,11 @@ func (s *Service) TestForSession(ctx context.Context, actor *auth.User, token st
 	if c.JDBCDriverID != "" && c.Engine != "postgres" && !isMySQL(c.Engine) && !(c.Engine == "oracle" && c.OracleMode == "thin") {
 		return ConnectionTest{}, ErrJDBCAdmission
 	}
-	c.sessionHash = secrets.Hash(token)
-	if c.JDBCDriverID != "" && (token == "" || !s.valid(ctx, actor, id, c.Version, c.sessionHash, false)) {
+	c.bindExecution(token, grant, false)
+	if grant != nil && c.Version != 1 {
+		return ConnectionTest{}, ErrConflict
+	}
+	if (grant != nil || c.JDBCDriverID != "") && !s.validConnection(ctx, actor, c) {
 		return ConnectionTest{}, ErrConflict
 	}
 	release, err := s.slot(ctx)
@@ -593,7 +624,7 @@ func (s *Service) TestForSession(ctx context.Context, actor *auth.User, token st
 			_ = conn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
 		}
 	}
-	if token != "" && !s.valid(ctx, actor, id, c.Version, c.sessionHash, false) {
+	if (grant != nil || token != "") && !s.validConnection(ctx, actor, c) {
 		return ConnectionTest{}, ErrConflict
 	}
 	return ConnectionTest{OK: true, ServerVersion: publicServerVersion(version)}, nil

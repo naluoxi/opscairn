@@ -83,7 +83,26 @@ func (s *Service) validDriverAdmin(ctx context.Context, actor *auth.User, token 
 // InstallJDBCDriver handles only a maintained catalog ID. It does not open any
 // target database, modify a connection, run a POM or restart a worker. The same
 // explicit action can repair a damaged package without touching active handles.
-func (s *Service) InstallJDBCDriver(ctx context.Context, actor *auth.User, token, id string) (operationErr error) {
+func (s *Service) InstallJDBCDriver(ctx context.Context, actor *auth.User, token, id string) error {
+	return s.InstallAuthorizedJDBCDriver(ctx, actor, id, func(ctx context.Context) error {
+		if !s.validDriverAdmin(ctx, actor, token) {
+			return authz.ErrDenied
+		}
+		return nil
+	})
+}
+
+// InstallAuthorizedJDBCDriver uses a live session or scoped tool grant.
+func (s *Service) InstallAuthorizedJDBCDriver(ctx context.Context, actor *auth.User, id string, check func(context.Context) error) (operationErr error) {
+	valid := func(ctx context.Context) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if check == nil || check(ctx) != nil {
+			return authz.ErrDenied
+		}
+		return nil
+	}
 	if !s.Enabled() || s.jdbcDrivers == nil {
 		return ErrUnavailable
 	}
@@ -97,7 +116,7 @@ func (s *Service) InstallJDBCDriver(ctx context.Context, actor *auth.User, token
 	if release.ID == "" {
 		return ErrInvalid
 	}
-	if !s.validDriverAdmin(ctx, actor, token) {
+	if valid(ctx) != nil {
 		return authz.ErrDenied
 	}
 	select {
@@ -149,21 +168,21 @@ func (s *Service) InstallJDBCDriver(ctx context.Context, actor *auth.User, token
 			case <-work.Done():
 				return
 			case <-ticker.C:
-				if !s.validDriverAdmin(work, actor, token) {
+				if valid(work) != nil {
 					cancel()
 					return
 				}
 			}
 		}
 	}()
-	if !s.validDriverAdmin(work, actor, token) {
+	if valid(work) != nil {
 		return authz.ErrDenied
 	}
-	_, err = s.jdbcDrivers.Install(work, release.ID)
+	_, err = s.jdbcDrivers.InstallChecked(work, release.ID, valid)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !s.validDriverAdmin(ctx, actor, token) {
+	if valid(ctx) != nil {
 		return authz.ErrDenied
 	}
 	return err

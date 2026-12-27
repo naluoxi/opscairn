@@ -152,6 +152,15 @@ func (s *Store) available(release DriverRelease) ([]Artifact, error) {
 // downloads. A cancelled/failed install never leaves a complete marker. A later
 // explicit install can retry; installed packages need no network for reuse.
 func (s *Store) Install(ctx context.Context, id string) ([]Artifact, error) {
+	return s.InstallChecked(ctx, id, context.Context.Err)
+}
+
+// InstallChecked revalidates the initiating principal after downloading and
+// verifying all files, before publishing or replacing a driver.
+func (s *Store) InstallChecked(ctx context.Context, id string, check func(context.Context) error) ([]Artifact, error) {
+	if check == nil {
+		return nil, errors.New("missing driver publication check")
+	}
 	release, err := s.releaseFor(id)
 	if err != nil {
 		return nil, err
@@ -175,7 +184,7 @@ func (s *Store) Install(ctx context.Context, id string) ([]Artifact, error) {
 	active := &installation{done: make(chan struct{})}
 	s.installing[id] = active
 	s.mu.Unlock()
-	active.files, active.err = s.install(ctx, release)
+	active.files, active.err = s.install(ctx, release, check)
 	s.mu.Lock()
 	delete(s.installing, id)
 	close(active.done)
@@ -183,7 +192,7 @@ func (s *Store) Install(ctx context.Context, id string) ([]Artifact, error) {
 	return append([]Artifact(nil), active.files...), active.err
 }
 
-func (s *Store) install(ctx context.Context, release DriverRelease) ([]Artifact, error) {
+func (s *Store) install(ctx context.Context, release DriverRelease, check func(context.Context) error) ([]Artifact, error) {
 	unlock, err := acquireInstallLock(ctx, filepath.Join(s.root, "."+release.ID+".lock"))
 	if err != nil {
 		return nil, err
@@ -251,6 +260,9 @@ func (s *Store) install(ctx context.Context, release DriverRelease) ([]Artifact,
 	err = dir.Sync()
 	dir.Close()
 	if err != nil {
+		return nil, err
+	}
+	if err := check(ctx); err != nil {
 		return nil, err
 	}
 	destination := filepath.Join(s.root, release.ID)
