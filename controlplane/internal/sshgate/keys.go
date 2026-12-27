@@ -24,11 +24,12 @@ var (
 )
 
 type Service struct {
-	db      *sql.DB
-	ids     *idgen.Generator
-	auth    *auth.Service
-	access  *authz.Service
-	runtime *runtime
+	db         *sql.DB
+	ids        *idgen.Generator
+	auth       *auth.Service
+	access     *authz.Service
+	runtime    *runtime
+	protection loginProtection
 }
 
 func New(db *sql.DB, ids *idgen.Generator, accounts *auth.Service, access *authz.Service) *Service {

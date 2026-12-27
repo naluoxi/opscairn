@@ -3,6 +3,7 @@ package sshgate
 import (
 	"context"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ type runtime struct {
 	workers sync.WaitGroup
 	slots   chan struct{}
 	pending chan struct{}
+	headers chan struct{}
 	live    sync.Map // session ID -> *peer
 
 	apply                   sync.Mutex
@@ -34,8 +36,10 @@ type runtime struct {
 // database-backed configuration opens a TCP port.
 func (s *Service) Start(parent context.Context, vault *credential.Vault, hub *agentapi.Hub, term *gateterm.Service) {
 	ctx, stop := context.WithCancel(parent)
-	r := &runtime{ctx: ctx, stop: stop, vault: vault, hub: hub, term: term, slots: make(chan struct{}, 512), pending: make(chan struct{}, 64)}
+	r := &runtime{ctx: ctx, stop: stop, vault: vault, hub: hub, term: term,
+		slots: make(chan struct{}, 512), pending: make(chan struct{}, 64), headers: make(chan struct{}, 16)}
 	s.runtime = r
+	r.workers.Go(func() { s.runProtection(r.ctx) })
 	r.workers.Go(func() {
 		refresh := time.NewTicker(2 * time.Second)
 		defer refresh.Stop()
@@ -86,6 +90,11 @@ func (s *Service) reconcile(ctx context.Context) {
 		return
 	}
 	v, err := readSettings(ctx, s.db)
+	if err == nil {
+		// Treat an unreadable trust policy like unreadable server settings.
+		// Never leave a previous listener accepting traffic on stale trust.
+		err = s.loadProtection(ctx)
+	}
 	r.mu.Lock()
 	unchanged := err == nil && r.version == v.Version && r.state != "error"
 	r.mu.Unlock()
@@ -163,29 +172,50 @@ func (s *Service) accept(ctx context.Context, l net.Listener, cfg Config, signer
 			defer conn.Close()
 			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			defer stop()
-			ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+			tcpPeer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap().WithZone("")
+			wire, ip, ok := s.clientSource(conn, tcpPeer)
+			if !ok {
+				<-r.pending
+				return
+			}
+			release, ok := s.admitSSH(ip)
+			if !ok {
+				<-r.pending
+				return
+			}
 			handshake, cancel := context.WithTimeout(ctx, time.Minute)
 			_ = conn.SetDeadline(time.Now().Add(time.Minute))
-			var verified identity
+			var attempt authentication
 			var server *ssh.ServerConn
 			var channels <-chan ssh.NewChannel
 			var requests <-chan *ssh.Request
-			err := s.auth.RateLimit(handshake, "ssh-remote:"+ip, 600)
+			err := s.auth.RateLimit(handshake, "ssh-remote:"+ip.String(), 600)
 			if err == nil {
-				server, channels, requests, err = ssh.NewServerConn(conn, s.handshake(handshake, cfg, signer, ip, &verified))
+				server, channels, requests, err = ssh.NewServerConn(wire, s.handshake(handshake, cfg, signer, ip.String(), &attempt))
+			} else {
+				attempt.refuse(err)
 			}
 			cancel()
+			release()
 			<-r.pending
-			if err != nil || verified.ID <= 0 {
+			if err != nil || attempt.ID <= 0 {
 				if ctx.Err() == nil {
-					s.failedLogin(ctx, ip)
+					s.loginDenied(ctx, ip, tcpPeer, attempt, err)
 				}
 				return
 			}
 			_ = conn.SetDeadline(time.Time{})
 			defer server.Close()
-			p := s.newPeer(ctx, server, cfg, ip, verified)
+			p := s.newPeer(ctx, server, cfg, ip.String(), tcpPeer.String(), attempt.identity)
 			p.serve(channels, requests)
 		})
 	}
+}
+
+func (s *Service) loginDenied(ctx context.Context, ip, tcpPeer netip.Addr, a authentication, err error) {
+	reason, code := a.denial(err)
+	if reason != "" {
+		s.recordSSHFailure(ctx, ip, tcpPeer, reason)
+	}
+	s.failedLogin(ctx, ip.String(), tcpPeer.String(), code, reason)
 }

@@ -17,6 +17,7 @@ import (
 type peer struct {
 	identity
 	id, ip    string
+	tcpPeer   string
 	cfg       Config
 	s         *Service
 	conn      *ssh.ServerConn
@@ -34,9 +35,10 @@ type endReason string
 
 func (r endReason) Error() string { return string(r) }
 
-func (s *Service) newPeer(ctx context.Context, conn *ssh.ServerConn, cfg Config, ip string, verified identity) *peer {
+func (s *Service) newPeer(ctx context.Context, conn *ssh.ServerConn, cfg Config, ip, tcpPeer string, verified identity) *peer {
 	ctx, cancel := context.WithCancelCause(ctx)
-	p := &peer{identity: verified, id: uuid.NewString(), ip: ip, cfg: cfg, s: s, conn: conn, ctx: ctx, cancel: cancel, channels: make(chan struct{}, 32)}
+	p := &peer{identity: verified, id: uuid.NewString(), ip: ip, tcpPeer: tcpPeer,
+		cfg: cfg, s: s, conn: conn, ctx: ctx, cancel: cancel, channels: make(chan struct{}, 32)}
 	p.recheck = make(chan struct{}, 1)
 	p.touch()
 	return p
@@ -45,15 +47,19 @@ func (s *Service) newPeer(ctx context.Context, conn *ssh.ServerConn, cfg Config,
 func (p *peer) touch()                 { p.last.Store(time.Now().UnixNano()) }
 func (p *peer) close(reason endReason) { p.cancel(reason); _ = p.conn.Close() }
 
-func (s *Service) failedLogin(parent context.Context, ip string) {
+func (s *Service) failedLogin(parent context.Context, ip, tcpPeer, code, reason string) {
 	ctx, stop := context.WithTimeout(parent, 3*time.Second)
 	defer stop()
+	detail := "source=" + ip + " tcp_peer=" + tcpPeer
+	if reason != "" {
+		detail += " failure=" + reason
+	}
 	_ = s.auth.AuditEvent(ctx, "unknown", "ssh_gateway.login", "ssh", auth.AuditDetail{ActorType: "unknown", Outcome: "denied",
-		ResourceType: "gateway", ReasonCode: "authentication_failed", Context: "source=" + ip})
+		ResourceType: "gateway", ReasonCode: code, Context: detail})
 }
 
 func (p *peer) detail(t *Target, outcome, note string) auth.AuditDetail {
-	d := auth.UserAudit(p.ID, outcome, fmt.Sprintf("source=%s method=%s %s", p.ip, p.method, note))
+	d := auth.UserAudit(p.ID, outcome, fmt.Sprintf("source=%s tcp_peer=%s method=%s %s", p.ip, p.tcpPeer, p.method, note))
 	d.SessionID = p.id
 	d.PublicFingerprint = p.fingerprint
 	if cert := p.certificate; cert.id != 0 {

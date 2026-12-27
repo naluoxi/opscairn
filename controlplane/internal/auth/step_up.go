@@ -15,6 +15,9 @@ import (
 )
 
 const (
+	saveSSHProtection = "ssh_gateway.protection.update"
+	createSSHBan      = "ssh_gateway.ban.create"
+	releaseSSHBan     = "ssh_gateway.ban.release"
 	saveLoginSettings = "login_settings.update"
 	resetUserMFA      = "user.mfa.reset"
 	resetUserPassword = "user.password.reset"
@@ -40,6 +43,9 @@ var stepUpPolicies = map[string]stepUpPolicy{
 	"ssh_gateway.host_key.rotate": {},
 	"ssh_gateway.key.add":         {},
 	"ssh_gateway.key.revoke":      {},
+	saveSSHProtection:             {},
+	createSSHBan:                  {},
+	releaseSSHBan:                 {},
 	saveLoginSettings:             {recent: true},
 	resetUserMFA:                  {recent: true},
 	resetUserPassword:             {},
@@ -72,6 +78,17 @@ func PasswordResetScope(session string, target idgen.ID, replacement string) Ste
 
 func SSHListenerScope(session string, id idgen.ID, version, mode string) StepUpScope {
 	return actionScope("ssh_gateway.listen.policy", session, fmt.Sprint(id), version, mode)
+}
+
+func SSHProtectionScope(session, data string) StepUpScope {
+	return actionScope(saveSSHProtection, session, data)
+}
+
+func SSHBanScope(session, data string, release bool) StepUpScope {
+	if release {
+		return actionScope(releaseSSHBan, session, data)
+	}
+	return actionScope(createSSHBan, session, data)
 }
 
 func SSHKeyScope(session, name, fingerprint string) StepUpScope {
