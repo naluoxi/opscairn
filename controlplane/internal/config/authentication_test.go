@@ -58,15 +58,39 @@ func TestPasskeyConfigurationBoundaries(t *testing.T) {
 }
 
 func TestExternalLoginRequiresSecureAuthenticatedCookies(t *testing.T) {
-	for _, a := range []Auth{
-		{Passkey: Passkey{Enabled: true}},
-		{GitHub: GitHub{Enabled: true}},
-		{Disabled: true, CookieSecure: true, GitHub: GitHub{Enabled: true}},
-		{Disabled: true, CookieSecure: true, Passkey: Passkey{Enabled: true}},
+	const want = "Passkey 和 GitHub 登录需要真实认证及 auth.cookie_secure=true"
+	for name, valid := range map[string]Auth{
+		"Passkey": {
+			CookieSecure: true,
+			Passkey:      Passkey{Enabled: true, RPID: "example.com", Origins: []string{"https://panel.example.com"}},
+		},
+		"GitHub": {
+			CookieSecure: true,
+			GitHub: GitHub{
+				Enabled: true, ClientID: "test-client", ClientSecret: "test-secret",
+				CallbackURL: "https://panel.example.com/api/auth/github/callback",
+			},
+		},
 	} {
-		if err := a.ValidateExternalLogin(); err == nil {
-			t.Fatal("insecure or bypassed authentication accepted")
-		}
+		t.Run(name, func(t *testing.T) {
+			if err := valid.ValidateExternalLogin(); err != nil {
+				t.Fatalf("valid configuration rejected: %v", err)
+			}
+			t.Run("cookie_secure=false", func(t *testing.T) {
+				a := valid
+				a.CookieSecure = false
+				if err := a.ValidateExternalLogin(); err == nil || err.Error() != want {
+					t.Fatalf("got %v, want %q", err, want)
+				}
+			})
+			t.Run("disabled=true", func(t *testing.T) {
+				a := valid
+				a.Disabled = true
+				if err := a.ValidateExternalLogin(); err == nil || err.Error() != want {
+					t.Fatalf("got %v, want %q", err, want)
+				}
+			})
+		})
 	}
 	if err := (Auth{}).ValidateExternalLogin(); err != nil {
 		t.Fatalf("existing password-only configuration rejected: %v", err)
