@@ -131,6 +131,8 @@ export default {
   "ai.aiActivity.readZuiXinZhiBiao": "最新のメトリクスを読み取る",
   "ai.aiActivity.reviewing": "自動レビュー中",
   "ai.aiActivity.saveMemory": "メモリを保存",
+  "ai.aiActivity.listBackground": "バックグラウンドタスクを一覧表示",
+  "ai.aiActivity.unknownTool": "不明なツール",
   "ai.aiActivity.searchWangYe": "Web ページを検索",
   "ai.aiActivity.shangXiaWenYiYaSuo": "コンテキストを圧縮しました",
   "ai.aiActivity.siKaoZhong": "思考中",

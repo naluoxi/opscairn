@@ -394,7 +394,7 @@ try {
           await admin.locator('.el-radio-button').filter({ hasText: '全部' }).tap()
           await settle(admin)
         } else {
-          await admin.getByRole('button', { name: '查询', exact: true }).tap()
+          await admin.getByRole('button', { name: '刷新', exact: true }).tap()
           await settle(admin)
         }
         const row = admin.locator('.el-table tbody tr').first()
@@ -404,12 +404,15 @@ try {
         assert.equal(await previous.isDisabled(), true)
         assert.equal(await next.isEnabled(), true, 'real fixture must contain a second page')
         await next.tap()
-        await admin.getByText('第 2 页', { exact: true }).waitFor()
+        const pageControl = number => key === 'audit'
+          ? admin.locator('.audit-pagination .el-pager .is-active').filter({ hasText: new RegExp(`^\\s*${number}\\s*$`) })
+          : admin.getByText(`第 ${number} 页`, { exact: true })
+        await pageControl(2).waitFor()
         await settle(admin)
         assert.notEqual(await row.innerText(), first)
         await capture(admin, `390-${key}-page-two`, row)
         await previous.tap()
-        await admin.getByText('第 1 页', { exact: true }).waitFor()
+        await pageControl(1).waitFor()
         await settle(admin)
         assert.equal(await previous.isDisabled(), true)
         assert.equal(await row.innerText(), first, 'previous returns to original record page')
@@ -475,7 +478,7 @@ try {
       { key: 'alerts', path: '/alerts', endpoint: '/api/alerts/events', empty: { items: [], next_before_id: null }, text: '暂无进行中的告警' },
       { key: 'deliveries', path: '/settings/alerts', endpoint: '/api/alerts/deliveries', empty: { items: [] }, text: '暂无通知记录' },
       { key: 'users', path: '/users', endpoint: '/api/users', empty: [], text: '暂无用户' },
-      { key: 'audit', path: '/audit-logs', endpoint: '/api/audit-logs', empty: { items: [], next_cursor: '' }, text: '暂无审计记录' },
+      { key: 'audit', path: '/audit-logs', endpoint: '/api/audit-logs', empty: { items: [], page: 1, total: 0, snapshot: 'empty' }, text: '暂无审计记录' },
       { key: 'credentials', path: '/credentials', endpoint: '/api/credentials', empty: { enabled: true, credentials: [] }, text: '暂无凭据，创建后可在 SSH 连接中选择' },
       { key: 'databases', path: '/databases', endpoint: '/api/databases', empty: [], text: '暂无可访问的数据库连接' },
       { key: 'models', path: '/ai/models', endpoint: '/api/ai/models', empty: [], text: '尚未配置模型' },

@@ -314,6 +314,8 @@ export default {
   "ai.ai.executeStatusConnectionYiZhongDuan": "Execution status connection interrupted",
   "ai.ai.liuLanQiUnsupportedLiuShiXiangYing": "Browser does not support streaming responses",
   "ai.ai.xiangYingGuoDa": "Response too large",
+  "ai.aiActivity.listBackground": "List background tasks",
+  "ai.aiActivity.unknownTool": "Unknown tool",
   "ai.aiActivity.searchWangYe": "Search web",
   "ai.aiActivity.readWangYe": "Read webpage",
   "ai.aiActivity.queryExecuteConnection": "Query execution connection",

@@ -262,6 +262,15 @@ CREATE TRIGGER reject_gateway_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXE
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("revocation watcher failed to close connection")
 	}
+	// An unconfirmed dial above also wrote an open intent. Only the three
+	// established channels may have a corresponding close event.
+	waitTerminal(t, func() bool {
+		var pairs int
+		err := db.QueryRow(`SELECT count(DISTINCT opened.detail->>'operation_id') FROM audit_logs opened
+            JOIN audit_logs closed ON opened.detail->>'operation_id'=closed.detail->>'operation_id'
+            WHERE opened.action='gateway.open' AND closed.action='gateway.close'`).Scan(&pairs)
+		return err == nil && pairs == 3
+	})
 	database := dbworkspace.New(db, ids, vault, access, audit).WithGateway(paths)
 	password := "test-only"
 	databaseID, err := database.Save(ctx, admin, 0, dbworkspace.Input{

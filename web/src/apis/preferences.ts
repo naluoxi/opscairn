@@ -9,7 +9,12 @@ export interface AccountPreferences {
   version: string
 }
 
+export type AssetKind = 'hosts' | 'databases'
+
 export const preferencesApi = {
+  setAssetOrder: (kind: AssetKind, accountId: string, before: string[], after: string[]) => request<void>({
+    url: `/api/account/preferences/asset-order/${kind}`, method: 'PUT', data: { account_id: accountId, before, after },
+  }),
   setLocale: (locale: Locale, accountId: string, onlyIfUnset?: boolean) => request<{ locale: Locale }>({
     url: '/api/account/preferences/locale', method: 'PUT', data: { locale, account_id: accountId, only_if_unset: onlyIfUnset },
   }),

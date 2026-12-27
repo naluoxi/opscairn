@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
@@ -16,6 +17,21 @@ var (
 	ErrAuditUnavailable = errors.New("审计记录写入失败")
 	ErrAuditInvalid     = errors.New("审计事件无效")
 )
+
+type auditOperationKey struct{}
+
+// Audit operations are server-generated. Writers opt in explicitly so unrelated
+// events on the same context (e.g. credential changes) stay independent.
+func NewAuditOperation(prefix string) string { return prefix + ":" + uuid.NewString() }
+
+func WithAuditOperation(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, auditOperationKey{}, id)
+}
+
+func AuditOperation(ctx context.Context) string {
+	id, _ := ctx.Value(auditOperationKey{}).(string)
+	return id
+}
 
 type AuditRelatedResource struct {
 	ResourceType        string   `json:"resource_type"`
@@ -30,6 +46,7 @@ type AuditRelatedResource struct {
 // bodies, credential values, token hashes or driver errors into this structure.
 type AuditDetail struct {
 	Version                   int        `json:"version"`
+	OperationID               string     `json:"operation_id,omitempty"`
 	Outcome                   string     `json:"outcome"`
 	ReasonCode                string     `json:"reason_code,omitempty"`
 	ActorType                 string     `json:"actor_type,omitempty"`
@@ -85,6 +102,7 @@ type AuditDetail struct {
 	RelatedResources []AuditRelatedResource `json:"related_resources,omitempty"`
 }
 
+var auditOperation = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,47}:[A-Za-z0-9_-]{1,64}$`)
 var auditMode = regexp.MustCompile(`^[0-7]{4}$`)
 
 var auditRows = regexp.MustCompile(`^[0-9]{1,32}$`)
@@ -92,6 +110,9 @@ var auditRows = regexp.MustCompile(`^[0-9]{1,32}$`)
 var auditCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 func encodeAuditDetail(detail AuditDetail) ([]byte, error) {
+	if detail.OperationID != "" && !auditOperation.MatchString(detail.OperationID) {
+		return nil, ErrAuditInvalid
+	}
 	for _, mode := range []string{detail.Mode, detail.PreviousMode} {
 		if mode != "" && !auditMode.MatchString(mode) {
 			return nil, ErrAuditInvalid

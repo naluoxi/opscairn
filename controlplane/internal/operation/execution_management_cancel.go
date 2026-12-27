@@ -39,7 +39,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTIN
 	if status != "running" && status != "unknown" {
 		return true, nil
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.cancel.requested", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "management")); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.cancel.requested", fmt.Sprint(id), callAudit(ctx, actor.ID, "requested", "management")); err != nil {
 		return true, err
 	}
 	_, err = s.hub.ExchangeExecution(ctx, sealed.Binding.AgentID, execution.Request{Action: "manage_cancel", Instance: sealed.Binding.Instance, Session: sealed.Binding.RemoteID, Management: &execution.ManagementRequest{ID: fmt.Sprint(id)}})

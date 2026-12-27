@@ -176,27 +176,26 @@ func (s *Server) handlePersonalFiles(c *gin.Context) {
 	c.JSON(200, gin.H{"path": value, "entries": entries})
 }
 
-func (s *Server) personalIntent(c *gin.Context, action, value string) bool {
-	err := s.personalSpace.Record(c.Request.Context(), actorFrom(c), action+".requested", strconv.FormatInt(int64(actorFrom(c).ID), 10), value, "requested")
-	if err != nil {
+func (s *Server) personalIntent(c *gin.Context, action, value string) func(error) error {
+	actor := actorFrom(c)
+	target := strconv.FormatInt(int64(actor.ID), 10)
+	operationID := auth.NewAuditOperation("personal_space")
+	if err := s.personalSpace.Record(c.Request.Context(), actor, operationID, action+".requested", target, value, "requested"); err != nil {
 		personalError(c, err)
-		return false
+		return nil
 	}
-	return true
-}
-
-func (s *Server) personalResult(c *gin.Context, action, value string, operationErr error) error {
-	outcome := "succeeded"
-	if operationErr != nil {
-		outcome = "unknown"
+	return func(operationErr error) error {
+		outcome := "succeeded"
+		if operationErr != nil {
+			outcome = "unknown"
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancel()
+		if err := s.personalSpace.Record(ctx, actor, operationID, action+".result", target, value, outcome); err != nil {
+			return err
+		}
+		return operationErr
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
-	defer cancel()
-	err := s.personalSpace.Record(ctx, actorFrom(c), action+".result", strconv.FormatInt(int64(actorFrom(c).ID), 10), value, outcome)
-	if err != nil {
-		return err
-	}
-	return operationErr
 }
 
 func (s *Server) personalTransfer(c *gin.Context) func() {
@@ -260,11 +259,12 @@ func (s *Server) handlePersonalUpload(c *gin.Context) {
 	// A single upload can use the configured soft allowance, independently of
 	// the remote editor's 1 GiB limit. The Owner reserves concurrent web uploads.
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, capacity)
-	if !s.personalIntent(c, "upload", value) {
+	finish := s.personalIntent(c, "upload", value)
+	if finish == nil {
 		return
 	}
 	entry, err := s.personalSpace.Upload(c.Request.Context(), actorFrom(c), value, overwrite, c.Request.ContentLength, c.Request.Body)
-	err = s.personalResult(c, "upload", value, err)
+	err = finish(err)
 	if err != nil {
 		personalError(c, err)
 		return
@@ -285,12 +285,13 @@ func (s *Server) handlePersonalDownload(c *gin.Context) {
 		return
 	}
 	value := personalPath(c)
-	if !s.personalIntent(c, "download", value) {
+	finish := s.personalIntent(c, "download", value)
+	if finish == nil {
 		return
 	}
 	body, entry, err := s.personalSpace.Download(c.Request.Context(), actorFrom(c), value)
 	if err != nil {
-		personalError(c, s.personalResult(c, "download", value, err))
+		personalError(c, finish(err))
 		return
 	}
 	defer body.Close()
@@ -301,7 +302,7 @@ func (s *Server) handlePersonalDownload(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Status(200)
 	_, err = io.Copy(c.Writer, body)
-	_ = s.personalResult(c, "download", value, err)
+	_ = finish(err)
 }
 
 func (s *Server) handlePersonalMkdir(c *gin.Context) {
@@ -315,11 +316,12 @@ func (s *Server) handlePersonalMkdir(c *gin.Context) {
 		personalError(c, authz.ErrInvalid)
 		return
 	}
-	if !s.personalIntent(c, "mkdir", input.Path) {
+	finish := s.personalIntent(c, "mkdir", input.Path)
+	if finish == nil {
 		return
 	}
 	err := s.personalSpace.Mkdir(c.Request.Context(), actorFrom(c), input.Path)
-	if err = s.personalResult(c, "mkdir", input.Path, err); err != nil {
+	if err = finish(err); err != nil {
 		personalError(c, err)
 		return
 	}
@@ -331,11 +333,12 @@ func (s *Server) handlePersonalRemove(c *gin.Context) {
 		return
 	}
 	value := personalPath(c)
-	if !s.personalIntent(c, "remove", value) {
+	finish := s.personalIntent(c, "remove", value)
+	if finish == nil {
 		return
 	}
 	err := s.personalSpace.Remove(c.Request.Context(), actorFrom(c), value)
-	if err = s.personalResult(c, "remove", value, err); err != nil {
+	if err = finish(err); err != nil {
 		personalError(c, err)
 		return
 	}

@@ -34,11 +34,12 @@ func (s *Server) handleEndpointDelete(c *gin.Context) {
 		if !s.personalReady(c) {
 			return
 		}
-		if !s.personalIntent(c, "remove", endpoint.Path) {
+		finish := s.personalIntent(c, "remove", endpoint.Path)
+		if finish == nil {
 			return
 		}
 		err := s.removePersonalTree(ctx, c, endpoint.Path)
-		if err = s.personalResult(c, "remove", endpoint.Path, err); err != nil {
+		if err = finish(err); err != nil {
 			personalError(c, err)
 			return
 		}

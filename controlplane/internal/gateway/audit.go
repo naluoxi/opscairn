@@ -28,6 +28,7 @@ func ReportCredential(ctx context.Context, connection, credential idgen.ID, kind
 }
 
 func (s *Service) dialAudited(ctx context.Context, actor *auth.User, action, target string, p Path, detail *auth.AuditDetail, address string, port int) (net.Conn, error) {
+	detail.OperationID = auth.NewAuditOperation("gateway")
 	ctx, err := s.admissionAudit(ctx, actor, action, target, p, detail)
 	if err != nil {
 		return nil, err

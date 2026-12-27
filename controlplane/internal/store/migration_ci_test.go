@@ -742,3 +742,68 @@ func TestCIMigrationRetireMCPWeb(t *testing.T) {
 		t.Fatal("migration repeated on restart")
 	}
 }
+
+func TestCIMigrationUserAssetOrders(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 21))
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash) VALUES(1,'legacy','fixture');
+ INSERT INTO user_preferences(user_id,version) VALUES(1,7);
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_order_version CHECK(version < 21)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM pg_class WHERE relname='user_asset_orders'", 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_order_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM user_preferences WHERE user_id=1 AND version=7", 1)
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders", 0)
+	ciMustExec(t, db, "INSERT INTO user_asset_orders VALUES(1,'hosts','{3,2}'),(1,'databases','{2,3}')")
+	assertConstraintError(t, db, "23514", "INSERT INTO user_asset_orders VALUES(1,'invalid','{}')")
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders WHERE kind='hosts' AND asset_ids='{3,2}'", 1)
+	ciMustExec(t, db, "DELETE FROM users WHERE id=1")
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders", 0)
+}
+
+func TestCIMigrationAuditOperationHistory(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 22))
+	ciMustExec(t, db, `
+ INSERT INTO users(id,username,password_hash) VALUES(7,'legacy','fixture');
+ INSERT INTO ai_models(id,name,protocol,base_url,model,system_prompt,max_output_tokens,cache_mode,encrypted_key)
+ VALUES(10,'fixture','responses','','','',100,'default','x');
+ INSERT INTO ai_conversations(id,user_id,model_id,model_version,title) VALUES(11,7,10,1,'test');
+ INSERT INTO ai_turns(id,conversation_id,user_id,input,status) VALUES(12,11,7,'','completed');
+ INSERT INTO ai_tool_calls(id,turn_id,call_id,name,status,encrypted_arguments) VALUES(13,12,'call','test','completed','x');
+ INSERT INTO execution_operations(id,user_id,session_hash,conversation_id,tool_id,action,encrypted_request,request_sha256,
+ mode,policy_version,requires_approval,mandatory,reason,decision,status,expires_at)
+ VALUES(14,7,'test',11,13,'read_file','x','test','request',1,false,false,'','allowed','completed',now());
+ INSERT INTO audit_logs(id,actor,action,target,detail) VALUES
+ (1,'legacy','ai.tool.start','12','{"version":1,"outcome":"dispatched","actor_id":"7","context":"tool=13"}'),
+ (2,'legacy','execution.dispatched','14','{"version":1,"outcome":"dispatched","actor_id":"7"}'),
+ (3,'legacy','execution.completed','14','{"version":1,"outcome":"succeeded","actor_id":"7"}'),
+ (4,'legacy','ai.tool.finish','12','{"version":1,"outcome":"succeeded","actor_id":"7","context":"tool=13 status=completed"}'),
+ (5,'legacy','execution.output.read','14','{"version":1,"outcome":"requested","actor_id":"7"}');
+ CREATE TABLE original_audit AS SELECT * FROM audit_logs;
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_audit_version CHECK(version < 22)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected failed ledger write")
+	}
+	ciCount(t, db, `SELECT count(*) FROM pg_attribute WHERE attrelid='audit_logs'::regclass AND attname IN ('legacy_tool_id','operation_key','insert_xid')`, 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_audit_version")
+	ciMigrate(t, db, files)
+	ciMustExec(t, db, "DELETE FROM ai_tool_calls WHERE id=13")
+	ciCount(t, db, "SELECT count(DISTINCT operation_key) FROM audit_logs", 2)
+	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE operation_key='id:7/tool:13'", 4)
+	ciCount(t, db, `SELECT count(*) FROM audit_logs JOIN original_audit USING(id,actor,action,target,detail,created_at)`, 5)
+	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE insert_xid IS NULL", 5)
+	ciMustExec(t, db, "INSERT INTO audit_logs(id,actor,action) VALUES(6,'new','ai.tool.start')")
+	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE id=6 AND insert_xid::xid=xmin", 1)
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("repeated audit migration")
+	}
+}

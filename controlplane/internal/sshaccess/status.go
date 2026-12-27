@@ -70,6 +70,8 @@ FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id JOIN hosts h O
 	}
 	c.ID, c.HostID = id, host
 	snapshot := connectionAudit(actor, c, credentialID, credentialName, hostName)
+	sessionID := uuid.NewString()
+	snapshot.OperationID = "ssh.status:" + sessionID
 	if err := s.statusAudit(ctx, actor, snapshot, "requested"); err != nil {
 		return nil, errors.New("SSH 状态请求审计失败，未开始采集")
 	}
@@ -129,7 +131,6 @@ FROM ssh_connections c JOIN credentials k ON k.id=c.credential_id JOIN hosts h O
 		return nil, err
 	}
 
-	sessionID := uuid.NewString()
 	closer := &fileCloser{done: make(chan struct{}), client: client, stop: stop, remove: func() {
 		s.mu.Lock()
 		delete(s.active[id], sessionID)

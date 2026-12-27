@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "{name} ziehen oder mit den Pfeiltasten nach oben oder unten verschieben",
+  "common.assetOrder.failed": "Reihenfolge konnte nicht gespeichert werden",
+  "common.assetOrder.changed": "Die Liste wurde geändert und wird neu geladen. Versuche es noch einmal.",
+  "common.assetOrder.retry": "Aktualisiere die Liste und prüfe die Reihenfolge, bevor du es erneut versuchst.",
   "common.status.unknown": "Unbekannt",
   "common.capacityInput.eDuDanWei": "Quoteneinheit",
   "common.capacityInput.rongLiangEDu": "Kapazitätslimit",

@@ -1,4 +1,5 @@
-import { tr } from '@/i18n'
+import { tr, type MessageKey } from '@/i18n'
+import { registrationActions } from './registration'
 
 import type { AIExecutionProgress, AISegment, AIToolCall, AITurn } from '@/apis/ai'
 
@@ -15,6 +16,8 @@ export const activitySummaryTitleLimit = 60
 
 const toolNames: Record<string, string> = {
   asset_list: 'list_assets',
+  list_assets_inventory: 'list_assets',
+  list_background_executions: 'execution_list',
   asset_get_metrics: 'get_asset_metrics',
   asset_get_metric_history: 'get_asset_metric_history',
   database_list: 'list_databases',
@@ -37,7 +40,51 @@ const toolNames: Record<string, string> = {
 }
 
 export function canonicalToolName(name: string): string {
-  return toolNames[name] ?? name
+  return Object.prototype.hasOwnProperty.call(toolNames, name) ? toolNames[name]! : name
+}
+
+const toolActions: Record<string, [label: MessageKey, icon: string]> = {
+  ...registrationActions,
+  web_search: ['ai.aiActivity.searchWangYe', 'globe'],
+  web_fetch: ['ai.aiActivity.readWangYe', 'globe'],
+  list_execution_targets: ['ai.aiActivity.queryExecuteConnection', 'server'],
+  open_execution_session: ['ai.aiActivity.jianLiExecuteSession', 'terminal'],
+  execute_shell: ['ai.aiActivity.executeMingLing', 'terminal'],
+  read_file: ['ai.aiActivity.readFile', 'file'],
+  edit_file: ['ai.aiActivity.editFile', 'edit'],
+  personal_copy_file: ['ai.aiActivity.copyFile', 'file'],
+  personal_copy_list: ['ai.aiActivity.chaKanFileDirectory', 'folder'],
+  asset_request_private_input: ['ai.private.title', 'key'],
+  personal_request_access: ['ai.aiActivity.chooseGeRenSpaceFile', 'folder'],
+  personal_read_file: ['ai.aiActivity.readSuoXuanFile', 'file'],
+  memory_list: ['ai.aiActivity.queryMemory', 'search'],
+  memory_read: ['ai.aiActivity.readMemory', 'archive'],
+  memory_save: ['ai.aiActivity.saveMemory', 'archive'],
+  memory_delete: ['ai.aiActivity.deleteMemory', 'trash'],
+  asset_docker_read: ['ai.aiActivity.queryContainerStatus', 'server'],
+  asset_smart_read: ['ai.aiActivity.readCiPanHuanCun', 'server'],
+  asset_smart_history: ['ai.aiActivity.readCiPanLiShi', 'history'],
+  alert_get_context: ['ai.aiActivity.readAlertShangXiaWen', 'warning'],
+  execute_sql: ['ai.aiActivity.executeSql', 'database'],
+  query_sql: ['ai.aiActivity.zhiDuQuerySql', 'database'],
+  get_database_session_context: ['ai.aiActivity.readShiWuShangXiaWen', 'database'],
+  begin_transaction: ['ai.aiActivity.kaiShiShiWu', 'database'],
+  commit_transaction: ['ai.aiActivity.submitShiWu', 'database'],
+  rollback_transaction: ['ai.aiActivity.huiGunShiWu', 'database'],
+  close_execution_session: ['ai.aiActivity.guanBiSession', 'disconnect'],
+  execution_list: ['ai.aiActivity.listBackground', 'history'],
+  get_execution_status: ['ai.aiActivity.heDuiYuanExecuteResult', 'search'],
+  get_execution_output: ['ai.aiActivity.readExecuteOutput', 'terminal'],
+  cancel_execution: ['ai.aiActivity.tingZhiExecute', 'pause'],
+  list_assets: ['ai.aiActivity.queryAsset', 'server'],
+  get_asset_metrics: ['ai.aiActivity.readZuiXinZhiBiao', 'chart'],
+  get_asset_metric_history: ['ai.aiActivity.readLiShiZhiBiao', 'chart'],
+  list_databases: ['ai.aiActivity.queryDatabase', 'database'],
+  get_database_schema: ['ai.aiActivity.readDatabaseJieGou', 'database'],
+}
+
+export function toolAction(canonicalName: string) {
+  return Object.prototype.hasOwnProperty.call(toolActions, canonicalName) ? toolActions[canonicalName] : undefined
 }
 
 const toolStates: Record<string, string> = {

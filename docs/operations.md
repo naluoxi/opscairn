@@ -10,6 +10,14 @@ Run one Panel per database. Back up the deployment and stop the old Panel before
 
 Agents sample every three seconds. The Panel shows updates immediately and saves them every minute. Use `docker compose stop controlplane` and allow 45 seconds for pending writes. A forced stop can lose the current minute. During a database outage the Panel buffers up to five minutes of data. Restarting discards unsaved samples.
 
+## Audit log
+
+Administrators can review each operation in a single row. For example, preparing, dispatching, and completing a SQL statement appear together. AI and MCP calls also include approvals and execution events when a reliable ID links them. Open **Details** to see the original events in chronological order. Older events without a reliable ID and login attempts that never established a session stay separate.
+
+Time filters use the last event in each operation. Filtering by resource or action keeps the full timeline available. Pages share a snapshot. Select **Refresh** to see new events and updated results.
+
+When upgrading from database migration 021, the Panel applies 022 to generate audit grouping keys and an index. This locks and rewrites the audit table. Back up first and allow extra time and disk space for large logs. Later starts skip completed migrations. If the migration fails, the transaction rolls back. Fix the reported issue and restart the Panel to retry.
+
 ## Back up
 
 A complete backup has four parts:

@@ -344,6 +344,11 @@ func TestWebhookProbeUsesSavedVersionAndAuditedSingleAttempt(t *testing.T) {
 	if err := f.db.QueryRow("SELECT count(*),coalesce(string_agg(detail::text,' '),'') FROM audit_logs WHERE action LIKE 'alert.webhook.test.%'").Scan(&count, &auditText); err != nil || count != 4 {
 		t.Fatalf("probe audit intent/result pairs missing: %d %v", count, err)
 	}
+	if err := f.db.QueryRow(`SELECT count(*) FROM (SELECT detail->>'operation_id' FROM audit_logs
+        WHERE action LIKE 'alert.webhook.test.%' AND detail ? 'operation_id'
+        GROUP BY detail->>'operation_id' HAVING count(DISTINCT action)=2) pairs`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("probes of the same webhook should retain two independent pairs, got %d: %v", count, err)
+	}
 	for _, forbidden := range []string{secret, endpoint, "isolated-query-key", "untrusted-private-receiver-output"} {
 		if strings.Contains(auditText, forbidden) {
 			t.Fatal("probe audit exposed receiver data")

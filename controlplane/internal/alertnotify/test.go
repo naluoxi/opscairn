@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
@@ -43,7 +44,7 @@ func (s *Service) Test(ctx context.Context, actor *auth.User, expectedVersion id
 	if err != nil {
 		return TestResult{}, err
 	}
-	detail := auth.AuditDetail{ActorType: "user", ActorID: actor.ID, ResourceType: "system_setting", ResourceName: "告警 Webhook", Revision: version, Outcome: "requested"}
+	detail := auth.AuditDetail{OperationID: fmt.Sprintf("alert.webhook.test:%d", eventID), ActorType: "user", ActorID: actor.ID, ResourceType: "system_setting", ResourceName: "告警 Webhook", Revision: version, Outcome: "requested"}
 	if err := s.audit.AuditEventInTx(ctx, tx, username, "alert.webhook.test.requested", "alerts.webhook", detail); err != nil {
 		return TestResult{}, err
 	}

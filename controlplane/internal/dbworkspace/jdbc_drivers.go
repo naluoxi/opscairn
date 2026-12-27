@@ -131,6 +131,10 @@ func (s *Service) InstallAuthorizedJDBCDriver(ctx context.Context, actor *auth.U
 	}
 	defer tx.Rollback()
 	detail := auth.AuditDetail{ActorType: "user", ActorID: actor.ID, ResourceType: "system_setting", ResourceName: release.ID, Outcome: "requested"}
+	detail.OperationID = auth.AuditOperation(ctx)
+	if detail.OperationID == "" {
+		detail.OperationID = auth.NewAuditOperation("driver")
+	}
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "database.driver.install", release.ID, detail); err != nil {
 		return err
 	}

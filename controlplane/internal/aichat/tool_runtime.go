@@ -244,7 +244,14 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		return aitools.Outcome{}, err
 	}
 	// Parameters/results are intentionally excluded from the ordinary audit.
-	if err := s.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), auth.UserAudit(r.actor.ID, "dispatched", fmt.Sprintf("tool=%d", view.ID))); err != nil {
+	action, declared := aitools.BackendAction(r.toolVersion, call.Name)
+	start := auth.UserAudit(r.actor.ID, "dispatched", fmt.Sprintf("tool=%d", view.ID))
+	start.OperationID = fmt.Sprintf("tool:%d", view.ID)
+	if declared || isWebTool(call.Name) || aitools.IsRegistrationTool(call.Name) {
+		start.ExecutionLabel = call.Name
+	}
+	ctx := auth.WithAuditOperation(r.ctx, start.OperationID)
+	if err := s.audit.AuditEventInTx(ctx, tx, r.actor.Username, "ai.tool.start", fmt.Sprint(r.turn.ID), start); err != nil {
 		return aitools.Outcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -256,7 +263,6 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 	}
 	var outcome aitools.Outcome
 	var toolErr error
-	action, declared := aitools.BackendAction(r.toolVersion, call.Name)
 	if isWebTool(call.Name) {
 		if !r.webAvailable {
 			toolErr = errWebUnavailable
@@ -270,13 +276,13 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 			outcome, toolErr = web.execute(r.ctx, call)
 		}
 	} else if aitools.IsRegistrationTool(call.Name) {
-		outcome, toolErr = r.executeRegistration(call, view, emit)
+		outcome, toolErr = r.executeRegistration(ctx, call, view, emit)
 	} else if !declared || r.turn.Source != "user" && aitools.IsPersonalTool(call.Name) {
 		toolErr = aitools.ErrInvalid
 	} else if aitools.IsMemoryTool(r.toolVersion, call.Name) {
 		outcome, toolErr = r.executeMemoryTool(call, view)
 	} else if s.execution != nil && aitools.IsExecutionTool(r.toolVersion, call.Name) {
-		result, err := s.execution.Execute(r.ctx, r.actor, r.token, r.conversation, view.ID, action, call.Arguments, func(approval operation.ApprovalView) error {
+		result, err := s.execution.Execute(ctx, r.actor, r.token, r.conversation, view.ID, action, call.Arguments, func(approval operation.ApprovalView) error {
 			return emit(Event{Type: "approval", Approval: &approval})
 		})
 		toolErr = err
@@ -288,7 +294,7 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		dispatchCall := call
 		dispatchCall.Name = action
 		dispatchCall.SessionToken = r.token
-		outcome, toolErr = s.tools.Execute(r.ctx, r.actor, dispatchCall)
+		outcome, toolErr = s.tools.Execute(ctx, r.actor, dispatchCall)
 	}
 	if toolErr != nil {
 		failure := safeToolError(toolErr)
@@ -339,7 +345,11 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 	view.Result = outcome.Data
 	status := toolAuditStatus(view.Status, outcome.Stop, toolErr)
 	detail := auth.CompletionAudit(r.actor.ID, status, fmt.Sprintf("tool=%d status=%s", view.ID, status))
-	if err := s.audit.AuditEvent(r.ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), detail); err != nil {
+	detail.OperationID, detail.ExecutionLabel = start.OperationID, start.ExecutionLabel
+	if declared && aitools.IsExecutionTool(r.toolVersion, call.Name) {
+		operation.ApplyExecutionReceipt(&detail, outcome.Data)
+	}
+	if err := s.audit.AuditEvent(ctx, r.actor.Username, "ai.tool.finish", fmt.Sprint(r.turn.ID), detail); err != nil {
 		log.Printf("[ai] tool finish audit failed tool_id=%d turn_id=%d", view.ID, r.turn.ID)
 	}
 	finished := view

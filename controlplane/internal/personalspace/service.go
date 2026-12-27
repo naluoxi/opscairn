@@ -215,7 +215,7 @@ func (s *Service) OwnUsage(ctx context.Context, actor *auth.User) (Usage, error)
 	return usage, nil
 }
 
-func (s *Service) Record(ctx context.Context, actor *auth.User, action, target, path, outcome string) error {
+func (s *Service) Record(ctx context.Context, actor *auth.User, operationID, action, target, path, outcome string) error {
 	if actor == nil || actor.ID <= 0 {
 		return authz.ErrDenied
 	}
@@ -226,12 +226,12 @@ func (s *Service) Record(ctx context.Context, actor *auth.User, action, target, 
 		}
 	}
 	return s.auth.AuditEvent(ctx, actor.Username, "personal_space."+action, target, auth.AuditDetail{
-		ActorID: actor.ID, ActorType: "user", ResourceType: "user", ResourceName: name, UserName: name,
+		OperationID: operationID, ActorID: actor.ID, ActorType: "user", ResourceType: "user", ResourceName: name, UserName: name,
 		ResourceContext: "个人空间", Path: path, Outcome: outcome,
 	})
 }
 
-func (s *Service) recordMount(ctx context.Context, actor *auth.User, action string, host idgen.ID, agent, path, outcome, code string) error {
+func (s *Service) recordMount(ctx context.Context, actor *auth.User, mountID, action string, host idgen.ID, agent, path, outcome, code string) error {
 	name, err := s.inventory.HostName(ctx, host)
 	if err != nil {
 		return err
@@ -239,6 +239,9 @@ func (s *Service) recordMount(ctx context.Context, actor *auth.User, action stri
 	detail := auth.AuditDetail{
 		ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: name, HostName: name, AgentName: name,
 		HostID: host, AgentID: agent, Path: path, Outcome: outcome,
+	}
+	if action != "unmount.result" {
+		detail.OperationID = "personal_space:" + mountID
 	}
 	if outcome == "busy" {
 		detail.Outcome = "failed"
@@ -267,7 +270,8 @@ func (s *Service) Ensure(ctx context.Context, actor *auth.User, target idgen.ID)
 	if spaceowner.Code(err) != "not_found" {
 		return spaceowner.Space{}, err
 	}
-	if err := s.Record(ctx, actor, "create.requested", strconv.FormatInt(int64(target), 10), "", "requested"); err != nil {
+	operationID := auth.NewAuditOperation("personal_space")
+	if err := s.Record(ctx, actor, operationID, "create.requested", strconv.FormatInt(int64(target), 10), "", "requested"); err != nil {
 		return spaceowner.Space{}, err
 	}
 	space, err = s.owner.EnsureSpace(ctx, userKey(target), capacity)
@@ -277,7 +281,7 @@ func (s *Service) Ensure(ctx context.Context, actor *auth.User, target idgen.ID)
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if auditErr := s.Record(auditCtx, actor, "create.result", strconv.FormatInt(int64(target), 10), "", outcome); auditErr != nil {
+	if auditErr := s.Record(auditCtx, actor, operationID, "create.result", strconv.FormatInt(int64(target), 10), "", outcome); auditErr != nil {
 		return spaceowner.Space{}, auditErr
 	}
 	return space, err
@@ -348,7 +352,8 @@ func (s *Service) setCapacity(ctx context.Context, actor *auth.User, target idge
 	if override != nil && (*override < 256<<20 || *override > 16<<40) {
 		return View{}, authz.ErrInvalid
 	}
-	if err := s.Record(ctx, actor, "capacity.requested", strconv.FormatInt(int64(target), 10), "", "requested"); err != nil {
+	operationID := auth.NewAuditOperation("personal_space")
+	if err := s.Record(ctx, actor, operationID, "capacity.requested", strconv.FormatInt(int64(target), 10), "", "requested"); err != nil {
 		return View{}, err
 	}
 	defer func() {
@@ -358,7 +363,7 @@ func (s *Service) setCapacity(ctx context.Context, actor *auth.User, target idge
 		}
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if auditErr := s.Record(auditCtx, actor, "capacity.result", strconv.FormatInt(int64(target), 10), "", outcome); auditErr != nil {
+		if auditErr := s.Record(auditCtx, actor, operationID, "capacity.result", strconv.FormatInt(int64(target), 10), "", outcome); auditErr != nil {
 			err = errors.Join(err, auditErr)
 		}
 	}()

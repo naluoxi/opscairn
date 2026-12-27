@@ -218,6 +218,12 @@ INSERT INTO personal_spaces(user_id,capacity_bytes) VALUES (103,3221225472)`); e
 			t.Fatalf("missing %s audit: %d %v", action, count, err)
 		}
 	}
+	var invalid int
+	if err := db.QueryRow(`SELECT count(*) FROM (SELECT detail->>'operation_id' FROM audit_logs
+        WHERE action LIKE 'personal_space.capacity.%' AND target='102'
+        GROUP BY detail->>'operation_id' HAVING detail->>'operation_id' IS NULL OR count(*)<>2 OR count(DISTINCT action)<>2) unmatched`).Scan(&invalid); err != nil || invalid != 0 {
+		t.Fatalf("capacity changes were not paired per request: %d %v", invalid, err)
+	}
 	if _, err := db.Exec("UPDATE users SET enabled=false WHERE id IN (101,102)"); err != nil {
 		t.Fatal(err)
 	}

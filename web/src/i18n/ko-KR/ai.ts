@@ -131,6 +131,8 @@ export default {
   "ai.aiActivity.readZuiXinZhiBiao": "최신 지표 읽기",
   "ai.aiActivity.reviewing": "자동 검토 중",
   "ai.aiActivity.saveMemory": "메모리 저장",
+  "ai.aiActivity.listBackground": "백그라운드 작업 목록 보기",
+  "ai.aiActivity.unknownTool": "알 수 없는 도구",
   "ai.aiActivity.searchWangYe": "웹페이지 검색",
   "ai.aiActivity.shangXiaWenYiYaSuo": "컨텍스트가 압축되었습니다",
   "ai.aiActivity.siKaoZhong": "생각 중",

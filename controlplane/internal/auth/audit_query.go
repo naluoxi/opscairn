@@ -71,31 +71,9 @@ func auditFilterHash(filter AuditFilter) string {
 // the current enabled administrator, never a role supplied in a cursor.
 func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFilter) (AuditPage, error) {
 	page := AuditPage{Items: []AuditRecord{}}
-	if actor == nil || actor.ID <= 0 {
-		return page, ErrAuditDenied
-	}
-	var allowed bool
-	var asOf time.Time
-	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND enabled AND role='admin'),clock_timestamp()", actor.ID).Scan(&allowed, &asOf); err != nil {
-		return page, ErrAuditUnavailable
-	}
-	if !allowed {
-		return page, ErrAuditDenied
-	}
-	if filter.Limit == 0 {
-		filter.Limit = 50
-	}
-	if strings.ContainsRune(filter.Actor+filter.Action+filter.Target+filter.ResourceName, 0) {
-		return page, ErrAuditQuery
-	}
-	if filter.Source != "" && !slices.Contains(auditSourceCodes, filter.Source) {
-		return page, ErrAuditQuery
-	}
-	if !knownAuditResourceType(filter.ResourceType) || len(filter.ResourceName) > 256 {
-		return page, ErrAuditQuery
-	}
-	if filter.Limit < 1 || filter.Limit > 100 || len(filter.Actor) > 128 || len(filter.Action) > 128 || len(filter.Target) > 512 || len(filter.Cursor) > 2048 || (filter.Start != nil && filter.End != nil && filter.Start.After(*filter.End)) {
-		return page, ErrAuditQuery
+	asOf, err := s.validateAuditQuery(ctx, actor, &filter)
+	if err != nil {
+		return page, err
 	}
 	cursor := auditCursor{Version: 1, AsOf: asOf, Filter: auditFilterHash(filter)}
 	if filter.Cursor != "" {
@@ -106,38 +84,8 @@ func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFil
 	}
 	where := []string{"created_at<=$1"}
 	args := []any{cursor.AsOf}
-	add := func(clause string, value any) {
-		args = append(args, value)
-		where = append(where, clause+"$"+strconv.Itoa(len(args)))
-	}
-	if filter.Start != nil {
-		add("created_at>=", *filter.Start)
-	}
-	if filter.End != nil {
-		add("created_at<=", *filter.End)
-	}
-	if filter.Actor != "" {
-		add("actor=", filter.Actor)
-	}
-	if filter.Source != "" {
-		args = append(args, filter.Source+".")
-		where = append(where, "starts_with(action,$"+strconv.Itoa(len(args))+")")
-	}
-	if filter.Action != "" {
-		add("action=", filter.Action)
-	}
-	if filter.Target != "" {
-		add("target=", filter.Target)
-	}
-	if filter.ResourceType != "" {
-		add("COALESCE(detail->>'resource_type','unknown')=", filter.ResourceType)
-	}
-	if filter.ResourceName != "" {
-		pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(filter.ResourceName)
-		args = append(args, "%"+pattern+"%")
-		parameter := "$" + strconv.Itoa(len(args))
-		where = append(where, "(COALESCE(detail->>'resource_name','') ILIKE "+parameter+" OR COALESCE(detail->>'resource_context','') ILIKE "+parameter+")")
-	}
+	conditions, args := auditConditions(filter, args, false)
+	where = append(where, conditions...)
 	if filter.Cursor != "" {
 		args = append(args, cursor.Time, cursor.ID)
 		where = append(where, "(created_at,id)<($"+strconv.Itoa(len(args)-1)+",$"+strconv.Itoa(len(args))+")")
@@ -169,4 +117,97 @@ func (s *Service) AuditRecords(ctx context.Context, actor *User, filter AuditFil
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
 	return page, nil
+}
+
+func (s *Service) validateAuditQuery(ctx context.Context, actor *User, filter *AuditFilter) (time.Time, error) {
+	if actor == nil || actor.ID <= 0 {
+		return time.Time{}, ErrAuditDenied
+	}
+	var allowed bool
+	var asOf time.Time
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND enabled AND role='admin'),clock_timestamp()", actor.ID).Scan(&allowed, &asOf); err != nil {
+		return time.Time{}, ErrAuditUnavailable
+	}
+	if !allowed {
+		return time.Time{}, ErrAuditDenied
+	}
+	if filter.Limit == 0 {
+		filter.Limit = 50
+	}
+	if strings.ContainsRune(filter.Actor+filter.Action+filter.Target+filter.ResourceName, 0) {
+		return time.Time{}, ErrAuditQuery
+	}
+	if filter.Source != "" && !slices.Contains(auditSourceCodes, filter.Source) {
+		return time.Time{}, ErrAuditQuery
+	}
+	if !knownAuditResourceType(filter.ResourceType) || len(filter.ResourceName) > 256 {
+		return time.Time{}, ErrAuditQuery
+	}
+	if filter.Limit < 1 || filter.Limit > 100 || len(filter.Actor) > 128 || len(filter.Action) > 128 || len(filter.Target) > 512 || len(filter.Cursor) > 2048 || (filter.Start != nil && filter.End != nil && filter.Start.After(*filter.End)) {
+		return time.Time{}, ErrAuditQuery
+	}
+	return asOf, nil
+}
+
+// For operations a matching resource can be on a different event than the
+// selected action. Evaluate each field over the whole group, without cutting
+// off the events before the beginning of the selected time interval.
+func auditConditions(filter AuditFilter, args []any, grouped bool) ([]string, []any) {
+	var where []string
+	param := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
+	timeField := "created_at"
+	if grouped {
+		timeField = "max(created_at)"
+	}
+	if filter.Start != nil {
+		where = append(where, timeField+">="+param(*filter.Start))
+	}
+	if filter.End != nil {
+		where = append(where, timeField+"<="+param(*filter.End))
+	}
+	match := func(test string) {
+		if grouped {
+			test = "bool_or(" + test + ")"
+		}
+		where = append(where, test)
+	}
+	if filter.Actor != "" {
+		match("actor=" + param(filter.Actor))
+	}
+	if filter.Source != "" {
+		match("starts_with(action," + param(filter.Source+".") + ")")
+	}
+	if filter.Action != "" {
+		if grouped {
+			test := "action=ANY(" + param(auditEventActions(filter.Action)) + "::text[])"
+			if filter.Action == "ssh_gateway.session" {
+				test += " AND operation_key LIKE '%/ssh_gateway.session:%'"
+			}
+			if filter.Action == "files.transfer" {
+				test += " OR operation_key LIKE '%/transfer:%'"
+			}
+			match(test)
+		} else {
+			match("action=" + param(filter.Action))
+		}
+	}
+	if filter.Target != "" {
+		match("target=" + param(filter.Target))
+	}
+	var resource []string
+	if filter.ResourceType != "" {
+		resource = append(resource, "COALESCE(detail->>'resource_type','unknown')="+param(filter.ResourceType))
+	}
+	if filter.ResourceName != "" {
+		pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(filter.ResourceName)
+		parameter := param("%" + pattern + "%")
+		resource = append(resource, "(COALESCE(detail->>'resource_name','') ILIKE "+parameter+" OR COALESCE(detail->>'resource_context','') ILIKE "+parameter+")")
+	}
+	if len(resource) > 0 {
+		match(strings.Join(resource, " AND "))
+	}
+	return where, args
 }

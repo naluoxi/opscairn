@@ -1,7 +1,8 @@
+import { canonicalToolName, toolAction } from '@/ai/activity'
 import { locale, punctuation, tr } from '@/i18n'
 import { auditLabel, auditMessage } from '@/i18n/auditLabels'
 
-import type { AuditDetail, AuditLog } from '@/apis/audit'
+import type { AuditDetail, AuditLog, AuditStatus } from '@/apis/audit'
 
 const outcomes: Record<AuditDetail['outcome'], string> = {
   get requested() { return tr('audit.auditPresentation.yiRequest') },
@@ -27,10 +28,29 @@ function missingOutcome(action: string, detail: AuditDetail) {
   return !detail.actor_type && !detail.resource_type
 }
 
-export function auditOutcome(action: string, detail: AuditDetail) {
+export function auditOutcome(action: string, detail: AuditDetail, status?: AuditStatus) {
+  switch (status) {
+    case 'cancelled': return tr('common.security.cancelled')
+    case 'closed': return tr('audit.auditLogView.closed')
+    case 'partial': return tr('audit.auditLogView.partial')
+    case 'expired': return tr('audit.auditLogView.expired')
+    case 'committed': return tr('audit.auditPresentation.yiSubmit')
+    case 'rolled_back': return tr('audit.auditPresentation.yiHuiGun')
+    case 'pending': return tr('audit.auditLogView.pending')
+  }
   if (detail.change_kind === 'cancelled') return tr('common.security.cancelled')
-  if (missingOutcome(action, detail)) return ''
-  return Object.prototype.hasOwnProperty.call(outcomes, detail.outcome) ? outcomes[detail.outcome] : ''
+  const outcome = status ?? detail.outcome
+  if (outcome === 'unknown' && missingOutcome(action, detail)) return ''
+  return Object.prototype.hasOwnProperty.call(outcomes, outcome) ? outcomes[outcome] : ''
+}
+
+export function auditDuration(ms?: number) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return ''
+  if (ms < 1000) return `${ms} ms`
+  if (ms < 60_000) return `${(ms / 1000).toLocaleString(locale.value, { maximumFractionDigits: 3 })} s`
+  const pad = (value: number) => String(Math.floor(value) % 60).padStart(2, '0')
+  const hours = Math.floor(ms / 3_600_000)
+  return `${hours ? hours + ':' : ''}${pad(ms / 60_000)}:${pad(ms / 1000)}`
 }
 
 export function auditActor(item: AuditLog) {
@@ -71,7 +91,12 @@ export function auditAction(code: string, detail?: AuditDetail) {
     if (detail?.change_kind === 'resolved') return auditMessage('resolveAgentUpdate')
   }
   const label = auditLabel('actions', code)
-  if (!label) return auditMessage('unidentifiedAction')
+  if (!label) {
+    // Grouped actions have no phase suffix. Some families already use a
+    // neutral result label in the original event catalogue.
+    return auditLabel('operations', code) ?? auditLabel('actions', code + '.result')
+      ?? auditLabel('actions', code + '.completed') ?? auditMessage('unidentifiedAction')
+  }
   // The filter needs distinct phases. Rows already have a result column.
   if (!detail || missingOutcome(code, detail)) return label
   if (code === 'authz.denied') {
@@ -107,10 +132,40 @@ export function auditResourceName(detail: AuditDetail) {
     : name
 }
 
-export function auditSummary(detail: AuditDetail) {
+// Tool events use execution_label for the protocol name. Other events
+// (e.g. Agent upgrades) can use the same field for a human-readable reason.
+function auditToolName(detail: AuditDetail, action?: string) {
+  if (!detail.execution_label) return
+  if (action ? !/^(ai|mcp)\.tool(\.(start|finish))?$/.test(action) : detail.resource_type !== 'mcp_grant') return
+
+  const name = canonicalToolName(detail.execution_label)
+  // Use explicit operation labels when the shorter chat title needs context.
+  switch (name) {
+    case 'execute_shell': return tr('settings.mcp.shell')
+    case 'read_file': return tr('settings.mcp.filesRead')
+    case 'edit_file': return tr('audit.tools.editHostFile')
+    case 'get_execution_output': return tr('audit.tools.executionOutput')
+    case 'get_execution_status': return tr('audit.tools.executionStatus')
+    case 'asset_request_private_input': return tr('audit.tools.requestPrivateInput')
+    case 'asset_smart_read': return tr('audit.tools.smartRead')
+    case 'asset_smart_history': return tr('audit.tools.smartHistory')
+    case 'ssh_issue_certificate': return auditLabel('actions', 'ssh_gateway.certificate.issue')
+    case 'ssh_revoke_certificate': return auditLabel('actions', 'ssh_gateway.certificate.revoke')
+    case 'ssh_list_certificates': return tr('audit.tools.listSSHCertificates')
+  }
+  const entry = toolAction(name)
+  return entry ? tr(entry[0]) : tr('ai.aiActivity.unknownTool')
+}
+
+export function auditSummary(detail: AuditDetail, action?: string) {
+  if (action === 'files.transfer' || action === 'files.transfer.result') {
+    const counts = /^completed=(\d+) total=(\d+) skipped=(\d+)$/.exec(detail.context ?? '')
+    if (counts) return tr('audit.auditLogView.transferProgress', { completed: counts[1], total: counts[2], skipped: counts[3] })
+  }
   const reason = auditLabel('reasons', detail.reason_code ?? '')
   if (reason && detail.reason_code !== 'operation_failed') return reason
-  if (detail.resource_type === 'mcp_grant' && detail.execution_label) return detail.execution_label
+  const tool = auditToolName(detail, action)
+  if (tool) return tool
   if (detail.change_kind === 'credential_replaced') {
     return detail.previous_credential_name && detail.credential_name
       ? auditMessage('nameChanged', { previous: detail.previous_credential_name, current: detail.credential_name })
@@ -127,7 +182,7 @@ export function auditSummary(detail: AuditDetail) {
 
 // Business details use names captured when the event was written. Stable IDs
 // remain in technical details; never resolve a current name for a past event.
-export function auditBusinessDetails(item: AuditLog) {
+export function auditBusinessDetails(item: AuditLog & { status?: AuditStatus }) {
   const detail = item.detail
   const rows: Array<{ label: string; value: string; key?: string }> = [
     { label: tr('audit.auditPresentation.actions'), value: auditAction(item.action, detail) },
@@ -166,7 +221,9 @@ export function auditBusinessDetails(item: AuditLog) {
     add(tr('audit.auditPresentation.suoShuAsset'), detail.host_name)
   }
   if (detail.user_name && detail.resource_type !== 'user') add(tr('audit.auditPresentation.guanLianUser'), detail.user_name)
-  add(item.action.startsWith('mcp.') ? tr('audit.auditPresentation.mcpTool') : tr('audit.auditPresentation.guanLianExecute'), detail.execution_label)
+  const tool = auditToolName(detail, item.action)
+  if (tool) add(item.action.startsWith('mcp.') ? tr('audit.auditPresentation.mcpTool') : tr('audit.auditPresentation.aiTool'), tool)
+  else add(tr('audit.auditPresentation.guanLianExecute'), detail.execution_label)
   detail.related_resources?.forEach((resource, index) => {
     const permissionLabels: Record<string, string> = {
       visible: resource.resource_type === 'asset' ? tr('audit.auditPresentation.viewAsset')
@@ -195,8 +252,9 @@ export function auditBusinessDetails(item: AuditLog) {
       value: [resource.resource_name, change].filter(Boolean).join('\n'),
     })
   })
-  add(tr('audit.auditPresentation.result'), auditOutcome(item.action, detail))
-  add(tr('audit.auditPresentation.description'), auditSummary(detail))
+  add(tr('audit.auditPresentation.result'), auditOutcome(item.action, detail, item.status))
+  const summary = auditSummary(detail, item.action)
+  if (summary !== tool) add(tr('audit.auditPresentation.description'), summary)
   add(tr('audit.auditPresentation.fileLuJing'), detail.path)
   add(tr('audit.auditPresentation.xinLuJing'), detail.destination_path)
   add(tr('audit.auditPresentation.yuanSuoYouZheUid'), detail.previous_owner_uid?.toString())

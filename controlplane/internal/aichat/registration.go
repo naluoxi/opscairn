@@ -58,7 +58,7 @@ func registrationArguments(call aitools.Call) json.RawMessage {
 	return raw
 }
 
-func (r *Run) executeRegistration(call aitools.Call, view ToolView, emit func(Event) error) (aitools.Outcome, error) {
+func (r *Run) executeRegistration(ctx context.Context, call aitools.Call, view ToolView, emit func(Event) error) (aitools.Outcome, error) {
 	s := r.service
 	var outcome aitools.Outcome
 	if !r.canRegister || r.turn.Source != "user" || r.toolVersion != aitools.LatestExecutionVersion || s.registration == nil || s.execution == nil {
@@ -77,7 +77,7 @@ func (r *Run) executeRegistration(call aitools.Call, view ToolView, emit func(Ev
 	var err error
 	switch call.Name {
 	case aitools.DatabaseListDriversTool, aitools.CredentialListTool, aitools.CredentialGetPublicKeyTool:
-		outcome, err = s.registration.Execute(r.ctx, r.actor, call, access)
+		outcome, err = s.registration.Execute(ctx, r.actor, call, access)
 	default:
 		var preview operation.RegistrationPreview
 		var args map[string]json.RawMessage
@@ -103,7 +103,7 @@ func (r *Run) executeRegistration(call aitools.Call, view ToolView, emit func(Ev
 				preview.Algorithm = "ed25519"
 			}
 		}
-		result, execErr := s.execution.ExecuteRegistration(r.ctx, r.actor, r.token, r.conversation, view.ID, call.Name, preview, func(approval operation.ApprovalView) error {
+		result, execErr := s.execution.ExecuteRegistration(ctx, r.actor, r.token, r.conversation, view.ID, call.Name, preview, func(approval operation.ApprovalView) error {
 			return emit(Event{Type: "approval", Approval: &approval})
 		}, func(ctx context.Context, password string) (operation.ExecutionOutcome, error) {
 			if password != "" {

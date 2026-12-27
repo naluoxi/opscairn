@@ -32,6 +32,8 @@ import HostAlertSettings from '@/components/HostAlertSettings.vue'
 import { alertTime } from '@/alertPresentation'
 import AssetEditor from '@/components/AssetEditor.vue'
 import FormDialog from '@/components/FormDialog.vue'
+import AssetOrderHandle from '@/components/AssetOrderHandle.vue'
+import { useAssetOrder } from '@/composables/useAssetOrder'
 import CollectionState from '@/components/CollectionState.vue'
 import ResourceSelect from '@/components/ResourceSelect.vue'
 import { canDiscard, formError, requiredText, useDraft, validateAndFocus } from '@/utils/forms'
@@ -143,6 +145,10 @@ const filtered = computed(() => {
     )
   })
 })
+
+const { enabled: canOrder, saving: savingOrder, handleProps } = useAssetOrder(
+  'hosts', hosts, filtered, row => row.host_id, loading, refresh,
+)
 
 function count(id: string): number {
   const ids = descendants(id)
@@ -564,7 +570,7 @@ async function saveGrant() {
           >
             <template #prefix><AppIcon name="search" :size="16" /></template>
           </el-input>
-          <el-button :loading="loading" @click="refresh">
+          <el-button :loading="loading" :disabled="savingOrder" @click="refresh">
             <template #icon>
               <AppIcon name="refresh" :size="15" />
             </template>
@@ -579,9 +585,10 @@ async function saveGrant() {
             :empty-text="tr('assets.hostsView.currentFenZuZanWuKeJianAsset')"
             row-key="host_id"
           >
-            <el-table-column class-name="oc-mobile-primary" :label="tr('assets.hostsView.assetName')" min-width="215">
+            <el-table-column class-name="oc-mobile-primary" :label="tr('assets.hostsView.assetName')" :min-width="canOrder ? 235 : 215">
               <template #default="{ row }">
                 <div class="oc-cell-identity">
+                  <AssetOrderHandle v-if="canOrder" :name="row.name" v-bind="handleProps(row.host_id)" />
                   <HostIcon :icon-key="row.icon_key" framed />
                   <div class="asset-identity-text">
                     <span v-if="!canConnect(row)" class="asset-name">{{ row.name }}</span>

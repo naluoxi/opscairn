@@ -117,7 +117,9 @@ func (r *Run) generateTitle(ctx context.Context) error {
 	if model.MaxOutputTokens > 4096 {
 		model.MaxOutputTokens = 4096
 	}
-	if err := r.service.audit.AuditEvent(ctx, r.actor.Username, "ai.title.start", fmt.Sprint(r.conversation), auth.UserAudit(r.actor.ID, "requested", fmt.Sprintf("model=%d", model.ID))); err != nil {
+	event := auth.UserAudit(r.actor.ID, "requested", fmt.Sprintf("model=%d", model.ID))
+	event.OperationID = auth.NewAuditOperation("title")
+	if err := r.service.audit.AuditEvent(ctx, r.actor.Username, "ai.title.start", fmt.Sprint(r.conversation), event); err != nil {
 		return err
 	}
 	result, err := callProvider(ctx, r.service.client, model, nil, "User: "+trim(input, 512)+"\nAssistant: "+trim(output, 1024), func(Event) error { return nil })
@@ -146,7 +148,9 @@ func (r *Run) generateTitle(ctx context.Context) error {
 	if count == 0 {
 		return nil
 	}
-	if err := r.service.audit.AuditEventInTx(ctx, tx, r.actor.Username, "ai.title.finish", fmt.Sprint(r.conversation), auth.UserAudit(r.actor.ID, "succeeded", fmt.Sprintf("input_tokens=%d output_tokens=%d", result.usage.InputTokens, result.usage.OutputTokens))); err != nil {
+	event.Outcome = "succeeded"
+	event.Context = fmt.Sprintf("input_tokens=%d output_tokens=%d", result.usage.InputTokens, result.usage.OutputTokens)
+	if err := r.service.audit.AuditEventInTx(ctx, tx, r.actor.Username, "ai.title.finish", fmt.Sprint(r.conversation), event); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -11,6 +11,8 @@ import DatabaseEngineIcon from '@/components/DatabaseEngineIcon.vue'
 import AppDropdown from '@/components/AppDropdown.vue'
 import AppDropdownItem from '@/components/AppDropdownItem.vue'
 import FormDialog from '@/components/FormDialog.vue'
+import AssetOrderHandle from '@/components/AssetOrderHandle.vue'
+import { useAssetOrder } from '@/composables/useAssetOrder'
 import CollectionState from '@/components/CollectionState.vue'
 import { formError, requiredText, useDraft, validateAndFocus } from '@/utils/forms'
 import GatewaySelector from '@/components/GatewaySelector.vue'
@@ -81,6 +83,10 @@ const filtered = computed(() =>
       .includes(search.value.toLowerCase()),
   ),
 )
+const { enabled: canOrder, saving: savingOrder, handleProps } = useAssetOrder(
+  'databases', items, filtered, row => row.id, loading, load,
+)
+
 const form = reactive<DatabaseInput>({
   gateway: directPath(),
   name: '',
@@ -358,7 +364,7 @@ onBeforeUnmount(() => {
           <template #prefix><AppIcon name="search" :size="16" /></template>
         </el-input>
         <span class="oc-count">{{ !loading && !failed ? tr('database.databasesView.geConnection', { count: filtered.length }) : '' }}</span>
-        <el-button :loading="loading" @click="load">{{ tr('database.databasesView.refresh') }}</el-button>
+        <el-button :loading="loading" :disabled="savingOrder" @click="load">{{ tr('database.databasesView.refresh') }}</el-button>
       </div>
       <CollectionState :loading="loading" :error="failed ? tr('database.databasesView.databaseConnectionLoadFailed') : ''" :count="filtered.length" :searching="!!search" :empty-text="tr('database.databasesView.zanWuKeFangWenDeDatabaseConnection')" @retry="load" @clear="search = ''">
         <el-table class="oc-list-surface"
@@ -368,9 +374,10 @@ onBeforeUnmount(() => {
           row-key="id"
           :empty-text="tr('database.databasesView.zanWuKeFangWenDeDatabaseConnection')"
         >
-          <el-table-column class-name="oc-mobile-primary" prop="name" :label="tr('database.databasesView.connectionName')" min-width="170">
+          <el-table-column class-name="oc-mobile-primary" prop="name" :label="tr('database.databasesView.connectionName')" :min-width="canOrder ? 190 : 170">
             <template #default="{ row }">
               <div class="oc-cell-identity">
+                <AssetOrderHandle v-if="canOrder" :name="row.name" v-bind="handleProps(row.id)" />
                 <DatabaseEngineIcon :engine="row.engine" />
                 <span class="database-row-name" :title="row.name">{{ row.name }}</span>
               </div>

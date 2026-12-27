@@ -3,7 +3,7 @@ import type { AlertEvent } from '@/apis/alerts'
 import type { DockerAction, DockerContainer } from '@/apis/docker'
 import type { HistoryPoint, NetworkStats } from '@/apis/monitoring'
 import type { Host, HostMetric } from '@/apis/types'
-import { copy, json, missing, problem, unavailable, type DemoRequest } from './http'
+import { copy, json, missing, problem, unavailable, unchanged, type DemoRequest } from './http'
 import { bookshopCampaign, reportCutoff } from './database'
 import { demoNetworkCounters, demoNetworkInterval, demoNetworkRates, demoStartedAt, lastStagingSample } from './traffic'
 import { demoProductVersion } from './version'
@@ -296,9 +296,23 @@ function alerts(): AlertEvent[] {
   }]
 }
 
+let hostOrder: string[] = assets.map(asset => asset.id)
+
 export function hostRequest({ url, method, body, signal }: DemoRequest): Response | undefined {
+  if (method === 'PUT' && url.pathname === '/api/account/preferences/asset-order/hosts') {
+    const { before, after } = body
+    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== hostOrder.length ||
+      after.length !== hostOrder.length || hostOrder.some((id, i) => id !== before[i] || !after.includes(id))) {
+      return problem('preferences_changed', 409)
+    }
+    hostOrder = after
+    return unchanged()
+  }
   if (method === 'GET') {
-    if (url.pathname === '/api/hosts') return json(hosts())
+    if (url.pathname === '/api/hosts') {
+      const list = hosts()
+      return json(list.sort((a, b) => hostOrder.indexOf(a.host_id) - hostOrder.indexOf(b.host_id)))
+    }
     if (url.pathname === '/api/asset-groups') return json(groups())
     if (url.pathname === '/api/alerts/active-hosts') {
       return json([...new Set(alerts().filter(item => item.incident_state === 'active').map(item => item.host_id))])

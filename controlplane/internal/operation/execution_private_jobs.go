@@ -2,6 +2,7 @@ package operation
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,16 +177,13 @@ func (s *ExecutionService) retainedPrivateShellOutput(ctx context.Context, actor
 		return ExecutionOutcome{}, err
 	}
 	defer tx.Rollback()
-	changed, err := tx.ExecContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
-WHERE id=$1 AND user_id=$4 AND status='unknown'`, id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), protected), actor.ID)
-	if err != nil {
+	var tool idgen.ID
+	err = tx.QueryRowContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
+WHERE id=$1 AND user_id=$4 AND status='unknown' RETURNING COALESCE(tool_id,0)`, id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), protected), actor.ID).Scan(&tool)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ExecutionOutcome{}, err
 	}
-	count, err := changed.RowsAffected()
-	if err != nil {
-		return ExecutionOutcome{}, err
-	}
-	if count != 1 {
+	if errors.Is(err, sql.ErrNoRows) {
 		// Another authorized reader may have persisted the same terminal receipt.
 		// Return that newer fact instead of overwriting it with this older poll.
 		var current []byte
@@ -200,7 +198,8 @@ WHERE id=$1 AND user_id=$4 AND status='unknown'`, id, status, s.vault.Seal("exec
 		return ExecutionOutcome{Data: sealed.ResultVersion.project(latest, true), Refs: []ResourceRef{sealed.Binding.Resource},
 			Failed: status == "failed" || status == "cancelled" || status == "unknown", Stop: status == "unknown"}, nil
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_private_result")); err != nil {
+	detail := BindExecutionAudit(auth.CompletionAudit(actor.ID, status, "retained_private_result"), id, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), detail); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {

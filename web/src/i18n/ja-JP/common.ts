@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "ドラッグまたは上下の矢印キーで「{name}」を移動",
+  "common.assetOrder.failed": "順序を保存できませんでした",
+  "common.assetOrder.changed": "リストが変更されたため再読み込みしています。もう一度お試しください。",
+  "common.assetOrder.retry": "リストを更新し、順序を確認してからもう一度お試しください。",
   "common.status.unknown": "不明",
   "common.capacityInput.eDuDanWei": "クォータ単位",
   "common.capacityInput.rongLiangEDu": "容量クォータ",

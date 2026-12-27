@@ -92,7 +92,7 @@ func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, to
 		item.Close()
 		return nil, err
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), auth.UserAudit(actor.ID, "requested", fmt.Sprint(connection))); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.open", fmt.Sprint(item.ID), executionRequestAudit(ctx, actor, c, fmt.Sprint(connection))); err != nil {
 		return fail(err)
 	}
 	if grant != nil && !s.validConnection(ctx, actor, c) {
@@ -192,7 +192,7 @@ func (s *ExecutionSession) apply(ctx context.Context, actor *auth.User, action, 
 			return result, revision, state, err
 		}
 	}
-	if err := s.service.audit.AuditEvent(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+	if err := s.service.audit.AuditEvent(ctx, actor.Username, "database.execution."+action, fmt.Sprint(s.ID), executionRequestAudit(ctx, actor, s.connection, "")); err != nil {
 		return result, 0, "", err
 	}
 	if action != "rollback" {

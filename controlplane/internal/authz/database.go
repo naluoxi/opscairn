@@ -19,7 +19,7 @@ const (
 	DatabaseReadWrite DatabaseAccess = "read_write"
 )
 
-const databaseAccess = `SELECT CASE WHEN u.role='admin' OR g.execute_sql THEN 'read_write'
+const databaseAccess = `SELECT c.id, CASE WHEN u.role='admin' OR g.execute_sql THEN 'read_write'
         WHEN g.user_id IS NOT NULL AND c.engine<>'oracle' THEN 'read_only' ELSE 'none' END AS access_level
         FROM users u CROSS JOIN database_connections c
         LEFT JOIN database_grants g ON g.user_id=u.id AND g.connection_id=c.id
@@ -48,7 +48,7 @@ func (s *Service) DatabaseAccess(ctx context.Context, user *auth.User, connectio
 		return DatabaseNone, nil
 	}
 	var level DatabaseAccess
-	err := s.db.QueryRowContext(ctx, databaseAccess+` AND c.id=$2`, user.ID, connection).Scan(&level)
+	err := s.db.QueryRowContext(ctx, `SELECT access_level FROM (`+databaseAccess+` AND c.id=$2) AS available`, user.ID, connection).Scan(&level)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DatabaseNone, nil
 	}

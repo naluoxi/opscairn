@@ -1,7 +1,7 @@
 // At this width the host table scrolls horizontally but has not switched to cards.
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
-import { canvasFixture } from './appearance-media-fixtures.mjs'
+import { canvasFixture, decodedPixels } from './appearance-media-fixtures.mjs'
 
 const { chromium } = await import(process.env.OPSCAIRN_PLAYWRIGHT_MODULE ?? 'playwright')
 const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } })
@@ -100,7 +100,49 @@ try {
       assert.ok(actual.equals(uncovered), 'scrolling cell shows through fixed actions')
     }
   }
-  console.log('Passed 1060px English wallpaper host table scrolling and hovered fixed actions, plus solid language menu at all three masks')
+  // A transformed ancestor makes a fixed background cover its cell instead of
+  // the viewport. Check the paint while a neighbour is displaced, before drop.
+  appearance.page_mask_opacity = 50
+  fixtures['/api/hosts'] = Array.from({ length: 5 }, (_, i) => ({
+    ...fixtures['/api/hosts'][0], host_id: String(i + 1), name: `Host ${i + 1}`,
+  }))
+  fixtures['/api/databases'] = fixtures['/api/hosts'].map(({ host_id, name }) => ({
+    id: host_id, name, engine: 'postgres', database: 'sample', address: 'example.test', port: 5432, username: 'reader',
+  }))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (const path of ['/assets', '/databases']) {
+    await page.goto(new URL(path, assetsUrl).href)
+    const table = page.locator('html.personal-page-wallpaper .el-table')
+    const handles = table.locator('.asset-order-handle')
+    const neighbour = table.locator('tbody tr').nth(1)
+    const actions = neighbour.locator('.el-table-fixed-column--right')
+    await handles.last().waitFor()
+    await page.mouse.move(0, 0)
+    const target = await table.locator('tbody tr').first().locator('.el-table-fixed-column--right').boundingBox()
+    const start = await handles.first().boundingBox()
+    const end = await handles.last().boundingBox()
+    await neighbour.evaluate(row => row.addEventListener('transitionrun', event => {
+      if (event.target === row) row.dataset.moving = 'true'
+    }))
+    await page.mouse.move(start.x + 10, start.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(end.x + 10, end.y + 10)
+    await table.locator('tr[data-moving]').waitFor({ timeout: 2000 })
+    await neighbour.evaluate(row => Promise.all(row.getAnimations().map(animation => animation.finished)))
+    const moved = await actions.boundingBox()
+    assert.equal(moved.y, target.y, 'the sticky cell moves into the first slot')
+    assert.equal(moved.x, target.x)
+    // Read both sides of the seam in a single frame. Allow for gradient dithering.
+    const strip = await page.screenshot({
+      clip: { x: Math.round(moved.x) - 40, y: Math.round(moved.y) + 4, width: 80, height: 4 },
+    })
+    const { pixels: [left, right] } = await decodedPixels(page, strip, 'image/png')
+    assert.ok(left.every((v, i) => Math.abs(v - right[i]) <= 2), `${path} wallpaper seam during drag`)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await table.locator('.oc-reordering').waitFor({ state: 'detached' })
+  }
+  console.log('Passed wallpaper scrolling, sticky actions during drag, hover and language menu checks')
 } finally {
   await browser?.close()
   await server.close()

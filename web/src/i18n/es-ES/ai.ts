@@ -131,6 +131,8 @@ export default {
   "ai.aiActivity.readZuiXinZhiBiao": "Leer métricas más recientes",
   "ai.aiActivity.reviewing": "Revisión automática en curso",
   "ai.aiActivity.saveMemory": "Guardar memoria",
+  "ai.aiActivity.listBackground": "Ver tareas en segundo plano",
+  "ai.aiActivity.unknownTool": "Herramienta desconocida",
   "ai.aiActivity.searchWangYe": "Buscar en la web",
   "ai.aiActivity.shangXiaWenYiYaSuo": "Contexto comprimido",
   "ai.aiActivity.siKaoZhong": "Pensando",

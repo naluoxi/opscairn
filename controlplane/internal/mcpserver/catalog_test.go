@@ -8,6 +8,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
+	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
 func TestExplicitExternalCatalog(t *testing.T) {
@@ -107,7 +108,7 @@ func TestExecutionAudit(t *testing.T) {
 		{`{"execution_id":"72","status":"unknown","session":{"id":"98"}}`, "unknown", ""},
 	} {
 		detail := auth.AuditDetail{Outcome: "succeeded"}
-		executionAudit(&detail, json.RawMessage(check.raw))
+		operation.ApplyExecutionReceipt(&detail, json.RawMessage(check.raw))
 		if detail.ExecutionID != 72 || detail.SessionID != "98" || detail.Outcome != check.outcome || detail.ChangeKind != check.change {
 			t.Fatalf("incorrect audit receipt %v", detail)
 		}

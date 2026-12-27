@@ -119,12 +119,13 @@ func (s *Server) handleDocker(c *gin.Context) {
 		userError(c, authz.ErrNotFound)
 		return
 	}
+	operationID := auth.NewAuditOperation("docker")
 	record := func(phase, outcome, code string) error {
 		// Do not include log text, Engine errors, inspect payloads, env or secrets.
 		detail, _ := json.Marshal(map[string]string{"container_id": request.ID, "code": code})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		audit := auth.AuditDetail{Outcome: outcome, ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)}
+		audit := auth.AuditDetail{OperationID: operationID, Outcome: outcome, ActorID: actor.ID, ActorType: "user", ResourceType: "asset", ResourceName: hostName, HostID: host, HostName: hostName, Context: string(detail)}
 		if code == "agent_updating" {
 			audit.ReasonCode = code
 		}

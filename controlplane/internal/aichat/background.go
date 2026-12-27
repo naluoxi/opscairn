@@ -88,20 +88,18 @@ func (s *Service) persistExecutionNotification(ctx context.Context, event backgr
 		return false, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status)
+	var tool idgen.ID
+	err = tx.QueryRowContext(ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status)
 SELECT $1,c.id,c.user_id,'pending' FROM ai_conversations c JOIN execution_operations o
 ON o.id=$1 AND o.conversation_id=c.id AND o.user_id=c.user_id
 WHERE c.id=$2 AND c.user_id=$3 AND c.execution_auto_resume AND NOT c.archived AND o.stop_requested_by<>'user'
 ON CONFLICT(execution_id) DO UPDATE SET status='pending'
-WHERE ai_execution_notifications.status='waiting'`, view.ExecutionID, conversation, actor.ID)
-	if err != nil {
+WHERE ai_execution_notifications.status='waiting'
+RETURNING (SELECT COALESCE(tool_id,0) FROM execution_operations WHERE id=$1)`, view.ExecutionID, conversation, actor.ID).Scan(&tool)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if count == 0 {
+	if errors.Is(err, sql.ErrNoRows) {
 		var pending bool
 		err := tx.QueryRowContext(ctx, `SELECT n.status='pending' AND c.execution_auto_resume AND NOT c.archived
 FROM ai_execution_notifications n JOIN ai_conversations c ON c.id=n.conversation_id
@@ -113,8 +111,11 @@ AND NOT EXISTS (SELECT 1 FROM execution_operations o WHERE o.id=n.execution_id A
 		if err != nil {
 			return false, err
 		}
-	} else if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.execution.notification", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("execution=%d", view.ExecutionID))); err != nil {
-		return false, err
+	} else {
+		detail := auth.UserAudit(actor.ID, "succeeded", fmt.Sprintf("execution=%d", view.ExecutionID))
+		if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.execution.notification", fmt.Sprint(conversation), operation.BindExecutionAudit(detail, view.ExecutionID, tool)); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
@@ -324,18 +325,19 @@ func (r *Run) acknowledgeExecutionResult(raw json.RawMessage) error {
 		return err
 	}
 	defer tx.Rollback()
-	updated, err := tx.ExecContext(r.ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status,turn_id)
+	var tool idgen.ID
+	err = tx.QueryRowContext(r.ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status,turn_id)
 SELECT id,conversation_id,user_id,'delivered',$4 FROM execution_operations
 WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action='execute_shell' AND status=$5
 ON CONFLICT(execution_id) DO UPDATE SET status='delivered',turn_id=EXCLUDED.turn_id
-WHERE ai_execution_notifications.status IN ('waiting','pending')`, result.ExecutionID, r.conversation, r.actor.ID, r.turn.ID, result.Status)
-	if err != nil {
+WHERE ai_execution_notifications.status IN ('waiting','pending')
+RETURNING (SELECT COALESCE(tool_id,0) FROM execution_operations WHERE id=$1)`, result.ExecutionID, r.conversation, r.actor.ID, r.turn.ID, result.Status).Scan(&tool)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if count, err := updated.RowsAffected(); err != nil {
-		return err
-	} else if count > 0 {
-		if err := r.service.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.execution.result_consumed", fmt.Sprint(r.conversation), auth.UserAudit(r.actor.ID, "succeeded", fmt.Sprintf("execution=%d turn=%d", result.ExecutionID, r.turn.ID))); err != nil {
+	if err == nil {
+		detail := auth.UserAudit(r.actor.ID, "succeeded", fmt.Sprintf("execution=%d turn=%d", result.ExecutionID, r.turn.ID))
+		if err := r.service.audit.AuditEventInTx(r.ctx, tx, r.actor.Username, "ai.execution.result_consumed", fmt.Sprint(r.conversation), operation.BindExecutionAudit(detail, result.ExecutionID, tool)); err != nil {
 			return err
 		}
 	}

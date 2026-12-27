@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "拖动或按上下方向键调整「{name}」的顺序",
+  "common.assetOrder.failed": "无法保存顺序",
+  "common.assetOrder.changed": "列表已变化，正在重新加载。请重试。",
+  "common.assetOrder.retry": "请刷新列表，确认顺序后重试。",
   "common.status.unknown": "未知",
   "common.metricChart.historyFor": "{series}历史曲线",
   "common.languagePicker.simplifiedChinese": "简体中文",

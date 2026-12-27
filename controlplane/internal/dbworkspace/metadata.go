@@ -83,7 +83,9 @@ func (s *Service) metadata(ctx context.Context, actor *auth.User, token string, 
 		return Result{}, err
 	}
 	defer release()
-	if err := s.audit.AuditEvent(ctx, actor.Username, "database.metadata."+kind, fmt.Sprint(id), connectionAudit(actor, c, "requested")); err != nil {
+	detail := connectionAudit(actor, c, "requested")
+	detail.OperationID = auth.AuditOperation(ctx)
+	if err := s.audit.AuditEvent(ctx, actor.Username, "database.metadata."+kind, fmt.Sprint(id), detail); err != nil {
 		return Result{}, err
 	}
 	if c.JDBCDriverID != "" {

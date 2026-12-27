@@ -33,6 +33,7 @@ type invocation struct {
 func (c *invocation) audit(outcome string, refs []aitools.Ref) auth.AuditDetail {
 	g := c.grant
 	detail := auth.UserAudit(g.Actor.ID, outcome, fmt.Sprintf("client_id=%s grant_id=%d work_id=%d call_id=%d duration_ms=%d", g.ClientID, g.ID, c.work, c.id, time.Since(c.started).Milliseconds()))
+	detail.OperationID = fmt.Sprintf("exec:%d", c.id)
 	detail.ResourceType, detail.ResourceName, detail.ExecutionLabel = "mcp_grant", g.ClientName, c.name
 	for _, ref := range refs {
 		switch ref.Kind {
@@ -101,7 +102,7 @@ func (s *Server) finish(ctx context.Context, c invocation, out aitools.Outcome, 
 	}
 	detail := c.audit(status, out.Refs)
 	if c.direct {
-		executionAudit(&detail, out.Data)
+		operation.ApplyExecutionReceipt(&detail, out.Data)
 	}
 	if err = s.audit.AuditEventInTx(ctx, tx, c.grant.Actor.Username, "mcp.tool.finish", fmt.Sprint(c.grant.ID), detail); err != nil {
 		return err
@@ -136,6 +137,7 @@ func (s *Server) invoke(ctx context.Context, g oauth.Grant, t tool, raw json.Raw
 	if err != nil {
 		return t.toolError(err)
 	}
+	ctx = auth.WithAuditOperation(ctx, fmt.Sprintf("exec:%d", c.id))
 	check := func(ctx context.Context) error { return s.check(ctx, g, c.name) }
 	scoped := s.registry.Scoped(g, check)
 	call := aitools.Call{ID: strconv.FormatInt(int64(c.id), 10), Name: t.action, Arguments: args}

@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { locale, tr } from '@/i18n'
 import { useListTable } from '@/composables/useListTable'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { auditApi, type AuditFilters, type AuditLog, type AuditOptions } from '@/apis/audit'
-import { auditAction, auditActor, auditBusinessDetails, auditOutcome, auditResourceName, auditResourceType, auditSummary } from '@/auditPresentation'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
+import { auditApi, type AuditFilters, type AuditOperation, type AuditOptions } from '@/apis/audit'
+import { auditAction, auditActor, auditBusinessDetails, auditDuration, auditOutcome, auditResourceName, auditResourceType, auditSummary } from '@/auditPresentation'
 import { useAuth } from '@/stores/auth'
+import { useMediaQuery } from '@/utils/viewport'
 import ResourceSelect from '@/components/ResourceSelect.vue'
 import CollectionState from '@/components/CollectionState.vue'
+import AuditTimeline from '@/components/AuditTimeline.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 useListTable('listTable')
 
 const { user } = useAuth()
 const storageKey = `opscairn:audit-filters:${user.value?.id}`
 const filterKeys = ['actor', 'source', 'action', 'resource_type', 'resource_name', 'start', 'end'] as const
+const pageSizes = [20, 50, 100]
+// On small desktops the fixed action column would cover the result.
+// Mobile uses the standard stacked cards and keeps every field label.
+const compact = useMediaQuery('(min-width: 1025px) and (max-width: 1385px)')
 const initial = restore()
 const draft = reactive({
   actor: initial?.filters.actor ?? '',
@@ -24,17 +31,18 @@ const draft = reactive({
 const options = ref<AuditOptions>({ sources: [], actions: [], resource_types: [] })
 const optionsFailed = ref(false)
 const optionsLoading = ref(false)
-const technical = ref<string[]>([])
 const dates = ref<[Date, Date] | null>(initial?.filters.start && initial.filters.end
   ? [new Date(initial.filters.start), new Date(initial.filters.end)] : null)
 const filters = ref<AuditFilters>(initial?.filters ?? {})
-const items = ref<AuditLog[]>([])
+const items = shallowRef<AuditOperation[]>([])
 const loading = ref(true)
 const failed = ref(false)
-const cursorStack = ref(initial?.cursors ?? [''])
-const pageIndex = ref(initial?.pageIndex ?? 0)
-const nextCursor = ref('')
-const selected = ref<AuditLog>()
+const page = ref(initial?.page ?? 1)
+const pageSize = ref(initial?.pageSize ?? 50)
+const total = ref(0)
+const snapshot = ref(initial?.snapshot)
+const selected = shallowRef<AuditOperation>()
+const toolbar = ref<HTMLElement>()
 let request: AbortController | undefined
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -58,12 +66,12 @@ function restore() {
       delete filters.start
       delete filters.end
     }
-    const { cursors, pageIndex } = saved
-    if (Array.isArray(cursors) && cursors[0] === '' && cursors.slice(1).every(cursor => typeof cursor === 'string' && cursor)
-        && Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < cursors.length) {
-      return { filters, cursors: cursors as string[], pageIndex: pageIndex as number }
+    const { page, pageSize, snapshot } = saved
+    if (!pageSizes.includes(pageSize)) return { filters }
+    if (Number.isSafeInteger(page) && page > 1 && typeof snapshot === 'string' && snapshot) {
+      return { filters, pageSize: pageSize as number, page: page as number, snapshot }
     }
-    return { filters, cursors: [''], pageIndex: 0 }
+    return { filters, pageSize: pageSize as number }
   } catch { /* Filtering works without browser storage. */ }
 }
 
@@ -71,8 +79,9 @@ function persist() {
   try {
     sessionStorage.setItem(storageKey, JSON.stringify({
       filters: filters.value,
-      cursors: cursorStack.value,
-      pageIndex: pageIndex.value,
+      pageSize: pageSize.value,
+      page: page.value,
+      snapshot: page.value > 1 ? snapshot.value : undefined,
     }))
   } catch { /* Filtering works without browser storage. */ }
 }
@@ -89,16 +98,11 @@ async function loadOptions() {
   }
 }
 
-function showDetail(item: AuditLog) {
-  technical.value = []
-  selected.value = item
-}
-
 function formatTime(value: string) {
   return new Date(value).toLocaleString(locale.value, { hour12: false })
 }
 
-async function load() {
+async function load(scrollToTop = false) {
   clearTimeout(searchTimer)
   request?.abort()
   const controller = new AbortController()
@@ -106,11 +110,19 @@ async function load() {
   loading.value = true
   failed.value = false
   try {
-    const cursor = cursorStack.value[pageIndex.value] || undefined
-    const result = await auditApi.list({ ...filters.value, cursor, limit: 50 }, controller.signal)
+    const result = await auditApi.list({
+      ...filters.value, page: page.value, limit: pageSize.value, snapshot: snapshot.value,
+    }, controller.signal)
     if (controller.signal.aborted || request !== controller) return
     items.value = result.items
-    nextCursor.value = result.next_cursor
+    page.value = result.page
+    total.value = result.total
+    snapshot.value = result.snapshot
+    persist()
+    if (scrollToTop) {
+      await nextTick()
+      toolbar.value?.scrollIntoView({ block: 'start' })
+    }
   } catch {
     if (!controller.signal.aborted) failed.value = true
   } finally {
@@ -130,11 +142,15 @@ function updateFilters() {
   }
   if (filterKeys.every(key => current[key] === filters.value[key])) return false
   filters.value = current
-  cursorStack.value = ['']
-  pageIndex.value = 0
-  nextCursor.value = ''
-  persist()
+  page.value = 1
+  snapshot.value = undefined
   return true
+}
+
+function refresh() {
+  page.value = 1
+  snapshot.value = undefined
+  apply()
 }
 
 function apply() {
@@ -149,7 +165,7 @@ function scheduleSearch() {
   loading.value = true
   failed.value = false
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(load, 300)
+  searchTimer = setTimeout(() => void load(), 300)
 }
 
 function submitSearch(event: KeyboardEvent) {
@@ -164,19 +180,18 @@ function reset() {
   apply()
 }
 
-function previous() {
-  if (loading.value || pageIndex.value === 0) return
-  pageIndex.value--
-  persist()
-  void load()
+function changePage(value: number) {
+  if (loading.value || value === page.value || !Number.isSafeInteger(value) || value < 1) return
+  page.value = value
+  void load(true)
 }
 
-function next() {
-  if (loading.value || failed.value || !nextCursor.value) return
-  cursorStack.value = [...cursorStack.value.slice(0, pageIndex.value + 1), nextCursor.value]
-  pageIndex.value++
-  persist()
-  void load()
+function changeSize(value: number) {
+  if (loading.value || value === pageSize.value) return
+  pageSize.value = value
+  page.value = 1
+  snapshot.value = undefined
+  void load(true)
 }
 
 onMounted(() => {
@@ -191,7 +206,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="oc-page audit-page">
-    <div class="oc-list-toolbar">
+    <div ref="toolbar" class="oc-list-toolbar">
       <el-form class="audit-filters" :aria-label="tr('audit.auditLogView.shenJiShaiXuan')" @submit.prevent="apply">
         <el-form-item class="audit-time">
           <el-date-picker
@@ -220,6 +235,7 @@ onBeforeUnmount(() => {
         </el-form-item>
         <el-form-item>
           <ResourceSelect v-model="draft.action" :placeholder="tr('audit.auditLogView.actions')" :aria-label="tr('audit.auditLogView.actions')" filterable clearable :loading="optionsLoading" @change="apply">
+            <el-option v-if="draft.action && !options.actions.some(item => item.value === draft.action)" :value="draft.action" :label="auditAction(draft.action)" />
             <el-option v-for="item in options.actions" :key="item.value" :value="item.value" :label="auditAction(item.value)" />
           </ResourceSelect>
         </el-form-item>
@@ -232,6 +248,10 @@ onBeforeUnmount(() => {
           <el-input v-model="draft.resource_name" :placeholder="tr('audit.auditLogView.ziYuanName')" :aria-label="tr('audit.auditLogView.ziYuanName')" clearable @input="scheduleSearch" @keydown.enter="submitSearch" />
         </el-form-item>
         <div class="audit-filter-actions">
+          <el-button :loading="loading" @click="refresh">
+            <template #icon><AppIcon name="refresh" :size="15" /></template>
+            {{ tr('audit.auditLogView.refresh') }}
+          </el-button>
           <el-button :disabled="!searching" @click="reset">{{ tr('audit.auditLogView.reset') }}</el-button>
         </div>
       </el-form>
@@ -246,50 +266,68 @@ onBeforeUnmount(() => {
       :count="items.length"
       :searching="searching"
       :empty-text="tr('audit.auditLogView.zanWuShenJiJiLu')"
-      @retry="load"
+      @retry="refresh"
       @clear="reset"
     >
       <el-table ref="listTable" v-responsive-table class="audit-table oc-list-surface" :data="items" row-key="id" :aria-label="tr('audit.auditLogView.shenJiJiLu')">
-        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.time')" min-width="180">
+        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.time')" :min-width="compact ? 158 : 180">
           <template #default="{ row }">
             <time :datetime="row.created_at" :title="row.created_at">{{ formatTime(row.created_at) }}</time>
           </template>
         </el-table-column>
-        <el-table-column :label="tr('audit.auditLogView.actionZhe')" min-width="120" show-overflow-tooltip>
+        <el-table-column :label="tr('audit.auditLogView.actionZhe')" :min-width="compact ? 96 : 108" show-overflow-tooltip>
           <template #default="{ row }">{{ auditActor(row) }}</template>
         </el-table-column>
-        <el-table-column class-name="oc-mobile-primary" :label="tr('audit.auditLogView.actions')" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }">{{ auditAction(row.action, row.detail) }}</template>
+        <el-table-column class-name="oc-mobile-primary" :label="tr('audit.auditLogView.actions')" :min-width="compact ? 146 : 186" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ auditAction(row.action, row.detail) }}</span>
+            <span v-if="compact" class="audit-secondary">{{ auditSummary(row.detail, row.action) }}</span>
+          </template>
         </el-table-column>
-        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.ziYuan')" min-width="210" show-overflow-tooltip>
+        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.ziYuan')" :min-width="compact ? 152 : 188" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.detail.resource_type !== 'unknown' && auditResourceType(row.detail.resource_type)" class="audit-resource-type">{{ auditResourceType(row.detail.resource_type) }}</span>
             <span v-else-if="!row.detail.resource_name" class="audit-empty">—</span>
             <span v-if="row.detail.resource_name">{{ auditResourceName(row.detail) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="tr('audit.auditLogView.result')" width="132">
+        <el-table-column :label="tr('audit.auditLogView.result')" width="126">
           <template #default="{ row }">
-            <span class="audit-outcome" :class="`outcome-${row.detail.outcome}`">{{ auditOutcome(row.action, row.detail) || '—' }}</span>
+            <span class="audit-outcome" :class="`outcome-${row.status || row.detail.outcome}`">{{ auditOutcome(row.action, row.detail, row.status) || '—' }}</span>
+            <span v-if="compact && row.duration_ms != null" class="audit-secondary audit-duration">{{ auditDuration(row.duration_ms) }}</span>
           </template>
         </el-table-column>
-        <el-table-column class-name="oc-mobile-full" :label="tr('audit.auditLogView.description')" min-width="180" show-overflow-tooltip>
+        <el-table-column v-if="!compact" :label="tr('audit.auditLogView.duration')" width="96" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-if="auditSummary(row.detail)">{{ auditSummary(row.detail) }}</span>
+            <span v-if="row.duration_ms != null" class="audit-duration">{{ auditDuration(row.duration_ms) }}</span>
+            <span v-else class="audit-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!compact" class-name="oc-mobile-full" :label="tr('audit.auditLogView.description')" min-width="164" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="auditSummary(row.detail, row.action)">{{ auditSummary(row.detail, row.action) }}</span>
             <span v-else class="audit-empty">—</span>
           </template>
         </el-table-column>
         <el-table-column label="" width="72" fixed="right" class-name="oc-action-cell oc-mobile-actions">
           <template #default="{ row }">
-            <el-button link type="primary" @click="showDetail(row)">{{ tr('audit.auditLogView.xiangQing') }}</el-button>
+            <el-button link type="primary" :disabled="loading" @click="selected = row">{{ tr('audit.auditLogView.xiangQing') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </CollectionState>
-    <footer v-if="items.length || pageIndex" class="audit-pagination">
-      <el-button :disabled="loading || pageIndex === 0" @click="previous">{{ tr('audit.auditLogView.shangYiYe') }}</el-button>
-      <span>{{ tr('audit.auditLogView.diYe', { pageIndex: pageIndex + 1 }) }}</span>
-      <el-button :disabled="loading || failed || !nextCursor" @click="next">{{ tr('audit.auditLogView.xiaYiYe') }}</el-button>
+    <footer v-if="!failed && total > 0" class="audit-pagination">
+      <el-pagination
+        :total="total"
+        :page-sizes="pageSizes"
+        :page-size="pageSize"
+        :current-page="page"
+        :pager-count="5"
+        :disabled="loading"
+        layout="total, sizes, prev, pager, next, jumper"
+        @update:current-page="changePage"
+        @update:page-size="changeSize"
+      />
     </footer>
     <el-drawer
       :model-value="Boolean(selected)"
@@ -300,8 +338,12 @@ onBeforeUnmount(() => {
     >
       <template v-if="selected">
         <dl class="audit-detail-fields">
-          <dt>{{ tr('audit.auditLogView.time') }}</dt>
-          <dd>{{ formatTime(selected.created_at) }}</dd>
+          <dt>{{ tr('audit.auditLogView.kaiShiTime') }}</dt>
+          <dd>{{ formatTime(selected.started_at) }}</dd>
+          <template v-if="selected.duration_ms != null">
+            <dt>{{ tr('audit.auditLogView.duration') }}</dt>
+            <dd>{{ auditDuration(selected.duration_ms) }}</dd>
+          </template>
           <dt>{{ tr('audit.auditLogView.actionZhe') }}</dt>
           <dd>{{ auditActor(selected) }}</dd>
           <template v-for="detail in details" :key="detail.key ?? detail.label">
@@ -309,27 +351,18 @@ onBeforeUnmount(() => {
             <dd>{{ detail.value }}</dd>
           </template>
         </dl>
-        <el-collapse v-model="technical" class="audit-technical">
-          <el-collapse-item :title="tr('audit.auditLogView.jiShuXiangQing')" name="technical">
-            <dl class="audit-detail-fields">
-              <dt>{{ tr('audit.auditLogView.jiLuId') }}</dt>
-              <dd class="audit-code">{{ selected.id }}</dd>
-              <dt>{{ tr('audit.auditLogView.actionZheBiaoShi') }}</dt>
-              <dd class="audit-code">{{ selected.actor }}</dd>
-              <dt>{{ tr('audit.auditLogView.shiJianDaiMa') }}</dt>
-              <dd class="audit-code">{{ selected.action }}</dd>
-              <dt>{{ tr('audit.auditLogView.ziYuanBiaoShi') }}</dt>
-              <dd class="audit-code">{{ selected.target || '—' }}</dd>
-            </dl>
-            <pre class="audit-json audit-code">{{ JSON.stringify(selected.detail, null, 2) }}</pre>
-          </el-collapse-item>
-        </el-collapse>
+        <AuditTimeline v-if="snapshot" :key="selected.id" :operation="selected" :snapshot="snapshot" />
       </template>
     </el-drawer>
   </section>
 </template>
 
 <style scoped>
+.oc-list-toolbar {
+  container-type: inline-size;
+  scroll-margin-top: 24px;
+}
+
 .audit-filters {
   display: grid;
   grid-template-columns: minmax(310px, 1.8fr) repeat(5, minmax(110px, 1fr)) auto;
@@ -350,11 +383,24 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 8px;
 }
 
-.audit-code {
-  font-family: var(--oc-font-mono, "SFMono-Regular", Consolas, monospace);
+.audit-filter-actions .el-button {
+  margin: 0;
+}
+
+.audit-duration {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audit-secondary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
+  color: var(--oc-muted);
 }
 
 .audit-outcome {
@@ -362,8 +408,15 @@ onBeforeUnmount(() => {
   word-break: normal;
 }
 
-.outcome-succeeded {
+.outcome-succeeded,
+.outcome-committed {
   color: var(--el-color-success);
+}
+
+.outcome-partial,
+.outcome-expired,
+.outcome-pending {
+  color: var(--el-color-warning);
 }
 
 .outcome-failed,
@@ -372,13 +425,60 @@ onBeforeUnmount(() => {
 }
 
 .audit-pagination {
-  display: flex;
+  container-type: inline-size;
+  padding-block: 14px;
+  border-top: 1px solid var(--oc-border);
+  background: var(--theme-oc-surface, var(--oc-surface));
+}
+
+.audit-pagination :deep(.el-pagination) {
+  --el-pagination-bg-color: transparent;
+  --el-pagination-button-disabled-bg-color: transparent;
+  --el-pagination-button-color: var(--oc-secondary);
+  --el-pagination-font-size: 13px;
   justify-content: flex-end;
-  align-items: center;
-  gap: 12px;
-  margin-top: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-pagination :deep(.el-pager li) {
+  font-weight: 400;
+  border-radius: var(--oc-radius-control);
+}
+
+.audit-pagination :deep(.el-pager li.is-active) {
+  background: var(--oc-selected);
+  font-weight: 600;
+}
+
+.audit-pagination :deep(.el-pagination__total) {
+  margin-right: auto;
   color: var(--oc-secondary);
-  font-size: 13px;
+}
+
+@media (min-width: 1025px) {
+  .audit-pagination {
+    position: sticky;
+    bottom: -24px;
+    z-index: 4;
+    padding-inline: 12px;
+  }
+}
+
+@container (max-width: 760px) {
+  .audit-pagination :deep(.el-pagination) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px 0;
+  }
+
+  .audit-pagination :deep(.el-pagination__total) { grid-column: 1 / 3; grid-row: 1; }
+  .audit-pagination :deep(.el-pagination__sizes) { grid-column: 2 / 4; grid-row: 1; justify-self: end; }
+  .audit-pagination :deep(.el-pagination__jump) { grid-column: 1 / -1; justify-self: end; }
+  .audit-pagination :deep(.el-pagination__jump),
+  .audit-pagination :deep(.btn-prev),
+  .audit-pagination :deep(.btn-next) { margin: 0; }
+  .audit-pagination :deep(.el-pager) { justify-content: center; }
+  .audit-pagination :deep(.el-pager li) { min-width: min(36px, 10cqi); }
 }
 
 .audit-detail-fields {
@@ -415,26 +515,19 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.audit-technical {
-  margin-top: 28px;
-}
-
-.audit-json {
-  margin: 20px 0 0;
-  max-height: 360px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-}
-
-@media (max-width: 1400px) {
+@container (max-width: 1180px) {
   .audit-filters {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(max-content, 1fr);
   }
 
   .audit-time {
     grid-column: span 2;
+  }
+}
+
+@container (max-width: 780px) {
+  .audit-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -444,7 +537,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 640px) {
+@container (max-width: 600px) {
   .audit-filters {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -497,23 +590,13 @@ onBeforeUnmount(() => {
     flex: 1;
     margin-left: 0;
   }
+}
 
-  .audit-pagination {
-    justify-content: space-between;
-  }
-
-  .audit-pagination .el-button {
-    margin-left: 0;
-  }
-
+@media (max-width: 640px) {
   .audit-detail-fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    font-size: 14px;
-  }
-
-  .audit-detail-fields dd {
-    margin-bottom: 12px;
+    grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+    gap: 10px 12px;
+    overflow-wrap: anywhere;
   }
 }
 </style>

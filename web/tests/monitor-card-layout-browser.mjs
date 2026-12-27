@@ -36,8 +36,8 @@ const nodes = hosts.map((host, index) => ({
 }))
 const wallpaper = '<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="820"><rect width="100%" height="100%" fill="#b8d8e3"/><circle cx="1120" cy="145" r="400" fill="#86c0c1"/><circle cx="520" cy="670" r="430" fill="#c4cbef"/></svg>'
 const routes = {
-  '/api/hosts': hosts,
-  '/api/alerts/active-hosts': ['1', '3'],
+  '/api/hosts': [{ ...hosts[3], online: false }, hosts[1], hosts[0], { ...hosts[4], online: false }, hosts[2]],
+  '/api/alerts/active-hosts': ['1', '3', '5'],
   '/api/alerts/events': { items: [{ host_id: '1' }, { host_id: '3' }] },
   '/api/account/appearance': { version: '0', media: {} },
   '/api/settings/watermark': { value: { enabled: false } },
@@ -131,6 +131,16 @@ async function verify(browser, locale, viewport) {
         ({ x, y: firstRow[0][key].y - 1, width })))
       await page.screenshot({ path: join(screenshots, 'dashboard.png'), animations: 'disabled' })
     }
+
+    const cardIds = () => dashboard.evaluateAll(cards => cards.map(card => card.dataset.monitorId))
+    assert.deepEqual(await cardIds(), ['2', '1', '3', '4', '5'], 'online first, preserving personal order regardless of alerts')
+    const search = page.locator('.dashboard-toolbar input')
+    await search.fill('Lab')
+    assert.deepEqual(await cardIds(), ['2', '1'])
+    await search.clear()
+    await page.locator('.asset-status-offline').click()
+    await dashboard.locator('.monitor-connection.online').first().waitFor({ state: 'detached' })
+    assert.deepEqual(await cardIds(), ['4', '5'])
 
     await page.goto('http://monitor.test/status')
     const publicCards = page.locator('.public-card')

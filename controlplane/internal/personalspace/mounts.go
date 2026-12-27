@@ -425,7 +425,7 @@ func (s *Service) publish(e *mountEntry, st shared.Status) {
 		if action != "" {
 			auditCtx, auditCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer auditCancel()
-			if err := s.recordMount(auditCtx, e.user, action, e.host, e.agent, st.Path, outcome, st.Code); err != nil {
+			if err := s.recordMount(auditCtx, e.user, e.id, action, e.host, e.agent, st.Path, outcome, st.Code); err != nil {
 				log.Printf("[personal-space] mount result audit failed mount=%s", e.id)
 			}
 		}
@@ -587,7 +587,7 @@ func (s *Service) syncMount(e *mountEntry) {
 		}
 	}
 	if !e.admitted {
-		if err := s.recordMount(ctx, e.user, "mount.requested", e.host, e.agent, "", "requested", ""); err != nil {
+		if err := s.recordMount(ctx, e.user, e.id, "mount.requested", e.host, e.agent, "", "requested", ""); err != nil {
 			s.publish(e, shared.Status{ID: e.id, State: "failed", Code: "audit_unavailable"})
 			return
 		}

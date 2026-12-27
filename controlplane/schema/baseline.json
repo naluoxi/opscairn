@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 20,
-  "schema_sha256": "17060d1f6e87957fd1e884e87d938a7a16bfa0c992246905770f528fd67d8b36",
+  "version": 22,
+  "schema_sha256": "829cc2cb9471419e35bab69ba938f0472ff64c3cd8c62effa1535ba9f558a79c",
   "migrations": [
     {
       "version": 0,
@@ -107,6 +107,16 @@
       "version": 20,
       "name": "020_retire_mcp_web",
       "sha256": "837e114ff259e4a8bd949e40387e0f4bf1fcf9fead0418d4efaa51aad06f265e"
+    },
+    {
+      "version": 21,
+      "name": "021_user_asset_orders",
+      "sha256": "d0c2d269601059a616c41920b64edea399ef5d372d2d0798d229564acf4b5abe"
+    },
+    {
+      "version": 22,
+      "name": "022_audit_operations",
+      "sha256": "004a55c44743d8f75227090a6fbb83029cc4690d0e72db52113c1930636f753b"
     }
   ]
 }

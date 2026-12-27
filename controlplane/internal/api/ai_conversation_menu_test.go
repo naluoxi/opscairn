@@ -250,6 +250,19 @@ func TestAIConversationMenuAndPostEndTitles(t *testing.T) {
 	if titleCalls.Load() != 1 {
 		t.Fatal("title generated more than once")
 	}
+	// Both turns and the overlapping title job target this conversation.
+	// Each start must match only its own finish.
+	for action, want := range map[string]int{"ai.chat": 2, "ai.title": 1} {
+		groups, err := audit.AuditOperations(ctx, admin, auth.AuditFilter{Target: fmt.Sprint(conversation.ID), Action: action}, 1, "")
+		if err != nil || len(groups.Items) != want {
+			t.Fatalf("got %d groups for %s, want %d: %v", len(groups.Items), action, want, err)
+		}
+		for _, item := range groups.Items {
+			if item.EventCount != 2 || item.Status != "succeeded" {
+				t.Fatalf("unexpected %s audit summary: %d events, %s", action, item.EventCount, item.Status)
+			}
+		}
+	}
 	title := "自定义标题"
 	for _, actor := range []*auth.User{other, admin} {
 		if err := service.UpdateConversation(ctx, actor, conversation.ID, aichat.ConversationUpdate{Title: &title}); err == nil {

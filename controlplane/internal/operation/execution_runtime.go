@@ -268,7 +268,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	if mode != FullAccess && requiresSecretChannel(action, request) {
 		const code = "secret_channel_required"
-		if err := s.audit.AuditEvent(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), auth.UserAudit(actor.ID, "denied", code)); err != nil {
+		if err := s.audit.AuditEvent(ctx, actor.Username, "execution.admission.denied", fmt.Sprint(tool), callAudit(ctx, actor.ID, "denied", code)); err != nil {
 			return outcome, err
 		}
 		return outcome, executionFailure(code, "此操作包含凭据，需要受控秘密通道")
@@ -392,7 +392,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	if item.job != nil && item.job.isActive() {
 		if action == "get_execution_status" {
-			if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(item.job.id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+			if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(item.job.id), callAudit(ctx, actor.ID, "requested", "")); err != nil {
 				return outcome, err
 			}
 			view := item.job.snapshot()
@@ -640,7 +640,7 @@ func (s *ExecutionService) listTargets(ctx context.Context, owner executionOwner
 	if err := s.checkOwner(ctx, owner, b); err != nil {
 		return ExecutionOutcome{}, err
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.targets.read", fmt.Sprint(request.HostID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.targets.read", fmt.Sprint(request.HostID), callAudit(ctx, actor.ID, "requested", "")); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	type target struct {

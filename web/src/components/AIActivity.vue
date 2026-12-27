@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { punctuation, tr, type MessageKey } from '@/i18n'
+import { punctuation, tr } from '@/i18n'
 import { computed, nextTick, ref, watch, watchEffect } from 'vue'
-import { activitySummaryTitleLimit, canonicalToolName, toolStateCode, toolStateLabel, toolSummary, type ActivitySegment } from '@/ai/activity'
+import { activitySummaryTitleLimit, canonicalToolName, toolAction, toolStateCode, toolStateLabel, toolSummary, type ActivitySegment } from '@/ai/activity'
 import { executionOutput, progressForTool, type ExecutionSnapshots } from '@/ai/execution'
 import { toolOutcomeCode, toolOutcomeLabel, toolPresentation } from '@/ai/toolPresentation'
-import { registrationActions } from '@/ai/registration'
 import { credentialArtifact, credentialDownloadURL } from '@/ai/credentialArtifact'
 import { automaticReviewPending } from '@/ai/approval'
 import type { AIPhase, AIToolCall, ExecutionApproval } from '@/apis/ai'
@@ -42,44 +41,6 @@ function commandOutput(tool: AIToolCall) {
     ? executionOutput(tool, props.executionProgress)
     : ''
 }
-const actions: Record<string, [label: MessageKey, icon: string]> = {
-  ...registrationActions,
-  web_search: ['ai.aiActivity.searchWangYe', 'globe'],
-  web_fetch: ['ai.aiActivity.readWangYe', 'globe'],
-  list_execution_targets: ['ai.aiActivity.queryExecuteConnection', 'server'],
-  open_execution_session: ['ai.aiActivity.jianLiExecuteSession', 'terminal'],
-  execute_shell: ['ai.aiActivity.executeMingLing', 'terminal'],
-  read_file: ['ai.aiActivity.readFile', 'file'],
-  edit_file: ['ai.aiActivity.editFile', 'edit'],
-  personal_copy_file: ['ai.aiActivity.copyFile', 'file'],
-  personal_copy_list: ['ai.aiActivity.chaKanFileDirectory', 'folder'],
-  asset_request_private_input: ['ai.private.title', 'key'],
-  personal_request_access: ['ai.aiActivity.chooseGeRenSpaceFile', 'folder'],
-  personal_read_file: ['ai.aiActivity.readSuoXuanFile', 'file'],
-  memory_list: ['ai.aiActivity.queryMemory', 'search'],
-  memory_read: ['ai.aiActivity.readMemory', 'archive'],
-  memory_save: ['ai.aiActivity.saveMemory', 'archive'],
-  memory_delete: ['ai.aiActivity.deleteMemory', 'trash'],
-  asset_docker_read: ['ai.aiActivity.queryContainerStatus', 'server'],
-  asset_smart_read: ['ai.aiActivity.readCiPanHuanCun', 'server'],
-  asset_smart_history: ['ai.aiActivity.readCiPanLiShi', 'history'],
-  alert_get_context: ['ai.aiActivity.readAlertShangXiaWen', 'warning'],
-  execute_sql: ['ai.aiActivity.executeSql', 'database'],
-  query_sql: ['ai.aiActivity.zhiDuQuerySql', 'database'],
-  get_database_session_context: ['ai.aiActivity.readShiWuShangXiaWen', 'database'],
-  begin_transaction: ['ai.aiActivity.kaiShiShiWu', 'database'],
-  commit_transaction: ['ai.aiActivity.submitShiWu', 'database'],
-  rollback_transaction: ['ai.aiActivity.huiGunShiWu', 'database'],
-  close_execution_session: ['ai.aiActivity.guanBiSession', 'disconnect'],
-  get_execution_status: ['ai.aiActivity.heDuiYuanExecuteResult', 'search'],
-  get_execution_output: ['ai.aiActivity.readExecuteOutput', 'terminal'],
-  cancel_execution: ['ai.aiActivity.tingZhiExecute', 'pause'],
-  list_assets: ['ai.aiActivity.queryAsset', 'server'],
-  get_asset_metrics: ['ai.aiActivity.readZuiXinZhiBiao', 'chart'],
-  get_asset_metric_history: ['ai.aiActivity.readLiShiZhiBiao', 'chart'],
-  list_databases: ['ai.aiActivity.queryDatabase', 'database'],
-  get_database_schema: ['ai.aiActivity.readDatabaseJieGou', 'database'],
-}
 
 function completedLabel(tool: AIToolCall, name: string, label: string) {
   const result = tool.result
@@ -93,8 +54,8 @@ function completedLabel(tool: AIToolCall, name: string, label: string) {
 
 const rows = computed(() => props.segment.tools.map(tool => {
   const name = canonicalToolName(tool.name)
-  const known = Object.prototype.hasOwnProperty.call(actions, name) ? actions[name] : undefined
-  const action = known ? tr(known[0]) : tool.name
+  const known = toolAction(name)
+  const action = known ? tr(known[0]) : tr('ai.aiActivity.unknownTool')
   const icon = known?.[1] ?? 'settings'
   const pending = props.pendingToolIds?.includes(tool.id) === true
   const review = reviewing.value.has(tool.id)

@@ -15,12 +15,16 @@ const fixtures = {
   '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true },
   '/api/account/appearance': { version: '0', media: {} },
   '/api/settings/watermark': { value: { enabled: false } },
-  '/api/hosts': [{
-    host_id: '1', name: 'Terminal layout fixture', agent_id: 'test-agent', online: true, can_agent_terminal: true,
-  }],
-  '/api/hosts/1/ssh-connections': { enabled: false, connections: [] },
-  '/api/asset-groups': [],
-  '/api/databases': [],
+  '/api/hosts': [
+    { host_id: '1', name: 'Terminal layout fixture', group_id: '1', agent_id: 'test-agent', online: true, can_agent_terminal: true },
+    { host_id: '3', name: 'Edge', group_id: '2', agent_id: 'edge', online: true, can_agent_terminal: true },
+    { host_id: '2', name: 'Auxiliary', group_id: '1', agent_id: 'aux', online: true, can_agent_terminal: true },
+  ],
+  '/api/asset-groups': [{ id: '1', name: 'North' }, { id: '2', name: 'South' }],
+  '/api/databases': [
+    { id: '1', name: 'Reports', engine: 'postgres' },
+    { id: '2', name: 'Catalog', engine: 'mysql' },
+  ],
 }
 
 async function openTerminal(browser, { platform, history = false, ...options }) {
@@ -60,6 +64,7 @@ async function openTerminal(browser, { platform, history = false, ...options }) 
         terminal_font_size: fontSize, terminal_font_family: 'hack', version: String(fontSize),
       } })
     }
+    if (url.pathname.endsWith('/ssh-connections')) return route.fulfill({ json: { enabled: false, connections: [] } })
     if (Object.hasOwn(fixtures, url.pathname)) return route.fulfill({ json: fixtures[url.pathname] })
     if (url.pathname.startsWith('/assets/')) return route.fulfill({ path: join(dist, url.pathname) })
     if (url.pathname === '/workspace/1') return route.fulfill({ path: join(dist, 'index.html') })
@@ -79,6 +84,27 @@ async function openTerminal(browser, { platform, history = false, ...options }) 
       })
     },
   }
+}
+
+async function verifyResourceOrder({ page, surface, opens }) {
+  const hosts = page.locator('.host-label')
+  const databases = page.locator('.database-rows .connection-name')
+  assert.deepEqual(await hosts.allTextContents(), ['Terminal layout fixture', 'Auxiliary', 'Edge'])
+  assert.deepEqual(await databases.allTextContents(), ['Reports', 'Catalog'])
+  const terminal = await surface.elementHandle()
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('opscairn:asset-order')
+    channel.postMessage({ accountId: '1', kind: 'hosts', ids: ['3', '2', '1'] })
+    channel.postMessage({ accountId: '2', kind: 'hosts', ids: ['1', '2', '3'] })
+    channel.postMessage({ accountId: '1', kind: 'databases', ids: ['2', '1'] })
+    channel.close()
+  })
+  await databases.first().filter({ hasText: 'Catalog' }).waitFor()
+  assert.deepEqual(await databases.allTextContents(), ['Catalog', 'Reports'])
+  assert.deepEqual(await hosts.allTextContents(), ['Auxiliary', 'Terminal layout fixture', 'Edge'],
+    'apply the current account order within existing groups')
+  assert.ok(await terminal.evaluate(node => node.isConnected), 'reordering resources keeps the terminal mounted')
+  assert.equal(opens.length, 1)
 }
 
 async function measure({ page, surface }) {
@@ -247,6 +273,7 @@ try {
   assertFit(windows, maximized)
   const full = windows.resizes.at(-1)
   assert.deepEqual(windows.opens, [full], 'initial PTY dimensions already account for the bottom gap')
+  await verifyResourceOrder(windows)
 
   // Hold the real row height constant and pick a height within the old 61/59-row interval.
   const heightAt61 = Math.ceil(large.height - maximized.surfaceHeight + maximized.cellHeight * 61 + 4)

@@ -27,6 +27,7 @@
     "test:capacity": "node tests/capacity.mjs",
     "test:memory": "node tests/memory.mjs",
     "test:database-csv": "node tests/database-csv.mjs",
+    "test:asset-order-browser": "node tests/asset-order-browser.mjs",
     "test:database-connection-browser": "node tests/database-connection-browser.mjs",
     "test:database-grid": "node tests/database-grid.mjs",
     "test:database-insert": "node tests/database-insert.mjs",

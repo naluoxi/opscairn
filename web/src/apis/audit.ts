@@ -11,6 +11,7 @@ export interface AuditRelatedResource {
 
 export interface AuditDetail {
   version: 1
+  operation_id?: string
   outcome: 'requested' | 'dispatched' | 'succeeded' | 'failed' | 'denied' | 'unknown'
   resource_type?: string
   resource_name?: string
@@ -34,6 +35,7 @@ export interface AuditDetail {
   authentication_type?: string
   authentication_username?: string
   execution_id?: string
+  transaction_id?: string
   updated_rows?: string
   affected_known?: boolean
   transaction_outcome?: string
@@ -68,6 +70,15 @@ export interface AuditLog {
   created_at: string
 }
 
+export type AuditStatus = AuditDetail['outcome'] | 'cancelled' | 'closed' | 'partial' | 'expired' | 'committed' | 'rolled_back' | 'pending'
+
+export interface AuditOperation extends AuditLog {
+  event_count: number
+  started_at: string
+  duration_ms?: number
+  status?: AuditStatus
+}
+
 export interface AuditFilters {
   start?: string
   end?: string
@@ -78,9 +89,10 @@ export interface AuditFilters {
   resource_name?: string
 }
 
-export interface AuditPage {
-  items: AuditLog[]
-  next_cursor: string
+interface AuditPage<T> {
+  items: T[]
+  page: number
+  total: number
 }
 
 export interface AuditOptions {
@@ -90,7 +102,10 @@ export interface AuditOptions {
 }
 
 export const auditApi = {
-  options: (signal?: AbortSignal) => request<AuditOptions>({ url: '/api/audit-logs/options', signal }),
-  list: (params: AuditFilters & { cursor?: string; limit?: number }, signal?: AbortSignal) =>
-    request<AuditPage>({ url: '/api/audit-logs', params, signal }),
+  options: (signal?: AbortSignal) =>
+    request<AuditOptions>({ url: '/api/audit-logs/options', params: { view: 'operations' }, signal }),
+  list: (params: AuditFilters & { page: number; limit: number; snapshot?: string }, signal?: AbortSignal) =>
+    request<AuditPage<AuditOperation> & { snapshot: string }>({ url: '/api/audit-logs', params, signal }),
+  events: (id: string, snapshot: string, page: number, signal?: AbortSignal) =>
+    request<AuditPage<AuditLog>>({ url: `/api/audit-logs/${encodeURIComponent(id)}/events`, params: { page, limit: 100, snapshot }, signal }),
 }

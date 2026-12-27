@@ -260,7 +260,8 @@ WHERE id=$1 AND decision='pending' AND status='prepared' AND expires_at>now() AN
 		}
 		view.Decision, view.Status = "cancelled", "cancelled"
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.review."+status, fmt.Sprint(view.ID), auth.UserAudit(actor.ID, decisionOutcome(status), "")); err != nil {
+	detail := BindExecutionAudit(auth.UserAudit(actor.ID, decisionOutcome(status), ""), view.ID, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.review."+status, fmt.Sprint(view.ID), detail); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

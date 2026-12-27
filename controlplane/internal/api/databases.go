@@ -122,7 +122,7 @@ func (s *Server) registerDatabaseRoutes(group *gin.RouterGroup) {
 			databaseError(c, err)
 			return
 		}
-		c.JSON(200, items)
+		writeOrderedAssets(c, s, "databases", items, func(item dbworkspace.Connection) idgen.ID { return item.ID })
 	})
 	db.GET("/databases/:database_id/metadata", func(c *gin.Context) {
 		id, ok := resourceID(c, "database_id")

@@ -123,6 +123,16 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 			return nil, ErrUnsupported
 		}
 	}
+	// A directory transfer can open many file channels. Keep their audit
+	// events together, including channels opened by an AI tool.
+	operationID := auth.AuditOperation(ctx)
+	if operationID == "" {
+		if target.transferID != "" {
+			operationID = "transfer:" + target.transferID
+		} else {
+			operationID = auth.NewAuditOperation("files")
+		}
+	}
 	requested := false
 	defer func() {
 		if requested && err != nil {
@@ -141,7 +151,7 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 		if err != nil {
 			return nil, err
 		}
-		target.auditDetail = auth.AuditDetail{ResourceType: "asset", ResourceName: hostName, HostName: hostName, AgentName: hostName, AuthenticationType: "agent_identity"}
+		target.auditDetail = auth.AuditDetail{OperationID: operationID, ResourceType: "asset", ResourceName: hostName, HostName: hostName, AgentName: hostName, AuthenticationType: "agent_identity"}
 		if err := s.record(ctx, actor, target, operation+".requested", filename); err != nil {
 			return nil, auth.ErrAuditUnavailable
 		}
@@ -157,6 +167,7 @@ func (s *Service) Open(ctx context.Context, actor *auth.User, target Target, ope
 			return nil, errors.New("SSH 不可用")
 		}
 		client, closer, err = s.SSH.OpenFilesWithAudit(ctx, actor, target.Host, target.Connection, operation == "list", target.sshFingerprint, func(snapshot auth.AuditDetail) error {
+			snapshot.OperationID = operationID
 			target.auditDetail = snapshot
 			if err := s.record(ctx, actor, target, operation+".requested", filename); err != nil {
 				return err

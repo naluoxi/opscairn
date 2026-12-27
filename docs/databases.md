@@ -4,6 +4,8 @@
 
 Add databases under **Assets → Database**. These connections are separate from the PostgreSQL database the Panel uses for its own data.
 
+Drag a connection by its handle, or focus the handle and press ↑ or ↓. When you search, only visible connections change places. The workspace uses your saved order, which applies only to your account.
+
 ![Database workspace with a query, its results and Copilot](assets/en/database.webp)
 
 ## Add a connection

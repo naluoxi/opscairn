@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "Arraste ou use as setas para cima e para baixo para mover {name}",
+  "common.assetOrder.failed": "Não foi possível salvar a ordem",
+  "common.assetOrder.changed": "A lista mudou e está sendo recarregada. Tente novamente.",
+  "common.assetOrder.retry": "Atualize a lista e confira a ordem antes de tentar novamente.",
   "common.status.unknown": "Desconhecido",
   "common.capacityInput.eDuDanWei": "Unidade da cota",
   "common.capacityInput.rongLiangEDu": "Cota de capacidade",
