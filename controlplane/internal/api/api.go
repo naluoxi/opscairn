@@ -26,6 +26,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
 	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/inventory"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
@@ -272,7 +273,7 @@ func (s *Server) handleHosts(c *gin.Context) {
 			visible = append(visible, hostView{h, permissions[0], permissions[1], permissions[2], vnc, rdp, permissions[3], permissions[4], permissions[5], h.AgentID != nil && s.hub.SupportsDocker(*h.AgentID)})
 		}
 	}
-	c.JSON(http.StatusOK, visible)
+	writeOrderedAssets(c, s, "hosts", visible, func(h hostView) idgen.ID { return h.HostID })
 }
 
 // handleDashboard 提供内嵌的开发版总览页面。

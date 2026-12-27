@@ -82,7 +82,8 @@ const traffic = computed(() => {
 const filtered = computed(() =>
   deployed.value
     .filter(host => matchesMonitor(host, search.value, statusFilter.value, assetStates.value.byHost.get(host.host_id)))
-    .sort((a, b) => rank(a) - rank(b))
+    // Stable sort keeps the user's asset order within each connectivity state.
+    .sort((a, b) => Number(b.online) - Number(a.online))
     .map(host => {
       const system = host.latest_metric?.details?.system
       return {
@@ -94,10 +95,6 @@ const filtered = computed(() =>
       }
     }),
 )
-function rank(host: Host) {
-  const connectionRank = host.online ? 0 : 2
-  return connectionRank + (alertHosts.value?.has(host.host_id) ? 0 : 1)
-}
 function shareRefresh(load: () => Promise<void>) {
   let pending: Promise<void> | undefined
   return () => pending ??= load().finally(() => { pending = undefined })

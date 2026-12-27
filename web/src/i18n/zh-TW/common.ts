@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "拖曳或按上下方向鍵調整「{name}」的順序",
+  "common.assetOrder.failed": "無法儲存順序",
+  "common.assetOrder.changed": "清單已變更，正在重新載入。請再試一次。",
+  "common.assetOrder.retry": "請重新整理清單，確認順序後再試一次。",
   "common.status.unknown": "未知",
   "common.capacityInput.eDuDanWei": "額度單位",
   "common.capacityInput.rongLiangEDu": "容量額度",

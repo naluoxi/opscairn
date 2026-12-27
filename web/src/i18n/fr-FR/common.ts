@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "Faites glisser {name} ou utilisez les flèches haut et bas pour le déplacer",
+  "common.assetOrder.failed": "Impossible d’enregistrer l’ordre",
+  "common.assetOrder.changed": "La liste a changé et se recharge. Réessayez.",
+  "common.assetOrder.retry": "Actualisez la liste et vérifiez l’ordre avant de réessayer.",
   "common.status.unknown": "Inconnu",
   "common.capacityInput.eDuDanWei": "Unité de quota",
   "common.capacityInput.rongLiangEDu": "Quota de capacité",

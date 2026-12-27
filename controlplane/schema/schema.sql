@@ -964,6 +964,13 @@ END))),
     CONSTRAINT user_appearance_media_width_check CHECK (((width >= 1) AND (width <= 2560)))
 );
 
+CREATE TABLE user_asset_orders (
+    user_id bigint NOT NULL,
+    kind text NOT NULL,
+    asset_ids bigint[] NOT NULL,
+    CONSTRAINT user_asset_orders_kind_check CHECK ((kind = ANY (ARRAY['hosts'::text, 'databases'::text])))
+);
+
 CREATE TABLE user_locale_preferences (
     user_id bigint NOT NULL,
     locale text NOT NULL,
@@ -1265,6 +1272,9 @@ ALTER TABLE ONLY user_appearance_media
 
 ALTER TABLE ONLY user_appearance
     ADD CONSTRAINT user_appearance_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY user_asset_orders
+    ADD CONSTRAINT user_asset_orders_pkey PRIMARY KEY (user_id, kind);
 
 ALTER TABLE ONLY user_locale_preferences
     ADD CONSTRAINT user_locale_preferences_pkey PRIMARY KEY (user_id);
@@ -1743,6 +1753,9 @@ ALTER TABLE ONLY user_appearance_media
 
 ALTER TABLE ONLY user_appearance
     ADD CONSTRAINT user_appearance_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY user_asset_orders
+    ADD CONSTRAINT user_asset_orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY user_locale_preferences
     ADD CONSTRAINT user_locale_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;

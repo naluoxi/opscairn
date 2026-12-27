@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "Drag or use the up and down arrow keys to move {name}",
+  "common.assetOrder.failed": "Could not save order",
+  "common.assetOrder.changed": "The list changed and is being reloaded. Try again.",
+  "common.assetOrder.retry": "Refresh the list and check the order before trying again.",
   "common.status.unknown": "Unknown",
   "common.metricChart.historyFor": "{series} history chart",
   "common.languagePicker.currentLanguage": "Language: {language}",

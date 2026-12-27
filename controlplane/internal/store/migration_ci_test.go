@@ -742,3 +742,28 @@ func TestCIMigrationRetireMCPWeb(t *testing.T) {
 		t.Fatal("migration repeated on restart")
 	}
 }
+
+func TestCIMigrationUserAssetOrders(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 21))
+	ciMustExec(t, db, `INSERT INTO users(id,username,password_hash) VALUES(1,'legacy','fixture');
+ INSERT INTO user_preferences(user_id,version) VALUES(1,7);
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_order_version CHECK(version < 21)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM pg_class WHERE relname='user_asset_orders'", 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_order_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, "SELECT count(*) FROM user_preferences WHERE user_id=1 AND version=7", 1)
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders", 0)
+	ciMustExec(t, db, "INSERT INTO user_asset_orders VALUES(1,'hosts','{3,2}'),(1,'databases','{2,3}')")
+	assertConstraintError(t, db, "23514", "INSERT INTO user_asset_orders VALUES(1,'invalid','{}')")
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders WHERE kind='hosts' AND asset_ids='{3,2}'", 1)
+	ciMustExec(t, db, "DELETE FROM users WHERE id=1")
+	ciCount(t, db, "SELECT count(*) FROM user_asset_orders", 0)
+}

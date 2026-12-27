@@ -4,6 +4,10 @@
 
 Add hosts under **Assets**. A host can have an Agent, several SSH connections, and RDP and VNC connections. Its page shows only the tools that its connections, its operating system and your grants allow.
 
+Drag a row by its handle, or focus the handle and press ↑ or ↓. The order is saved for your account only. When you filter by group or search, only visible hosts change places. Hidden hosts keep their positions.
+
+The workspace follows this order within each group. The Dashboard lists online hosts first, then offline hosts, keeping your order within each set. Alert badges do not affect the order.
+
 ## Connect a host
 
 - **Agent:** on the host's **Agent** tab, generate an install command and run it on the host. See [Agents](agents.md).

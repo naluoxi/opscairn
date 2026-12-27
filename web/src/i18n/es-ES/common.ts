@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "Arrastra {name} o usa las flechas arriba y abajo para moverlo",
+  "common.assetOrder.failed": "No se pudo guardar el orden",
+  "common.assetOrder.changed": "La lista cambió y se está recargando. Vuelve a intentarlo.",
+  "common.assetOrder.retry": "Actualiza la lista y comprueba el orden antes de volver a intentarlo.",
   "common.status.unknown": "Desconocido",
   "common.capacityInput.eDuDanWei": "Unidad de cuota",
   "common.capacityInput.rongLiangEDu": "Cuota de capacidad",

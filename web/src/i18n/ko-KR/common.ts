@@ -1,4 +1,8 @@
 export default {
+  "common.assetOrder.move": "드래그하거나 위아래 화살표 키를 사용하여 {name} 이동",
+  "common.assetOrder.failed": "순서를 저장할 수 없습니다",
+  "common.assetOrder.changed": "목록이 변경되어 다시 불러오는 중입니다. 다시 시도하세요.",
+  "common.assetOrder.retry": "목록을 새로 고침하고 순서를 확인한 후 다시 시도하세요.",
   "common.status.unknown": "알 수 없음",
   "common.capacityInput.eDuDanWei": "할당량 단위",
   "common.capacityInput.rongLiangEDu": "용량 할당량",

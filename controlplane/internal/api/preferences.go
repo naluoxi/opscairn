@@ -42,6 +42,7 @@ func (s *Server) registerPreferenceRoutes(group *gin.RouterGroup) {
 		}
 		c.JSON(http.StatusOK, value)
 	})
+	preferences.PUT("/asset-order/:kind", sameOriginMutation(), s.putAssetOrder)
 	preferences.PUT("/locale", sameOriginMutation(), func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 		var input struct {

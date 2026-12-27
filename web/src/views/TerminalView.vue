@@ -16,6 +16,7 @@ import type { Host } from '@/apis/types'
 import { sshApi, type SSHConnection } from '@/apis/ssh'
 import TerminalSession from '@/components/TerminalSession.vue'
 import { databaseApi, databaseEngineLabel, type DatabaseConnection } from '@/apis/databases'
+import { orderedItems, useAssetOrderUpdates } from '@/composables/useAssetOrder'
 import { useAuth } from '@/stores/auth'
 import WorkspaceCopilot from '@/components/WorkspaceCopilot.vue'
 import WorkspaceResourceGroup, { type WorkspaceGroup } from '@/components/WorkspaceResourceGroup.vue'
@@ -277,6 +278,16 @@ watch(() => route.fullPath, () => {
   if (!openConsoleContextInNewTab && route.meta.workspace && !loading.value) openLinkedTarget()
 })
 const loading = ref(false)
+// A reorder in another tab can arrive while an older list request is in flight.
+let pendingOrder: { hosts?: string[]; databases?: string[] } = {}
+const hostKey = (host: Host) => host.host_id
+const databaseKey = (database: DatabaseConnection) => database.id
+useAssetOrderUpdates((kind, ids) => {
+  if (loading.value) pendingOrder[kind] = ids
+  if (kind === 'hosts') hosts.value = orderedItems(hosts.value, ids, hostKey)
+  else databases.value = orderedItems(databases.value, ids, databaseKey)
+})
+
 const failedHosts = ref<string[]>([])
 const assetsError = ref('')
 const databasesError = ref('')
@@ -371,10 +382,11 @@ async function refresh() {
   databasesError.value = ''
   try {
     const [assets, categories] = await Promise.all([hostApi.list(), assetApi.groups()])
-    hosts.value = assets
+    hosts.value = pendingOrder.hosts ? orderedItems(assets, pendingOrder.hosts, hostKey) : assets
     groups.value = categories
     try {
-      databases.value = await databaseApi.list()
+      const items = await databaseApi.list()
+      databases.value = pendingOrder.databases ? orderedItems(items, pendingOrder.databases, databaseKey) : items
       for (const session of [...sessions.value]) {
         if (session.databaseId && !databases.value.some((item) => item.id === session.databaseId)) void closeSession(session.id, true)
       }
@@ -388,13 +400,13 @@ async function refresh() {
     }))
     desktops.value = Object.fromEntries(desktopResults.flatMap(result => result.status === 'fulfilled' ? [result.value] : []))
     failedHosts.value = []
-    const results = await Promise.allSettled(hosts.value.map(async (host) => {
+    const results = await Promise.allSettled(assets.map(async (host) => {
       const result = await sshApi.list(host.host_id)
       connections.value[host.host_id] = result.enabled ? result.connections : []
     }))
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
-        const id = hosts.value[index]!.host_id
+        const id = assets[index]!.host_id
         delete connections.value[id]
         failedHosts.value.push(id)
       }
@@ -403,6 +415,7 @@ async function refresh() {
   } catch (cause) {
     assetsError.value = formError(cause, tr('workspace.terminalView.assetListLoadFailedQingRefreshAsset'))
   } finally {
+    pendingOrder = {}
     loading.value = false
   }
 }
