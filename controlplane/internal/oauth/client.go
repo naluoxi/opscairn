@@ -2,14 +2,11 @@ package oauth
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"io"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,9 +14,7 @@ import (
 	"unicode"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
-	"github.com/naluoxi/opscairn/controlplane/internal/publicnet"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
-	"golang.org/x/net/publicsuffix"
 )
 
 // MCP clients are public clients. Redirects are registered, never supplied
@@ -31,6 +26,7 @@ type Client struct {
 	GrantTypes    []string `json:"grant_types"`
 	ResponseTypes []string `json:"response_types"`
 	AuthMethod    string   `json:"token_endpoint_auth_method"`
+	LogoURI       string   `json:"-"` // Only CIMD supplies an optional logo. Never echo it in registration.
 }
 
 func registration(id string) string {
@@ -166,133 +162,15 @@ WHERE client_id=$1 AND expires_at>now()`, id).Scan(&c.Name, &uris)
 	return c, nil
 }
 
-func metadataURL(id string) (*url.URL, error) {
-	u, err := config.ParseInstallationWebURL(id)
-	if err != nil || u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") ||
-		!strings.HasPrefix(id, "https://") || u.Path == "" || u.Path == "/" || strings.ContainsAny(id, " \r\n\t") {
-		return nil, ErrInvalidClient
-	}
-	host := strings.ToLower(u.Hostname())
-	_, icann := publicsuffix.PublicSuffix(host[strings.LastIndexByte(host, '.')+1:])
-	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil || !icann || net.ParseIP(host) != nil {
-		return nil, ErrInvalidClient
-	}
-	return u, nil
-}
-
-// Only these exact, public client documents can go through an operator's
-// HTTPS proxy. A client-supplied origin, alternate path or query must never
-// control a proxy request. The same response, ID and redirect checks apply.
-func proxyMetadataURL(id string) string {
-	const codex = "https://chatgpt.com/oauth/codex/client.json"
-	const claude = "https://claude.ai/oauth/claude-code-client-metadata"
-	switch id {
-	case codex:
-		return codex
-	case claude:
-		return claude
-	}
-	return ""
-}
-
-// Do not forward cookies or bearer credentials. For arbitrary client IDs,
-// validate every DNS answer and pin the public addresses on the direct dial.
 func (s *Service) fetchMetadata(ctx context.Context, id string) (Client, error) {
-	original, err := metadataURL(id)
-	if err != nil {
+	if _, err := metadataURL(id); err != nil {
 		return Client{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	if fixed := proxyMetadataURL(id); fixed != "" {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixed, nil)
-		if err != nil {
-			return Client{}, ErrInvalidClient
-		}
-		transport := &http.Transport{DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10}
-		if s.cimdProxy != nil {
-			cfg, err := s.cimdProxy(ctx)
-			if err != nil {
-				return Client{}, err
-			}
-			if cfg.Configured() {
-				client, closeIdle, err := cfg.Client(&http.Client{Transport: transport})
-				if err != nil {
-					return Client{}, err
-				}
-				defer closeIdle()
-				return readMetadata(req, fixed, client.Transport)
-			}
-		}
-		proxy, err := http.ProxyFromEnvironment(req)
-		if err != nil {
-			return Client{}, ErrInvalidClient
-		}
-		if proxy != nil {
-			transport.Proxy = http.ProxyURL(proxy)
-			return readMetadata(req, fixed, transport)
-		}
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", original.Hostname()+".")
-	if err != nil {
-		return Client{}, ErrInvalidClient
-	}
-	req, transport, err := pinnedMetadataRequest(ctx, original, ips)
+	resp, err := s.fetchPublic(ctx, id, "application/json")
 	if err != nil {
 		return Client{}, err
-	}
-	return readMetadata(req, id, transport)
-}
-
-// Construct the connection authority exclusively from a validated IP. Keep
-// the original DNS name for HTTP virtual hosting and certificate validation.
-// Even a path starting with two slashes cannot replace the authority.
-func pinnedMetadataRequest(ctx context.Context, original *url.URL, ips []netip.Addr) (*http.Request, *http.Transport, error) {
-	transport, err := metadataTransport(ips)
-	if err != nil {
-		return nil, nil, err
-	}
-	transport.TLSClientConfig = &tls.Config{ServerName: original.Hostname(), MinVersion: tls.VersionTLS12}
-	authority := net.JoinHostPort(ips[0].String(), "443")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+authority, nil)
-	if err != nil {
-		return nil, nil, ErrInvalidClient
-	}
-	req.Host = original.Host
-	req.URL.Path, req.URL.RawPath = original.Path, original.RawPath
-	return req, transport, nil
-}
-
-func metadataTransport(ips []netip.Addr) (*http.Transport, error) {
-	if len(ips) == 0 {
-		return nil, ErrInvalidClient
-	}
-	for _, ip := range ips {
-		if !publicnet.AllowedIP(ip) {
-			return nil, ErrInvalidClient
-		}
-	}
-	return &http.Transport{
-		DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			dialer := net.Dialer{Timeout: 2 * time.Second}
-			for _, ip := range ips {
-				conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), "443"))
-				if err == nil {
-					return conn, nil
-				}
-			}
-			return nil, ErrInvalidClient
-		},
-	}, nil
-}
-
-func readMetadata(req *http.Request, id string, transport http.RoundTripper) (Client, error) {
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return Client{}, ErrInvalidClient
 	}
 	defer resp.Body.Close()
 	return parseMetadata(id, resp)
@@ -309,9 +187,23 @@ func parseMetadata(id string, resp *http.Response) (Client, error) {
 		return Client{}, ErrInvalidClient
 	}
 
-	var c Client
-	if json.Unmarshal(body, &c) != nil || c.ID != id || c.Name == "" || c.validate() != nil {
+	var doc struct {
+		Client
+		LogoURI json.RawMessage `json:"logo_uri"`
+		LogoURL json.RawMessage `json:"logo_url"`
+	}
+	if json.Unmarshal(body, &doc) != nil || doc.ID != id || doc.Name == "" || doc.validate() != nil {
 		return Client{}, ErrInvalidClient
 	}
-	return c, nil
+	// A missing or malformed optional image must not break client sign-in.
+	var logo string
+	if doc.LogoURI == nil {
+		doc.LogoURI = doc.LogoURL
+	}
+	if json.Unmarshal(doc.LogoURI, &logo) == nil {
+		if _, err := publicURL(logo); err == nil {
+			doc.Client.LogoURI = logo
+		}
+	}
+	return doc.Client, nil
 }
