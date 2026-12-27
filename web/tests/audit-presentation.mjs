@@ -97,11 +97,26 @@ try {
     assert.equal(auditAction('agent.auto_update', { change_kind: 'enabled' }), pack.messages.enableAgentUpdates, locale)
     assert.equal(auditAction('agent.auto_update', { change_kind: 'disabled' }), pack.messages.disableAgentUpdates, locale)
     assert.equal(auditAction('authz.denied', { change_kind: 'password_reset' }), pack.actions['user.password.reset'], locale)
-    for (const change_kind of ['credential_management', 'database_management', 'database_driver', 'web_enrollment', 'rdp_target', 'vnc_target', 'ca_management']) {
+    for (const change_kind of ['credential_management', 'database_management', 'database_driver', 'web_enrollment', 'rdp_target', 'vnc_target', 'ca_management', 'ssh_protection']) {
       const detail = { change_kind, outcome: 'unknown', reason_code: 'storage_error' }
       assert.equal(auditAction('authz.denied', detail), pack.operations['authz.' + change_kind], locale)
       assert.equal(auditAction('authz.denied', { change_kind, outcome: 'denied' }), pack.operations['authz.' + change_kind], locale)
     }
+    const gateway = { resource_type: 'gateway', outcome: 'succeeded', context: 'source=2001:db8::5 tcp_peer=10.0.0.1 method=publickey source=10.0.0.2 tcp_peer=10.0.0.3 failure=password' }
+    const fields = auditBusinessDetails({ action: 'ssh_gateway.exec.open', detail: gateway })
+    assert.equal(fields.find(row => row.label === tr('settings.sshProtection.clientIP')).value, '2001:db8::5')
+    assert.equal(fields.find(row => row.label === tr('settings.sshProtection.tcpPeer')).value, '10.0.0.1')
+    assert.equal(auditSummary(gateway, 'ssh_gateway.login'), '')
+    const ban = { ...gateway, resource_name: '2001:db8::5', context: 'source=2001:db8::5 kind=observed hits=15 tcp_peer=10.0.0.1 end=expired reason=password' }
+    assert.equal(auditSummary(ban, 'ssh_gateway.ban.expired'), tr('settings.sshProtection.wouldBlock', { count: 15 }))
+    assert.equal(auditSummary(ban, 'database.sql'), '')
+    assert.equal(auditBusinessDetails({ action: 'ssh_gateway.ban.expired', detail: ban }).filter(row => row.value === ban.resource_name).length, 1)
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 tcp_peer=10.0.0.1 failure=otp' }, 'ssh_gateway.login'), tr('settings.sshProtection.badOtp'))
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 tcp_peer=10.0.0.1 failure=key_rejected' }, 'ssh_gateway.login'), tr('settings.sshProtection.keysRejected'))
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 tcp_peer=10.0.0.1 failure=publickey' }, 'ssh_gateway.login'), tr('settings.sshProtection.badKey'))
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 kind=observed hits=0 tcp_peer=10.0.0.1 reason=key_rejected' }, 'ssh_gateway.ban.observed'), tr('settings.sshProtection.keysRejected'))
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 kind=manual hits=2 end=released' }, 'ssh_gateway.ban.release'), tr('settings.sshProtection.hits', { count: 2 }))
+    assert.equal(auditSummary({ context: 'source=192.0.2.1 kind=manual hits=2 end=released hits=99' }, 'ssh_gateway.ban.release'), '')
     assert.equal(auditAction('authz.denied', { change_kind: 'database_management', resource_type: 'user' }), pack.actions['database.grants.replace'], locale)
     assert.notEqual(pack.actions['database.sql.cleanup'], pack.actions['database.transaction.cleanup'], locale)
     for (const [request, neutral] of [

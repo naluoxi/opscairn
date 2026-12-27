@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { createSSRTestServer } from './ssr-test-server.mjs'
-import { createSSRApp, effectScope, nextTick } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createSSRApp, effectScope, h, nextTick } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { renderToString } from '@vue/server-renderer'
 
 const server = await createSSRTestServer()
 const previousWindow = globalThis.window
 globalThis.window = new EventTarget()
 
-async function setup(Component, props = {}, router) {
+async function setup(Component, props = {}, router, root = Component) {
   const originalRender = Component.ssrRender
   Component.ssrRender = () => {}
   let state
   try {
-    const app = createSSRApp(Component, props)
+    const app = createSSRApp(root, props)
     if (router) app.use(router)
     app.mixin({ created() { if (this.$options === Component || this.$options.__name === Component.__name) state = this.$.setupState } })
     await renderToString(app)
@@ -61,6 +61,33 @@ try {
   for (const change of [{ default_minutes: 0 }, { max_minutes: 1441 }, { max_minutes: 29 }, { default_minutes: 1.5 }]) {
     assert.ok(certificateConfigError({ ...issuer, ...change }))
   }
+
+  const { protectionConfig, protectionError, validManualBan } = await server.ssrLoadModule('/src/utils/sshServer.ts')
+  const policy = {
+    mode: 'observe', version: sshSettings.version, proxy_enabled: true,
+    trusted_proxies: ['192.0.2.1', '2001:db8::/48'], exemptions: ['10.0.0.0/8', '::1'],
+    window_minutes: 10, max_failures: 5, max_pending: 8, ban_minutes: 15, max_ban_minutes: 1440, repeat_days: 7,
+  }
+  assert.deepEqual(protectionConfig({
+    ...policy, trusted_proxies: [' 192.0.2.1 , 2001:db8::/48  '], exemptions: ['10.0.0.0/8\n::1', ''], state: 'active',
+  }), policy)
+  assert.equal(protectionError(policy), undefined)
+  assert.equal(protectionError({ ...policy, proxy_enabled: false, trusted_proxies: [], exemptions: ['0.0.0.0/0', '::/0'] }), undefined)
+  for (const networks of [[], ['0.0.0.0/0'], ['::/0'], ['localhost'], ['192.0.2.1/24'], ['192.0.2.0/33'],
+    ['2001:db8::1/64'], ['::1/129'], ['::ffff:0:0/96'], ['::/128'], ['ff02::1'], Array(129).fill('10.0.0.1')]) {
+    assert.equal(protectionError({ ...policy, trusted_proxies: networks }), 'settings.sshProtection.invalidProxies')
+  }
+  for (const change of [{ max_failures: 101 }, { ban_minutes: 0 }, { max_ban_minutes: 14 }, { max_pending: 65 },
+    { repeat_days: 366 }, { window_minutes: 1441 }, { exemptions: ['10.0.0.0//8'] }]) {
+    assert.ok(protectionError({ ...policy, ...change }))
+  }
+  assert.ok(validManualBan('2001:db8::1', 0, ''))
+  assert.ok(validManualBan('169.254.1.1', 525600, 'a'.repeat(160)))
+  for (const ip of ['0.0.0.0', '::', '224.0.0.1', '::ffff:224.0.0.1', 'localhost', '192.0.2.1/32']) {
+    assert.equal(validManualBan(ip, 15, ''), false)
+  }
+  assert.equal(validManualBan('192.0.2.1', 525601, ''), false)
+  assert.equal(validManualBan('192.0.2.1', 1, 'a'.repeat(161)), false)
 
   const sshTarget = { sftp_available: true, login: 'ops+001+02', host_number: '001', connection_number: '02', host_name: 'display\nanother line' }
   const snippet = sshConnection(sshSettings, sshTarget)
@@ -144,6 +171,54 @@ try {
   assert.equal(targets.connection, undefined, 'Do not silently switch hosts when the selected SSH connection disappears')
 
   const dialogs = await server.ssrLoadModule('/src/utils/dialogs.ts')
+  const { default: Bans } = await server.ssrLoadModule('/src/components/SSHBans.vue')
+  const { useSettingsLeaveGuard } = await server.ssrLoadModule('/src/settingsDrafts.ts')
+  const settingsRouter = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/settings', component: { setup() { useSettingsLeaveGuard(); return () => h(Bans) } } }],
+  })
+  await settingsRouter.push('/settings')
+  const bans = await setup(Bans, {}, settingsRouter, RouterView)
+  const observed = { id: '1', ip: '192.0.2.1', kind: 'observed', reason: 'key_rejected' }
+  const { tr } = await server.ssrLoadModule('/src/i18n/index.ts')
+  assert.equal(bans.details(observed), tr('settings.sshProtection.keysRejected'))
+  assert.equal(bans.details({ ...observed, kind: 'manual' }), 'key_rejected')
+  let resolvePoll
+  sshGatewayApi.bans = () => new Promise(resolve => { resolvePoll = resolve })
+  const poll = bans.readPage(false, 1, true)
+  sshGatewayApi.bans = async () => ({ items: [], total: 0 })
+  await bans.readPage(true, 1)
+  resolvePoll({ items: [observed], total: 1 })
+  await poll
+  assert.equal(bans.history, true, 'Older poll must not replace the history tab')
+  assert.equal(bans.total, 0)
+  const changes = []
+  sshGatewayApi.changeBan = async (payload, ticket) => { changes.push({ payload, ticket }) }
+  sshGatewayApi.bans = async () => ({ items: [observed], total: 1 })
+  bans.verification = { run: action => action({ ticket: 'proof' }) }
+  bans.startBan(observed.ip)
+  bans.permanent = true
+  await bans.readPage(false, 1, true)
+  assert.equal(bans.history, true, 'A manual ban draft pauses polling')
+  await bans.add()
+  assert.equal(bans.history, false)
+  assert.deepEqual(changes[0], { payload: { ip: observed.ip, reason: '', minutes: 0 }, ticket: 'proof' })
+  const release = { ip: observed.ip, release_id: observed.id }
+  for (const confirmed of [false, true]) {
+    const pending = bans.submit(release)
+    assert.ok(dialogs.activeDialog.value.title.includes(observed.ip))
+    dialogs.finishDialog(confirmed)
+    dialogs.dialogClosed()
+    await pending
+    assert.equal(changes.length, confirmed ? 2 : 1)
+  }
+  assert.deepEqual(changes[1], { payload: release, ticket: 'proof' })
+  sshGatewayApi.changeBan = async () => { throw new Error('No response') }
+  bans.startBan(observed.ip)
+  await bans.add()
+  assert.equal(bans.reload, true, 'After an ambiguous write the list must be reloaded before retrying')
+  assert.ok(bans.addError)
+
   const { default: Certificates } = await server.ssrLoadModule('/src/components/SSHCertificates.vue')
   const certificates = await setup(Certificates)
   const cert = { ...sshTarget, id: '9007199254740993', serial: '18446744073709551615', status: 'active', client_name: 'Client' }
