@@ -41,6 +41,11 @@ RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     END), 'event:' || event_id::text)
 $$;
 
+-- Keep the full top-level transaction ID for new events. Pre-upgrade
+-- history predates every operation snapshot and needs no backfill.
+ALTER TABLE audit_logs ADD COLUMN insert_xid xid8;
+ALTER TABLE audit_logs ALTER COLUMN insert_xid SET DEFAULT pg_current_xact_id();
+
 -- Capture surviving unique pre-upgrade tool bindings once. The foreign
 -- key on execution_operations can later be cleared when a chat is deleted.
 -- No event payload, principal, time or action is changed.

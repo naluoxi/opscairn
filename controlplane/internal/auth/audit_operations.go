@@ -58,19 +58,16 @@ func auditPageError(err error) error {
 	return ErrAuditUnavailable
 }
 
-// xmin contains only the low 32 bits of the inserting transaction ID. Recover
-// its epoch relative to the current statement's last possible visible XID,
-// even if the counter wrapped between pages. Only then compare it with the
-// original page's snapshot. Keep the per-operation index usable for details.
-const auditRowVisible = `pg_visible_in_snapshot(
-   (last_xid - ((last_xid - a.xmin::text::bigint) & 4294967295))::text::xid8,
-   $1::text::pg_snapshot)`
+// Pre-upgrade rows predate all snapshots. A logical restore also copies
+// insert_xid, but PostgreSQL assigns a new xmin. Ignore a source-cluster
+// XID if it does not match the row or is ahead of this cluster's snapshot.
+const auditRowVisible = `insert_xid IS NULL OR pg_visible_in_snapshot(insert_xid, $1::text::pg_snapshot)
+    OR insert_xid::xid <> a.xmin OR insert_xid >= current_xmax`
 
 const auditVisibility = `WITH xid_bound AS MATERIALIZED (
- SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint - 1 AS last_xid
+ SELECT pg_snapshot_xmax(pg_current_snapshot()) AS current_xmax
 ), visible AS NOT MATERIALIZED (
- SELECT a.* FROM audit_logs a CROSS JOIN xid_bound
- WHERE ` + auditRowVisible + `
+ SELECT a.* FROM audit_logs a CROSS JOIN xid_bound WHERE ` + auditRowVisible + `
 )`
 
 // Fetch summary facts only for the requested page. Repeated phases (for

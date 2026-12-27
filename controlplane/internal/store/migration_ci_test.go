@@ -793,13 +793,16 @@ func TestCIMigrationAuditOperationHistory(t *testing.T) {
 	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
 		t.Fatal("expected failed ledger write")
 	}
-	ciCount(t, db, `SELECT count(*) FROM pg_attribute WHERE attrelid='audit_logs'::regclass AND attname IN ('legacy_tool_id','operation_key')`, 0)
+	ciCount(t, db, `SELECT count(*) FROM pg_attribute WHERE attrelid='audit_logs'::regclass AND attname IN ('legacy_tool_id','operation_key','insert_xid')`, 0)
 	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_audit_version")
 	ciMigrate(t, db, files)
 	ciMustExec(t, db, "DELETE FROM ai_tool_calls WHERE id=13")
 	ciCount(t, db, "SELECT count(DISTINCT operation_key) FROM audit_logs", 2)
 	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE operation_key='id:7/tool:13'", 4)
 	ciCount(t, db, `SELECT count(*) FROM audit_logs JOIN original_audit USING(id,actor,action,target,detail,created_at)`, 5)
+	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE insert_xid IS NULL", 5)
+	ciMustExec(t, db, "INSERT INTO audit_logs(id,actor,action) VALUES(6,'new','ai.tool.start')")
+	ciCount(t, db, "SELECT count(*) FROM audit_logs WHERE id=6 AND insert_xid::xid=xmin", 1)
 	if len(ciMigrate(t, db, files).Applied) != 0 {
 		t.Fatal("repeated audit migration")
 	}

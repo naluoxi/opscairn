@@ -1,7 +1,7 @@
 {
   "format_version": 1,
   "version": 22,
-  "schema_sha256": "f8dd2cb0fb19ee530f0036169616dec9c7db9ffe8de08b4c6e5fad0ef1706664",
+  "schema_sha256": "829cc2cb9471419e35bab69ba938f0472ff64c3cd8c62effa1535ba9f558a79c",
   "migrations": [
     {
       "version": 0,
@@ -116,7 +116,7 @@
     {
       "version": 22,
       "name": "022_audit_operations",
-      "sha256": "a42628e9f79c6ea6c84a0cf29caa3aee221611f8808c06dfa2ed28ea69334515"
+      "sha256": "004a55c44743d8f75227090a6fbb83029cc4690d0e72db52113c1930636f753b"
     }
   ]
 }
