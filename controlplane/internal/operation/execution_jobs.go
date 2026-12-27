@@ -136,7 +136,8 @@ func (s *ExecutionService) completeBackground(job *shellExecutionJob) {
 }
 
 func (s *ExecutionService) startShellExecution(item *managedExecution, actor *auth.User, token string, conversation, operationID, toolID idgen.ID, sealed sealedExecution) (*shellExecutionJob, error) {
-	ctx, cancel := context.WithTimeout(s.ctx, s.shellMaxDuration)
+	// The job can outlive its caller. Recreate only its audit identity.
+	ctx, cancel := context.WithTimeout(auth.WithAuditOperation(s.ctx, executionAuditID(operationID, toolID)), s.shellMaxDuration)
 	job := &shellExecutionJob{id: operationID, toolID: toolID, actor: *actor, token: token, conversation: conversation,
 		item: item, binding: item.binding, request: sealed.Request,
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
@@ -665,7 +666,7 @@ WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND sessi
 			}
 		}()
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, map[bool]string{true: "execution.cancel.requested", false: "execution.output.read"}[cancel], fmt.Sprint(request.ExecutionID), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, map[bool]string{true: "execution.cancel.requested", false: "execution.output.read"}[cancel], fmt.Sprint(request.ExecutionID), callAudit(ctx, actor.ID, "requested", "")); err != nil {
 		return ExecutionOutcome{}, err
 	}
 	s.mu.Lock()

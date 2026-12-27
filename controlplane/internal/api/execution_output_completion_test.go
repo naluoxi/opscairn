@@ -159,4 +159,13 @@ func TestExecutionRealAgentOutputWaitConsumesCompletionOnce(t *testing.T) {
 	if err := app.fixture.db.QueryRow("SELECT count(*) FROM audit_logs WHERE action='execution.dispatched' AND target=$1", fmt.Sprint(executionID)).Scan(&dispatches); err != nil || dispatches != 1 {
 		t.Fatal("the original Shell operation was dispatched more than once", dispatches, err)
 	}
+	// The completion belongs to the first operation. Observing it is a new
+	// tool call, even when both receipts carry the same execution ID.
+	var linked bool
+	if err := app.fixture.db.QueryRow(`SELECT
+    EXISTS(SELECT 1 FROM audit_logs WHERE action='ai.execution.result_consumed' AND detail->>'operation_id'=$1)
+    AND EXISTS(SELECT 1 FROM audit_logs WHERE action='execution.output.read' AND target=$2 AND detail->>'operation_id'=$3)`,
+		fmt.Sprintf("exec:%d", executionID), fmt.Sprint(executionID), fmt.Sprintf("tool:%d", turn.Tools[0].ID)).Scan(&linked); err != nil || !linked {
+		t.Fatalf("incorrect background execution and output-read correlation: %v", err)
+	}
 }

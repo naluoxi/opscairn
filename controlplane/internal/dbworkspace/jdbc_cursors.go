@@ -77,6 +77,7 @@ func (s *Service) FetchCursor(ctx context.Context, actor *auth.User, token strin
 		s.mu.Unlock()
 	}()
 	detail := executionAudit(actor, item.connection, "requested", execution, item.view.ID)
+	detail.OperationID = auth.NewAuditOperation("fetch")
 	if err := s.audit.AuditEvent(ctx, actor.Username, "database.result.fetch_requested", fmt.Sprint(cursor), detail); err != nil {
 		return Result{}, err
 	}

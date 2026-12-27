@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,8 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/gateway"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
+	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
+	"golang.org/x/crypto/ssh"
 )
 
 type gateForwardFixture struct {
@@ -238,6 +242,99 @@ func TestGateForwardSSH(t *testing.T) {
 	}
 	if _, err := dialer.DialContext(t.Context(), "127.0.0.1", port); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("stale SSH binding reached the broken gateway", err)
+	}
+}
+
+func TestGatewaySavedChannelAudit(t *testing.T) {
+	f := gatewayFixture(t)
+	hub := agentapi.NewHub()
+	upstream := newGateForwardFixture(t, f.db, hub)
+	target := upstream.savedTarget(t, gateway.Path{})
+	f.gate.Start(t.Context(), gateVault(t, f.accounts), hub, upstream.service)
+	t.Cleanup(f.gate.Close)
+	f.setSSHAccess(t, f.admin, true)
+	settings := f.save(t, gateConfig(t, f.gate, f.admin))
+	key, _ := f.addKey(t)
+	client, err := gateDial(t, settings, f.admin.Username+"+1+1", ssh.PublicKeys(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	// One login, two independent forwards to the same endpoint, then three
+	// requests rejected by the forwarding-only upstream SSH server.
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(replyAfterEOF(t)))
+	for range 2 {
+		conn, err := client.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, "ping"); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := io.ReadAll(conn); err != nil || string(out) != "pong" {
+			t.Fatal("forward failed", err)
+		}
+	}
+	for kind, start := range map[string]func(*ssh.Session) error{
+		"exec": func(s *ssh.Session) error { return s.Start("true") },
+		"sftp": func(s *ssh.Session) error { return s.RequestSubsystem("sftp") },
+	} {
+		session, err := client.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		if start(session) == nil {
+			t.Fatal("forward-only upstream accepted", kind)
+		}
+	}
+	scope := auth.SSHListenerScope(f.adminLogin, target.ConnectionID, target.Binding, "no")
+	ticket, err := f.accounts.VerifyStepUp(t.Context(), f.admin.ID, f.adminLogin, scope, auth.Reauthentication{Password: f.password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := sshgate.PolicyChange{ConnectionID: target.ConnectionID, Version: target.Binding, GatewayPorts: "no"}
+	if err := f.gate.SaveListenerPolicy(t.Context(), f.admin, f.adminLogin, policy, ticket); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := client.Listen("tcp", "127.0.0.1:5432"); err == nil {
+		ln.Close()
+		t.Fatal("upstream accepted tcpip-forward")
+	}
+	// A channel can signal EOF to the peer before its close audit commits.
+	waitTerminal(t, func() bool {
+		var closed int
+		if err := f.db.QueryRow("SELECT count(*) FROM audit_logs WHERE action LIKE 'ssh_gateway.%.close'").Scan(&closed); err != nil {
+			t.Fatal(err)
+		}
+		return closed == 5
+	})
+	for substep, expected := range map[string]map[string]int{
+		"ssh.forward.requested": {"ssh_gateway.forward": 2, "ssh_gateway.listen": 1},
+		"ssh.session.requested": {"ssh_gateway.exec": 1, "ssh_gateway.sftp": 1},
+	} {
+		page, err := f.accounts.AuditOperations(t.Context(), f.admin, auth.AuditFilter{Action: substep}, 1, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]int)
+		for _, row := range page.Items {
+			got[row.Action]++
+			status := "failed"
+			if row.Action == "ssh_gateway.forward" {
+				status = "succeeded"
+			}
+			if row.EventCount != 3 || row.Status != status {
+				t.Fatalf("wrong grouping for %s: %+v", substep, row)
+			}
+		}
+		if !maps.Equal(got, expected) {
+			t.Fatalf("%s channels: got %v, expected %v", substep, got, expected)
+		}
 	}
 }
 

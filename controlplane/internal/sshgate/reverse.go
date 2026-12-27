@@ -55,6 +55,10 @@ func (l *remoteListener) note() string {
 	return "listener=" + l.id + " address=" + l.addr.String()
 }
 
+func (l *remoteListener) audit() channelAudit {
+	return channelAudit{"ssh_gateway.listen", l.id, l.note()}
+}
+
 // The global request loop owns the map and replies in order. The accept
 // workers can stop on their own if the underlying route goes away.
 func (p *peer) remoteRequest(active map[netip.AddrPort]*remoteListener, req *ssh.Request) bool {
@@ -103,17 +107,17 @@ func (p *peer) remoteRequest(active map[netip.AddrPort]*remoteListener, req *ssh
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	l := &remoteListener{p: p, request: r, addr: addr, id: uuid.NewString(), ctx: ctx, cancel: cancel}
-	if err = p.auditOpen("ssh_gateway.listen.open", l.note()); err != nil {
+	if err = p.auditOpen(l.audit()); err != nil {
 		cancel()
 		return false
 	}
 	target := gateterm.Target{HostID: route.HostID, ConnectionID: route.ConnectionID, Binding: route.Binding}
-	l.listener, err = p.s.runtime.term.Listen(ctx, &p.User, target, route.GatewayPorts, addr.Addr().String(), int(addr.Port()), func(ctx context.Context, _ string, _ int) error {
+	l.listener, err = p.s.runtime.term.Listen(l.audit().withOperation(ctx), &p.User, target, route.GatewayPorts, addr.Addr().String(), int(addr.Port()), func(ctx context.Context, _ string, _ int) error {
 		return p.checkListener(ctx, route)
 	})
 	if err != nil {
 		cancel()
-		p.record("ssh_gateway.listen.close", "failed", l.note()+" reason=bind_failed")
+		p.auditClose(l.audit(), "failed", "reason=bind_failed")
 		return false
 	}
 	// Publish only after the Agent or the remote sshd acknowledges the bind.
@@ -146,7 +150,7 @@ func (l *remoteListener) stop(reason string) error {
 				l.p.close("listener_cleanup_failed")
 			}
 		}
-		l.p.record("ssh_gateway.listen.close", outcome, l.note()+" reason="+reason)
+		l.p.auditClose(l.audit(), outcome, "reason="+reason)
 	})
 	return l.err
 }
@@ -182,8 +186,9 @@ func (l *remoteListener) forward(conn net.Conn) {
 		return
 	}
 	p := l.p
-	note := fmt.Sprintf("%s stream=%s peer=%s", l.note(), uuid.NewString(), net.JoinHostPort(addr.IP.String(), strconv.Itoa(addr.Port)))
-	if p.auditOpen("ssh_gateway.reverse.open", note) != nil {
+	id := uuid.NewString()
+	audit := channelAudit{"ssh_gateway.reverse", id, fmt.Sprintf("%s stream=%s peer=%s", l.note(), id, net.JoinHostPort(addr.IP.String(), strconv.Itoa(addr.Port)))}
+	if p.auditOpen(audit) != nil {
 		return
 	}
 	// Only one reply is possible. A non-responsive client cannot hold a slot
@@ -194,8 +199,8 @@ func (l *remoteListener) forward(conn net.Conn) {
 	}))
 	deadline.Stop()
 	if err != nil {
-		p.record("ssh_gateway.reverse.close", "failed", note+" reason=client_rejected")
+		p.auditClose(audit, "failed", "reason=client_rejected")
 		return
 	}
-	p.relay(l.ctx, ch, requests, conn, "ssh_gateway.reverse.close", note)
+	p.relay(l.ctx, ch, requests, conn, audit)
 }

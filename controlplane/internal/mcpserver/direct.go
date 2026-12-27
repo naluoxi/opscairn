@@ -2,12 +2,8 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
-	"github.com/naluoxi/opscairn/controlplane/internal/auth"
-	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
@@ -56,33 +52,4 @@ func (s *Server) direct(ctx context.Context, c invocation, call aitools.Call) (a
 		result.Refs = append(result.Refs, aitools.Ref(ref))
 	}
 	return result, err
-}
-
-// Only the server-generated execution and session identifiers are projected
-// into ordinary audit records. Never log command text or result payloads.
-func executionAudit(detail *auth.AuditDetail, data json.RawMessage) {
-	var receipt struct {
-		ExecutionID idgen.ID `json:"execution_id"`
-		Running     bool     `json:"running"`
-		Status      string   `json:"status"`
-		Session     struct {
-			ID idgen.ID `json:"id"`
-		} `json:"session"`
-	}
-	if json.Unmarshal(data, &receipt) == nil {
-		switch {
-		case receipt.Running:
-			detail.Outcome = "dispatched"
-		case receipt.Status == "cancelled", receipt.Status == "unknown":
-			// Cancellation confirms that execution stopped, not which effects took place.
-			state := auth.CompletionAudit(detail.ActorID, receipt.Status, detail.Context)
-			detail.Outcome, detail.ChangeKind = state.Outcome, state.ChangeKind
-		}
-		if receipt.ExecutionID > 0 {
-			detail.ExecutionID = receipt.ExecutionID
-		}
-		if receipt.Session.ID > 0 {
-			detail.SessionID = fmt.Sprint(receipt.Session.ID)
-		}
-	}
 }

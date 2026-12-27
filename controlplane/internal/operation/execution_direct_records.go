@@ -24,7 +24,8 @@ func (s *ExecutionService) openDirect(ctx context.Context, owner executionOwner,
 	if err := s.insertSessionFor(ctx, tx, owner, item.binding); err != nil {
 		return err
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, owner.actor.Username, "execution.session.opening", fmt.Sprint(item.binding.ID), auth.UserAudit(owner.actor.ID, "requested", fmt.Sprint(owner.direct.CallID))); err != nil {
+	detail := bindingAudit(auth.UserAudit(owner.actor.ID, "requested", fmt.Sprint(owner.direct.CallID)), item.binding)
+	if err := s.audit.AuditEventInTx(ctx, tx, owner.actor.Username, "execution.session.opening", fmt.Sprint(item.binding.ID), detail); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -74,7 +75,8 @@ AND revision=$9 AND state IN ('active','lost') AND resource_kind=$10 AND resourc
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, owner.actor.Username, "execution.dispatched", fmt.Sprint(d.CallID), auth.UserAudit(owner.actor.ID, "dispatched", "")); err != nil {
+	detail := BindExecutionAudit(auth.UserAudit(owner.actor.ID, "dispatched", ""), d.CallID, 0)
+	if err := s.audit.AuditEventInTx(ctx, tx, owner.actor.Username, "execution.dispatched", fmt.Sprint(d.CallID), bindingAudit(detail, b)); err != nil {
 		return err
 	}
 	return tx.Commit()

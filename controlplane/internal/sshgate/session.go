@@ -44,9 +44,9 @@ func (p *peer) runSession(ctx context.Context, ch ssh.Channel, requests <-chan *
 	if r.Kind == "sftp" {
 		kind = "sftp"
 	}
-	action := "ssh_gateway." + kind
-	note := "stream=" + uuid.NewString()
-	if err := p.auditOpen(action+".open", note); err != nil {
+	id := uuid.NewString()
+	audit := channelAudit{"ssh_gateway." + kind, id, "stream=" + id}
+	if err := p.auditOpen(audit); err != nil {
 		if request.WantReply {
 			_ = request.Reply(false, nil)
 		}
@@ -85,7 +85,7 @@ func (p *peer) runSession(ctx context.Context, ch ssh.Channel, requests <-chan *
 		}
 	}()
 	target := gateterm.Target{HostID: t.HostID, ConnectionID: t.ConnectionID, Binding: t.Binding}
-	session, err := p.s.runtime.term.OpenSession(ctx, &p.User, target, r, p.checkIdentity)
+	session, err := p.s.runtime.term.OpenSession(audit.withOperation(ctx), &p.User, target, r, p.checkIdentity)
 	if err != nil {
 		if errors.Is(err, agentapi.ErrSFTPUnsupported) {
 			_, _ = io.WriteString(ch.Stderr(), "Upgrade the selected Agent to use SFTP.\n")
@@ -96,12 +96,12 @@ func (p *peer) runSession(ctx context.Context, ch ssh.Channel, requests <-chan *
 		if request.WantReply {
 			_ = request.Reply(false, nil)
 		}
-		p.record(action+".close", "failed", note+" reason=start_failed")
+		p.auditClose(audit, "failed", "reason=start_failed")
 		return
 	}
 	defer session.Close()
 	if request.WantReply && request.Reply(true, nil) != nil {
-		p.record(action+".close", "unknown", note+" reason=client_closed")
+		p.auditClose(audit, "unknown", "reason=client_closed")
 		return
 	}
 	close(ready)
@@ -134,7 +134,7 @@ func (p *peer) runSession(ctx context.Context, ch ssh.Channel, requests <-chan *
 		p.close("channel_timeout")
 		received = <-input
 	}
-	p.record(action+".close", outcome, fmt.Sprintf("%s exit=%d bytes_to_client=%d bytes_from_client=%d duration_ms=%d", note, code, out.n+stderr.n, received, time.Since(start).Milliseconds()))
+	p.auditClose(audit, outcome, fmt.Sprintf("exit=%d bytes_to_client=%d bytes_from_client=%d duration_ms=%d", code, out.n+stderr.n, received, time.Since(start).Milliseconds()))
 }
 
 type sessionOutput struct {

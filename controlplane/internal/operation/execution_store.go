@@ -356,7 +356,8 @@ AND policy_version=$3`, operation, decision, version)
 	if err != nil || n != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), auth.UserAudit(actor.ID, decisionOutcome(decision), "")); err != nil {
+	detail := BindExecutionAudit(auth.UserAudit(actor.ID, decisionOutcome(decision), ""), operation, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), detail); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

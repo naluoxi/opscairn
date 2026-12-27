@@ -67,10 +67,11 @@ func (s *Server) handleSmart(c *gin.Context) {
 		c.JSON(429, gin.H{"error": "读取并发已满"})
 		return
 	}
+	operationID := auth.NewAuditOperation("smart")
 	record := func(outcome, reason string) error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 		defer cancel()
-		return s.auth.AuditEvent(ctx, actor.Username, "smart.raw.read", fmt.Sprint(host), auth.AuditDetail{ActorID: actor.ID, ActorType: "user", HostID: host, ResourceType: "asset", ResourceContext: "SMART 原始输出", Context: c.Param("device_id"), Outcome: outcome, ReasonCode: reason})
+		return s.auth.AuditEvent(ctx, actor.Username, "smart.raw.read", fmt.Sprint(host), auth.AuditDetail{OperationID: operationID, ActorID: actor.ID, ActorType: "user", HostID: host, ResourceType: "asset", ResourceContext: "SMART 原始输出", Context: c.Param("device_id"), Outcome: outcome, ReasonCode: reason})
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()

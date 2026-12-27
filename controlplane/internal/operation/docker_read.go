@@ -180,6 +180,10 @@ func (s *Service) readDocker(ctx context.Context, actor *auth.User, token string
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	request := dockermanagement.Request{Operation: "query", ID: container}
+	operationID := auth.AuditOperation(ctx)
+	if operationID == "" {
+		operationID = auth.NewAuditOperation("docker")
+	}
 	record := func(phase, code string) error {
 		auditCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
@@ -195,7 +199,7 @@ func (s *Service) readDocker(ctx context.Context, actor *auth.User, token string
 		if check != nil {
 			source = "mcp"
 		}
-		return s.audit.AuditEvent(auditCtx, actor.Username, source+".docker.read."+phase, strconv.FormatInt(int64(host.HostID), 10), auth.AuditDetail{ActorID: actor.ID, ActorType: "user", HostID: host.HostID, ResourceType: "asset", Context: string(detail), Outcome: outcome})
+		return s.audit.AuditEvent(auditCtx, actor.Username, source+".docker.read."+phase, strconv.FormatInt(int64(host.HostID), 10), auth.AuditDetail{OperationID: operationID, ResourceName: host.Name, ActorID: actor.ID, ActorType: "user", HostID: host.HostID, ResourceType: "asset", Context: string(detail), Outcome: outcome})
 	}
 	var connection net.Conn
 	start := func(admitted context.Context) error {

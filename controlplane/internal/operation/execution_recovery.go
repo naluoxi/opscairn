@@ -28,11 +28,11 @@ func (s *ExecutionService) reconcileAgentOutcome(ctx context.Context, actor *aut
 		return err
 	}
 	defer tx.Rollback()
-	var id idgen.ID
+	var id, tool idgen.ID
 	var ciphertext []byte
-	err = tx.QueryRowContext(ctx, `SELECT id,encrypted_request FROM execution_operations
+	err = tx.QueryRowContext(ctx, `SELECT id,encrypted_request,COALESCE(tool_id,0) FROM execution_operations
 WHERE execution_session_id=$1 AND user_id=$2 AND action='execute_shell' AND status='unknown'
-ORDER BY id DESC LIMIT 1 FOR UPDATE`, binding.ID, actor.ID).Scan(&id, &ciphertext)
+ORDER BY id DESC LIMIT 1 FOR UPDATE`, binding.ID, actor.ID).Scan(&id, &ciphertext, &tool)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -69,7 +69,8 @@ ORDER BY id DESC LIMIT 1 FOR UPDATE`, binding.ID, actor.ID).Scan(&id, &ciphertex
 	if _, err := tx.ExecContext(ctx, "UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now() WHERE id=$1 AND status='unknown'", id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), encoded)); err != nil {
 		return err
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_agent_result")); err != nil {
+	detail := BindExecutionAudit(auth.CompletionAudit(actor.ID, status, "retained_agent_result"), id, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.reconciled", fmt.Sprint(id), detail); err != nil {
 		return err
 	}
 	return tx.Commit()

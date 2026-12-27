@@ -89,6 +89,7 @@ type endpointTransfer struct {
 	service           *fileaccess.Service
 	id                string
 	progress          *copyProgress
+	planned           int
 	cleanupCtx        context.Context
 	warningsMu        sync.Mutex
 	warnings          []string
@@ -336,7 +337,56 @@ func (t *endpointTransfer) copy(ctx context.Context, source, destination fileEnd
 	return session.Finish(operation, source.Path, err)
 }
 
+// A transfer can contain many reads and writes, including personal-space
+// entries which do not open file channels. Its outcome belongs to the entire
+// transfer, not to whichever channel happens to finish last.
 func (t *endpointTransfer) run(ctx context.Context, req endpointCopy) error {
+	detail := auth.AuditDetail{
+		ActorType: "user", ActorID: t.actor.ID, Outcome: "requested",
+		OperationID: "transfer:" + t.id, SessionID: t.id,
+		Path: req.Source.Path, DestinationPath: req.Destination.Path,
+	}
+	if req.Source.Kind == "asset" {
+		name, err := t.server.inventory.HostName(ctx, req.Source.Target.Host)
+		if err != nil {
+			return err
+		}
+		detail.ResourceType, detail.HostID, detail.ResourceName = "asset", req.Source.Target.Host, name
+	} else {
+		detail.ResourceType, detail.ResourceName, detail.ResourceContext = "user", t.actor.Username, "个人空间"
+	}
+	if err := t.server.auth.AuditEvent(ctx, t.actor.Username, "files.transfer.requested", t.id, detail); err != nil {
+		return err
+	}
+
+	err := t.copyAll(ctx, req)
+	detail.Outcome = "succeeded"
+	completed := t.planned
+	if err != nil {
+		detail.Outcome = "failed"
+		completed = 0
+		var failure *copyFailure
+		if errors.As(err, &failure) {
+			completed = failure.completed
+		}
+		if errors.Is(err, fileaccess.ErrUnconfirmed) || errors.Is(err, fileaccess.ErrResultAudit) {
+			detail.Outcome = "unknown"
+		} else if completed > 0 {
+			detail.ChangeKind = "partial"
+		}
+	} else if len(t.warnings) > 0 {
+		detail.ChangeKind = "skipped"
+	}
+	detail.Context = fmt.Sprintf("completed=%d total=%d skipped=%d", completed, t.planned, len(t.warnings))
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if auditErr := t.server.auth.AuditEvent(auditCtx, t.actor.Username, "files.transfer.result", t.id, detail); auditErr != nil {
+		return fileaccess.ErrResultAudit
+	}
+	return err
+}
+
+func (t *endpointTransfer) copyAll(ctx context.Context, req endpointCopy) error {
 	if req.Source.Kind == "personal" && req.Destination.Kind == "personal" && (req.Destination.Path == req.Source.Path || strings.HasPrefix(req.Destination.Path, req.Source.Path+"/")) {
 		return copyValidationError("不能复制到源目录自身或其子目录")
 	}
@@ -344,6 +394,7 @@ func (t *endpointTransfer) run(ctx context.Context, req endpointCopy) error {
 	if err != nil {
 		return err
 	}
+	t.planned = len(items)
 	if len(items) == 0 {
 		return nil
 	}

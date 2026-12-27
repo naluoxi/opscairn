@@ -2,6 +2,7 @@ package operation
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,7 +251,7 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTIN
 			}
 		}()
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(id), callAudit(ctx, actor.ID, "requested", "")); err != nil {
 		return outcome, true, err
 	}
 	var result []byte
@@ -320,16 +321,17 @@ func (s *ExecutionService) reconcileHostManagement(actor *auth.User, id idgen.ID
 		return err
 	}
 	defer tx.Rollback()
-	changed, err := tx.ExecContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
-WHERE id=$1 AND status IN ('running','unknown') AND action IN ('read_file','edit_file')`, id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), result))
+	var tool idgen.ID
+	err = tx.QueryRowContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
+WHERE id=$1 AND status IN ('running','unknown') AND action IN ('read_file','edit_file') RETURNING COALESCE(tool_id,0)`, id, status, s.vault.Seal("execution-result:"+fmt.Sprint(id), result)).Scan(&tool)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrExecution
+	}
 	if err != nil {
 		return err
 	}
-	count, err := changed.RowsAffected()
-	if err != nil || count != 1 {
-		return ErrExecution
-	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(id), auth.CompletionAudit(actor.ID, status, "retained_management_result")); err != nil {
+	detail := BindExecutionAudit(auth.CompletionAudit(actor.ID, status, "retained_management_result"), id, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(id), detail); err != nil {
 		return err
 	}
 	return tx.Commit()

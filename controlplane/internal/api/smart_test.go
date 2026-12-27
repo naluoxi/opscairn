@@ -46,6 +46,11 @@ func TestSmartCurrentAuthorizationAndStorage(t *testing.T) {
 	f.request(t, "GET", path+"/"+strings.Repeat("b", 64)+"/raw", nil, memberCookie, "", 404)
 	f.request(t, "GET", path+"/"+strings.Repeat("a", 64)+"/raw", nil, deniedCookie, "", 403)
 	f.request(t, "GET", path+"/"+strings.Repeat("a", 64)+"/raw", nil, memberCookie, "", 503)
+	var auditPairs int
+	if err := f.db.QueryRow(`SELECT count(DISTINCT detail->>'outcome') FROM audit_logs
+        WHERE action='smart.raw.read' AND detail ? 'operation_id' GROUP BY detail->>'operation_id'`).Scan(&auditPairs); err != nil || auditPairs != 2 {
+		t.Fatal("SMART raw read failure lost its request audit", err)
+	}
 	if err := api.inventory.SaveSmart(ctx, agentID, []byte(`{}`)); err == nil {
 		t.Fatal("malformed collection status overwrote latest")
 	}

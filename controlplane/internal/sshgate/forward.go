@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/gateterm"
 	"golang.org/x/crypto/ssh"
 )
@@ -49,34 +50,59 @@ func (p *peer) direct(ch ssh.NewChannel) {
 		p.record("ssh_gateway.deny", "denied", "direct_tcpip_unavailable")
 		return
 	}
-	note := fmt.Sprintf("stream=%s destination=%s", uuid.NewString(), net.JoinHostPort(address, strconv.Itoa(int(req.Port))))
-	if err = p.auditOpen("ssh_gateway.forward.open", note); err != nil {
+	id := uuid.NewString()
+	audit := channelAudit{"ssh_gateway.forward", id, fmt.Sprintf("stream=%s destination=%s", id, net.JoinHostPort(address, strconv.Itoa(int(req.Port))))}
+	if err = p.auditOpen(audit); err != nil {
 		_ = ch.Reject(ssh.Prohibited, "Audit unavailable")
 		return
 	}
-	conn, err := f.DialContext(p.ctx, address, int(req.Port))
+	conn, err := f.DialContext(audit.withOperation(p.ctx), address, int(req.Port))
 	if err != nil {
 		if errors.Is(err, gateterm.ErrAgentHalfClose) {
 			_ = ch.Reject(ssh.Prohibited, "This Agent must be online and support TCP half-close")
 		} else {
 			_ = ch.Reject(ssh.ConnectionFailed, "Selected host could not open this TCP connection")
 		}
-		p.record("ssh_gateway.forward.close", "failed", note+" reason=dial_failed")
+		p.auditClose(audit, "failed", "reason=dial_failed")
 		return
 	}
 	defer conn.Close()
 	channel, requests, err := ch.Accept()
 	if err != nil {
-		p.record("ssh_gateway.forward.close", "failed", note+" reason=client_closed")
+		p.auditClose(audit, "failed", "reason=client_closed")
 		return
 	}
-	p.relay(p.ctx, channel, requests, conn, "ssh_gateway.forward.close", note)
+	p.relay(p.ctx, channel, requests, conn, audit)
 }
 
-func (p *peer) auditOpen(action, note string) error {
+// Each multiplexed stream and listener has an independent lifetime, even
+// when opened on the same authenticated SSH session.
+type channelAudit struct {
+	action string
+	id     string
+	note   string
+}
+
+func (a channelAudit) operationID() string { return a.action + ":" + a.id }
+
+func (a channelAudit) withOperation(ctx context.Context) context.Context {
+	return auth.WithAuditOperation(ctx, a.operationID())
+}
+
+func (p *peer) auditOpen(a channelAudit) error {
 	ctx, cancel := context.WithTimeout(p.ctx, 3*time.Second)
 	defer cancel()
-	return p.s.auth.AuditEvent(ctx, p.Username, action, p.id, p.detail(p.target.Load(), "requested", note))
+	detail := p.detail(p.target.Load(), "requested", a.note)
+	detail.OperationID = a.operationID()
+	return p.s.auth.AuditEvent(ctx, p.Username, a.action+".open", p.id, detail)
+}
+
+func (p *peer) auditClose(a channelAudit, outcome, result string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), 3*time.Second)
+	defer cancel()
+	detail := p.detail(p.target.Load(), outcome, a.note+" "+result)
+	detail.OperationID = a.operationID()
+	_ = p.s.auth.AuditEvent(ctx, p.Username, a.action+".close", p.id, detail)
 }
 
 type pumpResult struct {
@@ -95,11 +121,11 @@ func (p *peer) pump(results chan<- pumpResult, toClient bool, dst io.Writer, src
 	results <- pumpResult{toClient, n, err}
 }
 
-func (p *peer) relay(ctx context.Context, ch ssh.Channel, requests <-chan *ssh.Request, conn net.Conn, action, note string) {
+func (p *peer) relay(ctx context.Context, ch ssh.Channel, requests <-chan *ssh.Request, conn net.Conn, audit channelAudit) {
 	start := time.Now()
 	sent, received, reason, outcome := p.copyStream(ctx, ch, requests, conn)
-	p.record(action, outcome, fmt.Sprintf("%s bytes_to_client=%d bytes_from_client=%d duration_ms=%d reason=%s",
-		note, sent, received, time.Since(start).Milliseconds(), reason))
+	p.auditClose(audit, outcome, fmt.Sprintf("bytes_to_client=%d bytes_from_client=%d duration_ms=%d reason=%s",
+		sent, received, time.Since(start).Milliseconds(), reason))
 }
 
 // A channel EOF closes only that direction. CHANNEL_CLOSE can arrive while

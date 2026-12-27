@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -142,7 +143,8 @@ AND turn_id IN (SELECT id FROM ai_turns WHERE conversation_id=$3)`, tool, string
 			return view, ErrExecution
 		}
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.policy."+view.Decision, fmt.Sprint(view.ID), auth.UserAudit(actor.ID, decisionOutcome(view.Decision), string(mode))); err != nil {
+	detail := BindExecutionAudit(auth.UserAudit(actor.ID, decisionOutcome(view.Decision), string(mode)), view.ID, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.policy."+view.Decision, fmt.Sprint(view.ID), bindingAudit(detail, sealed.Binding)); err != nil {
 		return view, err
 	}
 	return view, tx.Commit()
@@ -256,7 +258,8 @@ AND (($8 AND execution_session_id IS NULL AND $7::bigint=0) OR
 	if err != nil || count != 1 {
 		return ErrExecution
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.dispatched", fmt.Sprint(operation), auth.UserAudit(actor.ID, "dispatched", "")); err != nil {
+	detail := BindExecutionAudit(auth.UserAudit(actor.ID, "dispatched", ""), operation, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.dispatched", fmt.Sprint(operation), bindingAudit(detail, binding)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -327,16 +330,17 @@ func (s *ExecutionService) finish(actor *auth.User, operation idgen.ID, status s
 		return err
 	}
 	defer tx.Rollback()
-	changed, err := tx.ExecContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
-WHERE id=$1 AND status='running'`, operation, status, s.vault.Seal("execution-result:"+fmt.Sprint(operation), result))
+	var tool idgen.ID
+	err = tx.QueryRowContext(ctx, `UPDATE execution_operations SET status=$2,encrypted_result=$3,finished_at=now()
+WHERE id=$1 AND status='running' RETURNING COALESCE(tool_id,0)`, operation, status, s.vault.Seal("execution-result:"+fmt.Sprint(operation), result)).Scan(&tool)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrExecution
+	}
 	if err != nil {
 		return err
 	}
-	count, err := changed.RowsAffected()
-	if err != nil || count != 1 {
-		return ErrExecution
-	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(operation), auth.CompletionAudit(actor.ID, status, "")); err != nil {
+	detail := BindExecutionAudit(auth.CompletionAudit(actor.ID, status, ""), operation, tool)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution."+status, fmt.Sprint(operation), detail); err != nil {
 		return err
 	}
 	return tx.Commit()

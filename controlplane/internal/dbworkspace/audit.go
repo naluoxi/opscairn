@@ -70,3 +70,10 @@ func (s *Service) recordChangeFailure(actor *auth.User, action string, detail au
 	}
 	return operationErr
 }
+
+func executionRequestAudit(ctx context.Context, actor *auth.User, c Connection, note string) auth.AuditDetail {
+	detail := auth.UserAudit(actor.ID, "requested", note)
+	detail.OperationID = auth.AuditOperation(ctx)
+	detail.ConnectionID, detail.ResourceType, detail.ResourceName = c.ID, "database_connection", c.Name
+	return detail
+}

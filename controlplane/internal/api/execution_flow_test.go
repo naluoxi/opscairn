@@ -175,6 +175,12 @@ func TestExecutionRealAIApprovalAndStateFlow(t *testing.T) {
 				if approved != 2 || app.sshConnections.Load()-beforeSSH != 2 || !bytes.Contains(turn.Tools[1].Result, []byte(app.directory)) || !bytes.Contains(turn.Tools[1].Result, []byte("不保留")) {
 					t.Fatal("SSH state boundary missing", approved, string(turn.Tools[1].Result))
 				}
+				var linked int
+				if err := app.fixture.db.QueryRow(`SELECT count(DISTINCT a.detail->>'operation_id')
+ FROM audit_logs a JOIN ai_tool_calls c ON a.detail->>'operation_id'='tool:'||c.id::text
+ WHERE c.turn_id=$1 AND a.action='ssh.execution.requested'`, turn.ID).Scan(&linked); err != nil || linked != 2 {
+					t.Fatalf("SSH channel audit did not follow the two distinct commands: %d %v", linked, err)
+				}
 			case "database-read-only":
 				if approved != 0 || len(records.Operations) != 0 || !bytes.Contains(turn.Tools[0].Result, []byte(`"code":"access_denied"`)) {
 					t.Fatal("full access exceeded the read-only grant")
@@ -309,8 +315,14 @@ func checkShellReasonFlow(t *testing.T, app *executionApp, scenario string, conv
     WHERE o.id=$1 AND o.tool_id=$2 AND o.conversation_id=$3 AND s.resource_kind='host' AND s.resource_id=$4
       AND u.username=$5 AND o.action='execute_shell' AND o.started_at IS NOT NULL AND o.finished_at IS NOT NULL
       AND o.encrypted_result IS NOT NULL AND o.requires_approval=$6 AND o.status=$7
+      AND (SELECT count(DISTINCT action) FROM audit_logs
+           WHERE detail->>'operation_id'='tool:'||o.tool_id::text
+             AND action IN ('ai.tool.start','ai.tool.finish') AND detail->>'execution_label'='asset_execute_shell')=2
+      AND (SELECT count(*) FROM audit_logs WHERE target=o.id::text
+           AND detail->>'operation_id'='tool:'||o.tool_id::text
+           AND action='execution.approval.allowed')=CASE WHEN $6 THEN 1 ELSE 0 END
       AND (SELECT count(DISTINCT a.action) FROM audit_logs a WHERE a.actor=u.username AND a.target=o.id::text
-           AND a.detail->>'actor_id'=u.id::text
+           AND a.detail->>'actor_id'=u.id::text AND a.detail->>'operation_id'='tool:'||o.tool_id::text
            AND ((a.action='execution.dispatched' AND a.detail->>'outcome'='dispatched')
                 OR (a.action='execution.' || $7::text AND a.detail->>'outcome'=
                     CASE WHEN $7::text='completed' THEN 'succeeded' ELSE 'failed' END)))=2

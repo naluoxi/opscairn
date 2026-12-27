@@ -461,7 +461,10 @@ func TestGatewayOpenSSHAgent(t *testing.T) {
 			}
 		}
 		var logged, leaked bool
-		if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_logs WHERE action='ssh_gateway.exec.close' AND detail->>'context' LIKE '%exit=37 %'),
+		if err := f.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit_logs start_event JOIN audit_logs end_event
+            ON start_event.detail->>'operation_id'=end_event.detail->>'operation_id'
+            WHERE start_event.action='ssh_gateway.exec.open' AND end_event.action='ssh_gateway.exec.close'
+            AND end_event.detail->>'context' LIKE '%exit=37 %'),
 		 EXISTS(SELECT 1 FROM audit_logs WHERE detail::text LIKE '%private-stream-marker%')`).Scan(&logged, &leaked); err != nil || !logged || leaked {
 			t.Fatal("missing status or leaked command in SSH audit", err)
 		}

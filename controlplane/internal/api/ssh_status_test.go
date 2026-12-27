@@ -270,7 +270,8 @@ CREATE TRIGGER reject_status_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXEC
 		t.Fatal("collector affected interactive terminal", err)
 	}
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM audit_logs WHERE action='ssh.status.completed'").Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(DISTINCT action) FROM audit_logs WHERE action IN ('ssh.status.requested','ssh.status.completed')
+        AND detail ? 'operation_id' GROUP BY detail->>'operation_id'`).Scan(&count); err != nil || count != 2 {
 		t.Fatal("missing result audit", err)
 	}
 	rejectAudit("ssh.status.completed")

@@ -195,7 +195,8 @@ func TestWorkspaceFileAuthorizationAndTransfers(t *testing.T) {
 	request("POST", base+"/probe"+query+"&agent_id=forged", "", server.URL, 400)
 	request("POST", base+"/probe"+query, "", server.URL, 204)
 	var probes int
-	if err := db.QueryRow("SELECT count(*) FROM audit_logs WHERE action IN ('files.probe.requested','files.probe.completed') AND detail->>'connection_id'=$1", strconv.FormatInt(int64(connection.ID), 10)).Scan(&probes); err != nil || probes != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action IN ('files.probe.requested','files.probe.completed')
+        AND detail->>'connection_id'=$1 AND detail ? 'operation_id' GROUP BY detail->>'operation_id'`, strconv.FormatInt(int64(connection.ID), 10)).Scan(&probes); err != nil || probes != 2 {
 		t.Fatalf("expected request and result audit for the probe, got %d: %v", probes, err)
 	}
 	body := request("GET", base+query, "", "", 200)
@@ -232,8 +233,33 @@ func TestWorkspaceFileAuthorizationAndTransfers(t *testing.T) {
 		t.Fatalf("copy contents: %q, %v", copied, err)
 	}
 	var correlated int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action IN ('files.asset_copy_read.completed','files.asset_copy_write.completed') AND detail->>'path'=$1 AND detail->>'destination_path'=$2 GROUP BY detail->>'session_id'`, filename, filename+".copy").Scan(&correlated); err != nil || correlated != 2 {
+	if err := db.QueryRow(`SELECT count(DISTINCT action) FROM audit_logs
+        WHERE action IN ('files.transfer.requested','files.asset_copy_read.completed','files.asset_copy_write.completed','files.transfer.result')
+        AND detail->>'path'=$1 AND detail->>'destination_path'=$2 AND detail->>'operation_id'='transfer:'||(detail->>'session_id')
+        GROUP BY detail->>'session_id'`, filename, filename+".copy").Scan(&correlated); err != nil || correlated != 4 {
 		t.Fatalf("copy endpoint audits lost shared paths or transfer ID: %d %v", correlated, err)
+	}
+	// Two changes to the same path must remain distinct. The previous mode
+	// only appears in the result, after the SFTP handle has been verified.
+	copyQuery := fileQuery + ".copy"
+	var attrs fileaccess.Attributes
+	for range 2 {
+		if err := json.Unmarshal(request("GET", base+"/attributes"+copyQuery, "", "", 200), &attrs); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(gin.H{"version": attrs.Version, "permissions": attrs.Permissions ^ 0040})
+		request("POST", base+"/chmod"+copyQuery, string(payload), server.URL, 200)
+	}
+	changes, err := audit.AuditOperations(ctx, admin, auth.AuditFilter{Action: "files.chmod"}, 1, "")
+	if err != nil || len(changes.Items) != 2 {
+		t.Fatalf("expected two permission changes, got %d: %v", len(changes.Items), err)
+	}
+	for _, change := range changes.Items {
+		var detail auth.AuditDetail
+		if json.Unmarshal(change.Detail, &detail) != nil || change.EventCount != 2 || change.Status != "succeeded" ||
+			detail.Path != filename+".copy" || detail.ConnectionID != connection.ID || detail.Mode == "" || detail.PreviousMode == "" || detail.Mode == detail.PreviousMode {
+			t.Fatalf("permission change lost result or target: %+v", change)
+		}
 	}
 	directory := filepath.Join(root, "tree")
 	if err := os.MkdirAll(filepath.Join(directory, "empty"), 0700); err != nil {
@@ -252,6 +278,21 @@ func TestWorkspaceFileAuthorizationAndTransfers(t *testing.T) {
 	copyBody = request("POST", "/api/files/transfer", endpointPayload(host, directory, host, directory+".copy"), server.URL, 200)
 	if !bytes.Contains(copyBody, []byte(`"state":"failed"`)) {
 		t.Fatalf("collision was not refused: %s", copyBody)
+	}
+	// A failure after publishing the root directory must not be shown as a
+	// complete failure or as a successful read of the source directory.
+	if _, err := db.ExecContext(ctx, `CREATE FUNCTION reject_copy_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action = 'files.asset_copy_write.requested' THEN RAISE EXCEPTION 'audit offline'; END IF; RETURN NEW; END $$;
+CREATE TRIGGER reject_copy_write BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_copy_write()`); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/api/files/transfer", endpointPayload(host, directory, host, directory+".partial"), server.URL, 200)
+	var partial int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='files.transfer.result' AND detail->>'destination_path'=$1
+        AND detail->>'outcome'='failed' AND detail->>'change_kind'='partial'`, directory+".partial").Scan(&partial); err != nil || partial != 1 {
+		t.Fatal("missing partial transfer result", err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TRIGGER reject_copy_write ON audit_logs"); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(filename, filepath.Join(directory, "link")); err != nil {
 		t.Fatal(err)
@@ -320,11 +361,28 @@ CREATE TRIGGER reject_copy_result BEFORE INSERT ON audit_logs FOR EACH ROW EXECU
 	if !bytes.Contains(copyBody, []byte(`"state":"unknown"`)) {
 		t.Fatalf("result audit failure lost unknown state: %s", copyBody)
 	}
+	var uncertainTransfers int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='files.transfer.result' AND detail->>'destination_path'=$1
+        AND detail->>'outcome'='unknown'`, filename+".unknown").Scan(&uncertainTransfers); err != nil || uncertainTransfers != 1 {
+		t.Fatal("missing unknown transfer result", err)
+	}
 	if copied, err := os.ReadFile(filename + ".unknown"); err != nil || string(copied) != "changed" {
 		t.Fatalf("unconfirmed write missing: %q, %v", copied, err)
 	}
 	if _, err := db.ExecContext(ctx, "DROP TRIGGER reject_copy_result ON audit_logs"); err != nil {
 		t.Fatal(err)
+	}
+	transfers, err := audit.AuditOperations(ctx, admin, auth.AuditFilter{Action: "files.transfer"}, 1, "")
+	if err != nil || len(transfers.Items) != 6 {
+		t.Fatalf("expected six independent transfers, got %d: %v", len(transfers.Items), err)
+	}
+	for i, expected := range []string{"unknown", "partial", "partial", "failed", "succeeded", "succeeded"} {
+		row := transfers.Items[i]
+		var detail auth.AuditDetail
+		if json.Unmarshal(row.Detail, &detail) != nil || row.Status != expected || row.EventCount < 3 || detail.HostID != host ||
+			detail.Path == "" || detail.DestinationPath == "" || !strings.HasPrefix(detail.Context, "completed=") {
+			t.Fatalf("expected %s transfer summary, got %+v", expected, row)
+		}
 	}
 	// Audit admission failure must not create a file.
 	if _, err := db.ExecContext(ctx, `CREATE FUNCTION reject_file_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action LIKE 'files.%' THEN RAISE EXCEPTION 'audit offline'; END IF; RETURN NEW; END $$;

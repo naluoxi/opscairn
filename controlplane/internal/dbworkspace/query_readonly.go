@@ -59,7 +59,7 @@ func (s *Service) queryReadOnly(ctx context.Context, actor *auth.User, token str
 		return Result{}, err
 	}
 	defer release()
-	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.query", fmt.Sprint(connection), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+	if err := s.audit.AuditEvent(ctx, actor.Username, "database.execution.query", fmt.Sprint(connection), executionRequestAudit(ctx, actor, c, "")); err != nil {
 		return Result{}, err
 	}
 	go func() {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 )
 
@@ -127,6 +128,13 @@ func TestMCPTransactionBinding(t *testing.T) {
 		t.Fatal("wrong database selection")
 	}
 	f.invoke(t, grant, "database_get_schema", map[string]any{"work_id": work, "database_id": database, "kind": "schemas"})
+	var linked bool
+	if err := f.db.QueryRow(`SELECT EXISTS(
+    SELECT 1 FROM mcp_tool_calls c JOIN audit_logs a ON a.detail->>'operation_id'='exec:'||c.id::text
+    WHERE c.tool='database_get_schema' AND a.action IN ('mcp.tool.start','operation.database.metadata.read','database.metadata.schemas','mcp.tool.finish')
+    GROUP BY c.id HAVING count(DISTINCT a.action)=4)`).Scan(&linked); err != nil || !linked {
+		t.Fatalf("missing cross-layer schema audit: %v", err)
+	}
 	f.reject(t, grant, "database_get_schema", map[string]any{"database_id": other, "kind": "schemas"})
 	f.reject(t, grant, "database_query_sql", map[string]any{"database_id": other, "sql": "SELECT 1"})
 	f.reject(t, grant, "database_begin_transaction", map[string]any{"database_id": other})
@@ -175,6 +183,18 @@ func TestMCPTransactionBinding(t *testing.T) {
 	f.invoke(t, grant, "execution_get_status", bound)
 	f.invoke(t, grant, "execution_close_session", bound)
 	f.reject(t, grant, "database_execute_sql", map[string]any{"work_id": work, "session_id": session, "sql": statement})
+	// Repeating the same query must produce one group per invocation, including
+	// its lower-level dispatch and result, even when all resources match.
+	reply := f.send(t, "GET", "/api/audit-logs?page=1&source=mcp&action=database.execution.query", "", f.adminLogin, 200)
+	var groups auth.AuditOperationPage[auth.AuditOperationRecord]
+	if err := json.Unmarshal(reply.Body.Bytes(), &groups); err != nil || groups.Total != 3 || len(groups.Items) != 3 {
+		t.Fatalf("got %d grouped query calls, want 3: %v", groups.Total, err)
+	}
+	for _, group := range groups.Items {
+		if group.Action != "mcp.tool" || group.EventCount != 5 || group.Status != "succeeded" {
+			t.Fatalf("incomplete query audit %s, %d events, %s", group.Action, group.EventCount, group.Status)
+		}
+	}
 	var clean bool
 	if err := f.db.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ai_conversations)
  AND NOT EXISTS(SELECT 1 FROM execution_operations WHERE mode IS NOT NULL OR policy_version IS NOT NULL OR requires_approval)

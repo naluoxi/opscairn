@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
-	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/dbworkspace"
 )
@@ -209,7 +208,7 @@ func (s *ExecutionService) ExecuteDirect(ctx context.Context, call DirectCall, a
 		if !item.job.isActive() {
 			return s.executionOutputFor(ctx, owner, ExecutionRequest{ExecutionID: item.job.id}, false)
 		}
-		if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(item.job.id), auth.UserAudit(actor.ID, "requested", "")); err != nil {
+		if err := s.audit.AuditEvent(ctx, actor.Username, "execution.output.read", fmt.Sprint(item.job.id), callAudit(ctx, actor.ID, "requested", "")); err != nil {
 			return outcome, err
 		}
 		view := item.job.snapshot()

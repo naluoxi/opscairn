@@ -52,7 +52,10 @@ func (s *Service) databaseMetadata(ctx context.Context, actor *auth.User, token 
 	if kind != "schemas" && kind != "tables" && kind != "columns" {
 		return dbworkspace.Result{}, dbworkspace.ErrInvalid
 	}
-	if err := s.audit.AuditEvent(ctx, actor.Username, "operation.database.metadata.read", fmt.Sprint(id), auth.UserAudit(actor.ID, "requested", "kind="+kind)); err != nil {
+	if auth.AuditOperation(ctx) == "" {
+		ctx = auth.WithAuditOperation(ctx, auth.NewAuditOperation("metadata"))
+	}
+	if err := s.audit.AuditEvent(ctx, actor.Username, "operation.database.metadata.read", fmt.Sprint(id), callAudit(ctx, actor.ID, "requested", "kind="+kind)); err != nil {
 		return dbworkspace.Result{}, err
 	}
 	// Database Workspace owns credentials, gateways, fixed statements,

@@ -956,7 +956,9 @@ VALUES ($1,$2,$3,$4,'running',$5,$6,$7,NULLIF($8::bigint,0),NULLIF($9,''),NULLIF
 	if _, err := tx.ExecContext(ctx, "UPDATE ai_conversations SET updated_at=now() WHERE id=$1", conversation); err != nil {
 		return nil, err
 	}
-	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.chat.start", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "dispatched", fmt.Sprintf("turn=%d model=%d", turn.ID, model.ID))); err != nil {
+	start := auth.UserAudit(actor.ID, "dispatched", fmt.Sprintf("turn=%d model=%d", turn.ID, model.ID))
+	start.OperationID = fmt.Sprintf("turn:%d", turn.ID)
+	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.chat.start", fmt.Sprint(conversation), start); err != nil {
 		return nil, err
 	}
 	// The HTTP request owns admission and observation, not the admitted run.
@@ -1200,7 +1202,9 @@ func (r *Run) execute(emit func(Event) error) {
 	// Ending audit is best effort after preserving the factual result. Audit
 	// failure cannot roll an actual provider response back into running state.
 	auditCtx, stopAudit := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = s.audit.AuditEvent(auditCtx, r.actor.Username, "ai.chat.finish", fmt.Sprint(r.conversation), auth.CompletionAudit(r.actor.ID, r.turn.Status, fmt.Sprintf("turn=%d status=%s", r.turn.ID, r.turn.Status)))
+	finish := auth.CompletionAudit(r.actor.ID, r.turn.Status, fmt.Sprintf("turn=%d status=%s", r.turn.ID, r.turn.Status))
+	finish.OperationID = fmt.Sprintf("turn:%d", r.turn.ID)
+	_ = s.audit.AuditEvent(auditCtx, r.actor.Username, "ai.chat.finish", fmt.Sprint(r.conversation), finish)
 	stopAudit()
 	viewCtx, stopViews := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stopViews()

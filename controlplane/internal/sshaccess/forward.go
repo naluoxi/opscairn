@@ -58,6 +58,7 @@ WHERE c.id=$1 AND c.host_id=$2 AND c.trust_version::text=$3 AND h.removed_at IS 
 	c.ID, c.HostID = id, host
 	detail := connectionAudit(actor, c, credential, credentialName, hostName)
 	detail.Outcome, detail.SessionID = "requested", uuid.NewString()
+	detail.OperationID = auth.AuditOperation(ctx)
 	auditCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	err = s.audit.AuditEvent(auditCtx, actor.Username, action+".requested", strconv.FormatInt(int64(id), 10), detail)
 	cancel()
