@@ -33,6 +33,36 @@ export interface SSHServerSettings extends SSHServerConfig, SSHHostIdentity {
   error_code?: 'bind_failed' | 'key_unavailable' | 'unavailable'
 }
 
+export interface SSHProtection {
+  version: string
+  mode: 'off' | 'observe' | 'enforce'
+  proxy_enabled: boolean
+  trusted_proxies: string[]
+  exemptions: string[]
+  window_minutes: number
+  max_failures: number
+  ban_minutes: number
+  max_ban_minutes: number
+  repeat_days: number
+  max_pending: number
+}
+
+export interface SSHBan {
+  id: string
+  ip: string
+  peer_ip?: string
+  kind: 'manual' | 'automatic' | 'observed'
+  reason: string
+  hits: number
+  started_at: string
+  expires_at?: string
+  ended_at?: string
+  end_reason?: 'expired' | 'released' | 'policy'
+  actor?: string
+}
+
+export type SSHBanChange = { ip: string; minutes: number; reason?: string } | { ip: string; release_id: string }
+
 export interface SSHCertificateConfig {
   enabled: boolean
   default_minutes: number
@@ -114,6 +144,15 @@ export const sshGatewayApi = {
     request<SSHServerSettings>({ url: '/api/ssh-gateway/settings', method: 'PUT', data: { ...config, ticket } }),
   rotateHostKey: (version: string, ticket?: string) =>
     request<SSHServerSettings>({ url: '/api/ssh-gateway/rotate-host-key', method: 'POST', data: { version, ticket } }),
+  protection: (signal: AbortSignal) => request<SSHProtection>({ url: '/api/ssh-gateway/protection', signal }),
+  saveProtection: (config: SSHProtection, ticket?: string) =>
+    request<SSHProtection>({ url: '/api/ssh-gateway/protection', method: 'PUT', data: { ...config, ticket } }),
+  bans: (signal: AbortSignal, history: boolean, page: number, page_size: number) =>
+    request<{ total: number; items: SSHBan[] }>({
+      url: '/api/ssh-gateway/protection/bans', params: { history, page, page_size }, signal,
+    }),
+  changeBan: (change: SSHBanChange, ticket?: string) =>
+    request<void>({ url: '/api/ssh-gateway/protection/bans', method: 'POST', data: { ...change, ticket } }),
   certificateSettings: (signal: AbortSignal) =>
     request<SSHCertificateSettings>({ url: '/api/ssh-gateway/certificates/settings', signal }),
   saveCertificateSettings: (config: SSHCertificateConfig, ticket?: string) =>

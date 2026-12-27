@@ -11,7 +11,7 @@ interface SSHSettingsActions<Config, Settings> {
   validate: (value: Config) => MessageKey | undefined
   read: (signal: AbortSignal) => Promise<Settings>
   write: (value: Config, ticket?: string) => Promise<Settings>
-  rotate: (version: string, ticket?: string) => Promise<Settings>
+  rotate?: (version: string, ticket?: string) => Promise<Settings>
   warning: (input: Config, current: Settings, rotating: boolean) => { message: string; title: string } | undefined
   changed: (current: Settings, previous: Settings) => void
 }
@@ -68,24 +68,24 @@ export function useSSHSettings<Config extends { version: string }, Settings exte
   async function update(kind: 'save' | 'rotate') {
     const input = config.value
     if (!saved.value || !input || busy.value || needsReload.value) return
-    const rotating = kind === 'rotate'
-    if (rotating ? dirty.value : (!dirty.value || invalid.value)) return
+    const rotate = kind === 'rotate' ? actions.rotate : undefined
+    if (kind === 'rotate' ? !rotate || dirty.value : (!dirty.value || invalid.value)) return
     action.value = kind
     error.value = ''
     confirmed.value = false
     try {
-      const warning = actions.warning(input, saved.value, rotating)
+      const warning = actions.warning(input, saved.value, !!rotate)
       if (warning) {
         try {
           await confirmDialog(warning.message, warning.title, {
             tone: 'danger', type: 'warning',
-            confirmButtonText: rotating ? warning.title : tr('settings.iconServiceSettings.save'),
+            confirmButtonText: rotate ? warning.title : tr('settings.iconServiceSettings.save'),
           })
         } catch { return }
       }
       if (signal.aborted) return
-      const settings = await verification.value?.run(proof => rotating
-        ? actions.rotate(input.version, proof.ticket)
+      const settings = await verification.value?.run(proof => rotate
+        ? rotate(input.version, proof.ticket)
         : actions.write(input, proof.ticket))
       if (!settings || signal.aborted) return
       apply(settings)

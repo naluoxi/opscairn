@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"math"
 	"time"
 
@@ -40,6 +42,9 @@ func (s *Service) lookupCertificate(ctx context.Context, raw string, login Login
 		&c.grant, &c.host, &c.connection, &c.binding, &c.expires, &authority)
 	// CheckCert checks signature, validity, critical options and principal.
 	// The CA trust decision is ours and must precede acceptance.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return identity{}, err
+	}
 	if err != nil || !bytes.Equal(authority, cert.SignatureKey.Marshal()) || (&ssh.CertChecker{}).CheckCert(raw, cert) != nil {
 		return identity{}, errLogin
 	}

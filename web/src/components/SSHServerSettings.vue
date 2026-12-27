@@ -10,16 +10,19 @@ import SegmentedControl from './SegmentedControl.vue'
 import SSHCertificateSettings from './SSHCertificateSettings.vue'
 import SSHCopyValue from './SSHCopyValue.vue'
 import SSHListenerPolicies from './SSHListenerPolicies.vue'
+import SSHProtectionSettings from './SSHProtectionSettings.vue'
 import SSHSessions from './SSHSessions.vue'
 
 const section = ref('config')
 const sections = computed(() => [
   { value: 'config', label: tr('settings.sshGateway.configuration') },
+  { value: 'protection', label: tr('settings.sshProtection.title') },
   { value: 'policies', label: tr('settings.sshGateway.policies') },
   { value: 'certificates', label: tr('settings.sshGateway.certificates') },
   { value: 'sessions', label: tr('settings.sshGateway.allSessions') },
 ])
 const certificates = ref<InstanceType<typeof SSHCertificateSettings>>()
+const protection = ref<InstanceType<typeof SSHProtectionSettings>>()
 const { saved, form, dirty, invalid, loading, action, busy, error, confirmed, needsReload, load, update } = useSSHSettings({
   project: serverConfig, validate: serverConfigError,
   read: sshGatewayApi.settings, write: sshGatewayApi.saveSettings, rotate: sshGatewayApi.rotateHostKey,
@@ -53,11 +56,15 @@ const state = computed(() => {
 
 <template>
   <div class="ssh-settings ssh-server">
-    <SegmentedControl
-      v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')" :disabled="!!action || !!certificates?.saving"
-    />
+    <div class="server-tabs">
+      <SegmentedControl
+        v-model="section" :options="sections" :aria-label="tr('settings.sshGateway.server')"
+        :disabled="!!action || !!certificates?.saving || !!protection?.saving"
+      />
+    </div>
     <KeepAlive>
       <SSHCertificateSettings v-if="section === 'certificates'" ref="certificates" />
+      <SSHProtectionSettings v-else-if="section === 'protection'" ref="protection" />
     </KeepAlive>
     <SSHSessions v-if="section === 'sessions'" all />
     <SSHListenerPolicies v-else-if="section === 'policies'" />
@@ -132,10 +139,11 @@ const state = computed(() => {
 .authentication { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; }
 .authentication .el-checkbox { height: auto; margin-right: 0; }
 .authentication :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
-@media (max-width: 520px) {
-  .segmented-control { --segment-inline-padding: 6px; }
-}
-@media (max-width: 374px) {
-  .segmented-control { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.server-tabs { container-type: inline-size; margin-bottom: 16px; }
+@container (max-width: 570px) {
+  .server-tabs > .segmented-control { width: 100%; --segment-inline-padding: 3px; }
+  /* Keep the first three labels at their natural widths and share the second row equally. */
+  .server-tabs :deep(.el-radio-button) { flex: 1 1 auto; min-width: 20%; }
+  .server-tabs :deep(.el-radio-button:nth-last-child(-n + 2)) { flex-basis: calc(50% - 2px); }
 }
 </style>

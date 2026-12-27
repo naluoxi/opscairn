@@ -12,8 +12,8 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 395 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 395 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 404 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 404 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",
@@ -21,6 +21,9 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",
 		"ssh.connection.test", "ssh_gateway.exec.open", "ssh_gateway.exec.close", "ssh_gateway.sftp.open", "ssh_gateway.sftp.close",
+		"ssh_gateway.protection.update", "ssh_gateway.protection.update.failed",
+		"ssh_gateway.ban.create", "ssh_gateway.ban.create.failed", "ssh_gateway.ban.release", "ssh_gateway.ban.release.failed",
+		"ssh_gateway.ban.automatic", "ssh_gateway.ban.observed", "ssh_gateway.ban.expired",
 		"files.remove.outcome_unknown", "rdp.space.detach", "terminal.open",
 		"user.remove", "mcp.grant.create", "mcp.grant.note", "mcp.grant.permissions", "mcp.grant.renew", "mcp.token.refresh", "mcp.tool.start", "mcp.tool.finish",
 		"mcp.docker.read.requested", "mcp.docker.read.completed", "mcp.docker.read.failed",

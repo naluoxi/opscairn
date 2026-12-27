@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 22,
-  "schema_sha256": "829cc2cb9471419e35bab69ba938f0472ff64c3cd8c62effa1535ba9f558a79c",
+  "version": 23,
+  "schema_sha256": "4fe7828ef56e0b6b4ace5de7503254cbcc40e86750926cb03260c14da350cbaf",
   "migrations": [
     {
       "version": 0,
@@ -117,6 +117,11 @@
       "version": 22,
       "name": "022_audit_operations",
       "sha256": "004a55c44743d8f75227090a6fbb83029cc4690d0e72db52113c1930636f753b"
+    },
+    {
+      "version": 23,
+      "name": "023_ssh_login_protection",
+      "sha256": "18ed0fd262cd3bae641baab1574fa3ac9ee4cb382ba5d66aa691e34f3037de82"
     }
   ]
 }

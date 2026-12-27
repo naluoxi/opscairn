@@ -1,6 +1,7 @@
 import { canonicalToolName, toolAction } from '@/ai/activity'
 import { locale, punctuation, tr } from '@/i18n'
 import { auditLabel, auditMessage } from '@/i18n/auditLabels'
+import { sshFailureLabel, validSSHSource } from '@/utils/sshServer'
 
 import type { AuditDetail, AuditLog, AuditStatus } from '@/apis/audit'
 
@@ -157,7 +158,28 @@ function auditToolName(detail: AuditDetail, action?: string) {
   return entry ? tr(entry[0]) : tr('ai.aiActivity.unknownTool')
 }
 
+// Only the gateway's fixed prefix describes a connection. A later command or
+// file name may contain arbitrary text, including more source= or tcp_peer=.
+function gatewayContext(action?: string, context?: string) {
+  if (!context || !action?.startsWith('ssh_gateway.')) return
+  if (action.startsWith('ssh_gateway.ban.')) {
+    const ban = /^source=(\S+) kind=(automatic|observed|manual) hits=(\d{1,19})(?: tcp_peer=(\S+))?(?: end=(expired|released|policy))?(?: reason=(\w+))?$/.exec(context)
+    if (!ban) return
+    const [, source, kind, hits, peer, ended, failure] = ban
+    if (!validSSHSource(source) || (peer && !validSSHSource(peer))) return
+    return { source, peer, observed: kind === 'observed', hits: ended && hits, failure }
+  }
+  const origin = /^source=(\S+) tcp_peer=(\S+)(?: |$)/.exec(context)
+  if (!origin || !validSSHSource(origin[1]) || !validSSHSource(origin[2])) return
+  const failure = action === 'ssh_gateway.login' && /^failure=(\w+)$/.exec(context.slice(origin[0].length))?.[1]
+  return { source: origin[1], peer: origin[2], failure }
+}
+
 export function auditSummary(detail: AuditDetail, action?: string) {
+  const gateway = gatewayContext(action, detail.context)
+  if (gateway?.hits) return tr(gateway.observed ? 'settings.sshProtection.wouldBlock' : 'settings.sshProtection.hits', { count: gateway.hits })
+  const failure = gateway?.failure && sshFailureLabel(gateway.failure)
+  if (failure) return tr(failure)
   if (action === 'files.transfer' || action === 'files.transfer.result') {
     const counts = /^completed=(\d+) total=(\d+) skipped=(\d+)$/.exec(detail.context ?? '')
     if (counts) return tr('audit.auditLogView.transferProgress', { completed: counts[1], total: counts[2], skipped: counts[3] })
@@ -193,7 +215,12 @@ export function auditBusinessDetails(item: AuditLog & { status?: AuditStatus }) 
   if (detail.resource_type !== 'unknown') add(tr('audit.auditPresentation.ziYuanType'), auditResourceType(detail.resource_type))
   const resourceLabel = detail.resource_type === 'agent' ? tr('audit.auditPresentation.agentSuoShuAsset')
     : detail.resource_type === 'mcp_grant' ? tr('audit.auditPresentation.mcpClient') : tr('audit.auditPresentation.ziYuanName')
-  add(resourceLabel, detail.resource_name)
+  const gateway = gatewayContext(item.action, detail.context)
+  if (!gateway || detail.resource_name !== gateway.source) add(resourceLabel, detail.resource_name)
+  if (gateway) {
+    add(tr('settings.sshProtection.clientIP'), gateway.source)
+    add(tr('settings.sshProtection.tcpPeer'), gateway.peer)
+  }
   if (detail.resource_context !== detail.host_name && detail.resource_context !== detail.connection_name
     && detail.resource_context !== detail.authentication_username && detail.resource_context !== legacyAssetContext) {
     const contextLabel = item.action === 'monitor.host_rule.update' ? tr('audit.auditPresentation.alertType') : detail.resource_context === legacyUserGrantContext ? tr('audit.auditPresentation.actionFanWei') : detail.resource_type === 'database_connection' ? tr('audit.auditPresentation.connectionShangXiaWen')

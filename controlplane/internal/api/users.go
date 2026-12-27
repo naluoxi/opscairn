@@ -271,6 +271,8 @@ func (s *Server) auditSensitiveAdminDenial(c *gin.Context, authorizationErr erro
 		key, resourceType, changeKind = "credential_id", "credential", "credential_management"
 	case strings.HasPrefix(path, "/api/database-drivers"):
 		resourceType, changeKind = "system_setting", "database_driver"
+	case path == "/api/ssh-gateway/protection", path == "/api/ssh-gateway/protection/bans":
+		resourceType, changeKind = "system_setting", "ssh_protection"
 	case path == "/api/users/:user_id/database-grants":
 		key, resourceType, changeKind = "user_id", "user", "database_management"
 	case strings.HasPrefix(path, "/api/databases"):

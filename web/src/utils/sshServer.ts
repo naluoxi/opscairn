@@ -1,4 +1,4 @@
-import type { SSHCertificateConfig, SSHServerConfig, SSHTarget, SSHTargets } from '@/apis/sshGateway'
+import type { SSHCertificateConfig, SSHProtection, SSHServerConfig, SSHTarget, SSHTargets } from '@/apis/sshGateway'
 
 export function sshChannelLabel(target: SSHTarget) {
   const identity = target.transport === 'agent' ? 'Agent' : ['SSH', target.connection_name, target.remote_user].filter(Boolean).join(' · ')
@@ -21,6 +21,11 @@ function parseIP(host: string) {
 }
 
 const mappedIPv4 = /^::ffff:([a-f\d]{1,4}):([a-f\d]{1,4})$/
+
+function unmapIP(ip: string) {
+  const mapped = mappedIPv4.exec(ip)
+  return mapped ? mapped.slice(1).map(part => parseInt(part, 16)).flatMap(part => [part >> 8, part & 255]).join('.') : ip
+}
 
 function serverIP(host: string, listen = false) {
   const ip = parseIP(host)
@@ -66,6 +71,77 @@ export function certificateConfigError(config: SSHCertificateConfig) {
   }
 }
 
+function addresses(entries: string[]) {
+  return (entries ?? []).join('\n').split(/[\s,]+/).filter(Boolean)
+}
+
+export function protectionConfig(value: SSHProtection): SSHProtection {
+  return {
+    version: value.version, mode: value.mode, proxy_enabled: value.proxy_enabled,
+    trusted_proxies: addresses(value.trusted_proxies), exemptions: addresses(value.exemptions),
+    window_minutes: value.window_minutes, max_failures: value.max_failures, max_pending: value.max_pending,
+    ban_minutes: value.ban_minutes, max_ban_minutes: value.max_ban_minutes, repeat_days: value.repeat_days,
+  }
+}
+
+function multicast(ip: string) {
+  return ip.includes(':') ? /^ff[\da-f]{2}:/.test(ip) : /^(?:22[4-9]|23\d)\./.test(ip)
+}
+
+export function validSSHSource(raw: string) {
+  const address = parseIP(raw)
+  if (!address) return false
+  const ip = unmapIP(address)
+  return ip !== '0.0.0.0' && ip !== '::' && ip !== '255.255.255.255' && !multicast(ip)
+}
+
+function validNetwork(value: string, trusted: boolean) {
+  if (!value.includes('/')) return validSSHSource(value)
+  const [host, bits, extra] = value.split('/')
+  const ip = parseIP(host)
+  if (!ip || mappedIPv4.test(ip) || multicast(ip) || extra !== undefined || !/^(0|[1-9]\d{0,2})$/.test(bits)) return false
+  const length = Number(bits)
+  const width = ip.includes(':') ? 128 : 32
+  if (length > width || (trusted && (!length || (length === width && !validSSHSource(host))))) return false
+
+  // Like the gateway, reject host bits instead of silently trusting a wider network.
+  if (width === 32) {
+    const address = ip.split('.').reduce((n, part) => n * 256 + Number(part), 0)
+    return address % (2 ** (32 - length)) === 0
+  }
+  const [left, right = ''] = ip.split('::')
+  const hex = (part: string) => part ? part.split(':').map(n => n.padStart(4, '0')).join('') : ''
+  const address = hex(left).padEnd(32 - hex(right).length, '0') + hex(right)
+  return BigInt.asUintN(128 - length, BigInt('0x' + address)) === 0n
+}
+
+export function protectionError(config: SSHProtection) {
+  if ((config.proxy_enabled && !config.trusted_proxies.length) || config.trusted_proxies.length > 128 ||
+    config.trusted_proxies.some(ip => !validNetwork(ip, true))) return 'settings.sshProtection.invalidProxies'
+  if (config.exemptions.length > 128 || config.exemptions.some(ip => !validNetwork(ip, false))) {
+    return 'settings.sshProtection.invalidExemptions'
+  }
+  if (!integer(config.window_minutes, 1440) || !integer(config.max_failures, 100) ||
+    !integer(config.max_pending, 64) || !integer(config.max_ban_minutes, 43200) ||
+    !integer(config.ban_minutes, 43200) || !integer(config.repeat_days, 365)) return 'settings.sshProtection.invalidLimits'
+  if (config.ban_minutes > config.max_ban_minutes) return 'settings.sshProtection.invalidDuration'
+}
+
+export function validManualBan(ip: string, minutes: number, reason: string) {
+  return validSSHSource(ip) && (minutes === 0 || integer(minutes, 525600)) && [...reason].length <= 160 && !/\p{Cc}/u.test(reason)
+}
+
+export function sshFailureLabel(reason: string) {
+  switch (reason) {
+    case 'password': return 'settings.sshProtection.badPassword'
+    case 'otp': return 'settings.sshProtection.badOtp'
+    case 'key_rejected': return 'settings.sshProtection.keysRejected'
+    case 'publickey': return 'settings.sshProtection.badKey'
+    case 'certificate': return 'settings.sshProtection.badCertificate'
+    case 'invalid_user': return 'settings.sshProtection.unknownUser'
+  }
+}
+
 // SSH accepts config directives and shell metacharacters. Only copy validated endpoint
 // and login fields. Host and connection display names never belong in either snippet.
 export function sshConnection(server: SSHTargets, target: SSHTarget) {
@@ -100,16 +176,12 @@ export type SSHForward = {
 export function forwardAddress(input: string) {
   const address = input.trim()
   if (address === 'localhost') return '127.0.0.1'
-  let ip = parseIP(address)
-  if (!ip) return
+  const parsed = parseIP(address)
+  if (!parsed) return
+  const ip = unmapIP(parsed)
   if (ip.includes(':')) {
-    // Check IPv4-mapped addresses against the same exclusions as their IPv4 form.
-    const mapped = mappedIPv4.exec(ip)
-    if (!mapped) {
-      if (ip === '::' || /^(?:ff[\da-f]{2}|fe[89ab][\da-f]):/.test(ip)) return
-      return ip
-    }
-    ip = mapped.slice(1).map(part => parseInt(part, 16)).flatMap(part => [part >> 8, part & 255]).join('.')
+    if (ip === '::' || /^(?:ff[\da-f]{2}|fe[89ab][\da-f]):/.test(ip)) return
+    return ip
   }
   const first = Number(ip.split('.')[0])
   if (ip === '0.0.0.0' || ip === '255.255.255.255' || ip.startsWith('169.254.') || (first >= 224 && first < 240)) return
