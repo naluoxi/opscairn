@@ -410,7 +410,10 @@ async function compareOrders(actions: ScenarioActions) {
   const [[reportedValue]] = await query('SELECT reported_books FROM reporting.sales_report;', copy('Read the published sales total', '读取报表销量'))
   const { start, end } = bookshopCampaign
   const [[orderValue]] = await query(
-    `SELECT SUM(quantity) AS books_sold FROM public.orders WHERE order_date BETWEEN '${start}' AND '${end}';`,
+    `SELECT SUM(quantity) AS books_sold
+FROM public.orders
+WHERE order_date BETWEEN '${start}'
+                     AND '${end}';`,
     copy('Sum the committed campaign orders', '汇总已提交的活动订单'),
   )
   const reported = Number(reportedValue)
@@ -426,11 +429,17 @@ async function compareOrders(actions: ScenarioActions) {
     `报表统计截至 **${cutoff}**。我会核对之后的订单，再汇总截止日以内的销量。`,
   ))
   const late = await query(
-    `SELECT order_id, order_date, quantity FROM public.orders WHERE order_date > '${cutoff}' ORDER BY order_date;`,
+    `SELECT order_id, order_date, quantity
+FROM public.orders
+WHERE order_date > '${cutoff}'
+ORDER BY order_date;`,
     copy('Find orders after the cutoff', '查询截止日期之后的订单'),
   )
   const [[throughCutoff]] = await query(
-    `SELECT SUM(quantity) AS books_through_cutoff FROM public.orders WHERE order_date BETWEEN '${start}' AND '${cutoff}';`,
+    `SELECT SUM(quantity) AS books_through_cutoff
+FROM public.orders
+WHERE order_date BETWEEN '${start}'
+                     AND '${cutoff}';`,
     copy('Reconcile sales through the cutoff', '核对截止日以内的销量'),
   )
   const lateBooks = late.reduce((sum, row) => sum + Number(row[2]), 0)

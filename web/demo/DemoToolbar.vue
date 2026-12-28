@@ -5,7 +5,7 @@ import { locale, tr } from '@/i18n'
 import { useAuth } from '@/stores/auth'
 import AppIcon from '@/components/AppIcon.vue'
 import { copy } from './http'
-import { demoProductVersion } from './version'
+import { demoCommit, demoRevision } from './version'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,7 +39,7 @@ function reset() {
     <div class="demo-identity">
       <span class="demo-signal" aria-hidden="true" />
       <strong>{{ copy('Interactive demo', '交互演示') }}</strong>
-      <span class="demo-version">{{ demoProductVersion }}</span>
+      <span class="demo-version" :title="demoCommit || undefined">{{ demoRevision }}</span>
       <span class="demo-caption">{{ copy('Fictional data in this browser', '数据为虚构，仅在当前浏览器内生效') }}</span>
     </div>
     <div class="demo-controls">

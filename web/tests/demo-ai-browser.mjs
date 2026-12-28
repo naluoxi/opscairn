@@ -212,6 +212,11 @@ async function verifyScenarios(locale, labels) {
     assert.match(await table.innerText(), /1008\s+2026-12-01\s+5/)
     await table.scrollIntoViewIfNeeded()
     await shot(page, locale, 'sales')
+    for (const index of [4, 6, 7]) {
+      const query = (await toolDetails(sales, index)).locator('pre')
+      assert.ok(await query.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth),
+        'The example SQL should fit the workspace Copilot panel')
+    }
     console.log(locale, 'sales', report.tools.length, report.elapsed.toFixed(1) + 's')
 
     const initialWorker = await worker(page)

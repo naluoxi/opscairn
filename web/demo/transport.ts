@@ -46,7 +46,7 @@ function handle(request: DemoRequest): Response {
     localStorage.setItem(localeKey, user.locale)
     return json({ locale: user.locale })
   }
-  return dashboardRequest(request, user.role === 'admin') ?? hostRequest(request) ?? databaseRequest(request) ?? aiRequest(request) ?? unavailable()
+  return dashboardRequest(request, user.role === 'admin') ?? hostRequest(request, user.id) ?? databaseRequest(request) ?? aiRequest(request) ?? unavailable()
 }
 
 function bodyOf(data: unknown): DemoRequest['body'] {
