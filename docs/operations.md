@@ -16,6 +16,10 @@ Administrators can review each operation in a single row. For example, preparing
 
 Time filters use the last event in each operation. Filtering by resource or action keeps the full timeline available. Pages share a snapshot. Select **Refresh** to see new events and updated results.
 
+The timeline displays AI and MCP tool names in your language. Expand **Technical details** on an event to see its original tool identifier.
+
+![Four events in one MCP call to inspect a container](assets/en/mcp-timeline.png)
+
 When upgrading from database migration 021, the Panel applies 022 to generate audit grouping keys and an index. This locks and rewrites the audit table. Back up first and allow extra time and disk space for large logs. Later starts skip completed migrations. If the migration fails, the transaction rolls back. Fix the reported issue and restart the Panel to retry.
 
 ## SSH login protection
@@ -81,6 +85,34 @@ If the Panel starts before the restore, it creates an empty schema and `pg_resto
 Test restores regularly on a separate machine to confirm that the backups are usable.
 
 ## Upgrade
+
+### Upgrade to v0.4.0
+
+Use your existing Compose project, volumes, configuration and credentials master key. The only change to the v0.3.0 Compose template is a commented port mapping for the [optional SSH server](ssh-gateway.md#enable-the-server). Keep your current file unless you want to publish that port.
+
+| Starting version | Migrations | SSH access after the upgrade |
+| --- | --- | --- |
+| v0.3.0 | 013–023 | The server and each account’s SSH access start disabled. Existing hosts and connections receive stable access numbers. |
+| v0.4.0-rc.1 or v0.4.0-rc.2 | 019–023 | The Panel keeps your listener, authentication settings and account access. Login protection starts in monitor mode with PROXY Protocol off. |
+
+Before scheduling the upgrade, check the size of the [audit log](#audit-log). Migration 022 locks and rewrites the table and builds an index. Allow extra time and free disk space. Review [automatic Agent updates](agents.md#update-controls) if you want to stage the rollout.
+
+1. [Back up the deployment](#back-up), including a separate copy of `.env`. The backup script restarts the Panel on exit.
+2. In `.env`, change only the tag in `OPSCAIRN_IMAGE` to `v0.4.0`. Run these commands from the original deployment directory.
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull controlplane
+   docker compose stop controlplane
+   docker compose up -d controlplane
+   docker compose logs --tail 100 controlplane
+   ```
+
+3. Wait for the migrations to finish and check that `/api/healthz` returns `ok`. Sign in and verify your hosts, saved connections and audit history. Check the [Agent update status](agents.md#update) before using SSH commands, file transfers or forwarding through an Agent.
+4. Review [authorized apps](mcp.md#manage-authorizations). Migration 020 removes the MCP web tools and their stored matching terms. It revokes web-only grants and preserves the other scopes on mixed grants. The built-in assistant retains web access. Reconnect clients that cache their tool list.
+5. If you use the SSH gateway, check the reported client IPs before enabling [automatic bans](ssh-gateway.md#login-protection). For custom deployments, also review [`agent.listen`](configuration.md#settings). The plaintext listener now defaults to loopback. An explicit `:9090` still binds to all interfaces. Agent connections over mutual TLS on port 9091 are unchanged.
+
+If a migration fails, the Panel rolls back that step. Fix the reported problem and restart the Panel to resume. To roll back the release, stop the new Panel and [restore the pre-upgrade backup](#restore) with the matching image and master key. An older Panel cannot open the upgraded database.
 
 ### From v0.2.0 to v0.3.0
 

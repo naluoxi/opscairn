@@ -47,7 +47,7 @@ html[data-opscairn-demo] .standalone-workspace {
 }
 .demo-version {
   opacity: .86;
-  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, monospace;
 }
 .demo-bar a,
 .demo-bar button,
@@ -142,7 +142,7 @@ html[data-opscairn-demo] .standalone-workspace {
   .demo-bar :is(a, button, summary) { min-height: 40px; padding-inline: 5px; }
   .demo-menu nav { right: auto; left: -30px; }
 }
-@media (max-width: 365px) {
+@media (max-width: 420px) {
   .demo-signal { display: none; }
   .demo-bar { padding-inline: 7px; }
   .demo-identity {

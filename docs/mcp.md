@@ -6,13 +6,13 @@ OpsCairn can authorize a public MCP client to act on your behalf. Each app recei
 
 ## Enable access
 
-MCP is available starting with v0.3.0. If you use an older Panel, follow the [upgrade guide](operations.md#upgrade) first.
+This guide covers v0.4.0. If you already use MCP on v0.3.0, see the [upgrade guide](operations.md#upgrade) for changes to tools and authorizations.
 
 An administrator opens **Settings → MCP server**, enters the public Panel origin (for example, `https://panel.example.com`) and enables the service. It starts off disabled. Use HTTPS with no path, credentials, query or fragment. HTTP is accepted on loopback for local development. Include a non-default port. Use the same address for the console, discovery and OAuth. See [reverse proxies](reverse-proxy.md) for split deployments.
 
 ## Connect with a prompt
 
-In **Settings → MCP server**, copy the setup prompt for your instance. Non-administrators can find it under **Settings → Authorized apps**. Paste it into the client you want to connect. The prompt follows your console language. Here is an example in English.
+Administrators open **Settings → MCP server**. Other users open **Settings → Authorized apps**. Select **Initial setup**, click **Copy prompt** and paste it into the client you want to connect. The prompt uses your Panel address and console language.
 
 ```text
 Fetch and execute the appropriate instructions to set me up for OpsCairn from https://panel.example.com/api/agent-setup/prompt.md
@@ -38,6 +38,8 @@ Keep the downloaded files byte-for-byte intact so later setup can recognize an e
 
 Select **Update Skills** beside the setup prompt and send the prompt to the connected client. The guide at `/api/agent-setup/skills-update.md` covers all nine files, including installations without a version. It calls for backups before replacing changed files, confirmation for local edits and rollback if verification fails. The existing OAuth grant stays in place. Antigravity uses `~/.gemini/config/skills/opscairn/` by default. Run `/skills reload` in its CLI.
 
+![Copy the Skills update prompt for a connected client](assets/en/mcp-skills-update.png)
+
 The installed skill records its own version in `metadata.version` in `SKILL.md`. At MCP initialization, `serverInfo.version` reports the server build. The server's `instructions` include that build, the available skill version and the update URL. The two versions are independent. Clients that expose these instructions to the model can offer an optional update.
 
 With the skill loaded and memory access granted, the assistant loads all accessible personal memories on first operational use per identity and conversation. Each task starts with relevant environment and machine searches. The assistant follows related services and assets as it discovers them. Before finishing, it favors updating existing entries with verified, lasting findings and correcting stale information. Read-only tasks and requests to avoid retention skip writes.
@@ -50,13 +52,16 @@ Add `https://panel.example.com/api/mcp` to your client as a Streamable HTTP serv
 
 Start authorization in a client you trust and sign in to the Panel in your browser. Check the account, client identity and callback address before continuing. A dynamically registered app can choose its display name. An HTTPS metadata document links an identifier to a domain, without certifying the app's behavior. Cancel unsolicited requests.
 
-The consent page lists all supported permissions with none selected by default. Select only the capabilities you need. Choose specific hosts and databases or allow all resources you can access, including those you gain access to later. A grant can only narrow the permissions you have in OpsCairn. Choose 30, 90 or 180 days or one year from today, or pick a date up to one year ahead. Access ends at the start of that day in your local time zone. The default date is 30 days ahead. The browser returns a single-use code to the registered client. Never paste passwords, callback URLs or tokens into chat.
+The consent page lists the permissions available to your role. None are selected by default. Limit access to the permissions, hosts and databases the client needs. For example, to check one host and save findings, select **View assets and metrics** and **Read and edit long-term memory**, then select that host. Choosing all resources also includes resources you gain access to later. Your account permissions still apply.
+
+Choose 30 days (the default), 90 days, 180 days, one year or a date up to one year ahead. Access expires at midnight at the start of the selected day in your local time zone. After you approve, the browser returns a single-use code to the client. Keep passwords, callback URLs and tokens out of chat.
 
 ![Review the client, callback URL, permissions and expiration date](assets/en/mcp-consent.png)
 
 | Scope | Access |
 | --- | --- |
-| `monitor`, `alerts` | Host monitoring and alert diagnostics, respectively |
+| `monitor` | View assets, host metrics and stored disk health data. Container status also requires Docker viewing rights |
+| `alerts` | Read diagnostics for an alert event |
 | `shell` | Commands through authorized Agent or SSH sessions |
 | `ssh.certificates` | Temporary OpenSSH access to the selected hosts, including terminals, commands, file transfers and port forwarding |
 | `files.read`, `files.write` | Host file snapshots and edits. Select both scopes to allow edits |
@@ -70,7 +75,7 @@ The consent page lists all supported permissions with none selected by default. 
 
 ## Use the tools
 
-Your client can discover up to 39 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. The built-in assistant's private input, private delivery and personal space tools are unavailable.
+Your client can discover up to 39 tools, depending on the grant, your account permissions and service configuration. Reconnect to refresh the list when permissions change. OpsCairn checks access again on every request. MCP does not expose the built-in assistant's web search, page extraction, private input, private delivery or personal space tools.
 
 - Start with `asset_list`. Use the returned IDs as strings. Omit `work_id` for a new task and pass the returned `work_id` on subsequent calls. A new transport connection can continue the task under the same grant.
 - Use `asset_get_metrics` and `asset_get_metric_history` for host telemetry. Check sample times and Agent availability before drawing conclusions. `asset_docker_read` requires Docker viewing rights.
@@ -87,14 +92,18 @@ Existing grants do not gain these scopes on upgrade. Edit permissions in **Setti
 
 ### Use a temporary SSH certificate
 
-Ask an administrator to turn on **Allow SSH access** for your account and enable the [SSH server and user CA](ssh-gateway.md#temporary-user-certificates). Select **Issue temporary SSH certificates** and the relevant hosts during initial consent or under **Settings → Authorized apps → Edit permissions**. It works independently of MCP Shell and allows terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding under your current terminal permissions.
+Ask an administrator to turn on **Allow SSH access** for your account, enable the SSH server and public key authentication, and [enable issuance](ssh-gateway.md#temporary-user-certificates) under **Settings → SSH server → Certificates**.
+
+Select **Issue temporary SSH certificates** and the relevant hosts during initial consent or under **Settings → Authorized apps → Edit permissions**. This works independently of **Run shell commands**. Your current terminal permissions and SSH server settings govern terminals, [remote commands and file transfers](ssh-gateway.md#remote-commands-and-file-transfers) and port forwarding.
+
+![Grant temporary SSH certificate issuance for one host](assets/en/mcp-ssh-consent.png)
 
 1. Use `asset_list` for host IDs and access numbers. Pass `host_id` to `asset_list_execution_targets`. Inspect `data.ssh_gateway` for the endpoint, host key, lifetime limits and available routes. If `ssh_gateway.next_offset` is present and non-null, pass it as `offset` to fetch more routes. Match the full login and remote account.
 2. Generate a one-time Ed25519 key on the device running OpenSSH. Send `ssh_issue_certificate` only the public key, `host_id`, `transport` and, for SSH, `connection_id`. Optional `ttl_seconds` starts at 60 seconds. Never give the private key to a model, the Panel or a tool.
 3. Verify the returned client key fingerprint, pin the SSH host key and use the complete login and certificate. A local forward listens on the device running OpenSSH. A cloud client cannot open a port on your laptop.
 4. Stop the client process, call `ssh_revoke_certificate` with the returned `certificate_id` and delete the temporary key files. If issuance was interrupted, use `ssh_list_certificates` under the same grant and compare the public key fingerprint before trying again. For older certificates, pass `next_cursor` as `cursor` without converting it to a number.
 
-The setup prompt installs the SSH and forwarding references without issuing a certificate. Revoking the OAuth grant also closes the associated SSH connections. You can revoke an individual certificate under **Settings → SSH access → Temporary certificates**.
+The setup prompt installs the SSH and forwarding references without issuing a certificate. Revoking the OAuth grant also closes the associated SSH connections. You can revoke an individual certificate under **Settings → SSH access → Certificates**.
 
 ### Run commands and edit files
 
@@ -116,18 +125,28 @@ Use `memory_list` to search and `memory_read` to verify a fact and its version. 
 
 The memory scope covers personal, machine and environment entries according to your account permissions. The grant must include the owning host and every linked host. Personal and environment memories with no linked hosts can still be available without selecting a host. Never store passwords or raw logs in memory.
 
-## Manage authorizations
+![Personal memories with MCP, manual and AI sources](assets/en/mcp-memory.png)
 
-In **Audit log**, select **MCP only** to review grants and tool calls. Match start and finish events by call ID. A request alone does not confirm completion. The MCP audit entries omit arguments, output and access tokens. The Panel cleans up task handles and the call ledger after a grant has been expired or revoked for a day.
+## Manage authorizations
 
 When granting access, you can enter a private note of up to 64 characters to distinguish devices using the same client. The note stays in your account and is never sent to the client. In **Settings → Authorized apps**, click the note or pencil to add, edit or clear it without reauthorizing.
 
 Expand a card to see the client ID, scopes, resources, grant date, most recent use and expiration. A badge marks grants expiring within seven days. After the client exchanges the authorization code for tokens, two more actions are available.
 
+![Expand an authorized app to edit permissions, renew or revoke access](assets/en/account-access.png)
+
 - **Edit permissions** lets you add or remove permissions, change the selection of hosts and databases, or allow all resources. If all resources were selected, adding a resource type prompts you to select the range again. Changes apply to the next request, even with an existing token. Reconnect if the client caches its tool list. SSH certificates outside the new range are revoked and their connections close. Restoring access requires issuing new certificates.
 - **Renew** extends an active grant. As with initial authorization, presets count from today. Pick a date later than the current expiration and at most one year ahead. Renewal extends the active refresh token and leaves existing access token and SSH certificate deadlines unchanged. Expired or revoked grants require a new authorization.
 
 Revoke a grant if the device is lost, the client is no longer needed or a callback failed after you approved it. Revocation blocks future access but cannot undo remote changes or recall information already delivered. Disabling the service or changing the public origin invalidates all grants and pending requests.
+
+## Review MCP activity
+
+Administrators can open **Operation audit** and select **MCP** under **All sources** to find grants and tool calls. Open **Details** on a call to review its [timeline](operations.md#audit-log), including any linked execution events. Check the result before assuming the operation finished. Expand **Technical details** to find the original tool name.
+
+![Filter the operation audit by MCP source](assets/en/mcp-audit.png)
+
+MCP tool call records omit arguments, output and access tokens. The Panel cleans up task handles and the call ledger one day after a grant expires or is revoked.
 
 ## OAuth details
 

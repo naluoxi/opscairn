@@ -28,15 +28,16 @@ Monitor your servers, access remote terminals and desktops, manage files and con
 
 The built-in AI assistant works alongside you, using the same host and database tools to investigate issues and carry out operations. Bring your own AI models, stay in control of what the assistant can access and execute, and follow its actions directly in the conversation.
 
-You can also connect [Codex, Claude Code, OpenCode or Cursor](docs/mcp.md) to OpsCairn to investigate alerts, inspect logs and query databases from your preferred AI client.
+You can also connect [Codex, Claude Code, Antigravity, OpenCode or Cursor](docs/mcp.md) to OpsCairn to investigate alerts, inspect logs and query databases from your preferred AI client.
 
-## What’s new in v0.3.0
+## What’s new in v0.4.0
 
-- **Connect an external AI client.** Once an administrator enables MCP, paste the [setup prompt](docs/mcp.md#connect-with-a-prompt) into your client to configure the connection and optionally install the operations Skill.
-- **Grant access per app.** In your browser, [choose permissions](docs/mcp.md#choose-permissions), resources and an expiration date. For example, let a client view metrics for just one host. You can [review tool calls or revoke access](docs/mcp.md#review-and-revoke) later.
-- **Read and copy code in chat.** The [AI assistant](docs/ai.md) highlights code and lets you copy a block with one click. Links in replies open in a new tab.
+- **Connect from your terminal.** Enable the [SSH server](docs/ssh-gateway.md), sign in with OpenSSH and search for a host. Choose its Agent or a saved SSH connection. Use the full login to run commands, transfer files and forward ports.
+- **Register resources with AI.** After setting up a database, administrators can ask the [built-in assistant](docs/ai.md#register-resources-as-an-administrator) or an [MCP client](docs/mcp.md#register-resources-as-an-administrator) to add the connection and install a driver. The built-in assistant asks you to approve each change.
+- **Organize your hosts and databases.** Drag rows in Assets to set your workspace order. The dashboard lists online hosts first and keeps your order within each status.
+- **Follow an operation from request to result.** Related events share one [audit entry](docs/operations.md#audit-log). Open its timeline to review requests, approvals and outcomes.
 
-Already running OpsCairn? Follow the [upgrade guide](docs/operations.md#upgrade) to update the Panel before the Agents. MCP stays off by default.
+Already running OpsCairn? Read the [upgrade guide](docs/operations.md#upgrade) first. This release rewrites the audit table and removes the MCP web tools. The SSH server starts disabled.
 
 <a id="quick-start"></a>
 
@@ -50,14 +51,14 @@ You need an x86-64 or ARM64 Linux host with Docker Engine, Docker Compose v2 or 
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.3.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.4.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.3.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.4.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -98,8 +99,8 @@ The Panel runs as a single container, serves the console and API, and stores its
 
 <table>
   <tr>
-    <td width="64%" valign="top"><img src="docs/assets/en/ai-assistant.webp" alt="The AI assistant identifies two orders placed after the reporting cutoff"></td>
-    <td width="36%" valign="top"><img src="docs/assets/en/mcp-consent.png" alt="Grant Codex access to view assets and metrics for one host"></td>
+    <td width="50%"><img src="docs/assets/en/ai-assistant.webp" alt="The AI assistant identifies two orders placed after the reporting cutoff"></td>
+    <td width="50%"><img src="docs/assets/en/ssh-tui.png" alt="OpenSSH connection menu with bookshop-api selected"></td>
   </tr>
 </table>
 
@@ -121,6 +122,7 @@ More features include alerts, access control and auditing, and nine interface la
 | [AI assistant](docs/ai.md) | Models, what the provider receives, execution modes, memory |
 | [External AI clients](docs/mcp.md) | MCP setup prompt, OAuth, permissions and the operations Skill |
 | [Hosts and remote access](docs/hosts.md) | Monitoring, alerts, status page, terminals, files, desktops, Docker, gateways |
+| [SSH access](docs/ssh-gateway.md) | OpenSSH menu, login protection, certificates, file transfers and port forwarding |
 | [Database workspace](docs/databases.md) | Connections, drivers, access levels, transactions |
 | [Configuration](docs/configuration.md) | Settings, secrets, [enabling personal space](docs/configuration.md#enable-personal-space), using an existing PostgreSQL server |
 | [HTTPS and reverse proxies](docs/reverse-proxy.md) | NGINX for the console and for Agents, passkeys, GitHub sign-in |

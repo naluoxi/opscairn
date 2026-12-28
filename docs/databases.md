@@ -45,3 +45,5 @@ Independent read-only queries run without individual approval. PostgreSQL allows
 The model can receive values returned by an authorized query, including columns named `token`, `password` or `api_key`. Select only the columns needed for the task. Row and result size limits still apply.
 
 Expand a tool call to see the connection, the access mode, the SQL and the rows it returned.
+
+![A read-only query on an independent connection returns the two orders placed after the cutoff](assets/en/ai-sql.webp)

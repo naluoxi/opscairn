@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
@@ -17,6 +19,15 @@ const policy = [
   "form-action 'none'",
 ].join('; ')
 
+function demoCommit() {
+  const repo = new URL('../', import.meta.url)
+  const head = existsSync(new URL('.git', repo))
+    ? spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout?.trim()
+    : undefined
+  const commit = head || process.env.CF_PAGES_COMMIT_SHA || process.env.SOURCE_REVISION || ''
+  return /^[a-f0-9]{40}$/i.test(commit) ? commit.toLowerCase() : ''
+}
+
 function websiteOrigin() {
   const configured = process.env.OPSCAIRN_WEBSITE_URL
   if (!configured) return ''
@@ -31,6 +42,7 @@ function websiteOrigin() {
 export default defineConfig({
   root,
   define: {
+    'import.meta.env.OPSCAIRN_DEMO_COMMIT': JSON.stringify(demoCommit()),
     'import.meta.env.OPSCAIRN_WEBSITE_URL': JSON.stringify(websiteOrigin()),
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
   },

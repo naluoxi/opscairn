@@ -6,7 +6,7 @@ import type { Host, HostMetric } from '@/apis/types'
 import { copy, json, missing, problem, unavailable, unchanged, type DemoRequest } from './http'
 import { bookshopCampaign, reportCutoff } from './database'
 import { demoNetworkCounters, demoNetworkInterval, demoNetworkRates, demoStartedAt, lastStagingSample } from './traffic'
-import { demoProductVersion } from './version'
+import { demoRevision } from './version'
 
 export const dockerHostID = '3'
 // Use full Docker IDs for exact lookups. The product lists their 12-character prefixes.
@@ -224,7 +224,7 @@ export function hosts(): Host[] {
       host_id: asset.id, name: asset.name, address: `192.0.2.${11 + index}`,
       description: descriptions[index], group_id: asset.group, icon_key: asset.icon,
       created_at: '2026-11-08T00:00:00Z', agent_id: `demo-agent-${asset.id}`,
-      agent_version: demoProductVersion.slice(1), agent_os: 'linux', last_seen_at: metric?.sampled_at ?? stamp(),
+      agent_version: demoRevision, agent_os: 'linux', last_seen_at: metric?.sampled_at ?? stamp(),
       online: asset.online, latest_metric: metric, can_agent_terminal: asset.terminal,
       can_ssh_terminal: false, can_manage_ssh: false, ssh_count: 0,
       allow_personal_space_mount: false, smart_enabled: false, can_rdp: false, can_vnc: false,
@@ -298,12 +298,19 @@ function alerts(): AlertEvent[] {
 
 let hostOrder: string[] = assets.map(asset => asset.id)
 
-export function hostRequest({ url, method, body, signal }: DemoRequest): Response | undefined {
+export function hostRequest({ url, method, body, signal }: DemoRequest, accountID: string): Response | undefined {
   if (method === 'PUT' && url.pathname === '/api/account/preferences/asset-order/hosts') {
     const { before, after } = body
-    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== hostOrder.length ||
-      after.length !== hostOrder.length || hostOrder.some((id, i) => id !== before[i] || !after.includes(id))) {
-      return problem('preferences_changed', 409)
+    if (body.account_id !== accountID) {
+      return problem(copy('Access denied.', '无权访问个人偏好。'), 403, 'access_denied')
+    }
+    if (Object.keys(body).some(key => !['account_id', 'before', 'after'].includes(key)) ||
+      !Array.isArray(before) || !Array.isArray(after) || before.length !== after.length ||
+      new Set(before).size !== before.length || before.some(id => typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || !after.includes(id))) {
+      return problem(copy('Invalid asset order.', '资产顺序无效。'), 400, 'invalid_preferences')
+    }
+    if (before.length !== hostOrder.length || hostOrder.some((id, i) => id !== before[i])) {
+      return problem(copy('The asset list has changed.', '资产列表已变化。'), 409, 'preferences_changed')
     }
     hostOrder = after
     return unchanged()

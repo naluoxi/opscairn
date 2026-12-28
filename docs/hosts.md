@@ -8,6 +8,8 @@ Drag a row by its handle, or focus the handle and press ↑ or ↓. The order is
 
 The workspace follows this order within each group. The Dashboard lists online hosts first, then offline hosts, keeping your order within each set. Alert badges do not affect the order.
 
+![The reorder handle on bookshop-reports after moving it above bookshop-db](assets/en/assets.webp)
+
 ## Connect a host
 
 - **Agent:** on the host's **Agent** tab, generate an install command and run it on the host. See [Agents](agents.md).

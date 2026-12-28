@@ -84,6 +84,10 @@ Keyword search works out of the box. For semantic search, enable the `vector` ex
 
 ## Examples
 
-**A report that does not match the orders.** The screenshot at the top of this page comes from a demo bookstore. An environment memory entry records that the sales report lives on the Bookshop Reports host and reads from the bookstore's PostgreSQL database. Asked why the report counted 43 books when the orders added up to 56, the assistant read the report's configuration and found that its order cutoff was two days before the campaign ended. It then confirmed the two missing orders with a read-only query and left the report unchanged.
+**Reconcile a sales report.** In the interactive demo, choose **Compare report and orders**. The bookstore’s ledger records 56 books sold, but the report lists 43. The assistant uses read-only queries to find the cutoff (November 29) and the two later orders. Order 1007 accounts for eight books and order 1008 for five. Together they explain the 13-book difference.
+
+**Approve a container restart.** In a fresh demo chat, choose **Request a container restart**. Review the host and command before choosing **Allow once**. The assistant restarts the simulated report worker, checks its health and reads the new log entries to confirm it reconnected to the cache. Choosing **Deny** leaves the container unchanged.
+
+![The assistant verifies the report worker’s health and cache connection after an approved restart](assets/en/ai-restart.webp)
 
 **A Forgejo upgrade.** Asked to upgrade a Forgejo server running in a Proxmox container, the assistant stopped the service, backed up its PostgreSQL database online and took a container backup. It installed the new release after checking its GPG signature, then verified the service state, the version API, the health endpoint, the login page, the database migration version and the runner heartbeat. The output of every command stays in the conversation.

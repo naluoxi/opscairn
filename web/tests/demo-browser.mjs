@@ -310,6 +310,57 @@ async function checkWorkspace(page) {
   await shot(page, 'database-copilot')
 }
 
+async function checkHostOrder(page) {
+  await page.locator('.group-name', { hasText: 'App & reporting' }).click()
+  const rows = page.locator('.asset-name')
+  await rows.nth(1).filter({ hasText: 'bookshop-reports' }).waitFor()
+  const handles = page.locator('.asset-order-handle')
+  await handles.nth(1).hover()
+  const target = await handles.first().boundingBox()
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
+  await page.locator('.oc-lifted').waitFor()
+  await page.mouse.up()
+  await page.locator('.asset-order-handle.is-saved').waitFor()
+  await page.locator('.group-link').first().click()
+  await rows.nth(5).waitFor()
+  assert.deepEqual(await rows.allTextContents(), [
+    'bookshop-reports', 'bookshop-db', 'bookshop-web', 'bookshop-storage', 'bookshop-staging', 'bookshop-index',
+  ])
+  await shot(page, 'demo-assets-reordered')
+
+  const attempts = await page.evaluate(async () => {
+    const { id } = await (await fetch('/api/auth/me')).json()
+    const before = ['1', '2', '3', '4', '5', '6']
+    const after = ['3', '2', '1', '4', '5', '6']
+    const save = async (account_id, before, after, extra = {}) => {
+      const response = await fetch('/api/account/preferences/asset-order/hosts', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account_id, before, after, ...extra }),
+      })
+      return [response.status, (await response.json()).code]
+    }
+    return [
+      await save('1', after, before),
+      await save(id, after, [...after.slice(1), '2']),
+      await save(id, after, before, { user_id: '1' }),
+      await save(id, before, after),
+    ]
+  })
+  assert.deepEqual(attempts, [
+    [403, 'access_denied'], [400, 'invalid_preferences'], [400, 'invalid_preferences'], [409, 'preferences_changed'],
+  ])
+
+  await explore(page, 'Dashboard')
+  const cards = page.locator('.monitor-card .monitor-name')
+  await cards.nth(5).waitFor()
+  assert.deepEqual(await cards.allTextContents(), [
+    'bookshop-reports', 'bookshop-db', 'bookshop-web', 'bookshop-storage', 'bookshop-index', 'bookshop-staging',
+  ])
+  await link(page, 'Assets').click()
+  await rows.nth(5).waitFor()
+}
+
 async function desktop() {
   const ctx = await context({ viewport: { width: 1440, height: 930 }, colorScheme: 'light' })
   await ctx.addInitScript(origin => {
@@ -350,7 +401,11 @@ async function desktop() {
     assert.equal(await alerting.getAttribute('aria-pressed'), 'false')
     assert.equal(await page.locator('.monitor-card').count(), 6)
     assert.equal(await page.locator('html').getAttribute('lang'), 'en-US')
-    await text(page.locator('.demo-bar'), 'v0.3.0').waitFor()
+    const revision = page.locator('.demo-version')
+    const commit = await revision.getAttribute('title')
+    if (process.env.GITHUB_SHA) assert.equal(commit, process.env.GITHUB_SHA)
+    if (commit) assert.match(commit, /^[a-f0-9]{40}$/)
+    assert.equal(await revision.innerText(), commit ? commit.slice(0, 8) : 'local')
     await assertRegionTheme(page, false)
     await shot(page, 'demo-dashboard')
     await link(page, /bookshop-reports, Online, view monitoring details/).click()
@@ -374,6 +429,7 @@ async function desktop() {
     await link(page, 'Assets').click()
     await text(page, 'App & reporting').first().waitFor()
     await text(page, 'bookshop-staging').waitFor()
+    await checkHostOrder(page)
     await text(page, 'Data & storage').first().click()
     await button(page, 'bookshop-db').waitFor()
     assert.equal(await button(page, 'bookshop-web').isVisible(), false)
@@ -382,6 +438,8 @@ async function desktop() {
     await button(databaseHost, 'Connect').click()
     await page.waitForURL(demo.origin + '/workspace/2')
     await typeCommand(page, 'uname -a', /Linux bookshop-db/)
+    const appHosts = page.locator('.resource-host .host-label').filter({ hasText: /^bookshop-(reports|web)$/ })
+    assert.deepEqual(await appHosts.allTextContents(), ['bookshop-reports', 'bookshop-web'])
     await explore(page, 'Web terminal')
     await page.waitForURL(demo.origin + '/workspace/3')
     await typeCommand(page, 'pwd', '/home/demo')
@@ -467,6 +525,7 @@ async function desktop() {
 
     await button(page, 'Reset demo data').click()
     await page.waitForURL(demo.origin + '/dashboard')
+    await page.locator('.monitor-card .monitor-name').first().filter({ hasText: 'bookshop-web' }).waitFor()
     await explore(page, 'Docker containers')
     await workerRow(page).getByText('Unhealthy', { exact: true }).waitFor()
     await page.reload()
