@@ -2,6 +2,8 @@
 
 [Project home](../README.md) · [简体中文](zh-CN/README.md)
 
+Already using v0.3.0 or a v0.4.0 release candidate? Follow the [upgrade guide](operations.md#upgrade) before changing the image tag.
+
 Start with [Installation](install.md) to set up the Panel and connect your first host. You can configure a model for the [built-in assistant](ai.md) or [connect an external AI client](mcp.md) over MCP.
 
 | Guide | Covers |
@@ -11,11 +13,11 @@ Start with [Installation](install.md) to set up the Panel and connect your first
 | [AI assistant](ai.md) | Connecting models, what the provider receives, execution modes, memory |
 | [External AI clients](mcp.md) | MCP settings, OAuth grants, scopes and revocation |
 | [Hosts and remote access](hosts.md) | Monitoring, alerts, the public status page, terminals, files, desktops, Docker, gateways, personal space |
-| [SSH access](ssh-gateway.md) | Public keys, temporary certificates, terminals, commands, file transfers and port forwarding |
+| [SSH access](ssh-gateway.md) | Interactive menu, public keys, temporary certificates, login protection, commands, file transfers and forwarding |
 | [Database workspace](databases.md) | Connections and drivers, access levels, transactions, the assistant and SQL |
 | [Configuration](configuration.md) | Settings and environment variables, secrets, using an existing PostgreSQL server |
 | [HTTPS and reverse proxies](reverse-proxy.md) | NGINX for the console and for Agent connections, passkeys, GitHub sign-in |
-| [Operations](operations.md) | Backup, restore, upgrades, troubleshooting |
+| [Operations](operations.md) | Audit timeline, backups, restores, upgrades, troubleshooting |
 
 ## How the pieces fit
 
