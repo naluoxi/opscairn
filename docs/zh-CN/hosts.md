@@ -8,6 +8,8 @@
 
 工作区各分组内的主机沿用这个顺序。仪表盘的**受监控资产**先显示在线主机，再显示离线主机，两部分各自沿用这个顺序。告警标记不影响排序。
 
+![通过排序手柄将 bookshop-reports 移到 bookshop-db 上方](../assets/zh-CN/assets.webp)
+
 ## 接入主机
 
 - **Agent**：在主机的 **Agent** 页生成安装命令，并在目标主机上执行，详见 [Agent](agents.md)。
