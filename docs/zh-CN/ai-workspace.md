@@ -6,7 +6,7 @@
 
 ## 在独立 Linux 主机或虚拟机上安装
 
-1. 使用 amd64 或 arm64 Linux，需 systemd、Python 3.9+、Bash、curl、tar、coreutils、util-linux、e2fsprogs、loop 设备和支持 nftables 的内核。至少准备 2.5 GiB 内存和 `/var/lib` 下 8 GiB 可用空间，另为每个卷、镜像层、日志和系统预留容量。使用 Docker Engine 28+、本机 Unix Socket、标准 bridge 网络，关闭 rootless 与用户命名空间重映射。普通容器共享执行节点的内核，请使用与生产主机分离的节点。
+1. 使用 amd64 或 arm64 Linux，需 systemd 250 及以上版本、`systemd-creds`、Python 3.9+、Bash、curl、tar、coreutils、util-linux、e2fsprogs、loop 设备和支持 nftables 的内核。至少准备 2.5 GiB 内存和 `/var/lib` 下 8 GiB 可用空间，另为每个卷、镜像层、日志和系统预留容量。使用 Docker Engine 28+、本机 Unix Socket、标准 bridge 网络，关闭 rootless 与用户命名空间重映射。普通容器共享执行节点的内核，请使用与生产主机分离的节点。
 2. 管理员进入**设置 → AI Workspace** 生成一次性注册命令。节点需通过 HTTPS 访问 Panel，并连接其 mTLS 端口，默认 9091。请使用节点信任的 Panel 证书，仅回环测试可使用 HTTP。执行节点无需新增对外监听端口。
 3. 以 root 在节点上执行命令。保护令牌，避免留在日志、历史记录或进程参数中。可省略 `--token`，改为向安装进程传入环境变量 `OPSCAIRN_SANDBOX_TOKEN`。安装器检查并复用现有 Docker，保留原版本。Debian 和 Ubuntu 未安装 Docker 时可先保存脚本，在交互终端确认安装 Docker CE。非交互安装必须显式传入 `--install-docker`。
 4. 在设置页确认 Connector 上报的版本和协议，首次调用工具前配置容量。注册令牌有效期为 15 分钟。如果首次安装已写入配置但注册时令牌过期，请重新生成令牌，在原节点的 root 终端设置新的 `OPSCAIRN_SANDBOX_TOKEN`，执行 `bash ./install-sandbox.sh --upgrade`。本地安装包保留原来的 `--dir` 参数，无需重复安装 Docker。
@@ -24,6 +24,14 @@ bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox \
 
 [Server、execd、egress 与 Go SDK](https://github.com/opensandbox-group/OpenSandbox/releases/tag/release-1.3.1) 固定为 1.3.1。Server 监听 `127.0.0.1:18580`，容器端点仅发布到回环地址。Server 需要 Docker Socket，请按高权限凭据保护其 API Key，并限制对管理 API、Docker Socket 和执行节点账号的访问。Connector 以独立的非 root 账号运行，不加入 Docker 组。单独的 systemd Socket 按需启动卷助手，以受限接口管理有归属记录的卷。Workspace 挂载独立数据卷，以 UID/GID 1000 执行命令，不挂载宿主个人目录、Docker Socket、集群凭据、Panel 身份或模型密钥。
 
+### OpenSandbox 凭据
+
+安装器通过 `systemd-creds` 使用执行节点的主机密钥加密 API Key。Connector 启动时由 systemd 通过专用凭据目录提供密钥。托管 Server 的 TOML 配置单独加密，仅在服务运行时解密到受限的 `/run/opscairn-opensandbox/server.toml`，以只读方式挂入 Server。外部服务的 `--api-key-file` 原文件仍由管理员保管。
+
+`--upgrade` 自动迁移旧配置中的 `runtime.api_key`，保留原密钥和环境变量。托管 Server 通过健康检查后，安装器删除旧的明文 `/etc/opscairn-sandbox/server.toml`。请保护或清除旧备份中的明文副本。加密只能降低单独泄露配置文件的风险，节点 root 仍可解密。
+
+请单独保护并备份原节点的 `/var/lib/systemd/credential.secret`，恢复时保留原系统的机器身份。该密钥也可能用于其他服务。切勿覆盖其他主机的共享密钥。新主机无法直接解密原凭据，请在迁移前通过 systemd 的凭据管理工具用目标主机密钥重新加密。
+
 ### 网络管理边界
 
 Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 [dns+nft 策略](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md)。禁止主动连接整个 Workspace 分配地址池、节点本机地址、Panel、gRPC 和 OpenSandbox 端点解析出的地址，以及额外保护的网段、链路本地地址、组播与受限广播地址。其他目的地沿用管理员已有的网络规则，不统一封锁内网或公网。受保护地址上的所有端口都会被阻止，需要访问的业务服务请使用独立地址。
@@ -36,7 +44,7 @@ Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 
 
 ## Workspace 环境变量
 
-在 Connector 节点执行 `sudoedit /etc/opscairn-sandbox/config.json`，在**已有的 `runtime` 对象中**添加下面的 `env` 字段。保留原有端点、密钥和镜像配置，文件属主与属组保持 `root:opscairn-sandbox`，权限保持 `0640`。
+在 Connector 节点执行 `sudoedit /etc/opscairn-sandbox/config.json`，在**已有的 `runtime` 对象中**添加下面的 `env` 字段。保留原有端点和镜像配置，文件属主与属组保持 `root:opscairn-sandbox`，权限保持 `0640`。
 
 ```json
 {
@@ -56,7 +64,7 @@ Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 
 
 ## 接入现有 OpenSandbox
 
-传入 `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`。安装器会检查服务版本和认证后的 API，跳过本地 Server 部署与镜像构建。Docker 后端需在 Docker 守护进程所在主机安装 Connector，并沿用相同的 bridge、回环发布、execd 认证和出站限制。密钥文件权限请设为 0600。
+传入 `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`。安装器会检查服务版本和认证后的 API，跳过本地 Server 部署与镜像构建。Docker 后端需在 Docker 守护进程所在主机安装 Connector，并沿用相同的 bridge、回环发布、execd 认证和出站限制。密钥文件须归 root 所有，权限请设为 0600。
 
 使用同一 Release 的 Dockerfile 构建镜像。自定义镜像时，请检查 UID 1000 无法写入镜像层，包括 `/tmp`、`/var/tmp` 和 `/run/lock`，避免绕过数据卷配额。命令使用 `/workspace/.tmp` 存放临时文件。
 
@@ -93,7 +101,7 @@ Connector 重启后保留卷与会话关联和待清理记录，断线期间继�
 
 | 路径 | 内容 |
 | --- | --- |
-| `/etc/opscairn-sandbox` | 私密配置、OpenSandbox 密钥及可选的 PVC 凭据 |
+| `/etc/opscairn-sandbox` | 私密配置、加密的 OpenSandbox 凭据及可选的 PVC 凭据 |
 | `/var/lib/opscairn-sandbox` | Connector 身份与会话租约 |
 | `/var/lib/opscairn-sandbox-volumes` | 卷归属记录与 Docker 数据盘文件 |
 | `/var/lib/opscairn-opensandbox` | 本机生命周期 Server 状态 |

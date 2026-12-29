@@ -77,9 +77,12 @@ case $(uname -m) in
     *) die 'Expected Linux amd64 or arm64' ;;
 esac
 [[ $checksum =~ ^[a-f0-9]{64}$ ]] || die 'Use the release installer or run make sandbox-assets'
-for tool in python3 tar sha256sum systemctl flock install setpriv; do
+for tool in python3 tar sha256sum systemctl systemd-creds flock install setpriv; do
     command -v "$tool" >/dev/null || die "Missing $tool"
 done
+systemd_version=$(systemctl --version)
+[[ $systemd_version =~ ^systemd[[:space:]]+([0-9]+) && ${BASH_REMATCH[1]} -ge 250 ]] ||
+    die 'Encrypted credentials require systemd 250 or later'
 python3 -I -c 'import sys;sys.exit(sys.version_info<(3,9))' || die 'Python 3.9+ is required'
 exec 9>/run/opscairn-sandbox-install.lock
 flock -n 9 || die 'Another installation is running'
@@ -185,7 +188,7 @@ else
     command -v kubectl >/dev/null || die 'Install kubectl for the PVC helper'
 fi
 
-if [[ -f $tmp/server.toml ]]; then
+if [[ -f $tmp/server.cred ]]; then
     for component in server execd egress; do
         ref=opensandbox/$component:release-1.3.1
         docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref"
@@ -211,13 +214,18 @@ install -d -m 0700 -o root -g root /var/lib/opscairn-sandbox-volumes
 install -m 0755 "$tmp/opscairn-sandbox" "$lib/opscairn-sandbox"
 install -m 0644 "$tmp/volume-helper.py" "$tmp/LICENSE" "$tmp/THIRD-PARTY-NOTICES.txt" "$lib/"
 install -m 0600 "$tmp/deployment.json" "$etc/"
-install -m 0640 -g "$unit" "$tmp/config.json" "$etc/"
+# Install verified ciphertext before retiring the legacy inline key.
+install -m 0600 "$tmp/opensandbox.cred" "$etc/opensandbox.cred.new"
+mv -f "$etc/opensandbox.cred.new" "$etc/opensandbox.cred"
+install -m 0640 -g "$unit" "$tmp/config.json" "$etc/config.json.new"
+mv -f "$etc/config.json.new" "$etc/config.json"
 if [[ -n $kubeconfig ]]; then
     install -m 0600 "$kubeconfig" "$etc/kubeconfig"
 fi
 
-if [[ -f $tmp/server.toml ]]; then
-    install -m 0600 "$tmp/server.toml" "$etc/"
+if [[ -f $tmp/server.cred ]]; then
+    install -m 0600 "$tmp/server.cred" "$etc/server.cred.new"
+    mv -f "$etc/server.cred.new" "$etc/server.cred"
     install -d -m 0700 /var/lib/opscairn-opensandbox
     cat >"$tmp/opscairn-opensandbox.service" <<'EOF'
 [Unit]
@@ -226,9 +234,15 @@ Requires=docker.service
 After=docker.service
 
 [Service]
+LoadCredentialEncrypted=server.toml:/etc/opscairn-sandbox/server.cred
+RuntimeDirectory=opscairn-opensandbox
+RuntimeDirectoryMode=0700
+UMask=0077
+# The Docker daemon cannot see the unit's private credential mount.
+ExecStartPre=/usr/bin/install -m 0600 %d/server.toml /run/opscairn-opensandbox/server.toml
 ExecStart=/usr/bin/docker --host=unix:///var/run/docker.sock run --pull=never --rm --name opscairn-opensandbox --network host \
     --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
-    --mount type=bind,src=/etc/opscairn-sandbox/server.toml,dst=/etc/opensandbox/config.toml,readonly \
+    --mount type=bind,src=/run/opscairn-opensandbox/server.toml,dst=/etc/opensandbox/config.toml,readonly \
     --mount type=bind,src=/var/lib/opscairn-opensandbox,dst=/root/.opensandbox \
     opensandbox/server:release-1.3.1
 Restart=always
@@ -242,6 +256,10 @@ EOF
     systemctl enable opscairn-opensandbox
     systemctl restart opscairn-opensandbox
     python3 -I "$tmp/configure.py" check "$tmp/config.json"
+    # Only the old managed installation wrote a persistent plaintext TOML.
+    if [[ -n $previous ]]; then
+        rm -f -- "$etc/server.toml"
+    fi
 fi
 
 cat >"$tmp/$unit-volume.socket" <<'EOF'
@@ -284,6 +302,7 @@ Requires=opscairn-sandbox-volume.socket
 [Service]
 User=opscairn-sandbox
 Group=opscairn-sandbox
+LoadCredentialEncrypted=opensandbox.key:/etc/opscairn-sandbox/opensandbox.cred
 ExecStart=/usr/local/lib/opscairn-sandbox/opscairn-sandbox -config /etc/opscairn-sandbox/config.json
 Restart=always
 RestartSec=5

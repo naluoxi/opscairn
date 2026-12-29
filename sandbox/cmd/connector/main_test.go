@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,5 +43,33 @@ func TestResultEventSize(t *testing.T) {
 		if n == workspace.MaxFileBytes && len(result.Data) != n || n > workspace.MaxFileBytes && result.Code != "workspace_outcome_unknown" {
 			t.Fatal("wrong result size", n, result.Code)
 		}
+	}
+}
+
+func TestCredentialSource(t *testing.T) {
+	var cfg config
+	if err := json.Unmarshal([]byte(`{"runtime":{"api_key":"legacy"}}`), &cfg); err != nil || cfg.Runtime.APIKey != "" {
+		t.Fatal("accepted inline key")
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	if _, err := openSandboxCredential(); err == nil {
+		t.Fatal("missing credential directory accepted")
+	}
+	dir := t.TempDir()
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	if _, err := openSandboxCredential(); err == nil {
+		t.Fatal("missing key accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "opensandbox.key"), []byte("fixture-only"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	key, err := openSandboxCredential()
+	if err != nil || key != "fixture-only" {
+		t.Fatal("credential unavailable")
+	}
+	cfg.Runtime.APIKey = key
+	raw, err := json.Marshal(cfg)
+	if err != nil || strings.Contains(string(raw), key) {
+		t.Fatal("credential serialized")
 	}
 }

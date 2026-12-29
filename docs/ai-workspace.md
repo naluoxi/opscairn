@@ -6,7 +6,7 @@ AI Workspace gives each [built-in assistant](ai.md) conversation a private worki
 
 ## Install on a dedicated Linux host or VM
 
-1. Use amd64 or arm64 Linux with systemd, Python 3.9+, Bash, curl, tar, coreutils, util-linux, e2fsprogs, loop devices and a kernel supporting nftables. Allow at least 2.5 GiB RAM and 8 GiB free in `/var/lib`. Add room for each reserved disk, Docker layers, logs and the OS. Use a dedicated rootful Docker Engine 28+ with its local Unix socket, standard bridge networking and no user-namespace remapping. A container shares the execution node's kernel. Keep that node separate from production hosts.
+1. Use amd64 or arm64 Linux with systemd 250 or later, `systemd-creds`, Python 3.9+, Bash, curl, tar, coreutils, util-linux, e2fsprogs, loop devices and a kernel supporting nftables. Allow at least 2.5 GiB RAM and 8 GiB free in `/var/lib`. Add room for each reserved disk, Docker layers, logs and the OS. Use a dedicated rootful Docker Engine 28+ with its local Unix socket, standard bridge networking and no user-namespace remapping. A container shares the execution node's kernel. Keep that node separate from production hosts.
 2. In **Settings → AI Workspace**, generate a one-time registration command as an administrator. Allow outbound HTTPS to the Panel and mTLS to its gRPC address (default port 9091). Use a Panel certificate trusted by the node. HTTP is permitted only for loopback testing. No new inbound port on the node is needed.
 3. Run the command on that node as root. Protect the token from logs, history and process listings. To avoid passing it as an argument, omit `--token` and set `OPSCAIRN_SANDBOX_TOKEN` in the installer process. Existing Docker installations are checked and left at their current version. When Docker is absent, run the saved installer in a terminal to confirm installing Docker CE on Debian or Ubuntu. Noninteractive installation requires `--install-docker`.
 4. Wait for the Connector to report its version and protocol in the settings page. Configure capacity before the first tool call. Registration tokens expire after 15 minutes. If the installer saved the configuration but the token expired before enrollment, generate a fresh token. Set `OPSCAIRN_SANDBOX_TOKEN` in a root shell on the same host and run `bash ./install-sandbox.sh --upgrade`. Keep the original `--dir` argument for local packages. Docker stays installed.
@@ -24,6 +24,14 @@ bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox \
 
 The [Server, execd, egress and Go SDK](https://github.com/opensandbox-group/OpenSandbox/releases/tag/release-1.3.1) are pinned to 1.3.1. The Server listens on `127.0.0.1:18580` and publishes sandbox endpoints on loopback. The Server requires the Docker socket. Treat its API key as a privileged credential. Keep the API, Docker socket and node accounts private. The non-root Connector has no Docker group membership. A separate systemd socket activates a privileged helper that manages only its recorded volumes. The Workspace receives its private volume, with commands running as UID/GID 1000. No host home directory, Docker socket, cluster credentials, Panel identity or model key is mounted in the workload.
 
+### OpenSandbox credentials
+
+The installer encrypts the API key with the node's host key using `systemd-creds`. At startup systemd supplies the key to the Connector in its private credentials directory. The managed Server's TOML is encrypted separately. Only while that service runs, a root-only copy at `/run/opscairn-opensandbox/server.toml` is mounted read-only into the Server. Administrators retain responsibility for the original `--api-key-file` on external installations.
+
+`--upgrade` migrates the old inline `runtime.api_key` and preserves the key and environment presets. After the managed Server passes its health check the installer removes the old plaintext `/etc/opscairn-sandbox/server.toml`. Protect or remove plaintext copies in older backups. This protects against disclosure of the configuration files alone. Root on the node can decrypt the credentials.
+
+Back up the original node's `/var/lib/systemd/credential.secret` separately and securely. Preserve the original machine identity for recovery. Other services may share this host key. Never overwrite another machine's host key. For migration, use systemd's credential tools to re-encrypt the credentials for the destination before retiring the source.
+
 ### Network administration
 
 The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md) in each Workspace network namespace. It denies new connections to the entire Workspace allocation pool, local node addresses, addresses resolved for the Panel, gRPC and OpenSandbox endpoints, additional protected ranges, link-local destinations, multicast and limited broadcast. The remaining destinations follow the administrator's network rules. There is no blanket block on private or public networks. Addresses shared with protected services are blocked on all ports. Use separate addresses for services that should be reachable.
@@ -36,7 +44,7 @@ The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensan
 
 ## Workspace environment variables
 
-On the Connector host, use `sudoedit /etc/opscairn-sandbox/config.json`. Add the following `env` member **inside the existing `runtime` object**. Keep the endpoint, key and image settings. Keep the file owned by `root:opscairn-sandbox` with mode `0640`.
+On the Connector host, use `sudoedit /etc/opscairn-sandbox/config.json`. Add the following `env` member **inside the existing `runtime` object**. Keep the endpoint and image settings. Keep the file owned by `root:opscairn-sandbox` with mode `0640`.
 
 ```json
 {
@@ -56,7 +64,7 @@ Use up to 64 string entries. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Values a
 
 ## Existing OpenSandbox installation
 
-Pass `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`. The installer checks the service version and authenticated API and skips the managed Server and image build. On Docker, run it on the daemon host and use the same bridge, loopback, execd authentication and egress settings. Protect the key file with mode 0600.
+Pass `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`. The installer checks the service version and authenticated API and skips the managed Server and image build. On Docker, run it on the daemon host and use the same bridge, loopback, execd authentication and egress settings. Use a root-owned key file with mode 0600.
 
 Build the image from the release Dockerfile. If you customize it, check that UID 1000 cannot write to the image layer, including `/tmp`, `/var/tmp` and `/run/lock`. Those writes bypass the volume quota. Commands use `/workspace/.tmp` for temporary files.
 
@@ -93,7 +101,7 @@ The Connector keeps leases and pending cleanup across restarts. While disconnect
 
 | Path | Contents |
 | --- | --- |
-| `/etc/opscairn-sandbox` | Private configuration, OpenSandbox key and optional PVC credentials |
+| `/etc/opscairn-sandbox` | Private configuration, encrypted OpenSandbox credentials and optional PVC credentials |
 | `/var/lib/opscairn-sandbox` | Connector identity and conversation leases |
 | `/var/lib/opscairn-sandbox-volumes` | Volume ownership journal and Docker disk images |
 | `/var/lib/opscairn-opensandbox` | Local lifecycle Server state |

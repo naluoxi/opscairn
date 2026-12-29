@@ -45,6 +45,19 @@ type config struct {
 	Runtime  runtime.Config `json:"runtime"`
 }
 
+func openSandboxCredential() (string, error) {
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("missing systemd credentials directory")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "opensandbox.key"))
+	if err != nil || len(data) == 0 {
+		return "", errors.New("missing OpenSandbox credential")
+	}
+	defer clear(data)
+	return string(data), nil
+}
+
 func main() {
 	filename := flag.String("config", "/etc/opscairn-sandbox/config.json", "Connector configuration")
 	enrollOnly := flag.Bool("enroll-only", false, "Register or renew the node identity and exit")
@@ -83,6 +96,10 @@ func main() {
 	}
 	if *enrollOnly {
 		return
+	}
+	cfg.Runtime.APIKey, err = openSandboxCredential()
+	if err != nil {
+		log.Fatal(err)
 	}
 	cfg.Runtime.ControlHosts = []string{panel.Hostname(), grpcHost}
 	m, err := runtime.New(cfg.Runtime, cfg.StateDir)

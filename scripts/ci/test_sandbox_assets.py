@@ -20,6 +20,35 @@ spec.loader.exec_module(config)
 
 
 class SandboxPackageTest(unittest.TestCase):
+    def setUp(self):
+        # CI runs unprivileged. Model systemd's name binding and keep the
+        # fixture contents in memory, separate from the installed files.
+        self.credentials = {}
+        substitution = patch.object(config, "subprocess", wraps=subprocess)
+        self.creds = substitution.start()
+        self.addCleanup(substitution.stop)
+        self.creds.CalledProcessError = subprocess.CalledProcessError
+        self.creds.run.side_effect = self.credential_command
+
+    def credential_command(self, command, *, check, capture_output, input=None):
+        self.assertEqual(command[0], "systemd-creds")
+        self.assertTrue(check and capture_output)
+        name = next(v for v in command if v.startswith("--name="))
+        if input is not None:
+            self.assertIn("--with-key=host", command)
+            self.assertEqual(command[-3:-1], ["encrypt", "-"])
+            self.assertNotIn(input.decode(), " ".join(command))
+            marker = str(len(self.credentials)).encode()
+            self.credentials[name, marker] = input
+            Path(command[-1]).write_bytes(marker)
+            return subprocess.CompletedProcess(command, 0)
+        self.assertEqual(command[-3], "decrypt")
+        self.assertEqual(command[-1], "-")
+        value = self.credentials.get((name, Path(command[-2]).read_bytes()))
+        if value is None:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0, value)
+
     def test_release_inputs_and_hash_are_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -50,17 +79,20 @@ class SandboxPackageTest(unittest.TestCase):
             before = json.loads((root / "config.json").read_text())
             before["runtime"]["env"] = {"HTTPS_PROXY": "http://proxy.invalid:4444", "LANG": "C.UTF-8"}
             (root / "config.json").write_text(json.dumps(before))
-            key = before["runtime"]["api_key"]
+            key = config.read_key(root)
+            self.assertNotIn("api_key", before["runtime"])
+            self.assertFalse((root / "server.toml").exists())
             self.assertEqual(len(key), 64)
-            self.assertNotIn(key, (root / "deployment.json").read_text())
-            server = (root / "server.toml").read_text()
+            self.assertTrue(all(key.encode() not in f.read_bytes() for f in root.iterdir()))
+            server = config.decrypt(root / "server.cred", "server.toml").decode()
             for field in (f'api_key = "{key}"', 'host = "127.0.0.1"', 'publish_host = "127.0.0.1"',
                           'mode = "dns+nft"', 'network_mode = "bridge"', 'allowed_host_paths = []'):
                 self.assertIn(field, server)
             config.configure(root, "v2", "", "", "", "", "", "", "", tmp)
             after = json.loads((root / "config.json").read_text())
             self.assertEqual(after["runtime"].pop("image"), "127.0.0.1:1/opscairn-workspace:v2")
-            self.assertNotIn("proxy.invalid", (root / "server.toml").read_text())
+            self.assertNotIn("proxy.invalid", config.decrypt(root / "server.cred", "server.toml").decode())
+            self.assertEqual(config.read_key(root), key)
             before["runtime"].pop("image")
             self.assertEqual(before, after)
 
@@ -69,12 +101,20 @@ class SandboxPackageTest(unittest.TestCase):
             root = Path(tmp)
             key = root / "api-key"
             key.write_text("synthetic")
+            key.chmod(0o600)
             args = (root, "v1", "https://panel", "panel:9091", "https://lifecycle", key, "registry/worker:v1")
             config.configure(*args, "sandbox", "fast", "", "10.42.0.0/16,fd00::/48", "10.43.0.1/32")
             self.assertFalse((root / "server.toml").exists())
             self.assertEqual((root / "volume-args").read_text(),
                              "kubernetes /var/lib/opscairn-sandbox-volumes sandbox fast")
             runtime = json.loads((root / "config.json").read_text())["runtime"]
+            self.assertNotIn("api_key", runtime)
+            self.assertFalse((root / "server.cred").exists())
+            key.chmod(0o644)
+            with self.assertRaisesRegex(SystemExit, "private API key"):
+                config.configure(*args, "", "", "")
+            key.chmod(0o600)
+            self.assertEqual(config.read_key(root), "synthetic")
             self.assertEqual(runtime["image"], "registry/worker:v1")
             self.assertEqual(runtime["workspace_cidrs"], ["10.42.0.0/16", "fd00::/48"])
             self.assertEqual(runtime["control_cidrs"], ["10.43.0.1/32"])
@@ -86,11 +126,44 @@ class SandboxPackageTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 config.configure(*args, "bad\nExecStart=sh", "fast", "")
 
+    def test_upgrade_migrates_inline_key_and_fails_closed_on_credential_loss(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed), tempfile.TemporaryDirectory() as tmp:
+                old = Path(tmp)
+                next_dir = old / "staging"
+                next_dir.mkdir()
+                presets = {"LANG": "C.UTF-8"}
+                legacy = {"runtime": {"api_key": "synthetic", "env": presets, "image": "worker:v1"}}
+                (old / "config.json").write_text(json.dumps(legacy))
+                (old / "deployment.json").write_text(json.dumps({
+                    "managed": managed, "namespace": "", "storage_class": ""}))
+                config.configure(next_dir, "v2", "", "", "", "", "", "", "", old)
+                self.assertEqual(config.read_key(next_dir), "synthetic")
+                self.assertTrue(all(b"synthetic" not in f.read_bytes() for f in next_dir.iterdir()))
+                self.assertEqual(json.loads((next_dir / "config.json").read_text())["runtime"]["env"], presets)
+                self.assertEqual((next_dir / "server.cred").exists(), managed)
+                self.assertEqual(json.loads((old / "config.json").read_text()), legacy)
+                self.credentials.clear()
+                with self.assertRaisesRegex(SystemExit, "Cannot decrypt"):
+                    config.configure(old, "v3", "", "", "", "", "", "", "", next_dir)
+                self.assertEqual(json.loads((old / "config.json").read_text()), legacy)
+
+    def test_services_load_separate_encrypted_credentials(self):
+        script = (PROJECT / "deploy/install-sandbox.sh").read_text()
+        for credential, filename in [("opensandbox.key", "opensandbox.cred"), ("server.toml", "server.cred")]:
+            self.assertIn(f"LoadCredentialEncrypted={credential}:/etc/opscairn-sandbox/{filename}", script)
+            self.assertIn(f'install -m 0600 "$tmp/{filename}"', script)
+        self.assertIn("RuntimeDirectoryMode=0700", script)
+        self.assertIn("src=/run/opscairn-opensandbox/server.toml", script)
+        self.assertNotIn("src=/etc/opscairn-sandbox/server.toml", script)
+        self.assertLess(script.index('systemctl restart opscairn-opensandbox'), script.index('rm -f -- "$etc/server.toml"'))
+
     def test_cluster_requires_both_networks_including_on_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             key = root / "api-key"
             key.write_text("synthetic")
+            key.chmod(0o600)
             args = (root, "v1", "https://panel", "panel:9091", "https://lifecycle", key,
                     "registry/worker:v1", "sandbox", "fast", "")
             for pods, control in (("", ""), ("10.42.0.0/16", ""), ("", "10.43.0.1/32")):
@@ -165,7 +238,8 @@ class SandboxPackageTest(unittest.TestCase):
             try:
                 endpoint = f"http://127.0.0.1:{server.server_port}"
                 path = Path(tmp) / "config.json"
-                path.write_text(json.dumps({"runtime": {"endpoint": endpoint, "api_key": "synthetic"}}))
+                path.write_text(json.dumps({"runtime": {"endpoint": endpoint}}))
+                config.encrypt(path.parent / "opensandbox.cred", "opensandbox.key", b"synthetic")
                 config.check(path)
                 self.assertEqual(requests[-1], ("/v1/sandboxes?pageSize=1", "synthetic"))
                 Handler.version = "1.3.2-rc.1"

@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,6 +44,13 @@ func TestDisposableOpenSandbox(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &cfg) != nil {
 		t.Fatal("cannot read disposable config")
 	}
+	cred := filepath.Join(filepath.Dir(file), "opensandbox.cred")
+	key, err := exec.Command("systemd-creds", "--name=opensandbox.key", "decrypt", cred, "-").Output()
+	if err != nil {
+		t.Fatal("cannot decrypt disposable server credential")
+	}
+	cfg.Runtime.APIKey = string(key)
+	clear(key)
 	m, err := New(cfg.Runtime, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

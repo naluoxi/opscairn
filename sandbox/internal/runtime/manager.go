@@ -32,7 +32,7 @@ type Config struct {
 	ControlHosts   []string          `json:"-"`
 	Env            map[string]string `json:"env,omitempty"`
 	Endpoint       string            `json:"endpoint"`
-	APIKey         string            `json:"api_key"`
+	APIKey         string            `json:"-"`
 	Image          string            `json:"image"`
 	VolumeSocket   string            `json:"volume_socket"`
 }
