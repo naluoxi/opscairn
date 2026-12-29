@@ -5,6 +5,8 @@ import type { AITurn, ExecutionApproval } from '@/apis/ai'
 import { activitySegments, turnDuration, turnTimeline } from '@/ai/activity'
 import { credentialDownloadURL, turnCredentialArtifacts } from '@/ai/credentialArtifact'
 import { turnFileChanges } from '@/ai/fileChanges'
+import { turnWorkspaceFiles } from '@/ai/workspaceTools'
+import { workspaceDownloadURL } from '@/consoleRuntime'
 import { turnMemoryChanges } from '@/ai/memoryChanges'
 import { turnWebSources } from '@/ai/webSources'
 import { messageAnchorKey } from '@/ai/messageNavigation'
@@ -61,6 +63,7 @@ const phaseLabel = computed(() => {
   }
 })
 const artifacts = computed(() => props.turn.status === 'running' ? [] : turnCredentialArtifacts(props.turn, props.executionProgress))
+const workspaceFiles = computed(() => turnWorkspaceFiles(props.turn))
 const fileChanges = computed(() => turnFileChanges(props.turn))
 const memoryChanges = computed(() => turnMemoryChanges(props.turn))
 
@@ -127,7 +130,13 @@ function openProcess(event: Event) {
     @access-denied="(cause, conversation) => emit('fileAccessDenied', cause, conversation)"
   />
   <AIMemoryChanges :changes="memoryChanges" />
-  <div v-if="conversationId && artifacts.length" class="credential-artifacts">
+  <div v-if="conversationId && (artifacts.length || workspaceFiles.length)" class="credential-artifacts">
+    <a
+      v-for="file in workspaceFiles"
+      :key="'workspace-' + file.id"
+      :href="workspaceDownloadURL(conversationId, file.id)"
+      :download="file.name"
+    >{{ tr('ai.aiTurnContent.xiaZai', { label: file.name }) }}</a>
     <a
       v-for="artifact in artifacts"
       :key="artifact.id"

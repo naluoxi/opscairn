@@ -47,6 +47,9 @@ func NamespacedText(text string) string {
 // BackendAction translates a declared tool name into the internal operation.
 // Web tools are configured separately and are never dispatched by this mapping.
 func BackendAction(version int, name string) (string, bool) {
+	if version == operation.InlineSessionToolVersion && operation.IsWorkspaceTool(name) {
+		return name, true
+	}
 	if version == operation.InlineSessionToolVersion && name == "asset_request_private_input" {
 		return name, true
 	}

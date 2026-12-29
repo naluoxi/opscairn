@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 23,
-  "schema_sha256": "4fe7828ef56e0b6b4ace5de7503254cbcc40e86750926cb03260c14da350cbaf",
+  "version": 24,
+  "schema_sha256": "0275a9154bd92a3164d9f8e3b507abea4dc04fa4d9039a80c9174496e333ea49",
   "migrations": [
     {
       "version": 0,
@@ -122,6 +122,11 @@
       "version": 23,
       "name": "023_ssh_login_protection",
       "sha256": "18ed0fd262cd3bae641baab1574fa3ac9ee4cb382ba5d66aa691e34f3037de82"
+    },
+    {
+      "version": 24,
+      "name": "024_ai_workspace",
+      "sha256": "860bf95183b4efb877da79b8c58b8f71fc4a03bfa48729f44c89d83338337de4"
     }
   ]
 }

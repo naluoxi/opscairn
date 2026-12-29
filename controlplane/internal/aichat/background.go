@@ -256,7 +256,7 @@ func executionFactItems(_ string, notice string, data any) []json.RawMessage {
 
 func (s *Service) backgroundPending(ctx context.Context, conversation idgen.ID) (bool, error) {
 	var pending bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_operations WHERE conversation_id=$1 AND status='running' AND action='execute_shell') OR EXISTS(SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND status IN ('waiting','pending')) OR EXISTS(SELECT 1 FROM ai_turns WHERE conversation_id=$1 AND source='execution' AND status='running')`, conversation).Scan(&pending)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_operations WHERE conversation_id=$1 AND status='running' AND action IN ('execute_shell','workspace_execute_shell')) OR EXISTS(SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND status IN ('waiting','pending')) OR EXISTS(SELECT 1 FROM ai_turns WHERE conversation_id=$1 AND source='execution' AND status='running')`, conversation).Scan(&pending)
 	return pending, err
 }
 
@@ -274,7 +274,7 @@ func (r *Run) trackBackgroundExecution(raw json.RawMessage) error {
 	}
 	_, err := r.service.db.ExecContext(r.ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status)
 SELECT id,conversation_id,user_id,'waiting' FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action='execute_shell'
+WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action IN ('execute_shell','workspace_execute_shell')
 AND status IN ('running','completed','failed','unknown','cancelled') AND stop_requested_by<>'user'
 ON CONFLICT(execution_id) DO NOTHING`, result.ExecutionID, r.conversation, r.actor.ID)
 	return err
@@ -328,7 +328,7 @@ func (r *Run) acknowledgeExecutionResult(raw json.RawMessage) error {
 	var tool idgen.ID
 	err = tx.QueryRowContext(r.ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status,turn_id)
 SELECT id,conversation_id,user_id,'delivered',$4 FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action='execute_shell' AND status=$5
+WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action IN ('execute_shell','workspace_execute_shell') AND status=$5
 ON CONFLICT(execution_id) DO UPDATE SET status='delivered',turn_id=EXCLUDED.turn_id
 WHERE ai_execution_notifications.status IN ('waiting','pending')
 RETURNING (SELECT COALESCE(tool_id,0) FROM execution_operations WHERE id=$1)`, result.ExecutionID, r.conversation, r.actor.ID, r.turn.ID, result.Status).Scan(&tool)

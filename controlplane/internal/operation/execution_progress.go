@@ -86,7 +86,7 @@ func (s *ExecutionService) ExecutionProgress(ctx context.Context, actor *auth.Us
 		views[view.ExecutionID] = progress
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id,COALESCE(tool_id,0),COALESCE(execution_session_id,0),encrypted_request,encrypted_result,status
-FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action='execute_shell'
+FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action IN ('execute_shell','workspace_execute_shell')
 AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancelled') ORDER BY id DESC LIMIT 20`, conversation, actor.ID, secrets.Hash(token))
 	if err != nil {
 		return nil, err

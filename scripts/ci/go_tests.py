@@ -77,7 +77,7 @@ def run_shard(number, names, binary, databases):
 def main():
     databases = disposable_databases()
     packages = subprocess.check_output(
-        ["go", "list", "./proto/...", "./controlplane/...", "./agent/..."], text=True,
+        ["go", "list", "./proto/...", "./controlplane/...", "./agent/...", "./sandbox/..."], text=True,
     ).split()
     packages.remove(API)
     packages.remove(GATEWAY)

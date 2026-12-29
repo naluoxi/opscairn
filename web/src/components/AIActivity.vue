@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { punctuation, tr } from '@/i18n'
+import { punctuation, tr, type MessageKey } from '@/i18n'
 import { computed, nextTick, ref, watch, watchEffect } from 'vue'
-import { activitySummaryTitleLimit, canonicalToolName, toolAction, toolStateCode, toolStateLabel, toolSummary, type ActivitySegment } from '@/ai/activity'
+import { activitySummaryTitleLimit, canonicalToolName, isShellOutput, toolAction, toolStateCode, toolStateLabel, toolSummary, type ActivitySegment } from '@/ai/activity'
 import { executionOutput, progressForTool, type ExecutionSnapshots } from '@/ai/execution'
 import { toolOutcomeCode, toolOutcomeLabel, toolPresentation } from '@/ai/toolPresentation'
 import { credentialArtifact, credentialDownloadURL } from '@/ai/credentialArtifact'
@@ -36,18 +36,18 @@ const reviewing = computed(() => new Set(
   props.toolApprovals?.filter(automaticReviewPending).map(op => op.tool_id),
 ))
 function commandOutput(tool: AIToolCall) {
-  return ['execute_shell', 'get_execution_output', 'get_execution_status', 'cancel_execution']
-    .includes(canonicalToolName(tool.name))
+  return isShellOutput(canonicalToolName(tool.name))
     ? executionOutput(tool, props.executionProgress)
     : ''
 }
 
-function completedLabel(tool: AIToolCall, name: string, label: string) {
+function completedLabel(tool: AIToolCall, name: string, label: string, completed?: MessageKey) {
   const result = tool.result
   if (result && typeof result === 'object') {
     if (name === 'read_file' && 'exists' in result && result.exists === false) return tr('ai.aiActivity.yiJianChaFile')
     if ('changed' in result && result.changed === false) return tr('ai.aiActivity.wuGaiDong', { label })
   }
+  if (completed) return tr(completed)
   if (name === 'execute_shell') return tr('ai.aiActivity.yiYunXingMingLing')
   return tr('ai.aiActivity.yi', { label })
 }
@@ -64,7 +64,7 @@ const rows = computed(() => props.segment.tools.map(tool => {
   const stateCode = pending ? 'pending' : review ? 'reviewing' : outcome ?? toolStateCode(tool, progress)
   const state = pending ? tr('ai.aiActivity.dengDaiPiZhun') : review ? tr('ai.aiActivity.reviewing')
     : outcome ? toolOutcomeLabel(outcome) : toolStateLabel(stateCode)
-  const label = known && stateCode === 'completed' ? completedLabel(tool, name, action) : action
+  const label = known && stateCode === 'completed' ? completedLabel(tool, name, action, known[2]) : action
   return { tool, label, icon, stateCode, state, pending, review, detail: toolSummary(tool, props.resourceNames) }
 }))
 

@@ -48,7 +48,7 @@ jobs:
                 ;;
               *.md) ;;
               .github/workflows/demo-verify.yml|.dockerignore|Makefile|go.work*|\
-              web/*|controlplane/*|agent/*|proto/*|deploy/*|scripts/ci/*)
+              web/*|controlplane/*|agent/*|sandbox/*|proto/*|deploy/*|scripts/ci/*)
                 run_checks=true
                 break
                 ;;

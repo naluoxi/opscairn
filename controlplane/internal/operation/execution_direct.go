@@ -42,6 +42,28 @@ var directActions = map[string]struct {
 
 func directScope(action string) string { return directActions[action].scope }
 
+func executionFields(raw json.RawMessage, allowed []string) (map[string]bool, bool) {
+	if len(raw) > 64*1024 || !validFileJSONEncoding(raw) {
+		return nil, false
+	}
+	// Reject aliases, duplicate keys and even empty private/approval fields.
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		key, err := d.Token()
+		name, _ := key.(string)
+		var value json.RawMessage
+		if err != nil || seen[name] || !slices.Contains(allowed, name) || d.Decode(&value) != nil || string(value) == "null" {
+			return nil, false
+		}
+		seen[name] = true
+	}
+	return seen, true
+}
+
 func decodeDirect(action string, raw json.RawMessage) (ExecutionRequest, error) {
 	var r ExecutionRequest
 	definition, ok := directActions[action]
@@ -49,23 +71,8 @@ func decodeDirect(action string, raw json.RawMessage) (ExecutionRequest, error) 
 		return r, executionFailure("unsupported_execution_action", "不支持此操作")
 	}
 	invalid := executionFailure("invalid_execution_arguments", "执行参数无效")
-	if len(raw) > 64*1024 || !validFileJSONEncoding(raw) {
+	if _, ok := executionFields(raw, definition.fields); !ok {
 		return r, invalid
-	}
-	// Reject aliases, duplicate keys and even empty private/approval fields.
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := d.Token(); err != nil || start != json.Delim('{') {
-		return r, invalid
-	}
-	seen := map[string]bool{}
-	for d.More() {
-		key, err := d.Token()
-		name, _ := key.(string)
-		var value json.RawMessage
-		if err != nil || seen[name] || !slices.Contains(definition.fields, name) || d.Decode(&value) != nil || string(value) == "null" {
-			return r, invalid
-		}
-		seen[name] = true
 	}
 	r, err := decodeExecution(raw)
 	if err != nil {

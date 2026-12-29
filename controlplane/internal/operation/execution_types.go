@@ -26,6 +26,7 @@ var ErrExecution = errors.New("执行会话、批准或参数已失效")
 var ErrPending = errors.New("执行未获得批准")
 
 type ExecutionRequest struct {
+	*WorkspaceArguments
 	Registration   *RegistrationPreview         `json:"registration,omitempty"`
 	PersonalSource *fileaccess.PersonalSnapshot `json:"personal_source,omitempty"`
 	PersonalCopy   *fileaccess.PersonalCopy     `json:"personal_copy,omitempty"`
@@ -154,6 +155,7 @@ type executionHub interface {
 }
 
 type ExecutionService struct {
+	workspace          workspaceNode
 	registrationInputs sync.Map // operation ID -> one-use password channel
 	personalFiles      PersonalFileCopier
 	reviewer           ApprovalReviewer
@@ -199,7 +201,7 @@ func NewExecutionService(db *sql.DB, ids *idgen.Generator, vault *credential.Vau
 }
 
 func IsExecutionTool(name string) bool {
-	if hostManagementAction(name) {
+	if IsWorkspaceTool(name) || hostManagementAction(name) {
 		return true
 	}
 	switch name {

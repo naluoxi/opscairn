@@ -33,7 +33,7 @@ func (s *ExecutionService) requestShellStop(ctx context.Context, job *shellExecu
 	var recorded bool
 	err := s.db.QueryRowContext(ctx, `WITH requested AS (
     UPDATE execution_operations SET stop_requested_by=$2
-    WHERE id=$1 AND action='execute_shell' AND status='running' AND stop_requested_by='' RETURNING id
+    WHERE id=$1 AND action IN ('execute_shell','workspace_execute_shell') AND status='running' AND stop_requested_by='' RETURNING id
 ), suppressed AS (
     UPDATE ai_execution_notifications SET status='cancelled'
     WHERE $2='user' AND execution_id IN (SELECT id FROM requested) AND status IN ('waiting','pending')
@@ -78,7 +78,7 @@ func (s *ExecutionService) UserShellStopNotices(ctx context.Context, actor *auth
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id,status,stop_reported_status,encrypted_request
-FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action='execute_shell'
+FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action IN ('execute_shell','workspace_execute_shell')
 AND stop_requested_by='user' AND status<>stop_reported_status ORDER BY id`, conversation, actor.ID, secrets.Hash(token))
 	if err != nil {
 		return nil, err

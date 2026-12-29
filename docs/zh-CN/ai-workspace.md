@@ -1,0 +1,119 @@
+# AI Workspace
+
+[文档](README.md) · [English](../ai-workspace.md)
+
+[内置 AI 助手](ai.md)的每个会话可使用独立工作目录。此功能可选，未部署时 Panel 和原有 AI 工具照常使用。Panel 保存配置，独立的 Linux 节点运行 Connector、OpenSandbox 与执行容器。Connector 持独立证书主动向 Panel 建立 gRPC 双向连接，不占用主机资产或 Agent 身份。
+
+## 在独立 Linux 主机或虚拟机上安装
+
+1. 使用 amd64 或 arm64 Linux，需 systemd 250 及以上版本、`systemd-creds`、Python 3.9+、Bash、curl、tar、coreutils、util-linux、e2fsprogs、loop 设备和支持 nftables 的内核。至少准备 2.5 GiB 内存和 `/var/lib` 下 8 GiB 可用空间，另为每个卷、镜像层、日志和系统预留容量。使用 Docker Engine 28+、本机 Unix Socket、标准 bridge 网络，关闭 rootless 与用户命名空间重映射。普通容器共享执行节点的内核，请使用与生产主机分离的节点。
+2. 管理员进入**设置 → AI Workspace** 生成一次性注册命令。节点需通过 HTTPS 访问 Panel，并连接其 mTLS 端口，默认 9091。请使用节点信任的 Panel 证书，仅回环测试可使用 HTTP。执行节点无需新增对外监听端口。
+3. 以 root 在节点上执行命令。保护令牌，避免留在日志、历史记录或进程参数中。可省略 `--token`，改为向安装进程传入环境变量 `OPSCAIRN_SANDBOX_TOKEN`。安装器检查并复用现有 Docker，保留原版本。Debian 和 Ubuntu 未安装 Docker 时可先保存脚本，在交互终端确认安装 Docker CE。非交互安装必须显式传入 `--install-docker`。
+4. 在设置页确认 Connector 上报的版本和协议，首次调用工具前配置容量。注册令牌有效期为 15 分钟。如果首次安装已写入配置但注册时令牌过期，请重新生成令牌，在原节点的 root 终端设置新的 `OPSCAIRN_SANDBOX_TOKEN`，执行 `bash ./install-sandbox.sh --upgrade`。本地安装包保留原来的 `--dir` 参数，无需重复安装 Docker。
+
+安装脚本校验同一 Release 的 Linux 安装包 SHA-256，在本机用 [Debian Dockerfile](../../deploy/sandbox/Dockerfile) 构建含 Git、Python、venv、curl、ripgrep 和文本工具的镜像。OpenSandbox 1.3.1 优先检查本机缓存。镜像标签指向 `127.0.0.1:1`，避免缓存丢失时回退到公共仓库。如误删镜像，重新执行安装脚本并传入 `--upgrade`。
+
+开发构建先执行 `make sandbox-assets`，将 `dist/sandbox` 复制到节点，然后使用生成的安装脚本并指定 `--dir ./dist/sandbox`。已设置令牌的 root 终端可以运行以下命令。
+
+```bash
+bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox \
+  --panel https://panel.example --grpc panel.example:9091
+```
+
+## 权限和网络隔离
+
+[Server、execd、egress 与 Go SDK](https://github.com/opensandbox-group/OpenSandbox/releases/tag/release-1.3.1) 固定为 1.3.1。Server 监听 `127.0.0.1:18580`，容器端点仅发布到回环地址。Server 需要 Docker Socket，请按高权限凭据保护其 API Key，并限制对管理 API、Docker Socket 和执行节点账号的访问。Connector 以独立的非 root 账号运行，不加入 Docker 组。单独的 systemd Socket 按需启动卷助手，以受限接口管理有归属记录的卷。Workspace 挂载独立数据卷，以 UID/GID 1000 执行命令，不挂载宿主个人目录、Docker Socket、集群凭据、Panel 身份或模型密钥。
+
+### OpenSandbox 凭据
+
+安装器通过 `systemd-creds` 使用执行节点的主机密钥加密 API Key。Connector 启动时由 systemd 通过专用凭据目录提供密钥。托管 Server 的 TOML 配置单独加密，仅在服务运行时解密到受限的 `/run/opscairn-opensandbox/server.toml`，以只读方式挂入 Server。外部服务的 `--api-key-file` 原文件仍由管理员保管。
+
+`--upgrade` 自动迁移旧配置中的 `runtime.api_key`，保留原密钥和环境变量。托管 Server 通过健康检查后，安装器删除旧的明文 `/etc/opscairn-sandbox/server.toml`。请保护或清除旧备份中的明文副本。加密只能降低单独泄露配置文件的风险，节点 root 仍可解密。
+
+请单独保护并备份原节点的 `/var/lib/systemd/credential.secret`，恢复时保留原系统的机器身份。该密钥也可能用于其他服务。切勿覆盖其他主机的共享密钥。新主机无法直接解密原凭据，请在迁移前通过 systemd 的凭据管理工具用目标主机密钥重新加密。
+
+### 网络管理边界
+
+Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 [dns+nft 策略](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md)。禁止主动连接整个 Workspace 分配地址池、节点本机地址、Panel、gRPC 和 OpenSandbox 端点解析出的地址，以及额外保护的网段、链路本地地址、组播与受限广播地址。其他目的地沿用管理员已有的网络规则，不统一封锁内网或公网。受保护地址上的所有端口都会被阻止，需要访问的业务服务请使用独立地址。
+
+- **Docker** 使用专用节点的标准网桥。OpenSandbox 1.3.1 启用出站策略时不支持自定义 Docker 网络。卷助手挂载磁盘时读取默认网桥的实际子网，用于隔离其他 Workspace。不要将无关服务接入该网桥。已有节点需补充管理地址时，可在 `runtime` 对象中添加字符串数组，例如 `"control_cidrs": ["192.0.2.10/32"]`，等待任务结束后重启 Connector。
+- **Kubernetes** 需明确指定 Pod 地址池及控制面地址。如需通过 IP 访问其他 Pod，请为 Workspace 单独划分地址池。使用执行 NetworkPolicy 的 CNI，入站仅允许授权的管理组件。不要通过 Service、外部 IP、Ingress 或端口转发暴露 Workspace。Connector 无法自行识别地址转换或其他集群的地址。
+- **两种后端**都要用 `--control-cidrs` 补齐能访问节点、Panel 或运行时的其他地址，包括 NAT 前后地址、虚拟 IP、域名的所有候选地址和其他网卡地址。管理员须在外围网络封堵其余旁路。Connector 在执行和续租前核对策略及执行模式。地址池缺失、端点解析失败或策略不符时拒绝执行。已有连接不会被追溯过滤，变更网络或地址前请先结束任务并回收运行实例。无法满足这些条件时请勿启用节点。
+- OpenSandbox 1.3.1 保留 DNS 代理流量，阻止 TCP/UDP 853，允许容器内回环、已建立连接的响应及协议基础流量。Workspace 与自身的 execd 和出站侧车共用回环地址，访问受保护的接口需要独立凭据。禁止向工作负载授予特权模式、`NET_ADMIN` 或 `NET_RAW`。代理转发策略由管理员负责，包括防止通过代理访问管理地址。请使用自有测试端点核对放行、阻止、会话间隔离及控制面隔离。
+- 安装器不修改宿主防火墙、CNI 或集群网络策略。安装或启动 Docker 时，Docker 本身可能创建网桥、转发与 NAT 规则。
+
+## Workspace 环境变量
+
+在 Connector 节点执行 `sudoedit /etc/opscairn-sandbox/config.json`，在**已有的 `runtime` 对象中**添加下面的 `env` 字段。保留原有端点和镜像配置，文件属主与属组保持 `root:opscairn-sandbox`，权限保持 `0640`。
+
+```json
+{
+  "env": {
+    "HTTPS_PROXY": "http://proxy.example:3128",
+    "HTTP_PROXY": "http://proxy.example:3128",
+    "NO_PROXY": "localhost,127.0.0.1"
+  }
+}
+```
+
+等待任务结束后执行 `sudo systemctl restart opscairn-sandbox`。每次新建 Docker 容器或 Kubernetes Pod 时，Connector 都会通过 OpenSandbox 传入这些字符串，包括重新挂载已有数据卷时。升级会保留预设。配置代理不会改变出站规则，也不会自动允许连接代理。
+
+该节点所有 Workspace 中的程序都能读取和输出这些值。请勿填写凭据或含密码的代理地址。Connector 不会将自身进程环境复制到工作区。删除 `env` 可清除预设。
+
+最多设置 64 个字符串，名称须匹配 `[A-Za-z_][A-Za-z0-9_]{0,63}`。每个值最多 4096 字节，不允许空字符，名称和值合计最多 16 KiB。运行时保留 `HOME`、`TMPDIR`、`PATH`、加载器及 Shell 启动相关变量，以及以 `EXECD_`、`OPENSANDBOX_`、`OPSCAIRN_`、`LD_`、`JUPYTER_` 开头的变量。预设无效时 Connector 拒绝启动。
+
+## 接入现有 OpenSandbox
+
+传入 `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`。安装器会检查服务版本和认证后的 API，跳过本地 Server 部署与镜像构建。Docker 后端需在 Docker 守护进程所在主机安装 Connector，并沿用相同的 bridge、回环发布、execd 认证和出站限制。密钥文件须归 root 所有，权限请设为 0600。
+
+使用同一 Release 的 Dockerfile 构建镜像。自定义镜像时，请检查 UID 1000 无法写入镜像层，包括 `/tmp`、`/var/tmp` 和 `/run/lock`，避免绕过数据卷配额。命令使用 `/workspace/.tmp` 存放临时文件。
+
+### 接入已有 Kubernetes 或 K3s 集群
+
+先部署 OpenSandbox 1.3.1 和相应的工作负载控制器。安装器只在 Linux 节点安装 Connector 与卷助手，不安装集群、Helm Chart 或存储驱动。此模式无需在 Connector 节点安装 Docker。使用已设置一次性注册令牌的 root 终端，运行 Release 中的安装脚本。
+
+```bash
+bash ./install-sandbox.sh \
+  --panel https://panel.example --grpc panel.example:9091 \
+  --endpoint https://sandbox.example --api-key-file /root/server.key \
+  --image registry.example/workspace:v1 \
+  --kubeconfig /root/pvc.yaml --namespace workspace --storage-class isolated \
+  --workspace-cidrs 10.42.0.0/24 \
+  --control-cidrs 10.43.0.1/32,192.0.2.10/32
+```
+
+将示例替换为本集群的实际网段。`--workspace-cidrs` 覆盖所有可能运行 Workspace 的 Pod IPv4 和 IPv6 分配池。`--control-cidrs` 至少覆盖 Kubernetes API 的 Service IP、所有节点管理地址、控制面网关及其他可达别名。两项均为逗号分隔的规范 CIDR，合计最多 128 项，单地址用 /32 或 /128。升级旧节点前，在 `config.json` 的 `runtime` 中将 `workspace_cidrs` 和 `control_cidrs` 设为相应字符串数组。
+
+- 预装 `kubectl`，提供自包含的 kubeconfig，仅授予专用命名空间中 PVC 的 `get`、`create`、`delete` 权限。只有卷助手使用它。OpenSandbox 需在同一命名空间按需创建 Pod。
+- 为 OpenSandbox Server 单独配置上游 RBAC。使用出站策略时，Server 需要在专用命名空间创建用于出站策略签名的 Secret。不要把该权限授予卷助手或工作负载。1.3.1 即使使用 BatchSandbox 也会列出 `sandbox.fast.io` 组的 `sandboxes`，缺少该组的 `list` 权限可能导致 `/v1/sandboxes` 返回 503。
+- 从同版 Dockerfile 构建受信任的镜像，并让各执行节点能拉取或预先导入该版本。预导入时将上游 `[kubernetes].image_pull_policy` 设为 `"IfNotPresent"`。安装器不会发布或更新外部镜像。
+- 配置 `[execd].auth_signing_key_file`。使用安全网关，或在隔离网络中让 Connector 能直达 Pod 的执行端口和出站策略端口。直连时还要禁止其他工作负载访问这些端口。保留 `dns+nft` 出站限制，并使用集群网络策略限制入站和出站。禁止主容器使用特权模式、`NET_ADMIN` 和 `NET_RAW`，禁用宿主网络、宿主目录和服务账号令牌自动挂载。在 1.3.1 中，设置 `[egress].disable_ipv6 = true` 会启用特权初始化容器。要避免该权限，请设为 `false` 并核对实际的 IPv4 和 IPv6 拒绝规则。为出站侧车单独预留 CPU 和内存。
+- 让 UID/GID 1000 仅能写入数据卷。优先在存储端设置卷根目录权限。若使用 `fsGroup`，须检查包含 execd 的共享卷没有随之变为工作区用户可写。
+- 每个会话独占一个随机命名的 PVC。使用强制执行申请容量且回收策略为 `Delete` 的存储，确保回收时清除旧内容。`ReadWriteOnce` 允许同节点多 Pod 挂载，须禁止其他工作负载挂载这些 PVC。仅声明 PVC 大小不能限制普通宿主目录的写入量。K3s 默认的 local-path 目录没有硬配额。请在存储侧核实容量和用量，设置页的节点磁盘指标对应卷助手所在的本地文件系统。
+
+## 限额与恢复
+
+第一次 Workspace 工具调用时创建执行容器。每个 Workspace 默认 1 个 CPU、2 GiB 内存和 5 GiB 磁盘，单任务最长 30 分钟，每个节点最多 4 个并发任务，数据卷预留总额 50 GiB。节点实际容量不足时会提前拒绝分配。Docker 为每个命名卷独立分配定长 ext4 文件系统，文件系统元数据占用部分空间。已有卷保留原始大小。
+
+最后一个前台或后台任务结束后开始计时。默认闲置 15 分钟就删除容器。下次使用时重新挂载 `/workspace`，目录内的文件和虚拟环境仍在。删除会话会同时安排删除数据卷。可配置按闲置天数自动回收数据，默认 0 表示关闭。删除前请将重要文件导出到个人空间。
+
+Connector 重启后保留卷与会话关联和待清理记录，断线期间继续按最后一次配置维护本地资源。Server 的短期租约限制失联容器的存活时间。恢复原节点连接后可继续完成积压的删除请求。备份前暂停工作负载，成套保留下列目录。
+
+| 路径 | 内容 |
+| --- | --- |
+| `/etc/opscairn-sandbox` | 私密配置、加密的 OpenSandbox 凭据及可选的 PVC 凭据 |
+| `/var/lib/opscairn-sandbox` | Connector 身份与会话租约 |
+| `/var/lib/opscairn-sandbox-volumes` | 卷归属记录与 Docker 数据盘文件 |
+| `/var/lib/opscairn-opensandbox` | 本机生命周期 Server 状态 |
+
+用 `journalctl -u opscairn-sandbox` 和 `journalctl -u opscairn-opensandbox` 排查连接和启动问题。卷错误可检查 `systemctl status opscairn-sandbox-volume.socket`。遇到归属或存储不匹配，先核对记录再重试，切勿按名称前缀批量删除记录或清空卷。
+
+请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。重新签发证书时可同时传入一次性令牌，沿用原私钥。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+
+## 迁移和恢复
+
+从数据库版本 023 升级时，Panel 首次启动会自动执行[迁移 024](../../controlplane/migrations/024_ai_workspace.sql)，未部署 Sandbox 的实例也会执行。该迁移新增节点注册和配置、会话与卷的映射及待清理记录、加密的会话导出文件，并扩展执行会话的约束以容纳 Workspace 任务。新数据库已包含这些变更。失败时事务回滚，排除报错后重启 Panel 重试。
+
+升级前请结束任务，等待闲置容器回收，停止 Panel 和 Connector，并暂停本地 Server 或外部存储写入。按[运维指南](operations.md#备份)备份 Panel，**在同一时间点**备份上表中的目录及外部卷，保留文件权限、归属、卷标签和加密密钥。Docker 数据盘文件请在卸载文件系统后备份。仅备份 Panel 无法恢复 Workspace 中的文件。
+
+恢复时，在两端启动前成套还原数据库、Panel 文件和密钥、Connector 状态、卷归属记录和实际存储。对照卷记录检查 Kubernetes PVC 的 UID 和 Docker 卷标签。新建的同名 PVC 具有不同的身份。归属不匹配时请保持 Connector 停止，恢复原始存储记录。依次启动生命周期服务、Panel 和 Connector，检查节点状态后再开放任务。回退至 024 之前的 Panel 时，停止 Connector，使用匹配的旧版 Panel 和**迁移前的备份**还原。

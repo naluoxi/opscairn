@@ -21,6 +21,7 @@
 | --- | --- |
 | `controlplane/` | Panel：HTTP API、认证与授权、AI 运行时及其工具、记忆、存储、Agent gRPC 服务 |
 | `agent/` | Agent：指标、终端、文件、Docker、SMART、个人空间挂载 |
+| `sandbox/` | [AI Workspace](ai-workspace.md) 可选的 Linux Sandbox Connector 与卷助手 |
 | `proto/` | Panel 与 Agent 共用的 gRPC 协议 |
 | `web/` | Vue 3 与 TypeScript 控制台，包括各语言的翻译 |
 | `deploy/` | Panel 的 Dockerfile、Compose 文件和 guacd 补丁 |
@@ -62,6 +63,8 @@
    将 `host add` 输出的 CA 证书保存为 `controlplane-ca.pem`，然后使用 `dist/opscairn-agent` 执行其输出的命令。
 
 从控制台的 **Agent** 页安装 Agent 需要已打包的 Agent，因此仅适用于 Docker 镜像或 `make ci-build` 的构建产物，`make run` 不支持此功能。
+
+`make sandbox-assets` 在 `dist/sandbox/` 生成 Linux amd64 和 arm64 的独立 Connector 安装包，以及内置各包 SHA-256 的 `install-sandbox.sh`。同一 Release 的导出阶段也会构建这些文件，Panel 镜像不包含 Connector 或 Workspace 镜像。使用方法见 [AI Workspace](ai-workspace.md)。
 
 ## 检查
 

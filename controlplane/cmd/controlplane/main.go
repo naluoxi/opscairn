@@ -56,12 +56,15 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/registration"
+	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/spaceowner"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/store"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"github.com/naluoxi/opscairn/proto/workspace"
+	"github.com/naluoxi/opscairn/proto/workspace/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
@@ -225,6 +228,11 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		}
 	}
 	settings := systemsettings.New(db, authSvc).WithVault(vault).WithPersonalSpaceDefault(cfg.PersonalSpace.DefaultCapacityBytes)
+	node := sandboxapi.New(db, authSvc, enrollSvc.Authorities(), settings)
+	if !cfg.Auth.Disabled {
+		apiServer.WithSandbox(node, cfg.Agent.TLSListen)
+		go node.Cleanup(retentionCtx)
+	}
 	var releases panelrelease.Cache
 	apiServer.WithPanelReleases(&releases)
 	go releases.Run(retentionCtx, settings.GitHubAPIProxy)
@@ -315,7 +323,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		reads := operation.NewReadService(manager, authSvc, databases).WithDocker(invStore, hub)
 		registry := aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts)
 		chat.WithTools(registry)
-		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer)
+		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer).WithWorkspace(node)
 		if err := executions.Recover(context.Background()); err != nil {
 			return fmt.Errorf("restore execution records: %w", err)
 		}
@@ -393,7 +401,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				ctx, cancel := context.WithTimeout(hello.Context(), 3*time.Second)
 				defer cancel()
-				return enrollSvc.Authorities().ServerTLSConfig(ctx, cfg.Agent.TLSSANs)
+				return enrollSvc.Authorities().ServerTLSConfig(ctx, append([]string{workspace.ServerName}, cfg.Agent.TLSSANs...))
 			},
 		}
 		grpcTLS := grpc.NewServer(
@@ -403,6 +411,9 @@ func run(configPath, dotEnvPath string) (runErr error) {
 			agentapi.StreamAuth(enrollSvc),
 		)
 		agentv1.RegisterAgentChannelServer(grpcTLS, agentapi.NewServer(enrollSvc, invStore, hub))
+		if !cfg.Auth.Disabled {
+			workspacev1.RegisterSandboxChannelServer(grpcTLS, node)
+		}
 		grpcServers = append(grpcServers, grpcTLS)
 		go func() {
 			log.Printf("Agent gRPC listening on %s (mTLS)", cfg.Agent.TLSListen)

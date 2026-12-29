@@ -1,0 +1,168 @@
+"""Runs unprivileged in the Workspace via execd. The cwd is the volume root."""
+import base64
+import json
+import os
+import secrets
+import stat
+import sys
+
+LIMIT = 2 << 20
+DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+
+
+class Invalid(Exception):
+    pass
+
+
+def read_file(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise Invalid("unsafe_file")
+        data = f.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise Invalid("file_too_large")
+        return data
+
+
+def write_file(parent, name, data):
+    if len(data) > LIMIT:
+        raise Invalid("file_too_large")
+    mode = 0o600
+    try:
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise Invalid("unsafe_file")
+        mode = info.st_mode & 0o777
+    except FileNotFoundError:
+        pass
+    temp = ".opscairn-" + secrets.token_hex(16)
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+    finally:
+        try:
+            os.unlink(temp, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+
+
+def search(root, path, query):
+    matches = []
+
+    def scan_file(parent, name, relative):
+        text = read_file(parent, name).decode()
+        for index, line in enumerate(text.splitlines(), 1):
+            if query in line:
+                matches.append({"path": relative, "line": index, "text": line[:512]})
+                if len(matches) >= 100:
+                    return True
+        return False
+
+    leaf = os.path.basename(path)
+    if leaf in ("", ".."):
+        raise Invalid("invalid_path")
+    if not stat.S_ISDIR(os.stat(leaf, dir_fd=root, follow_symlinks=False).st_mode):
+        truncated = scan_file(root, leaf, path)
+        return matches, truncated
+    directory = os.open(leaf, DIRECTORY, dir_fd=root)
+    visited = 0
+    for subdir, dirs, files, parent in os.fwalk(".", dir_fd=directory, follow_symlinks=False):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        if subdir.count("/") > 32:
+            dirs.clear()
+        visited += len(files) + len(dirs)
+        if visited > 5000:
+            return matches, True
+        for name in files:
+            try:
+                relative = os.path.normpath(os.path.join(path, subdir, name))
+                if scan_file(parent, name, relative):
+                    return matches, True
+            except (Invalid, OSError, UnicodeError):
+                continue
+    return matches, False
+
+
+def perform(request):
+    tool = request["tool"].removeprefix("workspace_")
+    path = request.get("path", ".")
+    info = {"path": path}
+    parts = path.split("/")
+    directory = tool == "list"
+    parent = os.open(".", DIRECTORY)
+    for part in parts if directory else parts[:-1]:
+        if part == ".":
+            continue
+        if part in ("", ".."):
+            raise Invalid("invalid_path")
+        if tool in ("write_file", "import"):
+            try:
+                os.mkdir(part, 0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+        nxt = os.open(part, DIRECTORY, dir_fd=parent)
+        os.close(parent)
+        parent = nxt
+    if tool == "list":
+        entries = []
+        with os.scandir(parent) as scan:
+            for entry in scan:
+                if len(entries) == 256:
+                    info["truncated"] = True
+                    break
+                entries.append({"name": entry.name, "directory": entry.is_dir(follow_symlinks=False),
+                                "symlink": entry.is_symlink()})
+        info["entries"] = sorted(entries, key=lambda e: e["name"])
+    elif tool == "search":
+        info["matches"], info["truncated"] = search(parent, path, request["query"])
+    else:
+        name = parts[-1]
+        if name in ("", ".", ".."):
+            raise Invalid("invalid_path")
+        if tool == "export":
+            return {"data": base64.b64encode(read_file(parent, name)).decode()}
+        if tool == "read_file":
+            lines = read_file(parent, name).decode().splitlines(keepends=True)
+            first = request.get("start_line", 1)
+            end = request.get("end_line", len(lines))
+            text = "".join(lines[first - 1:end])
+            info.update(content=text[:65536], truncated=len(text) > 65536, total_lines=len(lines))
+        else:
+            if tool == "import":
+                data = base64.b64decode(request.get("data", ""), validate=True)
+            elif tool == "write_file":
+                data = request.get("content", "").encode()
+            elif tool == "edit_file":
+                text = read_file(parent, name).decode()
+                old = request["old_text"]
+                if text.count(old) != 1:
+                    raise Invalid("edit_conflict")
+                data = text.replace(old, request.get("new_text", ""), 1).encode()
+            else:
+                raise Invalid("invalid_request")
+            write_file(parent, name, data)
+            info["bytes"] = len(data)
+    return {"value": info}
+
+
+try:
+    with open(sys.argv[1], "rb") as source:
+        response = perform(json.load(source))
+except Invalid as err:
+    response = {"error": str(err)}
+except FileNotFoundError:
+    response = {"error": "not_found"}
+except UnicodeError:
+    response = {"error": "not_text"}
+except OSError as err:
+    response = {"error": "disk_limit" if err.errno in (28, 122) else "file_access"}
+payload = json.dumps(response, separators=(",", ":"))
+for offset in range(0, len(payload), 8192):
+    print(payload[offset:offset + 8192])

@@ -1,0 +1,35 @@
+syntax = "proto3";
+package opscairn.workspace.v1;
+option go_package = "github.com/naluoxi/opscairn/proto/workspace/v1;workspacev1";
+
+// The Connector initiates the stream. The first upstream message is a
+// handshake. No work is admitted until the current limits are acknowledged.
+service SandboxChannel {
+  rpc Connect(stream Event) returns (stream Control);
+}
+
+message Control {
+  uint64 id = 1;
+  oneof body {
+    bytes configure_json = 2;
+    bytes request_json = 3;
+    bool cancel = 4;
+  }
+}
+message Event {
+  uint64 id = 1;
+  oneof body {
+    Hello hello = 2;
+    bytes resources_json = 3;
+    Output output = 4;
+    bytes result_json = 5;
+  }
+}
+message Hello {
+  string version = 1;
+  uint32 protocol = 2;
+}
+message Output {
+  string stream = 1;
+  bytes text = 2;
+}

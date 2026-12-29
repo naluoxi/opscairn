@@ -57,3 +57,16 @@ func TestCopyCatalogIsInteractive(t *testing.T) {
 		t.Fatal("invalid discovery scope")
 	}
 }
+
+func TestWorkspaceWorkflowDoesNotFallBackToAssets(t *testing.T) {
+	for _, name := range []string{"asset_list", "asset_execute_shell", "asset_read_file", "personal_read_file", "personal_copy_file", "database_query_sql", "workspace_unknown"} {
+		if workspaceWorkflowTool(name) {
+			t.Fatalf("unexpected Workspace fallback %q", name)
+		}
+	}
+	for _, name := range []string{"personal_request_access", "workspace_import", "workspace_read_file", "workspace_export", "workspace_execute_shell", "execution_get_output", "execution_cancel"} {
+		if !workspaceWorkflowTool(name) {
+			t.Fatalf("blocked Workspace operation %q", name)
+		}
+	}
+}

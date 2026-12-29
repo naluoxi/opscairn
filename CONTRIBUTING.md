@@ -21,6 +21,7 @@ Report security issues privately as described in [SECURITY.md](SECURITY.md), not
 | --- | --- |
 | `controlplane/` | The Panel: HTTP API, authentication and grants, the AI runtime and its tools, memory, storage and the Agent gRPC server |
 | `agent/` | The Agent: metrics, terminals, files, Docker, SMART and personal space mounts |
+| `sandbox/` | Optional Linux Sandbox Connector and volume helper for [AI Workspace](docs/ai-workspace.md) |
 | `proto/` | The gRPC protocol shared by the Panel and the Agent |
 | `web/` | The Vue 3 and TypeScript console, including translations |
 | `deploy/` | The Panel Dockerfile, Compose files and guacd patches |
@@ -103,6 +104,8 @@ docker buildx build --platform linux/amd64,linux/arm64 --push \
 The Dockerfile packages the seven Agents, renders the four installers, and embeds their package manifest into the Panel. The runtime image contains a small SHA-256 list for release verification. The archives and rendered scripts stay in the build stage.
 
 After the image is available, create a draft release and dispatch **Agent release assets** on that tag. The workflow exports the `agent-release` stage from the tagged commit. It checks the tag, commit and hashes of the manifest, packages and scripts against both published Panel images before uploading any files. A mismatch stops publication. Check the build inputs and toolchain before retrying. Existing assets must match byte for byte.
+
+The same export includes separate `sandbox/` archives for Linux amd64 and arm64. Each contains a Connector, volume helper, installer configuration code, Workspace Dockerfile and notices. `make sandbox-assets` also produces them locally in `dist/sandbox/` with a versioned installer that checks each archive digest. The Panel has no Connector binary or Workspace image.
 
 Verify that the draft has seven archives and `install.sh`, `install-macos.sh`, `install.ps1` and `update.ps1` before publishing. This order also works for immutable releases. The workflow runs on release publication too, unless the triggering token suppresses workflow events. Keep all eleven files available for installation and future cache misses.
 

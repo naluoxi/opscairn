@@ -28,6 +28,8 @@ import (
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
 	"github.com/naluoxi/opscairn/proto/sshexec"
 	"github.com/naluoxi/opscairn/proto/tcpstream"
+	"github.com/naluoxi/opscairn/proto/workspace"
+	"github.com/naluoxi/opscairn/proto/workspace/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -92,6 +94,14 @@ func StreamAuth(enroll *enrollment.Service) grpc.ServerOption {
 			}
 			if err := enroll.Authorities().ValidateClient(ctx, certs[0], time.Now()); err != nil {
 				return status.Error(codes.Unauthenticated, "客户端证书已失效")
+			}
+			sandbox := strings.HasPrefix(certs[0].Subject.CommonName, workspace.IdentityPrefix)
+			if info.FullMethod == workspacev1.SandboxChannel_Connect_FullMethodName && sandbox {
+				// SandboxChannel checks its own pinned identity again at admission.
+				return handler(srv, ss)
+			}
+			if sandbox || info.FullMethod == workspacev1.SandboxChannel_Connect_FullMethodName {
+				return status.Error(codes.Unauthenticated, "证书用途不匹配")
 			}
 			var err error
 			agent, err = enroll.AuthenticateByID(ctx, certs[0].Subject.CommonName)

@@ -167,6 +167,13 @@ func (s *ExecutionService) canAccessBinding(ctx context.Context, actor *auth.Use
 
 func (s *ExecutionService) canAccessResource(ctx context.Context, actor *auth.User, resource ResourceRef) (bool, error) {
 	switch resource.Kind {
+	case "workspace":
+		if actor == nil || resource.ID <= 0 {
+			return false, authz.ErrDenied
+		}
+		var ok bool
+		err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM ai_conversations c JOIN users u ON u.id=c.user_id WHERE c.id=$1 AND c.user_id=$2 AND u.enabled)", resource.ID, actor.ID).Scan(&ok)
+		return ok, err
 	case "registration":
 		if actor == nil || actor.ID != resource.ID {
 			return false, nil

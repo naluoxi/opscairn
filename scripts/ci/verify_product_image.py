@@ -21,6 +21,8 @@ def verify_image(docker, image):
                         ("DemoToolbar", "DemoPrompts", "DemoMonitoringActions")
                     ):
                         raise SystemExit(f"Unexpected Demo artifact in image: {path}")
+                    if path.name.startswith("opscairn-sandbox") or path.name in ("install-sandbox.sh", "volume-helper.py"):
+                        raise SystemExit(f"Unexpected Sandbox release asset in image: {path}")
                     if "agent-artifacts" in path.parts or "agent-scripts" in path.parts or (
                         path.name.startswith("opscairn-agent-") and path.name.endswith((".tar.gz", ".zip"))
                     ):

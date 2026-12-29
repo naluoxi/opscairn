@@ -13,16 +13,26 @@ type Run = {
   events: AIEvent[]
   subscribers: Set<Subscriber<TurnEvent>>
   waitForDecision?: (allowed: boolean) => void
-  approval?: ExecutionApproval
+  approvals: ExecutionApproval[]
   execution?: AIExecutionProgress
   stopped: boolean
 }
 type Conversation = {
   info: AIConversation
   runs: Run[]
+  report?: string
+  attachments: Map<string, string>
   executionSubscribers: Set<Subscriber<AIExecutionEvent>>
 }
 const conversations = new Map<string, Conversation>()
+
+// Anchor downloads bypass the Demo Fetch adapter. Scope their data to the
+// conversation and retain the exported snapshot through subsequent edits.
+export function workspaceDownloadURL(conversation: string, file: string) {
+  const contents = conversations.get(conversation)?.attachments.get(file)
+  return contents === undefined ? undefined : 'data:text/csv;charset=utf-8,' + encodeURIComponent(contents)
+}
+
 let nextID = 0
 const id = () => String(++nextID)
 const now = () => new Date().toISOString()
@@ -146,24 +156,8 @@ function publishExecution(conversation: Conversation, run: Run, execution: AIExe
   conversation.executionSubscribers.forEach(feed => feed(event))
 }
 
-async function requestRestart(
-  conversation: Conversation,
-  run: Run,
-  proposal: RestartProposal,
-): ReturnType<ScenarioActions['restart']> {
-  active(run)
-  const { session, container, revision, cacheRevision, command, description, reason } = proposal
-  if (!canUseAgentTerminal(session.resource.id)) return 'access_unavailable'
-  const targetUnchanged = () => containerRevision(container.id) === revision && containerRevision(reportCacheID) === cacheRevision
-  if (!targetUnchanged()) return 'changed'
-  const tool = beginTool(run, 'asset_execute_shell', { session_id: session.id, command, description, reason })
-  const operation: ExecutionApproval = {
-    id: id(), tool_id: tool.id, session_id: session.id, action: 'execute_shell', target: session.name,
-    digest: crypto.randomUUID(), mandatory: true, risk: 'medium', mode: 'request',
-    decision: 'pending', status: 'prepared', expires_at: new Date(Date.now() + 300000).toISOString(),
-    request: { host_id: session.resource.id, command, description, reason, transport: 'agent', cwd: session.cwd },
-  }
-  run.approval = operation
+async function ask(run: Run, tool: AIToolCall, operation: ExecutionApproval) {
+  run.approvals.push(operation)
   const allowed = await new Promise<boolean>(resolve => {
     const timer = setTimeout(() => {
       operation.decision = 'expired'
@@ -184,6 +178,28 @@ async function requestRestart(
     publish(run, { type: 'approval', approval: operation })
     return expired ? 'expired' : 'denied'
   }
+  return 'allowed'
+}
+
+async function requestRestart(
+  conversation: Conversation,
+  run: Run,
+  proposal: RestartProposal,
+): ReturnType<ScenarioActions['restart']> {
+  active(run)
+  const { session, container, revision, cacheRevision, command, description, reason } = proposal
+  if (!canUseAgentTerminal(session.resource.id)) return 'access_unavailable'
+  const targetUnchanged = () => containerRevision(container.id) === revision && containerRevision(reportCacheID) === cacheRevision
+  if (!targetUnchanged()) return 'changed'
+  const tool = beginTool(run, 'asset_execute_shell', { session_id: session.id, command, description, reason })
+  const operation: ExecutionApproval = {
+    id: id(), tool_id: tool.id, session_id: session.id, action: 'execute_shell', target: session.name,
+    digest: crypto.randomUUID(), mandatory: true, risk: 'medium', mode: 'request',
+    decision: 'pending', status: 'prepared', expires_at: new Date(Date.now() + 300000).toISOString(),
+    request: { host_id: session.resource.id, command, description, reason, transport: 'agent', cwd: session.cwd },
+  }
+  const decision = await ask(run, tool, operation)
+  if (decision !== 'allowed') return decision
   const executionID = operation.id
   const base = { execution_id: executionID, tool_id: tool.id, session_id: session.id, description, reason }
   if (targetUnchanged() && canUseAgentTerminal(session.resource.id)) {
@@ -224,6 +240,7 @@ async function respond(conversation: Conversation, run: Run) {
     read: (name, args, read) => readTool(run, name, args, read),
     newID: id,
     restart: proposal => requestRestart(conversation, run, proposal),
+    report: () => workspaceReport(conversation, run),
   })
 }
 
@@ -249,7 +266,7 @@ function start(conversation: Conversation, body: DemoRequest['body'], signal?: A
       cache_miss_tokens: 0, cache_miss_reported: false,
     },
   }
-  const run: Run = { turn, events: [], subscribers: new Set(), stopped: false }
+  const run: Run = { turn, approvals: [], events: [], subscribers: new Set(), stopped: false }
   conversation.runs.push(run)
   if (!conversation.info.title_generated) {
     conversation.info.title = content.slice(0, 48)
@@ -267,9 +284,10 @@ function start(conversation: Conversation, body: DemoRequest['body'], signal?: A
 
 function stop(conversation: Conversation, run: Run) {
   run.stopped = true
-  if (run.approval && run.approval.status !== 'completed') {
-    run.approval.status = 'cancelled'
-    run.approval.decision = 'cancelled'
+  const approval = run.approvals.at(-1)
+  if (approval && approval.status !== 'completed') {
+    approval.status = 'cancelled'
+    approval.decision = 'cancelled'
   }
   run.waitForDecision?.(false)
   if (run.execution?.status === 'running') {
@@ -290,7 +308,7 @@ export function aiRequest({ url, method, body, signal }: DemoRequest): Response 
         id: id(), archived: false, model_id: modelID, model_name: model().name,
         title: '', title_generated: false, tool_version: toolVersion, reasoning: '', thinking_budget: 0, updated_at: now(),
       }
-      conversations.set(info.id, { info, runs: [], executionSubscribers: new Set() })
+      conversations.set(info.id, { info, runs: [], attachments: new Map(), executionSubscribers: new Set() })
       return json(info)
     }
     if (method === 'GET') {
@@ -333,14 +351,14 @@ export function aiRequest({ url, method, body, signal }: DemoRequest): Response 
     })
     if (operation === 'execution') return json({
       mode: 'request', mode_version: '1',
-      operations: conversation.runs.flatMap(run => run.approval ? [run.approval] : []).reverse(),
+      operations: conversation.runs.flatMap(run => run.approvals).reverse(),
     })
   }
   if (method === 'POST') {
     if (operation === 'messages') return start(conversation, body, signal)
     if (operation === 'execution/decisions') {
-      const run = conversation.runs.find(item => item.approval?.id === body.id)
-      const approval = run?.approval
+      const run = conversation.runs.find(item => item.approvals.at(-1)?.id === body.id)
+      const approval = run?.approvals.at(-1)
       if (!run?.waitForDecision || !approval || approval.digest !== body.digest ||
         approval.decision !== 'pending' || Date.parse(approval.expires_at) <= Date.now() || typeof body.approve !== 'boolean') return unavailable()
       approval.decision = body.approve ? 'allowed' : 'denied'
@@ -367,4 +385,61 @@ export function aiRequest({ url, method, body, signal }: DemoRequest): Response 
     conversations.delete(conversationID)
     return unchanged()
   }
+}
+
+// Only this fixed example is simulated. A prompt or a filename can never
+// become executable code, and even a simulated write needs approval.
+async function workspaceReport(conversation: Conversation, run: Run) {
+  const path = 'book-sales.csv'
+  const content = 'category,books\nfiction,32\nhistory,14\nscience,10\n'
+  const command = `printf '%s' '${content}' > ${path} && wc -l ${path}`
+  async function execute(name: 'workspace_execute_shell' | 'workspace_export', args: ExecutionApproval['request']) {
+    const tool = beginTool(run, name, args)
+    const approval: ExecutionApproval = {
+      id: id(), tool_id: tool.id, action: name, target: 'AI Workspace',
+      digest: crypto.randomUUID(), mandatory: true, mode: 'request',
+      decision: 'pending', status: 'prepared', expires_at: new Date(Date.now() + 300000).toISOString(),
+      request: { ...args, transport: 'workspace' },
+    }
+    if (await ask(run, tool, approval) !== 'allowed') return false
+    await wait(1150)
+    active(run)
+    if (name === 'workspace_execute_shell') {
+      conversation.report = content
+      completeTool(run, tool, {
+        execution_id: approval.id, status: 'completed', running: false,
+        result: { stdout: `4 ${path}\n`, stderr: '', exit_code: 0, outcome_known: true },
+      })
+    } else {
+      const attachment = { id: id(), name: path }
+      conversation.attachments.set(attachment.id, content)
+      completeTool(run, tool, { path, attachment, bytes: content.length })
+    }
+    approval.status = 'completed'
+    publish(run, { type: 'approval', approval })
+    return true
+  }
+
+  await readTool(run, 'workspace_list', { path: '.' }, () => ({
+    path: '.', entries: conversation.report ? [{ name: path, directory: false, symlink: false }] : [],
+  }))
+  if (!await execute('workspace_execute_shell', {
+    command,
+    description: copy('Write sample sales and count the lines', '写入示例销量并统计行数'),
+    reason: copy('May I write the sample CSV in this chat’s workspace?', '可以在本次会话的 Workspace 写入示例 CSV 吗？'),
+  })) return write(run, copy('No file was written.', '未写入文件。'))
+  await readTool(run, 'workspace_read_file', { path, start_line: 1, end_line: 4 }, () => ({
+    path, content: conversation.report, total_lines: 4, truncated: false,
+  }))
+  await readTool(run, 'workspace_search', { query: 'fiction' }, () => ({
+    path: '.', matches: [{ path, line: 2, text: 'fiction,32' }], truncated: false,
+  }))
+  if (!await execute('workspace_export', {
+    path, description: copy('Attach the sales report', '将销量报表作为会话附件'),
+    reason: copy('May I attach the checked CSV to this chat?', '可以将核对过的 CSV 添加到本次会话吗？'),
+  })) return write(run, copy('The CSV remains in this workspace. No attachment was created.', 'CSV 已保留在本会话的 Workspace，未生成附件。'))
+  await write(run, copy(
+    'The CSV contains three categories totaling **56 books**. Fiction leads with 32, followed by history with 14 and science with 10.',
+    'CSV 包含三个类别，共 **56 本**。其中小说 32 本、历史 14 本、科学 10 本。',
+  ))
 }

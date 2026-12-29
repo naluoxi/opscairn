@@ -268,7 +268,7 @@ AND (($8 AND execution_session_id IS NULL AND $7::bigint=0) OR
 // The conversation row is locked by both callers. A second session or a
 // prepared request cannot replay an unresolved change against the same resource.
 func checkUnresolvedResource(ctx context.Context, tx *sql.Tx, conversation idgen.ID, action string, resource ResourceRef, exclude idgen.ID) error {
-	if action == "get_execution_status" || action == "get_database_session_context" || action == "close_execution_session" {
+	if workspaceRead(action) || action == "get_execution_status" || action == "get_database_session_context" || action == "close_execution_session" {
 		return nil
 	}
 	var blocked bool
@@ -276,7 +276,8 @@ func checkUnresolvedResource(ctx context.Context, tx *sql.Tx, conversation idgen
 JOIN execution_sessions s ON s.id=o.execution_session_id
 WHERE o.conversation_id=$1 AND o.id<>$2 AND o.status IN ('running','unknown')
 AND o.action NOT IN ('get_execution_status','get_database_session_context','close_execution_session')
-AND s.resource_kind=$3 AND s.resource_id=$4)`, conversation, exclude, resource.Kind, resource.ID).Scan(&blocked)
+AND s.resource_kind=$3 AND s.resource_id=$4
+AND ($3<>'workspace' OR o.status='running'))`, conversation, exclude, resource.Kind, resource.ID).Scan(&blocked)
 	if err != nil {
 		return err
 	}

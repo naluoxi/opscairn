@@ -25,6 +25,26 @@ try {
     model_version: '3', reviewed_at: '2026-10-25T14:00:00Z',
   }
   const render = operation => renderToString(createSSRApp(Approval, { operation, busy: false }))
+  const upload = await render({
+    ...base, action: 'workspace_import', target: 'AI Workspace',
+    request: { transport: 'workspace', space_path: '/reports/orders.csv', path: 'source.csv' },
+  })
+  assert.match(upload, /导入文件到 Workspace.*源文件.*个人空间.*orders.csv.*目标文件.*AI Workspace.*source.csv/s)
+  const download = await render({
+    ...base, action: 'workspace_export', target: 'AI Workspace', request: { transport: 'workspace', path: 'result.csv' },
+  })
+  assert.match(download, /源文件.*AI Workspace.*result.csv.*目标文件.*会话附件/s)
+  const workspaceWrite = await render({
+    ...base, action: 'workspace_write_file', target: 'AI Workspace',
+    request: { transport: 'workspace', path: 'output.txt', content: '<script>unsafe()</script>' },
+  })
+  assert.match(workspaceWrite, /output.txt.*&lt;script&gt;unsafe/s)
+  assertNoElements(workspaceWrite, 'script')
+  const workspaceEdit = await render({
+    ...base, action: 'workspace_edit_file', target: 'AI Workspace',
+    request: { transport: 'workspace', path: 'report.csv', old_string: 'fiction,32', new_string: 'fiction,35' },
+  })
+  assert.match(workspaceEdit, /编辑 Workspace 文件.*report.csv.*diff-editor/s)
   const registration = {
     name: 'QA', host_id: '6', address: '2001:db8::1', port: 22, username: 'qa',
     needs_credentials: true, auth_type: 'password', gateway: { agent_host_id: '8' },

@@ -33,6 +33,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/panelrelease"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
+	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
@@ -40,6 +41,8 @@ import (
 
 // Server 是 HTTP API 处理器集合。
 type Server struct {
+	sandbox         *sandboxapi.Service
+	sandboxPort     int
 	releases        *panelrelease.Cache
 	sshGateway      *sshgate.Service
 	oauth           *oauth.Service
@@ -152,6 +155,7 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
 	api := r.Group("/api")
 	s.registerAuthRoutes(api)
+	api.POST("/sandbox/enroll", s.enrollSandbox)
 	s.registerAgentDownloads(api)
 
 	// 受保护组：会话认证（或开发豁免）。

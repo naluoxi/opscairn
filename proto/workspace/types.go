@@ -1,0 +1,80 @@
+// Package workspace defines the JSON payloads inside the versioned Sandbox
+// channel. User IDs, login tokens and storage credentials never cross it.
+package workspace
+
+import "encoding/json"
+
+const (
+	Protocol       = 1
+	MaxFileBytes   = 2 << 20
+	ServerName     = "sandbox.opscairn.internal"
+	IdentityPrefix = "sandbox:"
+)
+
+type Config struct {
+	CPU                int `json:"cpu"`
+	MemoryMiB          int `json:"memory_mib"`
+	DiskGiB            int `json:"disk_gib"`
+	TaskTimeoutSeconds int `json:"task_timeout_seconds"`
+	MaxConcurrent      int `json:"max_concurrent"`
+	TotalDiskGiB       int `json:"total_disk_gib"`
+	IdleMinutes        int `json:"idle_minutes"`
+	RetentionDays      int `json:"retention_days"`
+}
+
+func DefaultConfig() Config {
+	return Config{CPU: 1, MemoryMiB: 2048, DiskGiB: 5, TaskTimeoutSeconds: 1800, MaxConcurrent: 4, TotalDiskGiB: 50, IdleMinutes: 15}
+}
+
+func (c Config) Valid() bool {
+	return c.CPU >= 1 && c.CPU <= 64 && c.MemoryMiB >= 256 && c.MemoryMiB <= 131072 &&
+		c.DiskGiB >= 1 && c.DiskGiB <= 1024 && c.TotalDiskGiB >= c.DiskGiB && c.TotalDiskGiB <= 65536 &&
+		c.TaskTimeoutSeconds >= 10 && c.TaskTimeoutSeconds <= 86400 && c.MaxConcurrent >= 1 && c.MaxConcurrent <= 128 &&
+		c.IdleMinutes >= 1 && c.IdleMinutes <= 1440 && c.RetentionDays >= 0 && c.RetentionDays <= 3650
+}
+
+type Resources struct {
+	Ready          bool    `json:"ready"`
+	CPUPercent     float64 `json:"cpu_percent"`
+	MemoryUsedMiB  int     `json:"memory_used_mib"`
+	MemoryTotalMiB int     `json:"memory_total_mib"`
+	DiskUsedMiB    int     `json:"disk_used_mib"`
+	DiskTotalMiB   int     `json:"disk_total_mib"`
+	Running        int     `json:"running"`
+	Volumes        int     `json:"volumes"`
+	ReservedGiB    int     `json:"reserved_gib"`
+	ActiveTasks    int     `json:"active_tasks"`
+}
+
+type Request struct {
+	WorkspaceID string `json:"workspace_id"`
+	Tool        string `json:"tool"`
+	Command     string `json:"command,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Content     string `json:"content,omitempty"`
+	OldText     string `json:"old_text,omitempty"`
+	NewText     string `json:"new_text,omitempty"`
+	Query       string `json:"query,omitempty"`
+	StartLine   int    `json:"start_line,omitempty"`
+	EndLine     int    `json:"end_line,omitempty"`
+	Data        []byte `json:"data,omitempty"`
+}
+
+type Result struct {
+	ExitCode int             `json:"exit_code"`
+	Data     []byte          `json:"data,omitempty"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	Code     string          `json:"code,omitempty"`
+	Message  string          `json:"message,omitempty"`
+}
+
+type Output struct{ Stream, Text string }
+
+type Enrollment struct {
+	Token     string `json:"token"`
+	PublicKey []byte `json:"public_key"`
+}
+type Identity struct {
+	Certificate string `json:"certificate"`
+	TrustBundle string `json:"trust_bundle"`
+}

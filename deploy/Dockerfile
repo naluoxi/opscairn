@@ -28,6 +28,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 \
  && rm -rf /var/lib/apt/lists/*
 COPY go.work go.work.sum LICENSE ./
+COPY sandbox/go.* sandbox/
 COPY agent/ agent/
 COPY controlplane/ controlplane/
 COPY proto/ proto/
@@ -42,7 +43,15 @@ RUN python3 scripts/ci/agent_assets.py --source-revision "$SOURCE_REVISION" \
  && sha256sum agent-assets/* > agent-release.sha256 \
  && if [ -n "$RELEASE_VERSION" ]; then sha256sum agent-scripts/* >> agent-release.sha256; fi
 
+# Only the release export builds the independent Linux connector.
+FROM agents AS sandbox-release
+COPY sandbox/ sandbox/
+COPY deploy/sandbox/ deploy/sandbox/
+COPY deploy/install-sandbox.sh deploy/
+RUN python3 scripts/ci/sandbox_assets.py --source-revision "$SOURCE_REVISION"
+
 FROM scratch AS agent-release
+COPY --from=sandbox-release /src/dist/sandbox/ /sandbox/
 COPY --from=agents /src/dist/agent-assets/ /agent-assets/
 COPY --from=agents /src/dist/agent-scripts/ /agent-scripts/
 

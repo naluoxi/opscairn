@@ -202,7 +202,9 @@ func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 	var privateArtifact []byte
 	defer func() { clear(privateArtifact) }()
 	cancelled := false
-	if job.request.PrivateOutput {
+	if job.binding.Transport == "workspace" {
+		result, cancelled, err = s.runWorkspaceShell(job)
+	} else if job.request.PrivateOutput {
 		result, privateArtifact, cancelled, err = s.runPrivateShellExecution(job)
 	} else if job.binding.Transport == "ssh" {
 		result, err = s.ssh.RunExecutionObserved(job.ctx, &job.actor, job.binding.SSH, job.binding.CWD, job.request.Command, func(partial execution.Result) {
@@ -292,7 +294,9 @@ func (s *ExecutionService) finishShellExecution(job *shellExecutionJob, result e
 	} else if result.ExitCode != 0 || runErr != nil {
 		status = "failed"
 	}
-	if job.binding.Transport == "agent" {
+	if job.binding.Transport == "workspace" {
+		item.binding.State = "closed"
+	} else if job.binding.Transport == "agent" {
 		if result.CWD != "" {
 			item.binding.CWD = result.CWD
 		}
@@ -311,6 +315,9 @@ func (s *ExecutionService) finishShellExecution(job *shellExecutionJob, result e
 	stop()
 	payload := map[string]any{"result": result}
 	payload["session"], payload["execution_id"], payload["running"], payload["status"] = item.binding.ExecutionSessionView, job.id, false, status
+	if job.binding.Transport == "workspace" && runErr != nil {
+		payload["code"] = ExecutionErrorCode(runErr)
+	}
 	if status == "failed" && errors.Is(runErr, agentapi.ErrAgentUpdating) {
 		payload["code"] = "agent_updating"
 	}
@@ -596,7 +603,7 @@ func (s *ExecutionService) CheckBackgroundExecution(ctx context.Context, actor *
 	}
 	var encrypted []byte
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell' AND decision='allowed'`,
+WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell') AND decision='allowed'`,
 		executionID, conversation, actor.ID, secrets.Hash(token)).Scan(&encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authz.ErrNotFound
@@ -646,7 +653,7 @@ func (s *ExecutionService) executionOutputFor(ctx context.Context, owner executi
 		}
 	}()
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&encrypted, &result, &status, &stopSource)
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&encrypted, &result, &status, &stopSource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ExecutionOutcome{}, authz.ErrNotFound
 	}
@@ -705,7 +712,7 @@ WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND sessi
 		// Completion may have committed and removed the job after the first
 		// ledger read. Return that final fact instead of a stale running result.
 		if err := s.db.QueryRowContext(ctx, `SELECT encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action='execute_shell'`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&result, &status, &stopSource); err != nil {
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&result, &status, &stopSource); err != nil {
 			return ExecutionOutcome{}, err
 		}
 	}

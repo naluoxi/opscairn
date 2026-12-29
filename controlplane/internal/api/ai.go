@@ -96,6 +96,7 @@ func (s *Server) registerAIRoutes(group *gin.RouterGroup) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	})
 	s.registerAIExecutionRoutes(ai)
+	ai.GET("/conversations/:conversation_id/workspace-files/:file_id", s.downloadWorkspace)
 	s.registerAIInputRoutes(ai)
 	ai.GET("/models", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
