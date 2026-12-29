@@ -4,7 +4,12 @@ import { alertsApi } from '@/apis/alerts'
 import { hostApi } from '@/apis/hosts'
 import type { Host } from '@/apis/types'
 
-export type AssetState = 'healthy' | 'alerting' | 'offline'
+export const assetStatusLabels = {
+  healthy: 'monitoring.dashboardView.healthyOnline',
+  alerting: 'monitoring.dashboardView.alertZhong',
+  offline: 'monitoring.dashboardView.offline',
+} as const
+export type AssetState = keyof typeof assetStatusLabels
 
 interface Origin {
   id: string

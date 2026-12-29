@@ -27,6 +27,8 @@ Migration 013 assigns numbers in creation order, using IDs to break ties. Back u
 
 The **Dashboard** shows Agent availability, unresolved alerts, live uplink rates and monitored assets. The network chart and traffic ranking use the 24 hours ending at the most recent 5-minute boundary and include records for hosts visible to your account. The ranking orders hosts by their combined recorded upload and download bytes. Storage shows your personal space usage and quota. Administrators can also see the size of the Panel's PostgreSQL database.
 
+On phones, tap a status next to the ring to scroll to matching assets. Tap the × beside the selected status to remove that filter and keep your search. Host details show the latest sample and trends above the system and hardware information.
+
 Open a host for CPU, memory, disk and network figures and charts covering anything from the last hour to the last 30 days. The Panel keeps raw samples for 24 hours, 1-minute averages for 7 days and 5-minute averages for 30 days.
 
 **TCP / UDP connection counts** exclude Unix sockets. A dash means the value is unavailable. Older Agents and historical samples keep their original total. Upgrade the Panel before upgrading Agents.

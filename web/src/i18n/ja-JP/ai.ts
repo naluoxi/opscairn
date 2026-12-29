@@ -180,6 +180,8 @@ export default {
   "ai.aiChatView.imageReadFailedQingAgainChoose": "画像の読み込みに失敗しました。選択し直してください",
   "ai.aiChatView.input": "入力 {date}",
   "ai.aiChatView.inputBuHanHuanCunReadXieRuToken": "入力にはキャッシュ読み取り・書き込み token は含まれません",
+  "ai.aiChatView.conversations": "会話",
+  "ai.aiChatView.messagePlaceholder": "メッセージを入力",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "メッセージを入力し、Ctrl / ⌘ + Enter で送信",
   "ai.aiChatView.inputYiBaoHanHuanCunToken": "入力にはキャッシュ済み token が含まれます",
   "ai.aiChatView.jiaRuDuiLie": "キューに追加",

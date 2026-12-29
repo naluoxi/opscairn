@@ -2339,7 +2339,11 @@ onBeforeUnmount(() => {
               :aria-expanded="historyVisible"
               @click="toggleHistory"
             >
-              <AppIcon :name="historyVisible ? 'sidebarOpen' : 'sidebar'" :size="20" />
+              <template v-if="mobileComposer">
+                <AppIcon name="history" :size="18" />
+                {{ tr('ai.aiChatView.conversations') }}
+              </template>
+              <AppIcon v-else :name="historyVisible ? 'sidebarOpen' : 'sidebar'" :size="20" />
             </button>
             <button
               v-if="embedded || !compact"
@@ -2633,7 +2637,7 @@ onBeforeUnmount(() => {
             <textarea
               v-model="input"
               :aria-label="tr('ai.aiChatView.xiaoXiContent')"
-              :placeholder="tr('ai.aiChatView.inputXiaoXiCtrlEnterFaSong')"
+              :placeholder="tr(compact ? 'ai.aiChatView.messagePlaceholder' : 'ai.aiChatView.inputXiaoXiCtrlEnterFaSong')"
               :disabled="loading || conversationFailed || stopping"
               :readonly="compacting || submittingCompaction || inputSubmitting || inputUncertain"
               aria-autocomplete="list"
@@ -3892,6 +3896,14 @@ html.personal-page-wallpaper .composer {
   }
   .chat-toolbar:not(.copilot-toolbar) .embedded-chat-actions {
     padding: 0 2px;
+  }
+  #ai-history-toggle {
+    display: flex;
+    width: auto;
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 14px;
+    white-space: nowrap;
   }
   .chat-toolbar:not(.copilot-toolbar) .conversation-name {
     padding-left: 8px;

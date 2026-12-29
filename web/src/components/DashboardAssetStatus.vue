@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { assetStatusLabels, type AssetState } from '@/composables/useMonitorTransition'
 import { tr } from '@/i18n'
-
-const states = [
-  { key: 'healthy', label: 'monitoring.dashboardView.healthyOnline' },
-  { key: 'alerting', label: 'monitoring.dashboardView.alertZhong' },
-  { key: 'offline', label: 'monitoring.dashboardView.offline' },
-] as const
-type AssetState = typeof states[number]['key']
 
 const props = defineProps<{
   counts?: Record<AssetState, number>
@@ -37,15 +31,15 @@ const ring = computed(() => {
         </strong>
       </div>
       <ul class="asset-status-counts">
-        <li v-for="state in states" :key="state.key">
+        <li v-for="(label, state) in assetStatusLabels" :key="state">
           <button
             type="button"
-            :class="['asset-status-filter', 'asset-status-' + state.key]"
-            :aria-pressed="selected === state.key"
-            @click="$emit('select', state.key)"
+            :class="['asset-status-filter', 'asset-status-' + state]"
+            :aria-pressed="selected === state"
+            @click="$emit('select', state)"
           >
-            <span>{{ tr(state.label) }}</span>
-            <strong>{{ counts[state.key] }}</strong>
+            <span>{{ tr(label) }}</span>
+            <strong>{{ counts[state] }}</strong>
           </button>
         </li>
       </ul>

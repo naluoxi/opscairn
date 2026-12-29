@@ -28,6 +28,16 @@ const activePage = ref<{ openCreate(): void } | null>(null)
 </template>
 
 <style scoped>
+@media (max-width: 900px) {
+  .oc-page:has(> .asset-page) .oc-page-header {
+    margin-bottom: 8px;
+  }
+
+  .oc-page:has(> .asset-page) .oc-page-header .el-button {
+    min-height: 44px;
+  }
+}
+
 /* Give the desktop group sidebar its visible height before rows arrive. */
 @media (min-width: 1101px) {
   .oc-page:has(> .asset-page) {

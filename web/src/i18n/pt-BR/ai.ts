@@ -180,6 +180,8 @@ export default {
   "ai.aiChatView.imageReadFailedQingAgainChoose": "Falha ao ler a imagem; selecione novamente",
   "ai.aiChatView.input": "Entrada {date}",
   "ai.aiChatView.inputBuHanHuanCunReadXieRuToken": "A entrada não inclui token de leitura e gravação de cache",
+  "ai.aiChatView.conversations": "Conversas",
+  "ai.aiChatView.messagePlaceholder": "Digite uma mensagem",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "Digite uma mensagem, Ctrl / ⌘ + Enter para enviar",
   "ai.aiChatView.inputYiBaoHanHuanCunToken": "A entrada já inclui token de cache",
   "ai.aiChatView.jiaRuDuiLie": "Adicionar à fila",

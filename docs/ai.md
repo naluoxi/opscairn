@@ -56,6 +56,8 @@ The Agent file reader can open authorized application configuration files such a
 
 ## Working with the assistant
 
+On phones, use the menu button at the top left for the main navigation. Tap **Chats** beside it to switch conversations. You can also swipe right in the chat to open the conversation list and swipe right again in the list to open the main navigation.
+
 - **Long commands.** The assistant waits up to five minutes for a command. After that the command keeps running in the background, for up to 24 hours by default, and the assistant can check its output or cancel it.
 - **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
 - **Images.** Attach up to four PNG, JPEG or WebP images per message, 10 MiB each, if the model is marked as supporting image input.

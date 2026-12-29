@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@/utils/viewport'
 import { useReveal } from '@/directives/reveal'
 import { locale, tr } from '@/i18n'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { hostApi } from '@/apis/hosts'
 import type { AlertEvent } from '@/apis/alerts'
-import { dashboardAlerts, matchesMonitor, monitorPanel, monitorState, useMonitorCard, type AssetState } from '@/composables/useMonitorTransition'
+import { assetStatusLabels, dashboardAlerts, matchesMonitor, monitorPanel, monitorState, useMonitorCard, type AssetState } from '@/composables/useMonitorTransition'
 import { dashboardApi, type DashboardStorage, type DashboardTraffic } from '@/apis/dashboard'
 import type { Host } from '@/apis/types'
 import { formatNetworkRates, isNetworkRate } from '@/networkRates'
@@ -19,6 +20,8 @@ import DashboardStorageCard from '@/components/DashboardStorage.vue'
 import DashboardTrafficCards from '@/components/DashboardTraffic.vue'
 
 const dashboard = useTemplateRef<HTMLElement>('dashboard')
+const assets = useTemplateRef<HTMLElement>('assets')
+const compact = useMediaQuery('(max-width: 900px)')
 const monitor = useMonitorCard()
 const initial = monitor?.take()
 const restore = initial?.restore
@@ -28,6 +31,7 @@ const hosts = ref<Host[]>([])
 const search = ref(restore?.search ?? '')
 const statusFilter = ref(restore?.status)
 const selectedStatus = ref(restore?.status)
+const alignResults = ref(!!restore?.status)
 const { vReveal, fadeOut, cancelFade } = useReveal()
 const alertItems = shallowRef<AlertEvent[]>()
 const alertsFailed = ref(false)
@@ -164,6 +168,24 @@ async function filterStatus(status?: AssetState) {
   else if (!await fadeOut()) return
   if (status === undefined) search.value = ''
   statusFilter.value = next
+  if (!compact.value || !next) return
+  // Keep the scroll range when clearing a filter on a short list.
+  alignResults.value = true
+  await nextTick()
+  const section = assets.value
+  const main = section?.closest('.app-main')
+  if (!main || !section || selectedStatus.value !== next) return
+  section.focus({ preventScroll: true })
+  const top = main.scrollTop + section.getBoundingClientRect().top - main.getBoundingClientRect().top
+  main.scrollTo({
+    top: top - 12,
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+}
+
+function clearStatus() {
+  assets.value?.focus({ preventScroll: true })
+  void filterStatus(statusFilter.value)
 }
 
 async function poll() {
@@ -281,12 +303,19 @@ onUnmounted(() => {
       <DashboardStorageCard :usage="storageUsage" :failed="storageFailed" />
     </div>
 
-    <section class="dashboard-assets" aria-labelledby="dashboard-assets-title">
+    <section ref="assets" class="dashboard-assets" :class="{ 'align-results': alignResults || statusFilter }"
+      :tabindex="compact ? -1 : undefined" aria-labelledby="dashboard-assets-title">
       <header class="dashboard-toolbar oc-list-toolbar">
         <div class="dashboard-asset-title">
           <h2 id="dashboard-assets-title">{{ tr('monitoring.dashboardView.assetCards') }}</h2>
-          <span v-if="updated" class="oc-count"
+          <span v-if="updated" class="oc-count" :aria-live="compact ? 'polite' : undefined"
             :aria-label="tr('monitoring.dashboardView.taiKeJianAsset', { count: filtered.length })">{{ filtered.length }}</span>
+          <button v-if="compact && statusFilter" type="button" class="status-chip"
+            :aria-label="tr('monitoring.dashboardView.qingChuShaiXuan') + ' ' + tr(assetStatusLabels[statusFilter])"
+            @click="clearStatus">
+            {{ tr(assetStatusLabels[statusFilter]) }}
+            <AppIcon name="close" :size="14" />
+          </button>
         </div>
         <el-input v-model="search" class="oc-search" clearable
           :aria-label="tr('monitoring.dashboardView.searchAssetNameHuoAddress')"
@@ -795,6 +824,30 @@ onUnmounted(() => {
 }
 
 @media (max-width: 900px) {
+  /* Leave room to align even one match below the 56px header, with 12px above and 20px below. */
+  .dashboard-assets.align-results {
+    min-height: calc(100dvh - 88px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .dashboard-asset-title {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--oc-radius-control);
+    color: var(--oc-primary);
+    background: var(--oc-selected);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
   .dashboard-columns {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;

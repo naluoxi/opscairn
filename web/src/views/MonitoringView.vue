@@ -3,11 +3,13 @@ import SegmentedControl from '@/components/SegmentedControl.vue'
 import { tr } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
+import { useMediaQuery } from '@/utils/viewport'
+import { reportTime, resourceMetrics } from '@/publicMonitorMetrics'
 import { useReveal } from '@/directives/reveal'
 import { useMonitorCard } from '@/composables/useMonitorTransition'
 import * as consoleRuntime from '@/consoleRuntime'
 import { hostApi } from '@/apis/hosts'
-import { bytes, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
+import { bytes, diskUsagePercent, isPrimaryNetwork, networkRoleLabel, percent, monitoringApi, type HistoryPoint } from '@/apis/monitoring'
 import { formatNetworkRates, networkTrafficChart } from '@/networkRates'
 import type { Host } from '@/apis/types'
 import MetricChart from '@/components/MetricChart.vue'
@@ -17,6 +19,7 @@ import HostIcon from '@/components/HostIcon.vue'
 import DiskHealth from '@/components/DiskHealth.vue'
 
 const route = useRoute()
+const compact = useMediaQuery('(max-width: 900px)')
 const detail = useTemplateRef<HTMLElement>('detail')
 const initial = useMonitorCard()?.take()
 const requests = initial?.controller ?? new AbortController()
@@ -38,6 +41,14 @@ const end = ref(Date.now())
 let timer: ReturnType<typeof setTimeout> | undefined
 let stopped = false
 const details = computed(() => host.value?.latest_metric?.details)
+const usage = computed(() => {
+  const metric = host.value?.latest_metric
+  return {
+    cpu: metric?.cpu_usage,
+    memory: metric?.memory_usage,
+    disk: diskUsagePercent(details.value?.disks) ?? metric?.disk_usage,
+  }
+})
 const system = computed(() => details.value?.system)
 const virtualization = computed(() => [system.value?.virtualization_system, system.value?.virtualization_role]
   .filter(item => item && item.toLowerCase() !== 'unknown').join(' '))
@@ -137,7 +148,32 @@ onUnmounted(() => {
       <div class="oc-cell-identity">
         <HostIcon :icon-key="host.icon_key" framed />
         <h2 class="monitor-host-title">{{ host.name }}</h2>
+        <span v-if="compact && host.agent_id" class="host-state" :class="{ online: host.online }">
+          {{ tr(host.online ? 'monitoring.dashboardView.online' : 'monitoring.dashboardView.offline') }}
+        </span>
       </div>
+      <template v-if="compact && host.latest_metric">
+        <div class="last-report">
+          {{ tr('monitoring.public.lastReport') }}
+          <time :datetime="host.latest_metric.sampled_at">{{ reportTime(host.latest_metric.sampled_at) }}</time>
+        </div>
+        <dl class="metric-summary">
+          <div v-for="metric in resourceMetrics" :key="metric.key">
+            <dt>{{ metric.label() }}</dt>
+            <dd>{{ percent(usage[metric.key]) }}</dd>
+          </div>
+        </dl>
+        <dl class="rate-summary">
+          <div>
+            <dt>↓ {{ tr('monitoring.public.download') }}</dt>
+            <dd>{{ uplinkRates.receive }}</dd>
+          </div>
+          <div>
+            <dt>↑ {{ tr('monitoring.public.upload') }}</dt>
+            <dd>{{ uplinkRates.send }}</dd>
+          </div>
+        </dl>
+      </template>
       <consoleRuntime.HostMonitoringActions v-if="consoleRuntime.HostMonitoringActions" :host="host" />
     </header>
     <el-alert
@@ -455,6 +491,84 @@ dd {
   }
 }
 
+@media (max-width: 900px) {
+  .monitor-detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .monitor-detail > :is(.monitor-heading, .el-alert, .history-heading, .history-content) {
+    order: -1;
+  }
+
+  .monitor-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 16px;
+    margin-bottom: 0;
+  }
+
+  .host-state {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+    color: var(--oc-muted);
+    font-size: 13px;
+  }
+
+  .host-state.online {
+    color: var(--oc-success);
+  }
+
+  .last-report {
+    color: var(--oc-muted);
+    font-size: 12px;
+  }
+
+  .monitor-heading dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .monitor-heading dt {
+    overflow-wrap: anywhere;
+  }
+
+  .metric-summary dd {
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .monitor-heading .rate-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-top: 10px;
+    border-top: 1px solid var(--oc-border);
+  }
+
+  .rate-summary dd {
+    font-weight: 600;
+  }
+
+  .monitor-detail > .el-alert {
+    margin-top: 12px;
+  }
+
+  .monitor-detail .history-heading {
+    gap: 8px;
+    margin: 12px 0;
+  }
+
+  .history-heading .el-button {
+    min-height: 44px;
+  }
+
+  .monitor-detail .detail-grid {
+    margin-top: 0;
+  }
+}
+
 @media (max-width: 600px) {
   .detail-grid {
     gap: 16px;
@@ -471,10 +585,6 @@ dd {
     margin-top: 20px;
     font-size: 13px;
     line-height: 1.6;
-  }
-
-  .history-heading {
-    margin-top: 24px;
   }
 
   .history-range {

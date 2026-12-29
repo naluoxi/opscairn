@@ -564,13 +564,14 @@ async function saveGrant() {
           <strong class="table-heading">{{ title }}</strong>
           <el-input
             v-model="search"
+            :aria-label="tr('assets.hostsView.searchAssetNameAddressHuoBeiZhu')"
             :placeholder="tr('assets.hostsView.searchAssetNameAddressHuoBeiZhu')"
             clearable
             class="oc-search"
           >
             <template #prefix><AppIcon name="search" :size="16" /></template>
           </el-input>
-          <el-button :loading="loading" :disabled="savingOrder" @click="refresh">
+          <el-button :loading="loading" :disabled="savingOrder" :aria-label="tr('assets.hostsView.refresh')" @click="refresh">
             <template #icon>
               <AppIcon name="refresh" :size="15" />
             </template>
@@ -578,7 +579,7 @@ async function saveGrant() {
           </el-button>
         </div>
         <CollectionState :loading="loading" :error="failed ? tr('assets.hostsView.assetLoadFailed') : ''" :count="filtered.length" :searching="!!search" :empty-text="tr('assets.hostsView.currentFenZuZanWuKeJianAsset')" @retry="refresh" @clear="search = ''">
-          <el-table ref="listTable" class="oc-list-surface"
+          <el-table ref="listTable" class="oc-list-surface host-table"
             v-responsive-table
             v-loading="loading"
             :data="filtered"
@@ -601,13 +602,17 @@ async function saveGrant() {
             </el-table-column>
             <el-table-column :label="tr('assets.hostsView.address')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
+                <AppIcon class="field-icon" name="globe" :size="14" />
                 <span class="mono">{{ row.address || hostConnections[row.host_id]?.[0]?.address || '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column :label="tr('assets.hostsView.fenZu2')" min-width="110" show-overflow-tooltip>
-              <template #default="{ row }">{{ groupNames.get(row.group_id) || tr('assets.hostsView.ungrouped') }}</template>
+              <template #default="{ row }">
+                <AppIcon class="field-icon" name="folder" :size="14" />
+                <span>{{ groupNames.get(row.group_id) || tr('assets.hostsView.ungrouped') }}</span>
+              </template>
             </el-table-column>
-            <el-table-column class-name="oc-mobile-full" :label="tr('assets.hostsView.connectionFangShi')" min-width="205">
+            <el-table-column class-name="oc-mobile-full asset-connections" :label="tr('assets.hostsView.connectionFangShi')" min-width="205">
               <template #default="{ row }">
                 <div class="connection-badges">
                   <span v-if="row.agent_id" class="connection-badge connection-badge-agent" :class="{ 'is-online': row.online }">
@@ -1160,6 +1165,10 @@ button.asset-name:hover {
   --el-tree-node-content-height: 36px;
 }
 
+.field-icon {
+  display: none;
+}
+
 @media (max-width: 1000px) {
   .group-sidebar {
     width: 190px;
@@ -1297,6 +1306,119 @@ button.asset-name:hover {
     margin-right: 0;
   }
 }
+@media (max-width: 900px) {
+  .asset-content {
+    padding-top: 10px;
+  }
+
+  .asset-content .oc-toolbar {
+    margin-bottom: 8px;
+  }
+
+  .asset-content .oc-toolbar > .el-button {
+    width: 44px;
+    padding: 0;
+  }
+
+  .table-heading,
+  .asset-content .oc-toolbar :deep(.el-button > span) {
+    display: none;
+  }
+
+  .host-table :deep(.el-table__body tr) {
+    /* Split metadata evenly and give the actions two thirds of the last row. */
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    align-items: center;
+    padding: 12px 12px 6px;
+  }
+
+  .host-table :deep(.el-table__body td::before) {
+    display: none;
+  }
+
+  .host-table :deep(td:has(.field-icon)) {
+    grid-column: span 3;
+    align-self: start;
+  }
+
+  .host-table :deep(.cell:has(.field-icon)) {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--oc-secondary);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .host-table .mono {
+    font-family: inherit;
+    font-size: inherit;
+  }
+
+  .field-icon {
+    display: block;
+    flex: none;
+    margin-top: 3px;
+    color: var(--oc-muted);
+  }
+
+  .host-table :deep(.asset-order-handle) {
+    width: 44px;
+    height: 44px;
+  }
+
+  button.asset-name {
+    min-height: 44px;
+  }
+
+  button.asset-name:has(+ .oc-cell-secondary) {
+    padding-block: 6px 8px;
+    margin-block: -6px -8px;
+    line-height: 1.45;
+  }
+
+  .connection-badge {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .connection-badge-agent,
+  .host-table :deep(td.oc-actions .el-button.is-link) {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .connection-badge-agent {
+    padding-block: 1px;
+  }
+
+  .host-table :deep(td.oc-actions .el-button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .host-table :deep(.el-table__body td.asset-connections) {
+    grid-column: span 2;
+  }
+
+  .host-table :deep(.el-table__body td.oc-actions) {
+    grid-column: span 4;
+  }
+
+  .host-table :deep(.el-table__body td.oc-actions[data-mobile-actions] > .cell) {
+    justify-content: flex-end;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 359px) {
+  .connection-badge-agent {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+
 .group-actions { align-items: center; flex-wrap: wrap; gap: 4px; }
 span.asset-name { cursor: default; }
 </style>

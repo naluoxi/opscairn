@@ -110,7 +110,10 @@ async function verify(browser, locale, viewport) {
         return route.fulfill({ contentType: 'image/svg+xml', body: wallpaper })
       }
       if (path.startsWith('/assets/')) return route.fulfill({ path: join(dist, path) })
-      if (path === '/dashboard' || path === '/status') return route.fulfill({ path: join(dist, 'index.html') })
+      if (path === '/api/hosts/2/metrics') {
+        return route.fulfill({ json: { points: [{ at: '2026-12-05T11:45:00Z', resolution: 3, values: { cpu: 4 } }] } })
+      }
+      if (path === '/dashboard' || path === '/status' || path === '/monitoring/2') return route.fulfill({ path: join(dist, 'index.html') })
       return route.fulfill({ status: 404, json: {} })
     })
 
@@ -141,7 +144,40 @@ async function verify(browser, locale, viewport) {
     await page.locator('.asset-status-offline').click()
     await dashboard.locator('.monitor-connection.online').first().waitFor({ state: 'detached' })
     assert.deepEqual(await cardIds(), ['4', '5'])
+    const chip = page.locator('.status-chip')
+    const main = page.locator('.app-main')
+    const offset = () => main.evaluate(el => el.scrollTop)
+    if (desktop) {
+      assert.equal(await chip.count(), 0)
+      assert.equal(await offset(), 0)
+    } else {
+      await chip.waitFor()
+      const assets = page.locator('.dashboard-assets')
+      await page.waitForFunction(() => document.activeElement === document.querySelector('.dashboard-assets'))
+      const top = (await assets.boundingBox()).y - (await main.boundingBox()).y
+      assert.ok(top >= 0 && top <= 20, 'show filtered assets below the header')
+      const before = await offset()
+      await chip.click()
+      await dashboard.nth(4).waitFor()
+      assert.equal(await offset(), before, 'clearing the status keeps the list in place')
+      await search.fill('no-match')
+      await page.locator('.asset-status-alerting').click()
+      await chip.waitFor()
+      await assets.locator('.oc-collection-state').waitFor()
+      await chip.click()
+      assert.equal(await search.inputValue(), 'no-match')
+      await search.clear()
+      await dashboard.nth(4).waitFor()
+      assert.deepEqual(await cardIds(), ['2', '1', '3', '4', '5'])
+    }
 
+    await page.goto('http://monitor.test/monitoring/2')
+    const trend = page.locator('.history-content .metric-chart').first()
+    await trend.waitFor()
+    const info = page.locator('.detail-grid')
+    assert.equal(await page.locator('.metric-summary').isVisible(), !desktop)
+    assert.equal((await trend.boundingBox()).y < (await info.boundingBox()).y, !desktop)
+    assert.equal(await main.evaluate(el => el.scrollWidth <= el.clientWidth), true)
     await page.goto('http://monitor.test/status')
     const publicCards = page.locator('.public-card')
     await publicCards.last().waitFor()

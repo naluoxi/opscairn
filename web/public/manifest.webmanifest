@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "OpsCairn",
+  "short_name": "OpsCairn",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/icons/opscairn-256.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "/icons/opscairn-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

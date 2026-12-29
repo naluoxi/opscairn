@@ -180,6 +180,8 @@ export default {
   "ai.aiChatView.imageReadFailedQingAgainChoose": "이미지를 읽지 못했습니다. 다시 선택해 주세요.",
   "ai.aiChatView.input": "입력 {date}",
   "ai.aiChatView.inputBuHanHuanCunReadXieRuToken": "입력에 캐시 읽기 및 쓰기 token이 포함되어 있지 않습니다",
+  "ai.aiChatView.conversations": "대화",
+  "ai.aiChatView.messagePlaceholder": "메시지 입력",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "메시지 입력, Ctrl / ⌘ + Enter로 전송",
   "ai.aiChatView.inputYiBaoHanHuanCunToken": "입력에 캐시 token이 포함되어 있습니다",
   "ai.aiChatView.jiaRuDuiLie": "대기열에 추가",
