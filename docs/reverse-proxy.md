@@ -58,6 +58,12 @@ server:
 
 The NGINX example overwrites `X-Forwarded-For` with the connecting client's address. List only proxy IPs or CIDRs you control. The Panel uses the TCP peer address when the peer is outside this list or supplies no usable forwarding address.
 
+## Add to Home Screen
+
+On iPhone, open the console in Safari and choose **Share → Add to Home Screen**. Turn on **Open as Web App** if shown. If an existing icon still opens the previously saved page, remove the icon and add it again.
+
+The console starts at `/` and opens the login page or dashboard depending on your session. If you serve the frontend separately, serve `/manifest.webmanifest` as `application/manifest+json` and `/apple-touch-icon.png` and the icons under `/icons/` as PNG files. Keep these requests out of the `index.html` fallback.
+
 ## MCP discovery
 
 The whole-site proxy above already forwards [MCP authorization](mcp.md). When NGINX serves the console separately, keep the existing `/api/` proxy and add these two exact matches inside the same `server` block. Preserve the Host header including any port on all three routes. A generic SPA fallback would return HTML to the OAuth client. Leave other `/.well-known/` paths available for ACME and other services.

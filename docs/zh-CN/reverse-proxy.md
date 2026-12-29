@@ -58,6 +58,12 @@ server:
 
 上面的 NGINX 示例会用连接它的客户端地址覆盖 `X-Forwarded-For`。列表只应包含由你管理的代理 IP 或代理专用 CIDR。对端不在列表内或未提供有效转发地址时，Panel 按 TCP 对端地址计数。
 
+## 添加到主屏幕
+
+在 iPhone 上用 Safari 打开控制台，选择**分享 → 添加到主屏幕**。如果看到**作为网页 App 打开**，请开启它。旧图标如果仍打开之前保存的页面，请删除旧图标并重新添加。
+
+控制台从 `/` 启动，按登录状态进入登录页或仪表盘。如果单独托管前端，请确保 `/manifest.webmanifest` 返回 `application/manifest+json`，`/apple-touch-icon.png` 和 `/icons/` 下的图标返回 PNG。避免这些请求回退到 `index.html`。
+
 ## MCP 服务发现
 
 上面的整站反代已覆盖 [MCP 授权](mcp.md)。如果 NGINX 单独托管前端，请保留 `/api/` 反代，在同一个 `server` 块中加入以下两个精确匹配。三处均需原样保留 Host 及端口。避免发现请求落入前端路由回退而返回 HTML。其他 `/.well-known/` 路径仍可用于 ACME 等服务。
