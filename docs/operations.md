@@ -86,6 +86,14 @@ Test restores regularly on a separate machine to confirm that the backups are us
 
 ## Upgrade
 
+### Check the Panel version
+
+Open **About OpsCairn** from the avatar menu to see the running version, latest stable release and latest pre-release. Select **Release notes** or a release tag to open the corresponding GitHub release in a new tab.
+
+Only administrators see update indicators. On a stable build, a red dot appears on the avatar and menu item for a newer stable release. On a pre-release build, either a newer stable release or a newer pre-release can trigger the dots. A stable release supersedes earlier release candidates. Viewing the versions clears the dots and leaves the update labels visible. This browser remembers the tags seen by each account.
+
+The Panel checks GitHub Releases anonymously at startup and roughly every six hours. It uses the network proxy configured for GitHub downloads or the environment proxy, skipping the GHProxy download prefix. If a check fails, the dialog shows unknown versions or marks cached results as stale. The Panel does not upgrade automatically.
+
 ### Upgrade to v0.4.0
 
 Use your existing Compose project, volumes, configuration and credentials master key. The only change to the v0.3.0 Compose template is a commented port mapping for the [optional SSH server](ssh-gateway.md#enable-the-server). Keep your current file unless you want to publish that port.
