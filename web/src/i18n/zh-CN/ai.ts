@@ -725,6 +725,8 @@ export default {
   "ai.aiChatView.daiFaSongImage": "待发送图片",
   "ai.aiChatView.yiChuImage": "移除图片",
   "ai.aiChatView.xiaoXiContent": "消息内容",
+  "ai.aiChatView.conversations": "会话",
+  "ai.aiChatView.messagePlaceholder": "输入消息",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "输入消息，Ctrl / ⌘ + Enter 发送",
   "ai.aiChatView.tianJiaFuJian": "添加附件",
   "ai.aiChatView.tianJiaImage": "添加图片",

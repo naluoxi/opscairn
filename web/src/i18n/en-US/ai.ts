@@ -725,6 +725,8 @@ export default {
   "ai.aiChatView.daiFaSongImage": "Pending image",
   "ai.aiChatView.yiChuImage": "Remove image",
   "ai.aiChatView.xiaoXiContent": "Message content",
+  "ai.aiChatView.conversations": "Chats",
+  "ai.aiChatView.messagePlaceholder": "Type a message",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "Type a message, Ctrl / ⌘ + Enter to send",
   "ai.aiChatView.tianJiaFuJian": "Add attachment",
   "ai.aiChatView.tianJiaImage": "Add image",

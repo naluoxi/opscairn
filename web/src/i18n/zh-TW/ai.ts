@@ -180,6 +180,8 @@ export default {
   "ai.aiChatView.imageReadFailedQingAgainChoose": "圖片讀取失敗，請重新選擇",
   "ai.aiChatView.input": "輸入 {date}",
   "ai.aiChatView.inputBuHanHuanCunReadXieRuToken": "輸入不含快取讀取與寫入 token",
+  "ai.aiChatView.conversations": "對話",
+  "ai.aiChatView.messagePlaceholder": "輸入訊息",
   "ai.aiChatView.inputXiaoXiCtrlEnterFaSong": "輸入訊息，Ctrl / ⌘ + Enter 傳送",
   "ai.aiChatView.inputYiBaoHanHuanCunToken": "輸入已包含快取 token",
   "ai.aiChatView.jiaRuDuiLie": "加入佇列",

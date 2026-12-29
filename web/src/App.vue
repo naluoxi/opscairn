@@ -338,9 +338,8 @@ watch(user, (current, previous) => {
     </aside>
     <div class="app-content" :inert="mobileNavigation && navigationOpen">
       <header class="app-header" :class="{ 'ai-page-header': route.name === 'ai-chat' }">
-        <div v-if="route.name === 'ai-chat'" id="ai-page-tools" />
         <button
-          v-if="mobileNavigation && !compactAIHeader"
+          v-if="mobileNavigation"
           ref="navigationToggle"
           class="navigation-toggle"
           :aria-label="tr('navigation.app.openDaoHang')"
@@ -351,7 +350,8 @@ watch(user, (current, previous) => {
         >
           <AppIcon name="menu" :size="20" />
         </button>
-        <nav v-if="route.name !== 'ai-chat'" class="breadcrumb" :aria-label="tr('navigation.app.yeMianWeiZhi')">
+        <div v-if="route.name === 'ai-chat'" id="ai-page-tools" />
+        <nav v-else class="breadcrumb" :aria-label="tr('navigation.app.yeMianWeiZhi')">
           <span v-if="pageSection" class="breadcrumb-section">{{ pageSection }} <span aria-hidden="true">/</span></span>
           <h1 aria-current="page">{{ pageTitle }}</h1>
         </nav>
@@ -572,8 +572,10 @@ watch(user, (current, previous) => {
   border-bottom: 1px solid var(--oc-border);
 }
 
-.app-header.ai-page-header {
-  padding-left: env(safe-area-inset-left, 0);
+@media (width > 900px) {
+  .app-header.ai-page-header {
+    padding-left: env(safe-area-inset-left, 0);
+  }
 }
 
 #ai-page-tools {
