@@ -3,6 +3,7 @@ package filemanager
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,46 @@ func TestWindowsNativeTextVersionAndMetadata(t *testing.T) {
 	items, _ := os.ReadDir(root)
 	if len(items) != 1 {
 		t.Fatalf("staging/backup leaked: %v", items)
+	}
+}
+
+func TestWindowsSaveTextUpdatesOpenFileInPlace(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "settings.txt")
+	if err := os.WriteFile(filename, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := windows.UTF16PtrFromString(filename)
+	if err := windows.SetFileAttributes(name, windows.FILE_ATTRIBUTE_NORMAL); err != nil {
+		t.Fatal(err)
+	}
+	// A reader sharing writes but not deletes must observe the new bytes.
+	observer, err := os.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+	manager := New()
+	read := filemanagement.Request{Operation: "read_text", Path: "/" + filepath.ToSlash(filename)}
+	current, err := manager.Handle(t.Context(), read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"longer text\r\n", "短", "", "final"} {
+		save := filemanagement.Request{Operation: "save_text", Path: read.Path, Version: current.Version, Content: content}
+		current, err = manager.Handle(t.Context(), save)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := observer.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := io.ReadAll(observer); err != nil || string(data) != content {
+			t.Fatalf("open handle read %q, %v, want %q", data, err, content)
+		}
+		next, err := manager.Handle(t.Context(), read)
+		if err != nil || next.Version != current.Version || next.Content != content {
+			t.Fatalf("saved version did not match reopened file: %v", err)
+		}
 	}
 }
 
@@ -140,7 +181,7 @@ func TestWindowsTextPreservesDACLAndRejectsReadOnlyOrOpenWriter(t *testing.T) {
 	}
 	manager := New()
 	path := "/" + filepath.ToSlash(filename)
-	before, err := readWindowsText(path)
+	before, err := readWindowsText(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +191,7 @@ func TestWindowsTextPreservesDACLAndRejectsReadOnlyOrOpenWriter(t *testing.T) {
 	if _, err := manager.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	after, err := readWindowsText(path)
+	after, err := readWindowsText(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +221,9 @@ func TestWindowsTextPreservesDACLAndRejectsReadOnlyOrOpenWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
+	if _, err := manager.Handle(context.Background(), request); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("save with open writer: %v", err)
+	}
 	if _, err := manager.Handle(context.Background(), filemanagement.Request{Operation: "read_text", Path: path}); err == nil {
 		t.Fatal("read ignored an already open writer")
 	}

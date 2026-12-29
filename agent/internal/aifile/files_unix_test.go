@@ -5,6 +5,7 @@ package aifile
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,43 +21,6 @@ func writeFile(t *testing.T, filename, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(filename, []byte(content), mode); err != nil {
 		t.Fatal(err)
-	}
-	clearFixtureXattrs(t, filename)
-}
-
-// A plain-file positive test explicitly constructs a file without xattrs.
-// Darwin adds provenance to files created by this test process automatically;
-// production edits must reject an existing attribute, never silently drop it.
-func clearFixtureXattrs(t *testing.T, filename string) {
-	t.Helper()
-	file, err := os.Open(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	buffer := make([]byte, 16*1024)
-	count, err := unix.Flistxattr(int(file.Fd()), buffer)
-	if err != nil {
-		t.Skipf("cannot construct a plain metadata fixture: %v", err)
-	}
-	for _, name := range strings.Split(string(buffer[:count]), "\x00") {
-		if name != "" {
-			if err := unix.Fremovexattr(int(file.Fd()), name); err != nil {
-				t.Skipf("cannot remove generated metadata from test fixture: %v", err)
-			}
-		}
-	}
-}
-
-func requirePlainEditMetadata(t *testing.T, filename string) {
-	t.Helper()
-	file, err := os.Open(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	if err := supportedEditMetadata(int(file.Fd())); err != nil {
-		t.Skipf("this OS supplies file metadata outside the first edit capability: %s", ErrorCode(err))
 	}
 }
 
@@ -76,26 +40,34 @@ func requireCode(t *testing.T, err error, want string) {
 	}
 }
 
-func TestEditReplacesBoundFileAndPreservesMetadata(t *testing.T) {
+func TestEditWritesInPlaceAndPreservesMetadata(t *testing.T) {
 	directory := t.TempDir()
 	filename := filepath.Join(directory, "server.cnf")
 	writeFile(t, filename, "[mysqld]\nbind-address = 127.0.0.1\n", 0640)
 	before := mustRead(t, filename)
-	requirePlainEditMetadata(t, filename)
+	original, err := os.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
 	content := "[mysqld]\nbind-address = 192.0.2.10\n"
 	after, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: content})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Content != content || after.Hash == before.Hash || after.Identity == before.Identity || !after.Exists {
-		t.Fatalf("replacement did not produce a new, complete snapshot: %+v", after)
+	if after.Content != content || after.Hash == before.Hash || !after.Exists {
+		t.Fatalf("edit did not produce a new, complete snapshot: %+v", after)
 	}
 	if after.Mode != before.Mode || after.UID != before.UID || after.GID != before.GID {
-		t.Fatalf("replacement changed existing ownership or permissions: before=%+v after=%+v", before, after)
+		t.Fatalf("edit changed existing ownership or permissions: before=%+v after=%+v", before, after)
 	}
 	actual := mustRead(t, filename)
 	if *actual != *after {
-		t.Fatal("returned snapshot does not match the actual replacement")
+		t.Fatal("returned snapshot does not match the edited file")
+	}
+	data, err := io.ReadAll(original)
+	if err != nil || string(data) != content {
+		t.Fatal("original open handle did not observe the edit", err)
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "server.cnf" {
@@ -126,7 +98,6 @@ func TestUnchangedEditDoesNotReplaceFile(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "unchanged.cnf")
 	writeFile(t, filename, "port = 3306\n", 0600)
 	before := mustRead(t, filename)
-	requirePlainEditMetadata(t, filename)
 	after, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: before.Content})
 	if err != nil || *before != *after {
 		t.Fatalf("no-op edit replaced or changed the file: %+v %v", after, err)
@@ -289,7 +260,6 @@ func TestApplicationConfigRoundTrip(t *testing.T) {
 			if before.Content != tc.content {
 				t.Fatal("read changed application data")
 			}
-			requirePlainEditMetadata(t, filename)
 			for _, value := range []string{tc.content + "\n", tc.content} {
 				after, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: value})
 				if err != nil || after.Content != value || mustRead(t, filename).Content != value {

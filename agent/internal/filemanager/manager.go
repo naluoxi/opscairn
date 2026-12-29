@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/naluoxi/opscairn/agent/internal/textwrite"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 )
 
@@ -67,6 +68,19 @@ var (
 	errMetadata    = operationError("metadata")
 	errText        = operationError("invalid_text")
 )
+
+func textSaveError(err error) error {
+	switch {
+	case errors.Is(err, textwrite.ErrUnconfirmed):
+		return operationError("unconfirmed")
+	case errors.Is(err, textwrite.ErrChanged):
+		return errChanged
+	case errors.Is(err, textwrite.ErrMetadata):
+		return errMetadata
+	default:
+		return err
+	}
+}
 
 // One JSON line is followed by raw bytes only for upload. Reading through the
 // same buffered reader preserves bytes prefetched alongside a short header.

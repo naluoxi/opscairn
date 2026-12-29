@@ -175,3 +175,28 @@ func (m *Manager) upload(ctx context.Context, request filemanagement.Request, so
 	}
 	return dir.view(after, nil, false), nil
 }
+
+// Data must be complete before restoring ownership and execution/special bits.
+func restoreMetadata(staged *os.File, stat unix.Stat_t) error {
+	fd := int(staged.Fd())
+	if err := unix.Fchown(fd, int(stat.Uid), int(stat.Gid)); err != nil {
+		return err
+	}
+	if err := unix.Fchmod(fd, uint32(stat.Mode&0o7777)); err != nil {
+		return err
+	}
+	// chmod may succeed while the kernel clears unsupported permission bits.
+	// Verify the actual staged inode before publishing, rather than trusting the
+	// syscall's return value or reporting a changed mode as a successful save.
+	var stagedStat unix.Stat_t
+	if err := unix.Fstat(fd, &stagedStat); err != nil {
+		return err
+	}
+	if stagedStat.Mode&0o7777 != stat.Mode&0o7777 || stagedStat.Uid != stat.Uid || stagedStat.Gid != stat.Gid {
+		return errMetadata
+	}
+	if err := plainMetadata(fd); err != nil {
+		return err
+	}
+	return nil
+}
