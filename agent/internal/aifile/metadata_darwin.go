@@ -8,17 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func supportedEditMetadata(fd int) error {
-	size, err := unix.Flistxattr(fd, nil)
-	if err != nil {
-		return failure("file_metadata_unverified")
-	}
-	if size != 0 {
-		return failure("file_metadata_unsupported")
-	}
-	return supportedDarwinACL(fd)
-}
-
 func supportedDarwinACL(fd int) error {
 	var stat unix.Stat_t
 	if unix.Fstat(fd, &stat) != nil {

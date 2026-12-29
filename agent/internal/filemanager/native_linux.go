@@ -151,5 +151,3 @@ func plainMetadata(fd int) error {
 	}
 	return nil
 }
-
-func checkStagedTextMetadata(int, int) error { return nil }

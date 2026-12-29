@@ -217,7 +217,8 @@ func modeString(value *uint32) string {
 	return fmt.Sprintf("%04o", *value)
 }
 
-// SaveText stages a sibling and rechecks the original version before publishing.
+// SaveText delegates to the Agent for in-place edits. SFTP stages a sibling
+// and rechecks the original version before an atomic rename.
 // Neither SFTP nor the native path claims atomic content CAS against external
 // writers. SFTP also cannot inspect hard links, ACLs or extended attributes.
 func (s *Session) SaveText(filename, version, content string) (*TextFile, error) {

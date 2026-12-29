@@ -3,9 +3,7 @@
 package filemanager
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/naluoxi/opscairn/agent/internal/textwrite"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"golang.org/x/sys/unix"
 )
@@ -108,13 +107,22 @@ func (d *directory) readText() (filemanagement.Response, error) {
 		return filemanagement.Response{}, err
 	}
 	defer file.Close()
+	unlock := textwrite.Lock(uint64(before.Dev), uint64(before.Ino))
+	defer unlock()
+	if err := unix.Fstat(int(file.Fd()), &before); err != nil {
+		return filemanagement.Response{}, err
+	}
+	return d.readTextFrom(file, before)
+}
+
+func (d *directory) readTextFrom(file *os.File, before unix.Stat_t) (filemanagement.Response, error) {
 	if before.Mode&unix.S_IFMT != unix.S_IFREG {
 		return filemanagement.Response{}, errInvalid
 	}
 	if before.Size > filemanagement.MaxTextBytes {
 		return filemanagement.Response{}, errText
 	}
-	content, err := io.ReadAll(io.LimitReader(file, filemanagement.MaxTextBytes+1))
+	content, err := io.ReadAll(io.NewSectionReader(file, 0, filemanagement.MaxTextBytes+1))
 	if err != nil {
 		return filemanagement.Response{}, err
 	}
@@ -127,112 +135,61 @@ func (d *directory) readText() (filemanagement.Response, error) {
 	return d.view(before, content, true), nil
 }
 
-func (d *directory) saveText(ctx context.Context, request filemanagement.Request) (filemanagement.Response, error) {
+func (d *directory) saveText(ctx context.Context, request filemanagement.Request) (result filemanagement.Response, err error) {
 	if !filemanagement.ValidText([]byte(request.Content)) {
 		return filemanagement.Response{}, errText
 	}
-	original, stat, err := d.open(unix.O_RDONLY)
+	// Defer opening for writing until after version validation. A writable
+	// open alone can trigger an OverlayFS copy-up even for no-op requests.
+	original, before, err := d.open(unix.O_RDONLY)
 	if err != nil {
 		return filemanagement.Response{}, err
 	}
 	defer original.Close()
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 {
 		return filemanagement.Response{}, errMetadata
 	}
-	if err := plainMetadata(int(original.Fd())); err != nil {
-		return filemanagement.Response{}, err
-	}
-	current, err := d.readText()
-	if err != nil {
-		return filemanagement.Response{}, err
-	}
-	if request.Version == "" || request.Version != current.Version || !d.linked(stat) {
-		return filemanagement.Response{}, errChanged
-	}
-	if bytes.Equal([]byte(current.Content), []byte(request.Content)) {
-		return current, nil
-	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return filemanagement.Response{}, err
-	}
-	name := ".opscairn-edit-" + hex.EncodeToString(nonce[:])
-	fd, err := unix.Openat(int(d.file.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
-	if err != nil {
-		return filemanagement.Response{}, err
-	}
-	staged := os.NewFile(uintptr(fd), name)
-	defer staged.Close()
-	defer unix.Unlinkat(int(d.file.Fd()), name, 0)
-	if _, err := io.WriteString(staged, request.Content); err != nil {
-		return filemanagement.Response{}, err
-	}
-	if err := restoreMetadata(staged, stat); err != nil {
-		return filemanagement.Response{}, err
-	}
-	if err := checkStagedTextMetadata(int(original.Fd()), fd); err != nil {
-		return filemanagement.Response{}, err
-	}
-	if err := staged.Sync(); err != nil {
-		return filemanagement.Response{}, err
-	}
-	var written unix.Stat_t
-	if err := unix.Fstat(fd, &written); err != nil {
-		return filemanagement.Response{}, err
-	}
-	before, err := d.readText()
-	if err != nil {
-		return filemanagement.Response{}, err
-	}
-	if request.Version != before.Version || !d.linked(stat) {
-		return filemanagement.Response{}, errChanged
-	}
+	unlock := textwrite.Lock(uint64(before.Dev), uint64(before.Ino))
+	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return filemanagement.Response{}, err
 	}
-	// Atomic publication follows the final check. External writers do not take
-	// our per-path lock; there is a TOCTOU window, not an atomic content CAS.
-	if err := unix.Renameat(int(d.file.Fd()), name, int(d.file.Fd()), d.name); err != nil {
+	current, err := d.readTextFrom(original, before)
+	if err != nil {
 		return filemanagement.Response{}, err
 	}
-	if err := d.file.Sync(); err != nil {
-		return filemanagement.Response{}, operationError("unconfirmed")
+	if request.Version == "" || request.Version != current.Version {
+		return filemanagement.Response{}, errChanged
+	}
+	if request.Content == current.Content {
+		return current, nil
+	}
+	file, opened, err := d.open(unix.O_RDWR)
+	if err != nil {
+		return filemanagement.Response{}, err
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
+			result, err = filemanagement.Response{}, operationError("unconfirmed")
+		}
+	}()
+	// Copy-up can advance timestamps on a writable open. Require the same
+	// inode, permissions, size and bytes, and check the new path binding.
+	if opened.Dev != before.Dev || opened.Ino != before.Ino || opened.Nlink != 1 ||
+		opened.Mode != before.Mode || opened.Uid != before.Uid || opened.Gid != before.Gid ||
+		opened.Size != before.Size || !d.linked(opened) {
+		return filemanagement.Response{}, errChanged
+	}
+	if err := textwrite.Rewrite(ctx, file, current.Content, request.Content); err != nil {
+		return filemanagement.Response{}, textSaveError(err)
 	}
 	var after unix.Stat_t
-	if err := unix.Fstatat(int(d.file.Fd()), d.name, &after, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if unix.Fstat(int(file.Fd()), &after) != nil || after.Mode != before.Mode || after.Uid != before.Uid || after.Gid != before.Gid || after.Nlink != 1 {
 		return filemanagement.Response{}, operationError("unconfirmed")
 	}
-	if after.Dev != written.Dev || after.Ino != written.Ino || after.Uid != stat.Uid || after.Gid != stat.Gid || after.Mode&07777 != stat.Mode&07777 {
-		return filemanagement.Response{}, operationError("unconfirmed")
-	}
-	result, err := d.readText()
-	if err != nil || result.Content != request.Content || result.Version != d.view(after, []byte(result.Content), true).Version {
+	result, err = d.readTextFrom(file, after)
+	if err != nil || result.Content != request.Content {
 		return filemanagement.Response{}, operationError("unconfirmed")
 	}
 	return result, nil
-}
-
-// Data must be complete before restoring ownership and execution/special bits.
-func restoreMetadata(staged *os.File, stat unix.Stat_t) error {
-	fd := int(staged.Fd())
-	if err := unix.Fchown(fd, int(stat.Uid), int(stat.Gid)); err != nil {
-		return err
-	}
-	if err := unix.Fchmod(fd, uint32(stat.Mode&0o7777)); err != nil {
-		return err
-	}
-	// chmod may succeed while the kernel clears unsupported permission bits.
-	// Verify the actual staged inode before publishing, rather than trusting the
-	// syscall's return value or reporting a changed mode as a successful save.
-	var stagedStat unix.Stat_t
-	if err := unix.Fstat(fd, &stagedStat); err != nil {
-		return err
-	}
-	if stagedStat.Mode&0o7777 != stat.Mode&0o7777 || stagedStat.Uid != stat.Uid || stagedStat.Gid != stat.Gid {
-		return errMetadata
-	}
-	if err := plainMetadata(fd); err != nil {
-		return err
-	}
-	return nil
 }

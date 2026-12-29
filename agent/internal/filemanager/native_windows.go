@@ -2,7 +2,6 @@ package filemanager
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/naluoxi/opscairn/agent/internal/textwrite"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"golang.org/x/sys/windows"
 )
@@ -21,18 +21,17 @@ import (
 // Windows advertises file-text-v1, not Linux's complete management capability.
 func Supported() bool { return false }
 
-var replaceWindowsFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReplaceFileW")
-
 type windowsText struct {
 	file, parent *os.File
-	path         string
 	info         windows.ByHandleFileInformation
 	security     *windows.SECURITY_DESCRIPTOR
 	response     filemanagement.Response
 }
 
 func (f *windowsText) close() {
-	f.file.Close()
+	if f.file != nil {
+		f.file.Close()
+	}
 	f.parent.Close()
 }
 
@@ -42,7 +41,7 @@ func windowsFileInfo(file *os.File) (windows.ByHandleFileInformation, error) {
 	return info, err
 }
 
-func openWindowsFile(filename string, directory bool) (*os.File, error) {
+func openWindowsFile(filename string, directory, writable bool) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(extendedUploadPath(filename))
 	if err != nil {
 		return nil, err
@@ -53,8 +52,13 @@ func openWindowsFile(filename string, directory bool) (*os.File, error) {
 	if directory {
 		access = windows.FILE_READ_ATTRIBUTES
 		flags |= windows.FILE_FLAG_BACKUP_SEMANTICS
-		// Pin this resolved parent against rename while reading/staging.
+		// Pin this resolved parent against rename until verification is complete.
 		share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+	} else if writable {
+		// Hold the same open file from the version check through the last write.
+		// Deny competing writers, deletion and rename without truncating on open.
+		access |= windows.GENERIC_WRITE
+		share = windows.FILE_SHARE_READ
 	}
 	handle, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, flags, 0)
 	if err != nil {
@@ -72,12 +76,12 @@ func openWindowsFile(filename string, directory bool) (*os.File, error) {
 const textSecurity = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
 
 func normalizeWindowsSecurity(sd *windows.SECURITY_DESCRIPTOR) error {
-	// ReplaceFile can set this bookkeeping hint while preserving every ACE and
-	// DACL protection flag. It does not change effective access or inheritance.
+	// Keep the windows-text-v1 version format independent of this bookkeeping
+	// hint while retaining every ACE and the DACL protection flag.
 	return sd.SetControl(windows.SE_DACL_AUTO_INHERITED, 0)
 }
 
-func readWindowsText(filename string) (_ *windowsText, err error) {
+func readWindowsText(filename string, writable bool) (_ *windowsText, err error) {
 	local, err := localUploadPath(filename)
 	if err != nil {
 		return nil, err
@@ -87,7 +91,7 @@ func readWindowsText(filename string) (_ *windowsText, err error) {
 		return nil, err
 	}
 	local = filepath.Join(parent, filepath.Base(local))
-	parentFile, err := openWindowsFile(parent, true)
+	parentFile, err := openWindowsFile(parent, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +100,7 @@ func readWindowsText(filename string) (_ *windowsText, err error) {
 			parentFile.Close()
 		}
 	}()
-	file, err := openWindowsFile(local, false)
+	file, err := openWindowsFile(local, false, writable)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +165,7 @@ func readWindowsText(filename string) (_ *windowsText, err error) {
 	digest.Write([]byte{0})
 	digest.Write(content)
 	response := filemanagement.Response{Path: "/" + filepath.ToSlash(local), Version: "windows-text-v1:" + hex.EncodeToString(digest.Sum(nil)), Content: string(content), Size: int64(len(content))}
-	return &windowsText{file: file, parent: parentFile, path: local, info: after, security: security, response: response}, nil
+	return &windowsText{file: file, parent: parentFile, info: after, security: security, response: response}, nil
 }
 
 func sameWindowsInfo(a, b windows.ByHandleFileInformation) bool {
@@ -169,8 +173,7 @@ func sameWindowsInfo(a, b windows.ByHandleFileInformation) bool {
 	return a == b
 }
 
-// Reject streams we cannot include in the bounded text baseline, rather than
-// replacing a file while ignoring a concurrently changed alternate stream.
+// Reject streams outside the bounded text baseline.
 func plainWindowsStreams(file *os.File) error {
 	var storage [2048]uint64
 	buffer := unsafe.Slice((*byte)(unsafe.Pointer(&storage[0])), len(storage)*8)
@@ -220,14 +223,13 @@ func (m *Manager) Handle(ctx context.Context, request filemanagement.Request) (f
 	if err != nil {
 		return filemanagement.Response{}, err
 	}
-	if request.Operation == "save_text" {
-		unlock, err := m.lock(ctx, strings.ToLower(filepath.Join(parent, filepath.Base(local))))
-		if err != nil {
-			return filemanagement.Response{}, err
-		}
-		defer unlock()
+	// Queue reads behind our own writer instead of failing with a sharing violation.
+	unlock, err := m.lock(ctx, strings.ToLower(filepath.Join(parent, filepath.Base(local))))
+	if err != nil {
+		return filemanagement.Response{}, err
 	}
-	original, err := readWindowsText(request.Path)
+	defer unlock()
+	original, err := readWindowsText(request.Path, request.Operation == "save_text")
 	if err != nil {
 		return filemanagement.Response{}, err
 	}
@@ -236,29 +238,6 @@ func (m *Manager) Handle(ctx context.Context, request filemanagement.Request) (f
 		return original.response, nil
 	}
 	return original.save(ctx, request)
-}
-
-func createWindowsTextStage(parent string) (*os.File, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return nil, err
-	}
-	private, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + user.User.Sid.String() + ")")
-	if err != nil {
-		return nil, err
-	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(parent, ".opscairn-edit-"+hex.EncodeToString(nonce[:]))
-	name, _ := windows.UTF16PtrFromString(extendedUploadPath(path))
-	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: private}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL|windows.WRITE_DAC|windows.WRITE_OWNER, 0, &security, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(handle), path), nil
 }
 
 func (f *windowsText) save(ctx context.Context, request filemanagement.Request) (filemanagement.Response, error) {
@@ -280,79 +259,32 @@ func (f *windowsText) save(ctx context.Context, request filemanagement.Request) 
 	if f.response.Content == request.Content {
 		return f.response, nil
 	}
-	stage, err := createWindowsTextStage(filepath.Dir(f.path))
+	if err := textwrite.Rewrite(ctx, f.file, f.response.Content, request.Content); err != nil {
+		return filemanagement.Response{}, textSaveError(err)
+	}
+	// Windows can defer the last-write timestamp until the writer closes.
+	// Reopen to return a version that matches a subsequent read.
+	err := f.file.Close()
+	f.file = nil
 	if err != nil {
-		return filemanagement.Response{}, err
+		return filemanagement.Response{}, operationError("unconfirmed")
 	}
-	keepStage := false
-	defer func() {
-		stage.Close()
-		if !keepStage {
-			os.Remove(stage.Name())
-		}
-	}()
-	if _, err := io.WriteString(stage, request.Content); err != nil {
-		return filemanagement.Response{}, err
-	}
-	owner, _, err := f.security.Owner()
-	if err != nil {
-		return filemanagement.Response{}, errMetadata
-	}
-	group, _, err := f.security.Group()
-	if err != nil {
-		return filemanagement.Response{}, errMetadata
-	}
-	// Do not enable privileges or relax ACLs. An account unable to restore the
-	// original owner/group fails before publication. ReplaceFile merges DACLs.
-	if err := windows.SetSecurityInfo(windows.Handle(stage.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION, owner, group, nil, nil); err != nil {
-		return filemanagement.Response{}, fmt.Errorf("restore owner/group: %w", err)
-	}
-	if err := stage.Sync(); err != nil {
-		return filemanagement.Response{}, err
-	}
-	if err := stage.Close(); err != nil {
-		return filemanagement.Response{}, err
-	}
-	name, _ := windows.UTF16PtrFromString(extendedUploadPath(stage.Name()))
-	if err := windows.SetFileAttributes(name, f.info.FileAttributes); err != nil {
-		return filemanagement.Response{}, err
-	}
-	before, err := readWindowsText(f.response.Path)
-	if err != nil {
-		return filemanagement.Response{}, err
-	}
-	unchanged := before.response.Version == request.Version
-	before.close()
-	if !unchanged {
-		return filemanagement.Response{}, errChanged
-	}
-	if err := ctx.Err(); err != nil {
-		return filemanagement.Response{}, err
-	}
-	target, _ := windows.UTF16PtrFromString(extendedUploadPath(f.path))
-	backupName := stage.Name() + ".backup"
-	backup, _ := windows.UTF16PtrFromString(extendedUploadPath(backupName))
-	// No IGNORE_ACL_ERRORS / IGNORE_MERGE_ERRORS and no truncate/delete fallback.
-	ok, _, replaceErr := replaceWindowsFile.Call(uintptr(unsafe.Pointer(target)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(backup)), 0, 0, 0)
-	if ok == 0 {
-		// Windows documents these errors as potentially moving/removing the old
-		// name. Retain the stage for investigation; never retry or roll back.
-		if errors.Is(replaceErr, windows.ERROR_UNABLE_TO_MOVE_REPLACEMENT) || errors.Is(replaceErr, windows.ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
-			keepStage = true
-			return filemanagement.Response{}, operationError("unconfirmed")
-		}
-		return filemanagement.Response{}, replaceErr
-	}
-	after, err := readWindowsText(f.response.Path)
+	after, err := readWindowsText(f.response.Path, false)
 	if err != nil {
 		return filemanagement.Response{}, operationError("unconfirmed")
 	}
 	defer after.close()
-	if after.response.Content != request.Content || after.security.String() != f.security.String() || after.info.FileAttributes != f.info.FileAttributes || after.info.CreationTime != f.info.CreationTime {
-		return filemanagement.Response{}, operationError("unconfirmed")
-	}
-	if err := os.Remove(backupName); err != nil {
+	if !sameWindowsTarget(f.info, after.info) || after.response.Content != request.Content || after.security.String() != f.security.String() {
 		return filemanagement.Response{}, operationError("unconfirmed")
 	}
 	return after.response, nil
+}
+
+func sameWindowsTarget(before, after windows.ByHandleFileInformation) bool {
+	// A write can set ARCHIVE and clear NORMAL (no other attributes set).
+	const mutable = windows.FILE_ATTRIBUTE_ARCHIVE | windows.FILE_ATTRIBUTE_NORMAL
+	return before.VolumeSerialNumber == after.VolumeSerialNumber &&
+		before.FileIndexHigh == after.FileIndexHigh && before.FileIndexLow == after.FileIndexLow &&
+		before.CreationTime == after.CreationTime && before.NumberOfLinks == after.NumberOfLinks &&
+		before.FileAttributes&^mutable == after.FileAttributes&^mutable
 }

@@ -61,44 +61,27 @@ func TestEditContextRejectsCancelledRequestBeforeFileAccess(t *testing.T) {
 }
 
 func TestEditContextCancellationAfterStagingCannotPublish(t *testing.T) {
-	for _, exists := range []bool{false, true} {
-		name := "create"
-		if exists {
-			name = "replace"
+	directory := t.TempDir()
+	filename := filepath.Join(directory, "service.cnf")
+	before := mustRead(t, filename)
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelAfterStaging{Context: base, cancel: cancel, directory: directory, content: "port = 3307\n"}
+	result, err := EditContext(ctx, execution.FileRequest{Path: filename, Expected: before, Content: ctx.content})
+	requireCode(t, err, "file_cancelled")
+	if base.Err() != context.Canceled {
+		t.Fatal("the test did not reach and cancel a fully staged file")
+	}
+	if result != nil || *mustRead(t, filename) != *before {
+		t.Fatal("a cancelled staged creation was published")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".opscairn-edit-") {
+			t.Fatal("cancelled edit retained its staging file")
 		}
-		t.Run(name, func(t *testing.T) {
-			directory := t.TempDir()
-			filename := filepath.Join(directory, "service.cnf")
-			if exists {
-				writeFile(t, filename, "port = 3306\n", 0644)
-				if err := os.Chmod(filename, 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			before := mustRead(t, filename)
-			if exists {
-				requirePlainEditMetadata(t, filename)
-			}
-			base, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			ctx := &cancelAfterStaging{Context: base, cancel: cancel, directory: directory, content: "port = 3307\n"}
-			result, err := EditContext(ctx, execution.FileRequest{Path: filename, Expected: before, Content: ctx.content})
-			requireCode(t, err, "file_cancelled")
-			if base.Err() != context.Canceled {
-				t.Fatal("the test did not reach and cancel a fully staged file")
-			}
-			if result != nil || *mustRead(t, filename) != *before {
-				t.Fatal("a cancelled staged edit was published as a new or replacement target")
-			}
-			entries, err := os.ReadDir(directory)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), ".opscairn-edit-") {
-					t.Fatal("cancelled edit retained its staging file")
-				}
-			}
-		})
 	}
 }

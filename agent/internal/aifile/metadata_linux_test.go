@@ -1,6 +1,7 @@
 package aifile
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func testPOSIXACL(t *testing.T, filename, attribute string) {
+func testPOSIXACL(t *testing.T, filename, attribute string) []byte {
 	t.Helper()
 	// Linux's version-2 ACL xattr: owner, named user, group, mask and other.
 	entries := []struct {
@@ -30,33 +31,38 @@ func testPOSIXACL(t *testing.T, filename, attribute string) {
 	if err := unix.Setxattr(filename, attribute, value, 0); err != nil {
 		t.Skipf("filesystem does not permit the real POSIX ACL fixture: %v", err)
 	}
+	return value
 }
 
-func TestEditRefusesLinuxPOSIXACL(t *testing.T) {
+func TestEditPreservesLinuxPOSIXACL(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "service.cnf")
 	writeFile(t, filename, "port = 3306\n", 0600)
-	testPOSIXACL(t, filename, "system.posix_acl_access")
+	want := testPOSIXACL(t, filename, "system.posix_acl_access")
 	before := mustRead(t, filename)
 	result, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: "port = 3307\n"})
-	requireCode(t, err, "file_metadata_unsupported")
-	if result != nil || *mustRead(t, filename) != *before {
-		t.Fatal("ACL-bearing file was replaced")
+	if err != nil || result.Content != "port = 3307\n" || *mustRead(t, filename) != *result {
+		t.Fatal("edit failed with a POSIX ACL", err)
+	}
+	got := make([]byte, len(want))
+	n, err := unix.Getxattr(filename, "system.posix_acl_access", got)
+	if err != nil || n != len(want) || !bytes.Equal(got, want) {
+		t.Fatal("access ACL changed", err)
 	}
 }
 
-func TestEditRefusesInheritedACLBeforePublication(t *testing.T) {
+func TestInheritedACLOnlyBlocksCreation(t *testing.T) {
 	directory := t.TempDir()
 	filename := filepath.Join(directory, "service.cnf")
 	writeFile(t, filename, "port = 3306\n", 0600)
 	before := mustRead(t, filename)
 	testPOSIXACL(t, directory, "system.posix_acl_default")
-	result, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: "port = 3307\n"})
-	requireCode(t, err, "file_metadata_unsupported")
-	if result != nil {
-		t.Fatal("a staging inode's inherited ACL was published")
+	if _, err := Edit(execution.FileRequest{Path: filename, Expected: before, Content: "updated"}); err != nil {
+		t.Fatal(err)
 	}
-	content, err := os.ReadFile(filename)
-	if err != nil || string(content) != before.Content {
-		t.Fatal("inherited staging metadata changed the original contents")
+	newPath := filepath.Join(directory, "new.cnf")
+	_, err := Edit(execution.FileRequest{Path: newPath, Expected: mustRead(t, newPath), Content: "new"})
+	requireCode(t, err, "file_metadata_unsupported")
+	if _, err := os.Stat(newPath); !os.IsNotExist(err) {
+		t.Fatal("a staging inode's inherited ACL was published", err)
 	}
 }

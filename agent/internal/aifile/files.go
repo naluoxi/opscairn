@@ -21,7 +21,7 @@ func (e *fileError) Error() string { return e.code }
 func failure(code string) error { return &fileError{code: code} }
 
 // Edit retains the synchronous compatibility entry point. Managed execution
-// must use EditContext so a revoked or cancelled request cannot publish later.
+// must use EditContext to check cancellation before mutation.
 func Edit(request execution.FileRequest) (*execution.FileSnapshot, error) {
 	return EditContext(context.Background(), request)
 }

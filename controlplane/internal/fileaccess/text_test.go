@@ -56,9 +56,16 @@ func TestSFTPTextSaveAndPermissionBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	originalInfo, err := os.Stat(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
 	saved, err := session.SaveText(filename, first.Version, "\xef\xbb\xbf名称=second\r\n")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if after, err := os.Stat(filename); err != nil || os.SameFile(originalInfo, after) {
+		t.Fatal("SFTP save did not replace the original file", err)
 	}
 	if saved.Content != "\xef\xbb\xbf名称=second\r\n" {
 		t.Fatal("BOM/CRLF changed")
