@@ -36,6 +36,7 @@
     "test:sql-formatting": "node tests/sql-formatting.mjs",
     "test:ai-activity": "node tests/ai-activity.mjs",
     "test:ai-approval": "node tests/ai-approval.mjs",
+    "test:ai-workspace-browser": "node tests/ai-workspace-browser.mjs",
     "test:ai-chat": "node tests/ai-chat-lifecycle.mjs",
     "test:ai-file-undo": "node tests/ai-file-undo.mjs",
     "test:workspace-context": "node tests/workspace-context.mjs",

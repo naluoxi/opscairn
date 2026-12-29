@@ -30,7 +30,11 @@ export async function auditToolCodes() {
     names.add(name)
   }
   for (const legacy of aliases.keys()) names.delete(legacy)
-  assert.equal(names.size, 47)
+  const workspace = await read('aitools/workspace.go')
+  const tools = [...workspace.matchAll(/add\(\s*"(workspace_\w+)"/g)].map(match => match[1])
+  assert.equal(new Set(tools).size, 8)
+  for (const tool of tools) names.add(tool)
+  assert.equal(names.size, 55)
   assert.equal(aliases.size, 22)
   return { names, aliases }
 }

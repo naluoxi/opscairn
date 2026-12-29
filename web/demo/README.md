@@ -38,9 +38,11 @@ The site emits its demo link when `PUBLIC_OPSCAIRN_DEMO_URL` is set. It supplies
 
 ## Browser acceptance
 
-Run `corepack pnpm exec playwright install chromium` once. After `build:demo`, run `corepack pnpm run test:demo:browser` from `web/` to serve the built files and run both browser suites. This is the standalone CI entry point. With the separate website and Demo previews running, run `node tests/demo-browser.mjs` to include the bilingual homepage entry and return link. `node tests/demo-ai-browser.mjs` runs the four scenarios in both languages. The suites accept `OPSCAIRN_CHROMIUM` for a local Chrome binary and `OPSCAIRN_DEMO_TEST_SCREENSHOTS` for screenshots.
+Run `corepack pnpm exec playwright install chromium` once. After `build:demo`, run `corepack pnpm run test:demo:browser` from `web/` to serve the built files and run both browser suites. This is the standalone CI entry point. With the separate website and Demo previews running, run `node tests/demo-browser.mjs` to include the bilingual homepage entry and return link. `node tests/demo-ai-browser.mjs` runs the five scenarios in both languages. The suites accept `OPSCAIRN_CHROMIUM` for a local Chrome binary and `OPSCAIRN_DEMO_TEST_SCREENSHOTS` for screenshots.
 
 The preset AI workflows in `aiScenarios.ts` follow the current checkout's tool contracts. The worker and cache logs use the read-only file tool with simulated log mirrors. Host-file reads and restarts require the same Agent terminal grant as the Demo terminal. SQL uses the database workspace's committed data. An approved restart runs against the same in-memory container as Docker management, then checks the container state and new log entries.
+
+Choose **Create a workspace report** to try a conversation-scoped CSV export. Approve writing the sample file, inspect the read and search results, and approve attaching it to the chat. The browser simulates the fixed command without running a shell. Downloads use the exported snapshot, and neither files nor conversations leave the browser.
 
 The PR workflow `demo-verify.yml` runs the standalone browser checks for changes to frontend, fixture, API or build inputs. It also builds and inspects the product image using the regular Dockerfile. The regular frontend build checks the Rollup graph and the generated files before the Panel packages the console.
 

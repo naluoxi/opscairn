@@ -3,7 +3,8 @@ import { formatNetworkRates, isNetworkRate } from '@/networkRates'
 
 import type { AIExecutionProgress, AIToolCall, AIWebSource } from '@/apis/ai'
 import { registrationActions, registrationFields } from './registration'
-import { canonicalToolName } from './activity'
+import { canonicalToolName, isShellCommand, isShellOutput } from './activity'
+import { workspaceFailure, workspaceTransferFields } from './workspaceTools'
 import { isWebToolSource } from './webSources'
 
 export interface ToolTable {
@@ -62,11 +63,10 @@ export function toolOutcomeLabel(code: keyof typeof outcomeLabels) {
   return outcomeLabels[code]
 }
 
-const shellTools = ['execute_shell', 'get_execution_output', 'get_execution_status', 'cancel_execution']
-
 export function toolOutcomeCode(tool: AIToolCall, progress?: AIExecutionProgress) {
   const data = record(progress?.result ?? tool.result)
   const error = record(data.error)
+  if (tool.name?.startsWith('workspace_') && [error.code, error.reason_code, data.code, data.reason_code].includes('workspace_outcome_unknown')) return 'unknown' as const
   if (error.code === 'outcome_unknown' || data.code === 'outcome_unknown' || data.status === 'unknown' || progress?.status === 'unknown' || error.reason_code === 'memory_outcome_unknown')
     return 'unknown' as const
   if (data.code === 'user_denied' || error.reason_code === 'user_denied')
@@ -77,7 +77,7 @@ export function toolOutcomeCode(tool: AIToolCall, progress?: AIExecutionProgress
     return 'refused' as const
   const status = progress?.status ?? data.status ?? tool.status
   if (status === 'completed' && data.running !== true && record(data.result).outcome_known === false &&
-    shellTools.includes(canonicalToolName(tool.name)))
+    isShellOutput(canonicalToolName(tool.name)))
     return 'unknown' as const
 }
 
@@ -99,7 +99,7 @@ export function toolPresentation(
   const session = record(data.session)
   // A failed tool can also mean the command never ran. Use the original Shell
   // result or a terminal execution snapshot, including when reopening history.
-  const finishedShell = name === 'execute_shell' && data.running !== true && (
+  const finishedShell = isShellCommand(name) && data.running !== true && (
     (data.status === 'completed' || data.status === 'failed') && typeof data.execution_id === 'string' ||
     data.status === undefined && result.outcome_known === true && typeof result.exit_code === 'number'
   )
@@ -132,11 +132,14 @@ export function toolPresentation(
   field(tr('ai.toolPresentation.biao'), args.table)
   if (typeof args.minutes === 'number') field(tr('ai.toolPresentation.queryFanWei'), tr('ai.toolPresentation.jinFenZhong', { minutes: args.minutes }))
 
+  const workspaceError = name?.startsWith('workspace_') && workspaceFailure([data.code, data.reason_code, error.code, error.reason_code, result.code])
   const outcome = toolOutcomeCode(tool, progress)
   if (outcome) view.state = toolOutcomeLabel(outcome)
   if (outcome === 'unknown') {
     if (name.startsWith('memory_')) message(tr('ai.toolPresentation.checkMemory'))
-    if (name === 'personal_copy_file' || name === 'edit_file') message(tr('ai.toolPresentation.checkFile'))
+    if (['personal_copy_file', 'edit_file', 'workspace_write_file', 'workspace_edit_file', 'workspace_import', 'workspace_export'].includes(name)) message(tr('ai.toolPresentation.checkFile'))
+  } else if (workspaceError) {
+    message(workspaceError)
   } else if ([data.code, data.reason_code, error.code, error.reason_code, result.code].includes('agent_updating')) {
     message(tr('common.forms.agentUpdating'))
   } else {
@@ -196,37 +199,55 @@ export function toolPresentation(
     }
   }
 
-  if (shellTools.includes(name)) {
+  if (isShellOutput(name)) {
     if (outcome !== 'unknown' && result.outcome_known === true && typeof result.exit_code === 'number')
       field(tr('ai.toolPresentation.tuiChuMa'), result.exit_code)
   }
 
-  if (name === 'personal_copy_list') {
-    field(tr('ai.toolPresentation.directory'), args.path)
+  if (name === 'personal_copy_list' || name === 'workspace_list') {
+    field(tr('ai.toolPresentation.directory'), args.path ?? data.path)
     if (Array.isArray(data.entries)) {
       view.tables.push({ columns: [tr('ai.toolPresentation.name'), tr('ai.toolPresentation.type')], rows: data.entries.map(item => {
         const entry = record(item)
-        return [String(entry.name ?? ''), entry.directory ? tr('ai.toolPresentation.directory') : tr('ai.toolPresentation.file')]
+        return [String(entry.name ?? ''), entry.symlink ? tr('ai.workspaceTools.link') : entry.directory ? tr('ai.toolPresentation.directory') : tr('ai.toolPresentation.file')]
       }) })
       if (data.next_offset !== undefined || data.truncated === true) message(tr('ai.toolPresentation.jinXianShiBuFenDirectoryXiang'))
     }
   }
-  if (name === 'personal_copy_file' && outcome !== 'unknown') {
+  if (name === 'workspace_search') {
+    field(tr('ai.toolPresentation.directory'), args.path ?? data.path)
+    field(tr('ai.toolPresentation.search'), args.query)
+    if (Array.isArray(data.matches)) {
+      view.tables.push({
+        columns: [tr('ai.toolPresentation.file'), tr('ai.workspaceTools.line'), tr('ai.toolPresentation.fileContent')],
+        rows: data.matches.map(record).map(item => [cell(item.path), cell(item.line), cell(item.text)]),
+      })
+    }
+    if (data.truncated === true) message(tr('ai.toolPresentation.haiYouGengDuoResult'))
+  }
+  if (name === 'workspace_import' || name === 'workspace_export')
+    view.fields.push(...workspaceTransferFields(name, args))
+  if (['personal_copy_file', 'workspace_import', 'workspace_export'].includes(name) && outcome !== 'unknown') {
     if (typeof data.bytes === 'number' && !data.code) field(tr('ai.toolPresentation.copied'), tr('ai.toolPresentation.ziJie', { bytes: data.bytes }))
     message(result.message)
   }
-  if (name === 'read_file' || name === 'edit_file') {
+  if (['read_file', 'edit_file', 'workspace_read_file', 'workspace_write_file', 'workspace_edit_file'].includes(name)) {
     if (!omitFilePath) field(tr('ai.toolPresentation.file'), data.path ?? args.path)
-    if (name === 'read_file') {
+    if (name === 'read_file' || name === 'workspace_read_file') {
+      if (name === 'workspace_read_file' && (args.start_line || args.end_line))
+        field(tr('ai.workspaceTools.line'), `${args.start_line ?? 1}–${args.end_line ?? data.total_lines ?? ''}`)
       if (data.code === 'file_size_limit') message(tr('ai.toolPresentation.fileChaoGuoDanCiReadXiaoShangXian'))
       if (data.exists === false) field(tr('ai.toolPresentation.fileStatus'), tr('ai.toolPresentation.buCunZai'))
-      else if (data.exists === true && typeof data.content === 'string') {
+      else if ((data.exists === true || name === 'workspace_read_file') && typeof data.content === 'string') {
         if (data.content) view.code = { label: tr('ai.toolPresentation.fileContent'), text: data.content }
         else message(tr('ai.toolPresentation.fileWeiKong'))
       }
+      if (data.truncated === true) message(tr('ai.toolPresentation.haiYouGengDuoResult'))
     } else if (outcome !== 'unknown') {
+      if (name === 'workspace_write_file' && typeof args.content === 'string' && args.content)
+        view.code = { label: tr('ai.toolPresentation.fileContent'), text: args.content }
       if (typeof data.bytes === 'number') field(tr('ai.toolPresentation.fileDaXiao'), tr('ai.toolPresentation.ziJie', { bytes: data.bytes }))
-      if (args.replace_all === true && typeof data.replacements === 'number')
+      if ((args.replace_all === true || name === 'workspace_edit_file') && typeof data.replacements === 'number')
         field(tr('ai.toolPresentation.tiHuanCiShu'), tr('ai.toolPresentation.chu', { replacements: data.replacements }))
       if (data.changed === true) field(tr('ai.toolPresentation.editResult'), tr('ai.toolPresentation.yiUpdate'))
       else if (data.changed === false) field(tr('ai.toolPresentation.editResult'), tr('ai.toolPresentation.contentWeiBianHua'))
@@ -427,7 +448,8 @@ export function toolPresentation(
   if (data.read_only === true) field(tr('ai.toolPresentation.fangWenFangShi'), tr('ai.toolPresentation.zhiDu'))
   else if (data.read_only === false) field(tr('ai.toolPresentation.fangWenFangShi'), tr('ai.toolPresentation.duXie'))
   if (data.isolated === true) field(tr('ai.toolPresentation.queryConnection'), tr('ai.toolPresentation.duLiConnection'))
-  if (typeof session.state === 'string' && data.transaction_state === undefined) {
+  // A workspace command ends its one-shot process, while the workspace stays available.
+  if (session.transport !== 'workspace' && typeof session.state === 'string' && data.transaction_state === undefined) {
     const states: Record<string, string> = { opening: tr('ai.toolPresentation.ongoingJianLi'), active: tr('ai.toolPresentation.yiJianLi'), closed: tr('ai.toolPresentation.yiGuanBi'), lost: tr('ai.toolPresentation.connectionYiDuanKai') }
     field(tr('ai.toolPresentation.sessionStatus'), states[session.state])
   }

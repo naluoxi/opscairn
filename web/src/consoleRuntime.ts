@@ -24,3 +24,7 @@ export const openConsoleContextInNewTab: boolean = true
 export function openConsoleContext(_router: Router, path: string) {
   window.open(path, '_blank', 'noopener')
 }
+
+export function workspaceDownloadURL(conversation: string, file: string) {
+  return `/api/ai/conversations/${encodeURIComponent(conversation)}/workspace-files/${encodeURIComponent(file)}`
+}

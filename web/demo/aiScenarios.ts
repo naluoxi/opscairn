@@ -36,6 +36,7 @@ export type ScenarioActions = {
   say: (text: string) => Promise<void>
   read: <T>(name: ReadTool, args: Record<string, unknown>, result: () => T) => Promise<T>
   newID: () => string
+  report: () => Promise<void>
   restart: (proposal: RestartProposal) => Promise<'completed' | 'denied' | 'expired' | 'changed' | 'access_unavailable'>
 }
 
@@ -462,6 +463,7 @@ WHERE order_date BETWEEN '${start}'
 export async function runScenario(turn: AITurn, actions: ScenarioActions) {
   const target = targetInTurn(turn)
   const prompt = turn.input.toLowerCase()
+  if (/workspace/.test(prompt) && /csv/.test(prompt)) return actions.report()
   const readOnly = /(?:do not|don't|without)\s+restart|(?:不要|不用|别|无需)重启/.test(prompt)
   const restart = !readOnly && /restart|重启/.test(prompt) && /worker|container|docker|容器|报表/.test(prompt)
   const docker = /docker|container|worker|容器/.test(prompt)

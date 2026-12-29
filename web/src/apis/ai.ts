@@ -315,6 +315,9 @@ export interface ExecutionApproval {
     sql?: string
     transport?: string
     path?: string
+    space_path?: string
+    attachment_id?: string
+    background?: boolean
     host_id?: string
     personal_source?: { version: string; origin_host?: string; origin_name?: string }
     personal_copy?: {

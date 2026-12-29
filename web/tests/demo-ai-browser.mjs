@@ -1,6 +1,6 @@
 // Serve the built demo for this acceptance suite. No mock is installed by the test.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const { chromium } = await import(process.env.OPSCAIRN_PLAYWRIGHT_MODULE ?? 'playwright')
@@ -219,6 +219,28 @@ async function verifyScenarios(locale, labels) {
     }
     console.log(locale, 'sales', report.tools.length, report.elapsed.toFixed(1) + 's')
 
+    await navigate(page, '/ai/new')
+    const workspace = await launch(page, labels, labels.workspace)
+    const approvals = page.locator('.pending-decisions')
+    await approvals.getByText(/wc -l book-sales.csv/).waitFor()
+    await button(approvals, labels.allow).click()
+    await approvals.getByText(labels.attachment, { exact: true }).waitFor()
+    assert.equal(await page.locator('a[download="book-sales.csv"]').count(), 0)
+    await button(approvals, labels.allow).click()
+    const summary = await completed(page, labels, workspace, [
+      'workspace_list', 'workspace_execute_shell', 'workspace_read_file', 'workspace_search', 'workspace_export',
+    ])
+    assert.equal(summary.tools[1].result.result.exit_code, 0)
+    assert.equal(summary.tools[3].result.matches[0].line, 2)
+    const link = workspace.turn.locator('a[download="book-sales.csv"]')
+    const [file] = await Promise.all([page.waitForEvent('download'), link.click()])
+    assert.equal(file.suggestedFilename(), 'book-sales.csv')
+    assert.equal(await readFile(await file.path(), 'utf8'), summary.tools[2].result.content)
+    assert.match(await (await toolDetails(workspace, 3)).innerText(), /fiction,32/)
+    await link.scrollIntoViewIfNeeded()
+    await shot(page, locale, 'workspace')
+    console.log(locale, 'workspace', summary.tools.length, summary.elapsed.toFixed(1) + 's')
+
     const initialWorker = await worker(page)
     await navigate(page, '/ai/new')
     await page.locator('.composer textarea').fill(labels.otherRequest)
@@ -288,6 +310,7 @@ try {
   const outcomes = await Promise.allSettled([
     verifyScenarios('en-US', {
       send: 'Send message', host: 'Check host resources', diagnose: 'Diagnose the report worker',
+      workspace: 'Create a workspace report', attachment: 'Chat attachment',
       sales: 'Compare report and orders', restart: 'Request a container restart', allow: 'Allow once',
       deny: 'Deny', declined: /You declined/, healthy: 'Healthy', reset: 'Reset demo data',
       otherRequest: 'Restart the report-cache container.',
@@ -296,6 +319,7 @@ try {
     }),
     verifyScenarios('zh-CN', {
       send: '发送消息', host: '查看主机资源', diagnose: '排查报表容器',
+      workspace: '生成 Workspace 报表', attachment: '会话附件',
       sales: '核对报表与订单', restart: '申请重启容器', allow: '允许一次',
       deny: '拒绝', declined: /你拒绝了/, healthy: '健康', reset: '重置演示数据',
       otherRequest: '请重启 report-cache 容器。',

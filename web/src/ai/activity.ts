@@ -1,5 +1,6 @@
 import { tr, type MessageKey } from '@/i18n'
 import { registrationActions } from './registration'
+import { workspaceActions } from './workspaceTools'
 
 import type { AIExecutionProgress, AISegment, AIToolCall, AITurn } from '@/apis/ai'
 
@@ -43,8 +44,9 @@ export function canonicalToolName(name: string): string {
   return Object.prototype.hasOwnProperty.call(toolNames, name) ? toolNames[name]! : name
 }
 
-const toolActions: Record<string, [label: MessageKey, icon: string]> = {
+const toolActions: Record<string, [label: MessageKey, icon: string, completed?: MessageKey]> = {
   ...registrationActions,
+  ...workspaceActions,
   web_search: ['ai.aiActivity.searchWangYe', 'globe'],
   web_fetch: ['ai.aiActivity.readWangYe', 'globe'],
   list_execution_targets: ['ai.aiActivity.queryExecuteConnection', 'server'],
@@ -87,6 +89,14 @@ export function toolAction(canonicalName: string) {
   return Object.prototype.hasOwnProperty.call(toolActions, canonicalName) ? toolActions[canonicalName] : undefined
 }
 
+export function isShellCommand(name: string) {
+  return name === 'execute_shell' || name === 'workspace_execute_shell'
+}
+
+export function isShellOutput(name: string) {
+  return isShellCommand(name) || ['get_execution_output', 'get_execution_status', 'cancel_execution'].includes(name)
+}
+
 const toolStates: Record<string, string> = {
   get running() { return tr('ai.activity.processing') },
   get completed() { return tr('ai.activity.completed') },
@@ -116,7 +126,7 @@ export function toolStateCode(tool: AIToolCall, progress?: AIExecutionProgress):
       if (result.status === 'unknown') return 'unknown'
       if (progress?.status === 'running' || result.running === true || result.status === 'running') {
         if (result.cancel_requested === true) return 'stopping'
-        if (canonicalToolName(tool.name) !== 'execute_shell') return 'stillRunning'
+        if (!isShellCommand(canonicalToolName(tool.name))) return 'stillRunning'
         return tool.status === 'running' ? 'executing' : 'background'
       }
       if (typeof result.status === 'string' && Object.prototype.hasOwnProperty.call(toolStates, result.status)) return result.status
@@ -325,11 +335,13 @@ export function toolSummary(
   }
   const description = typeof args.description === 'string' ? args.description.trim() : ''
   if (description) parts.push(description)
-  else if (name === 'execute_shell' && typeof args.command === 'string')
+  else if (isShellCommand(name) && typeof args.command === 'string')
     parts.push(args.command)
   else if ((name === 'execute_sql' || name === 'query_sql') && typeof args.sql === 'string')
     parts.push(args.sql)
-  else if ((name === 'read_file' || name === 'edit_file') && typeof args.path === 'string')
+  else if (name === 'workspace_search' && typeof args.query === 'string')
+    parts.push(args.query)
+  else if ((name === 'read_file' || name === 'edit_file' || name?.startsWith('workspace_')) && typeof args.path === 'string')
     parts.push(args.path)
   else if (name?.startsWith('memory_')) {
     const kinds: Record<string, string> = { machine: tr('ai.activity.machineMemory'), personal: tr('ai.activity.personalMemory'), environment: tr('ai.activity.environmentMemory') }

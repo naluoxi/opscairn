@@ -2,6 +2,8 @@ import { defineAsyncComponent } from 'vue'
 import type { Router } from 'vue-router'
 import type { RouteAvailability } from '../src/consoleRuntime'
 
+export { workspaceDownloadURL } from './ai'
+
 export const showStandardHeaderActions = false
 export const showTerminalFiles = false
 export const showAIImageAttachments = false

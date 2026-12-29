@@ -53,6 +53,13 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./views/AIModelsView.vue'),
   },
   {
+    name: 'ai-workspace-settings',
+    path: 'ai-workspace',
+    titleKey: 'settings.aiWorkspace.title',
+    requiresAdmin: true,
+    load: () => import('./components/AIWorkspaceSettings.vue'),
+  },
+  {
     name: 'ssh-server',
     path: 'ssh-server',
     titleKey: 'settings.sshGateway.server',

@@ -44,6 +44,10 @@ try {
   assert.equal(progressForTool(tool, snapshots), first)
   assert.equal(executionOutput(tool, snapshots), '资产 <script>alert(1)</script>\n[stderr]\n警告 & 注意')
   assert.equal(toolState(tool, first), '执行中')
+  const workspaceTool = { ...tool, name: 'workspace_execute_shell' }
+  assert.equal(toolState(workspaceTool, first), '执行中')
+  assert.equal(toolState({ ...workspaceTool, status: 'completed' }, first), '已转入后台')
+  assert.equal(executionOutput(workspaceTool, snapshots), executionOutput(tool, snapshots))
   assert.equal(toolState({ ...tool, status: 'completed' }, first), '已转入后台')
   assert.equal(toolState({ ...tool, name: 'execution_get_output', status: 'completed' }, first), '仍在运行')
 

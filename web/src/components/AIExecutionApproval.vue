@@ -5,6 +5,8 @@ import AIPersonalFilePicker from './AIPersonalFilePicker.vue'
 import type { ExecutionApproval, PersonalSelection } from '@/apis/ai'
 import { registrationActions, registrationFields } from '@/ai/registration'
 import { automaticReviewPending, humanDecisionPending } from '@/ai/approval'
+import { isShellCommand } from '@/ai/activity'
+import { workspaceActions, workspaceTransferFields } from '@/ai/workspaceTools'
 import AppIcon from './AppIcon.vue'
 import AIFileDiff from './AIFileDiff.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -34,9 +36,22 @@ const labels: Record<string, string> = {
   get close_execution_session() { return tr('ai.aiExecutionApproval.guanBiExecuteSession') },
   get get_execution_status() { return tr('ai.aiExecutionApproval.queryExecuteStatus') },
 }
+const workspaceAction = computed(() => {
+  const { action, request } = props.operation
+  if (!Object.prototype.hasOwnProperty.call(workspaceActions, action)) return
+  const label = tr(workspaceActions[action]![0])
+  return request.background ? [label, tr('ai.workspaceTools.background')].join(' · ') : label
+})
+const transfer = computed(() => workspaceTransferFields(props.operation.action, props.operation.request))
+const diff = computed(() => {
+  const { action, file_diff, request } = props.operation
+  if (file_diff) return file_diff
+  if (action === 'workspace_edit_file' && request.path && request.old_string)
+    return { path: request.path, before: request.old_string, after: request.new_string ?? '' }
+})
 const description = computed(() =>
   props.operation.request.description?.trim() ||
-  labels[props.operation.action] || props.operation.action,
+  workspaceAction.value || labels[props.operation.action] || props.operation.action,
 )
 const reason = computed(() => props.operation.request.reason?.trim())
 const registration = computed(() => props.operation.request.registration)
@@ -54,6 +69,14 @@ function decide(approve: boolean) {
   else emit('decide', props.operation, approve)
 }
 const requestFields = computed(() => {
+  if (transfer.value.length) {
+    const source = props.operation.request.personal_source
+    if (!source?.origin_host) return transfer.value
+    return [{
+      label: tr('ai.aiExecutionApproval.laiYuanAsset'),
+      value: [source.origin_name, source.origin_host].filter(Boolean).join(' · '),
+    }, ...transfer.value]
+  }
   if (registration.value) return registrationFields(registration.value)
   const copy = props.operation.request.personal_copy
   if (copy) {
@@ -63,7 +86,7 @@ const requestFields = computed(() => {
     const outgoing = copy.direction === 'space_to_asset'
     return [{ label: tr('ai.aiExecutionApproval.yuanFile'), value: outgoing ? space : asset }, { label: tr('ai.aiExecutionApproval.muBiaoFile'), value: outgoing ? asset : space }]
   }
-  return props.operation.request.path && !props.operation.file_diff
+  return props.operation.request.path && !diff.value
     ? [{ label: tr('ai.aiExecutionApproval.file'), value: props.operation.request.path }] : []
 })
 const copyFields = computed(() => {
@@ -99,7 +122,7 @@ const prompt = computed(() => {
   if (registration.value && Object.prototype.hasOwnProperty.call(registrationActions, props.operation.action))
     return tr(registrationActions[props.operation.action]![0])
   if (reason.value) return reason.value
-  if (props.operation.action === 'execute_shell')
+  if (isShellCommand(props.operation.action))
     return tr('ai.aiExecutionApproval.keYiRangWoYunXingMingLingMa')
   if (props.operation.request.transport === 'database' || props.operation.request.sql)
     return tr('ai.aiExecutionApproval.keYiRangWoExecuteZheDatabaseActionMa')
@@ -107,13 +130,14 @@ const prompt = computed(() => {
     return tr('ai.aiExecutionApproval.keYiRangWoExecuteZheFileActionMa')
   return tr('ai.aiExecutionApproval.keYiRangWoExecuteZheXiangActionMa')
 })
-const code = computed(() => props.operation.request.command || props.operation.request.sql)
+const code = computed(() => props.operation.request.command || props.operation.request.sql ||
+  (props.operation.action === 'workspace_write_file' ? props.operation.request.content : undefined))
 const filePath = computed(() => props.operation.file_diff?.path || props.operation.request.path)
-const targetName = computed(() => props.operation.target || props.operation.request.host_id || props.operation.connection_name)
+const targetName = computed(() => workspaceAction.value || props.operation.target || props.operation.request.host_id || props.operation.connection_name)
 const connectionName = computed(() => props.operation.connection_name !== targetName.value ? props.operation.connection_name : '')
 const requestCwd = computed(() => {
   const { action, request } = props.operation
-  if (action === 'execute_shell' || action === 'open_execution_session' || (filePath.value && !filePath.value.startsWith('/')))
+  if (isShellCommand(action) || action === 'open_execution_session' || (filePath.value && !filePath.value.startsWith('/')))
     return request.cwd
 })
 const requestDescription = computed(() => {
@@ -253,7 +277,8 @@ const state = computed(() => {
           {{ tr('ai.private.title') }} · {{ operation.request.input_purpose }}
         </p>
         <p v-if="requestCwd" class="request-cwd">{{ tr('ai.aiExecutionApproval.gongZuoDirectory') }} <bdi>{{ requestCwd }}</bdi></p>
-        <p v-if="filePath && !operation.file_diff && !operation.request.personal_copy" class="request-path"><bdi>{{ filePath }}</bdi></p>
+        <p v-if="filePath && !diff && !operation.request.personal_copy && !transfer.length" class="request-path"><bdi>{{ filePath }}</bdi></p>
+        <p v-if="operation.action === 'workspace_write_file' && !code" class="request-description">{{ tr('ai.toolPresentation.fileWeiKong') }}</p>
         <pre v-if="code" ref="preview" class="command-preview" :class="{ expanded: codeExpanded }">{{ code }}</pre>
         <button v-if="longCode" type="button" class="review-expand" :aria-expanded="codeExpanded"
           @click="codeExpanded = !codeExpanded">{{ codeExpanded ? tr('ai.aiExecutionApproval.shouQi') : tr('ai.aiExecutionApproval.zhanKai') }}</button>
@@ -271,7 +296,7 @@ const state = computed(() => {
       </div>
       <p v-if="!manual && !embedded && reason" class="execution-reason">{{ tr('ai.aiExecutionApproval.yuanYin', { reason }) }}</p>
       <pre v-if="!manual && !embedded && code">{{ code }}</pre>
-      <dl v-if="requestFields.length && ((!embedded && !manual) || operation.request.personal_copy || registration)" class="execution-parameters">
+      <dl v-if="requestFields.length && ((!embedded && !manual) || operation.request.personal_copy || registration || (manual && transfer.length))" class="execution-parameters">
         <template v-for="field in requestFields" :key="field.label">
           <dt>{{ field.label }}</dt>
           <dd><bdi>{{ field.value }}</bdi></dd>
@@ -286,7 +311,7 @@ const state = computed(() => {
             :disabled="busy" required maxlength="8192" @input="hasPassword = !!password?.value" />
         </span>
       </label>
-      <AIFileDiff v-if="operation.file_diff" :diff="operation.file_diff" />
+      <AIFileDiff v-if="diff" :diff="diff" />
       <template v-if="manual && (reviewStatus || operation.mandatory)">
         <p v-if="decisionNote" class="request-review-reason" role="status">{{ brief(decisionNote) }}</p>
         <details v-if="review && (reviewStatus === 'approved' || reviewStatus === 'ask')" class="request-review-details">

@@ -92,6 +92,36 @@ try {
     segment, active, pendingToolIds, phase,
     resourceNames: names, executionProgress: {}, toolApprovals, conversationId: 'conversation-1',
   }))
+  const { turnWorkspaceFiles } = await server.ssrLoadModule('/src/ai/workspaceTools.ts')
+  const workspaceShell = {
+    id: 'workspace', name: 'workspace_execute_shell', arguments: { command: 'pwd' }, status: 'completed',
+    result: { execution_id: '1', session: { transport: 'workspace', state: 'closed' }, status: 'completed', result: { stdout: '/workspace', stderr: 'warning', exit_code: 0, outcome_known: true } },
+  }
+  const shell = await renderActivity(true, [], { type: 'tool', tools: [workspaceShell] })
+  assert.match(shell, /Workspace.*pwd.*退出码.*0.*class="execution-output".*\/workspace.*stderr.*warning/s)
+  assert.doesNotMatch(shell, /验收主机|会话状态|已关闭/)
+  assert.equal(toolPresentation({ ...workspaceShell, result: { code: 'workspace_resource_limit' } }, {}).messages[0], '节点 CPU 或内存不足。')
+  assert.equal(toolPresentation({ ...workspaceShell, result: { code: 'workspace_outcome_unknown' } }, {}).state, '未知')
+  const search = toolPresentation({ name: 'workspace_search', arguments: { query: 'test' },
+    result: { matches: [{ path: 'a.txt', line: 2, text: 'test' }] } }, {})
+  assert.deepEqual(search.tables[0].rows, [['a.txt', '2', 'test']])
+  const exported = {
+    id: 'file', name: 'workspace_export', arguments: { path: 'a.csv' }, status: 'completed',
+    result: { attachment: { name: 'a.csv', id: '19', url: 'https://example.invalid' } },
+  }
+  assert.equal(toolPresentation({ ...exported, result: { error: { reason_code: 'no_space' } } }, {}).messages[0], '个人空间或存储卷容量不足。')
+  const invalid = [
+    { ...exported, name: 'workspace_read_file' }, { ...exported, status: 'failed' },
+    { ...exported, result: { attachment: { name: 'a.csv', id: '../other' } } },
+    { ...exported, arguments: { path: 'a.csv', space_path: '/a.csv' } },
+    { ...exported, result: {}, arguments: exported.result },
+  ]
+  assert.deepEqual(turnWorkspaceFiles({ tools: invalid }), [])
+  const link = await renderToString(createSSRApp(TurnContent, {
+    turn: { tools: [exported], status: 'completed' }, conversationId: '23', executionProgress: {}, resourceNames: {},
+  }))
+  assert.match(link, /href="\/api\/ai\/conversations\/23\/workspace-files\/19" download="a.csv"/)
+  assert.doesNotMatch(link, /example.invalid/)
   const activity = await renderActivity(true, [{ ...operation, decision: 'allowed', status: 'completed' }])
   for (const value of ['已读取文件', '已修改文件', '已运行命令', '生成并交付凭据', 'diff-editor']) assert.ok(activity.includes(value))
   assert.match(activity, /href="\/api\/ai\/conversations\/conversation-1\/execution\/credentials\/artifact-1\/download" download/)
@@ -161,6 +191,9 @@ try {
   assert.doesNotMatch(finished, /ai-activity-shimmer|Deciding on session use/)
   const { applyAccountLocale } = await server.ssrLoadModule('/src/i18n/index.ts')
   applyAccountLocale('en-US')
+  const english = await renderActivity(true, [], { type: 'tool', tools: [workspaceShell] })
+  assert.match(english, /Ran command in workspace/)
+  assert.doesNotMatch(english, /workspace completed|Session status/)
   const successes = [read, { ...read, id: 'second-read' }, privateShell]
   const failedRead = { ...read, id: 'failed-read', status: 'failed', result: undefined }
   assert.match(await renderActivity(false, [], { type: 'tool', tools: successes }), />Read file completed 2 times, Ran command</)

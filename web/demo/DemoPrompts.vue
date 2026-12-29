@@ -21,7 +21,11 @@ const scenarios = computed(() => {
     label: copy('Request a container restart', '申请重启容器'),
     prompt: copy('Ask me to approve restarting the sales-report-worker container.', '请先征求我的同意，再重启 sales-report-worker 容器。'),
   }
-  return props.embedded ? [checkSales, checkDocker, restart, checkHost] : [checkHost, checkDocker, checkSales, restart]
+  const workspace = {
+    label: copy('Create a workspace report', '生成 Workspace 报表'),
+    prompt: copy('Generate a sample CSV of book sales in AI Workspace, check it, and attach it here.', '在 AI Workspace 生成一份图书销量示例 CSV，核对后作为附件发给我。'),
+  }
+  return props.embedded ? [checkSales, checkDocker, restart, checkHost, workspace] : [checkHost, checkDocker, checkSales, restart, workspace]
 })
 </script>
 
