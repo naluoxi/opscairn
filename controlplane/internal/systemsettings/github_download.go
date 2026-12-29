@@ -55,6 +55,12 @@ func (s *Service) gitHubDownloadConfig(ctx context.Context) (string, outboundpro
 	return entry.GHProxy, proxy, version, err
 }
 
+// GitHubAPIProxy reuses only the network proxy. GHProxy serves download URLs.
+func (s *Service) GitHubAPIProxy(ctx context.Context) (outboundproxy.Config, error) {
+	_, proxy, _, err := s.gitHubDownloadConfig(ctx)
+	return proxy, err
+}
+
 func (s *Service) GitHubDownload(ctx context.Context, actor *auth.User) (GitHubDownloadView, error) {
 	if err := s.CheckAdmin(ctx, actor); err != nil {
 		return GitHubDownloadView{}, err

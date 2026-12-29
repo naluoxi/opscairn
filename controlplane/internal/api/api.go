@@ -31,6 +31,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
+	"github.com/naluoxi/opscairn/controlplane/internal/panelrelease"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/sshgate"
@@ -39,6 +40,7 @@ import (
 
 // Server 是 HTTP API 处理器集合。
 type Server struct {
+	releases        *panelrelease.Cache
 	sshGateway      *sshgate.Service
 	oauth           *oauth.Service
 	mcp             http.Handler
@@ -126,6 +128,18 @@ func (s *Server) WithPersonalSpace(service *personalspace.Service) *Server {
 	return s
 }
 
+func (s *Server) WithPanelReleases(releases *panelrelease.Cache) *Server {
+	s.releases = releases
+	return s
+}
+
+func (s *Server) handleAbout(c *gin.Context) {
+	actor := actorFrom(c)
+	admin := actor != nil && actor.ID > 0 && actor.Enabled && actor.Role == "admin"
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, s.releases.About(agentapi.ServerVersion(), admin))
+}
+
 // Register 把各处理器挂到 gin 引擎。
 func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 	// Gin trusts all peers by default. Apply the Panel's allowlist before registering auth routes.
@@ -153,6 +167,7 @@ func (s *Server) Register(r *gin.Engine, trustedProxies ...string) error {
 		}
 	}
 	s.registerPublicMonitor(api, authed)
+	authed.GET("/about", s.handleAbout)
 	authed.GET("/hosts", s.handleHosts)
 	authed.GET("/ws/terminal", s.handleTerminalWS)
 	authed.GET("/ws/vnc/:host_id/:connection_id", sameOriginMutation(), s.handleVNCWS)

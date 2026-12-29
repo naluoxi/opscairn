@@ -4,16 +4,19 @@ import horizontalLight from '@/assets/brand/opscairn-b/svg/light/opscairn-horizo
 import horizontalDark from '@/assets/brand/opscairn-b/svg/dark/opscairn-horizontal.svg'
 import compactLight from '@/assets/brand/opscairn-b/svg/light/opscairn-horizontal-compact.svg'
 import compactDark from '@/assets/brand/opscairn-b/svg/dark/opscairn-horizontal-compact.svg'
+import stackedLight from '@/assets/brand/opscairn-b/svg/light/opscairn-stacked-compact.svg'
+import stackedDark from '@/assets/brand/opscairn-b/svg/dark/opscairn-stacked-compact.svg'
 import iconLight from '@/assets/brand/opscairn-b/svg/light/opscairn-icon.svg'
 import iconDark from '@/assets/brand/opscairn-b/svg/dark/opscairn-icon.svg'
 
 const props = withDefaults(defineProps<{
-  variant?: 'horizontal' | 'compact' | 'icon'
+  variant?: 'horizontal' | 'compact' | 'stacked' | 'icon'
 }>(), { variant: 'compact' })
 
 const variants = {
   horizontal: { light: horizontalLight, dark: horizontalDark, width: 760, height: 220 },
   compact: { light: compactLight, dark: compactDark, width: 680, height: 160 },
+  stacked: { light: stackedLight, dark: stackedDark, width: 480, height: 340 },
   icon: { light: iconLight, dark: iconDark, width: 256, height: 256 },
 }
 const artwork = computed(() => variants[props.variant])

@@ -52,6 +52,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/monitoralerts"
 	"github.com/naluoxi/opscairn/controlplane/internal/oauth"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
+	"github.com/naluoxi/opscairn/controlplane/internal/panelrelease"
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/registration"
@@ -224,6 +225,9 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		}
 	}
 	settings := systemsettings.New(db, authSvc).WithVault(vault).WithPersonalSpaceDefault(cfg.PersonalSpace.DefaultCapacityBytes)
+	var releases panelrelease.Cache
+	apiServer.WithPanelReleases(&releases)
+	go releases.Run(retentionCtx, settings.GitHubAPIProxy)
 	installer, err := agentinstall.New(cfg.Enrollment, settings.OpenGitHubAsset)
 	if err != nil {
 		return err

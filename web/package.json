@@ -16,6 +16,7 @@
     "test:router": "node tests/router.mjs",
     "test:page-motion-browser": "node tests/page-motion-browser.mjs",
     "test:dialogs": "node tests/dialogs.mjs",
+    "test:about-browser": "node tests/about-browser.mjs",
     "test:audit": "node tests/audit-presentation.mjs",
     "test:audit-browser": "node tests/audit-browser.mjs",
     "test:alerts": "node tests/alerts.mjs",
