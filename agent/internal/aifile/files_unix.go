@@ -259,6 +259,10 @@ func EditContext(ctx context.Context, request execution.FileRequest) (*execution
 	file := os.NewFile(uintptr(fd), temporary)
 	defer file.Close()
 	defer unix.Unlinkat(int(directory.file.Fd()), temporary, 0)
+	// Check inheritance before writing data or changing a mode that can clear ACLs.
+	if err := supportedStagedMetadata(fd); err != nil {
+		return nil, err
+	}
 	if err := unix.Fchown(fd, int(current.UID), int(current.GID)); err != nil {
 		return nil, failure("file_write_failed")
 	}

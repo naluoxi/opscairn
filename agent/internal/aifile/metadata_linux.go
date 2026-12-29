@@ -1,15 +1,13 @@
 package aifile
 
-import "golang.org/x/sys/unix"
+import "github.com/naluoxi/opscairn/agent/internal/filemeta"
 
-// POSIX ACLs, SELinux labels and file capabilities are exposed as xattrs on
-// Linux. This phase refuses them instead of silently dropping or copying them.
 func supportedEditMetadata(fd int) error {
-	size, err := unix.Flistxattr(fd, nil)
+	extended, err := filemeta.HasExtended(fd)
 	if err != nil {
 		return failure("file_metadata_unverified")
 	}
-	if size != 0 {
+	if extended {
 		return failure("file_metadata_unsupported")
 	}
 	return nil

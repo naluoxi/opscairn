@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/naluoxi/opscairn/agent/internal/filemeta"
 	"github.com/naluoxi/opscairn/proto/filemanagement"
 	"golang.org/x/sys/unix"
 )
@@ -141,11 +142,11 @@ func (m *Manager) Handle(ctx context.Context, request filemanagement.Request) (f
 }
 
 func plainMetadata(fd int) error {
-	count, err := unix.Flistxattr(fd, nil)
+	extended, err := filemeta.HasExtended(fd)
 	if err != nil {
 		return err
 	}
-	if count != 0 {
+	if extended {
 		return errMetadata
 	}
 	return nil
