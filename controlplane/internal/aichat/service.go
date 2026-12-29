@@ -728,7 +728,7 @@ func (s *Service) Delete(ctx context.Context, actor *auth.User, conversation idg
 	}
 	var running bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ai_turns WHERE conversation_id=$1 AND status='running')
-OR EXISTS (SELECT 1 FROM execution_operations WHERE conversation_id=$1 AND action='execute_shell' AND status='running')
+OR EXISTS (SELECT 1 FROM execution_operations WHERE conversation_id=$1 AND action IN ('execute_shell','workspace_execute_shell') AND status='running')
 OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND status IN ('waiting','pending'))`, conversation).Scan(&running); err != nil {
 		return err
 	}
@@ -1291,7 +1291,7 @@ func (s *Service) Stop(ctx context.Context, actor *auth.User, conversation idgen
 	// whose completion callback has been selected but has not reached the DB.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ai_execution_notifications(execution_id,conversation_id,user_id,status)
 SELECT id,conversation_id,user_id,'cancelled' FROM execution_operations
-WHERE conversation_id=$1 AND user_id=$2 AND action='execute_shell'
+WHERE conversation_id=$1 AND user_id=$2 AND action IN ('execute_shell','workspace_execute_shell')
 ON CONFLICT(execution_id) DO UPDATE SET status='cancelled'
 WHERE ai_execution_notifications.status IN ('waiting','pending')`, conversation, actor.ID); err != nil {
 		return err

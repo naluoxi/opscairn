@@ -9,10 +9,13 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
+	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
+	"github.com/naluoxi/opscairn/proto/workspace"
 )
 
 var (
@@ -138,6 +141,13 @@ func (m *AuthorityManager) ServerTLSConfig(ctx context.Context, sans []string) (
 			checkCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			var active bool
+			leaf := state.PeerCertificates[0]
+			if strings.HasPrefix(leaf.Subject.CommonName, workspace.IdentityPrefix) {
+				if err := m.db.QueryRowContext(checkCtx, "SELECT EXISTS(SELECT 1 FROM ai_workspace_node WHERE identity=$1 AND key_hash=$2)", leaf.Subject.CommonName, secrets.Hash(string(leaf.RawSubjectPublicKeyInfo))).Scan(&active); err != nil || !active {
+					return ErrRenewalIdentity
+				}
+				return nil
+			}
 			if err := m.db.QueryRowContext(checkCtx, `SELECT EXISTS(SELECT 1 FROM agents WHERE id=$1 AND revoked_at IS NULL)`,
 				state.PeerCertificates[0].Subject.CommonName).Scan(&active); err != nil || !active {
 				return ErrRenewalIdentity

@@ -32,7 +32,7 @@ func decodeExecution(raw json.RawMessage) (ExecutionRequest, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || request.Registration != nil {
+	if decoder.Decode(&request) != nil || request.Registration != nil || request.WorkspaceArguments != nil {
 		return request, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	if decoder.Decode(new(any)) != io.EOF {
@@ -165,6 +165,9 @@ func (s *ExecutionService) lockSessionFor(owner executionOwner, id idgen.ID) (*m
 }
 
 func executionRisk(mode Mode, action string, request ExecutionRequest, binding executionBinding) Risk {
+	if IsWorkspaceTool(action) {
+		return workspaceRisk(action, mode, request, binding)
+	}
 	if action == "personal_copy_file" {
 		if request.PersonalCopy == nil {
 			return Risk{Denied: true, Code: "invalid_copy_proposal"}
@@ -246,7 +249,13 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return s.listCopyDirectory(ctx, actor, token, conversation, tool, raw)
 	}
 	var request ExecutionRequest
-	if action == "personal_copy_file" {
+	workspace := IsWorkspaceTool(action)
+	if workspace {
+		request, err = workspaceRequest(action, raw, mode)
+		if err != nil {
+			return outcome, err
+		}
+	} else if action == "personal_copy_file" {
 		order, ok := fileaccess.ParsePersonalCopy(raw)
 		if !ok {
 			return outcome, executionFailure("invalid_copy_proposal", "请指定本人空间的文件和一个资产连接上的文件")
@@ -305,7 +314,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	missingReason := strings.TrimSpace(request.Reason) == ""
 	shellReasonOptional := toolVersion == InlineSessionToolVersion && action == "execute_shell" && mode == FullAccess
-	if toolVersion >= 5 && action != "personal_copy_file" && action != "get_execution_status" && action != "get_database_session_context" &&
+	if !workspace && toolVersion >= 5 && action != "personal_copy_file" && action != "get_execution_status" && action != "get_database_session_context" &&
 		(strings.TrimSpace(request.Description) == "" || missingReason && !shellReasonOptional) {
 		return outcome, executionFailure("execution_intent_required", "请提供操作目的与执行原因")
 	}
@@ -322,8 +331,10 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, err
 	}
 	var item *managedExecution
-	newSession := action == "open_execution_session" || action == "query_sql" || action == "personal_copy_file"
-	if action == "personal_copy_file" {
+	newSession := workspace || action == "open_execution_session" || action == "query_sql" || action == "personal_copy_file"
+	if workspace {
+		item, err = s.workspaceSession(ctx, panelOwner(actor, token, conversation), tool, action, raw, &request)
+	} else if action == "personal_copy_file" {
 		item, err = s.personalCopySession(ctx, actor, conversation, tool, &request)
 	} else if action == "query_sql" {
 		item, err = s.newQuerySession(ctx, panelOwner(actor, token, conversation), request)
@@ -337,7 +348,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if err != nil {
 		return outcome, err
 	}
-	if action == "query_sql" || action == "personal_copy_file" {
+	if workspace || action == "query_sql" || action == "personal_copy_file" {
 		// One-shot operations create a private item outside the session registry.
 		item.op.Lock()
 	}
@@ -418,7 +429,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if (action == "begin_transaction" || action == "commit_transaction" || action == "rollback_transaction" || action == "get_database_session_context") && item.binding.Transport != "database" {
 		return outcome, executionFailure("unsupported_execution_action", "此连接不支持事务")
 	}
-	if action != "execute_shell" && request.Command != "" || (action != "execute_sql" && action != "query_sql") && request.SQL != "" {
+	if action != "execute_shell" && !workspace && request.Command != "" || (action != "execute_sql" && action != "query_sql") && request.SQL != "" {
 		return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	request.SessionID = item.binding.ID
@@ -518,7 +529,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, err
 	}
 	dispatched = true
-	if action == "execute_shell" {
+	if action == "execute_shell" || action == "workspace_execute_shell" {
 		job, err := s.startShellExecution(item, actor, token, conversation, view.ID, view.ToolID, sealed)
 		if err != nil {
 			if first {
@@ -528,9 +539,17 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 		item.op.Unlock()
 		locked = false
+		if workspace && request.Background {
+			return s.waitShellExecutionFor(ctx, job, 0)
+		}
 		return s.waitShellExecution(ctx, job)
 	}
 	go s.watch(ctx, cancel, actor, token, item.binding)
+	if workspace {
+		data, unknown, dispatchErr := s.workspaceFile(ctx, panelOwner(actor, token, conversation), action, request)
+		item.binding.State = "closed"
+		return s.completeExecution(actor, view.ID, item, action, data, unknown, dispatchErr)
+	}
 	data, unknown, dispatchErr := s.dispatch(ctx, actor, token, item, action, request, sealed.SQLFacts, mode, view.ID)
 	if newSession && action != "query_sql" && action != "personal_copy_file" && dispatchErr != nil {
 		item.binding.State = "lost"
@@ -573,17 +592,22 @@ func (s *ExecutionService) completeExecution(actor *auth.User, operationID idgen
 	if failed {
 		status = "failed"
 	}
-	const unknownCopy = `{"error":"重新复制前请检查目标文件","code":"outcome_unknown"}`
+	var unknownResult []byte
+	if action == "personal_copy_file" {
+		unknownResult = []byte(`{"error":"重新复制前请检查目标文件","code":"outcome_unknown"}`)
+	} else if IsWorkspaceTool(action) {
+		unknownResult = []byte(`{"error":"请先检查工作区和目标文件，勿自动重试","code":"outcome_unknown"}`)
+	}
 	if unknown {
-		if action == "personal_copy_file" {
-			encoded = []byte(unknownCopy)
+		if unknownResult != nil {
+			encoded = unknownResult
 		}
 		status = "unknown"
 	}
 	if err := s.finish(actor, operationID, status, encoded); err != nil {
 		unknown = true
-		if action == "personal_copy_file" {
-			encoded = []byte(unknownCopy)
+		if unknownResult != nil {
+			encoded = unknownResult
 		}
 	}
 	if item.direct != nil && unknown {
@@ -591,7 +615,13 @@ func (s *ExecutionService) completeExecution(actor *auth.User, operationID idgen
 	}
 	modelResult := currentResultVersion.project(encoded, false)
 	outcome.Data = modelResult
-	if len(modelResult) > 48*1024 {
+	const modelLimit = 48 * 1024
+	if len(modelResult) > modelLimit && workspaceRead(action) {
+		if preview := workspacePreview(action, modelResult, modelLimit); preview != nil {
+			outcome.Data = preview
+		}
+	}
+	if len(outcome.Data) > modelLimit {
 		outcome.Data, _ = json.Marshal(map[string]any{
 			"session":   item.binding.ExecutionSessionView,
 			"truncated": true,

@@ -174,7 +174,11 @@ func (s *Service) checkRefs(ctx context.Context, actor *auth.User, refs []aitool
 	memories := []idgen.ID{}
 	resources := make([]aitools.Ref, 0, len(refs))
 	for _, ref := range refs {
-		if ref.Kind == "registration" {
+		if ref.Kind == "workspace" {
+			if err := s.CheckConversation(ctx, actor, ref.ID); err != nil {
+				return err
+			}
+		} else if ref.Kind == "registration" {
 			admin, err := s.access.IsAdmin(ctx, actor)
 			if err != nil {
 				return err

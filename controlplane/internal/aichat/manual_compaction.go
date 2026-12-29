@@ -395,6 +395,7 @@ func (r *Run) runManualCompact(guard *sql.Tx, checkpoint contextCheckpoint) (Com
 		return result, err
 	}
 	options := r.initialOptions()
+	r.applyWorkspacePrompt(options)
 	options.personalMemory, err = r.personalMemorySnapshot(false)
 	if err != nil {
 		return result, err

@@ -48,6 +48,7 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 		c.Header("Cache-Control", "private, no-store")
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	})
+	s.registerWorkspaceSettings(settings)
 	settings.GET("/mcp/cimd-proxy", func(c *gin.Context) {
 		item, err := s.settings.CIMDProxy(c.Request.Context(), actorFrom(c))
 		if err != nil {
