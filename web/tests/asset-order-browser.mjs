@@ -92,6 +92,17 @@ try {
   await page.getByText(/列表已变化/).waitFor()
   await dbNames.first().filter({ hasText: /^Reports$/ }).waitFor()
   assert.equal(writes.length, 4, 'do not replay stale writes')
+  await page.setViewportSize({ width: 390, height: 844 })
+  fixtures['/api/hosts'][0].name = 'long-hostname-'.repeat(6)
+  await goto('/assets')
+  await hostNames.first().waitFor()
+  assert.equal(await page.locator('.table-heading').isVisible(), false)
+  assert.ok((await hostNames.first().boundingBox()).height > 44)
+  assert.equal(await page.locator('.app-main').evaluate(el => el.scrollWidth <= el.clientWidth), true)
+  for (const element of [handles.first(), page.locator('.asset-connection-action').first()]) {
+    const box = await element.boundingBox()
+    assert.ok(box.width >= 44 && box.height >= 44)
+  }
   console.log('Asset order preview, cancellation, filtering, keyboard, rollback and conflict checks passed.')
 } finally {
   await browser?.close()
