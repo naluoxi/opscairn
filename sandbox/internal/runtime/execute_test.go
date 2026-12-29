@@ -1,0 +1,101 @@
+package runtime
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/naluoxi/opscairn/proto/workspace"
+)
+
+func TestValidateRequest(t *testing.T) {
+	for _, req := range []workspace.Request{
+		{Tool: "workspace_export", Path: "/etc/hosts"},
+		{Tool: "workspace_read_file", Path: "/workspace/../run"},
+		{Tool: "workspace_read_file", Path: "a/../b"},
+		{Tool: "workspace_read_file", Path: "a", StartLine: 3, EndLine: 1},
+		{Tool: "workspace_read_file", Path: "a\x00b"},
+		{Tool: "workspace_edit_file", Path: "file"},
+		{Tool: "workspace_import", Path: "file", Data: make([]byte, workspace.MaxFileBytes+1)},
+		{Tool: "execute_shell", Command: "true"},
+	} {
+		if validateRequest(req) {
+			t.Errorf("invalid argument accepted: %s %s", req.Tool, req.Path)
+		}
+	}
+}
+
+func TestFileProgram(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python 3 is required")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "volume")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(req workspace.Request, wantError string) workspace.Result {
+		t.Helper()
+		payload, _ := json.Marshal(req)
+		name := filepath.Join(root, "request")
+		if err := os.WriteFile(name, payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), python, "-I", "-S", "-c", fileProgram, name)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		var reply struct {
+			Error string
+			Value json.RawMessage
+			Data  []byte
+		}
+		if err != nil || json.Unmarshal(bytes.ReplaceAll(out, []byte("\n"), nil), &reply) != nil || reply.Error != wantError {
+			t.Fatalf("%s: expected %q, got %q (%v)", req.Tool, wantError, reply.Error, err)
+		}
+		return workspace.Result{Value: reply.Value, Data: reply.Data}
+	}
+	name := "a/b.txt"
+	run(workspace.Request{Tool: "workspace_write_file", Path: name, Content: "foo\nbar\nfoo\n"}, "")
+	run(workspace.Request{Tool: "workspace_edit_file", Path: name, OldText: "foo", NewText: "wrong"}, "edit_conflict")
+	run(workspace.Request{Tool: "workspace_edit_file", Path: name, OldText: "bar", NewText: "$literal"}, "")
+	r := run(workspace.Request{Tool: "workspace_read_file", Path: name, StartLine: 2, EndLine: 2}, "")
+	if !strings.Contains(string(r.Value), `"content":"$literal\n"`) {
+		t.Fatal("line range or literal replacement")
+	}
+	for _, target := range []string{".", "a", name} {
+		r = run(workspace.Request{Tool: "workspace_search", Path: target, Query: "$literal"}, "")
+		if !strings.Contains(string(r.Value), `"path":"a/b.txt","line":2`) {
+			t.Fatalf("literal match in %s", target)
+		}
+	}
+	r = run(workspace.Request{Tool: "workspace_list", Path: "a"}, "")
+	if !strings.Contains(string(r.Value), `"name":"b.txt"`) {
+		t.Fatal("directory listing")
+	}
+	binary := bytes.Repeat([]byte{0, 255}, 10000)
+	run(workspace.Request{Tool: "workspace_import", Path: "bytes", Data: binary}, "")
+	if r := run(workspace.Request{Tool: "workspace_export", Path: "bytes"}, ""); !bytes.Equal(r.Data, binary) {
+		t.Fatal("binary round trip")
+	}
+	if err := os.Symlink(root, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../request", filepath.Join(dir, "leaf")); err != nil {
+		t.Fatal(err)
+	}
+	run(workspace.Request{Tool: "workspace_write_file", Path: "leaf", Content: "overwrite"}, "unsafe_file")
+	run(workspace.Request{Tool: "workspace_export", Path: "link/request"}, "file_access")
+	run(workspace.Request{Tool: "workspace_search", Path: "leaf", Query: "test"}, "file_access")
+	run(workspace.Request{Tool: "workspace_search", Path: "link/request", Query: "test"}, "file_access")
+	run(workspace.Request{Tool: "workspace_import", Path: "link/write", Data: binary}, "file_access")
+	if err := os.Link(filepath.Join(dir, "bytes"), filepath.Join(dir, "hard")); err != nil {
+		t.Fatal(err)
+	}
+	run(workspace.Request{Tool: "workspace_export", Path: "hard"}, "unsafe_file")
+	run(workspace.Request{Tool: "workspace_search", Path: "hard", Query: "test"}, "unsafe_file")
+}

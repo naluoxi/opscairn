@@ -1,6 +1,10 @@
 # Local document-generation helpers and temporary output
 *.py
 !/scripts/ci/*.py
+!/deploy/sandbox/configure.py
+!/sandbox/volume-helper.py
+!/sandbox/test_volume_helper.py
+!/sandbox/internal/runtime/files.py
 *.pyc
 __pycache__/
 .venv/
