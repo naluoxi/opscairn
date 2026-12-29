@@ -12,7 +12,7 @@ import tempfile
 # Include copyright and additional-license notices associated with packages in
 # the actual build. Some modules keep their inherited texts in a LICENSES tree.
 NOTICE_NAME = re.compile(r"(?:licen[cs]es?|copying|copyright|notice|patents|authors)(?:$|[-_.])", re.I)
-PROJECT_MODULES = {f"github.com/naluoxi/opscairn/{name}" for name in ("proto", "agent", "controlplane")}
+PROJECT_MODULES = {f"github.com/naluoxi/opscairn/{name}" for name in ("proto", "agent", "controlplane", "sandbox")}
 PACKAGE_FORMAT = (
     "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}|"
     "{{if .Module.Replace}}replaced{{end}}{{end}}|{{.Dir}}"
@@ -40,7 +40,8 @@ def source_url(module, version):
 
 
 def go_notices(product, targets):
-    package = {"agent": "agent", "panel": "controlplane"}[product]
+    package = {"agent": "agent/cmd/agent", "panel": "controlplane/cmd/controlplane",
+               "sandbox": "sandbox/cmd/connector"}[product]
     go_version, go_root = subprocess.check_output(
         ["go", "env", "GOVERSION", "GOROOT"], text=True,
     ).splitlines()
@@ -50,7 +51,7 @@ def go_notices(product, targets):
     for goos, goarch, goarm in targets:
         env = dict(os.environ, CGO_ENABLED="0", GOOS=goos, GOARCH=goarch, GOARM=goarm)
         packages = subprocess.check_output(
-            ["go", "list", "-mod=readonly", "-deps", "-f", PACKAGE_FORMAT, f"./{package}/cmd/{package}"],
+            ["go", "list", "-mod=readonly", "-deps", "-f", PACKAGE_FORMAT, f"./{package}"],
             text=True, env=env,
         )
         package_records.update(packages.splitlines())
@@ -120,11 +121,11 @@ def main():
     from agent_package import AGENT_TARGETS, PANEL_TARGETS
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--product", choices=("agent", "panel", "all"), default="all")
+    parser.add_argument("--product", choices=("agent", "panel", "sandbox", "all"), default="all")
     parser.add_argument("--output", type=Path, default=Path("dist/licenses"))
     parser.add_argument("--check", action="store_true", help="compare the output with the current build inputs")
     args = parser.parse_args()
-    for product, targets in [("agent", AGENT_TARGETS), ("panel", PANEL_TARGETS)]:
+    for product, targets in [("agent", AGENT_TARGETS), ("panel", PANEL_TARGETS), ("sandbox", PANEL_TARGETS)]:
         if args.product in (product, "all"):
             try:
                 destination = write_notices(product, targets, args.output, check=args.check)

@@ -31,14 +31,16 @@ report_failure() {
   fi
 }
 trap report_failure EXIT
+bash -n deploy/install-sandbox.sh
 python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+python3 -m unittest discover -s sandbox -p 'test_*.py'
 python3 scripts/ci/web_assets.py --clean
 make fmt-check vet
 # No test cache: migration/schema and other database tests must actually run.
 TIMEFORMAT='Go race suite: %3R s elapsed, %3U s user, %3S s system'
 time python3 scripts/ci/go_tests.py
 git diff --exit-code -- go.work go.work.sum proto/go.mod proto/go.sum \
-  controlplane/go.mod controlplane/go.sum agent/go.mod agent/go.sum
+  controlplane/go.mod controlplane/go.sum agent/go.mod agent/go.sum sandbox/go.mod sandbox/go.sum
 # Artifacts are built only after verification of this exact checkout succeeds.
 TIMEFORMAT='Artifact build: %3R s elapsed, %3U s user, %3S s system'
 time make ci-build

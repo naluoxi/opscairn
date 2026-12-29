@@ -66,6 +66,7 @@ jobs:
           sh -n install.sh
           sed -n '/^#!\/bin\/bash$/,/^OPSCAIRN_BASH_INSTALLER$/p' install.sh | bash -n
           bash -n install-macos.sh
+          bash -n ../sandbox/install-sandbox.sh
       - name: Parse PowerShell installers
         working-directory: ${{ runner.temp }}/release/agent-scripts
         shell: pwsh
@@ -82,7 +83,7 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --json assets --jq '.assets[].name' > existing
           missing=()
-          for path in agent-assets/*.tar.gz agent-assets/*.zip agent-scripts/*; do
+          for path in agent-assets/*.tar.gz agent-assets/*.zip sandbox/*.tar.gz agent-scripts/* sandbox/install-sandbox.sh; do
             asset=${path##*/}
             [[ -s "$path" && -f "$path" && ! -L "$path" ]]
             if grep -Fxq "$asset" existing; then
