@@ -54,6 +54,14 @@ The Agent file reader can open authorized application configuration files such a
 
 ![A command waiting for approval, with Deny and Allow once buttons](assets/en/ai-approval.webp)
 
+## AI Workspace
+
+If an administrator has [connected a Sandbox node](ai-workspace.md), ask the assistant in a new conversation to process a file, run a Python script or prepare a download. Check that the target is **AI Workspace** before approving. Shell commands, writes, edits and file transfers follow the conversation’s execution mode. Reading, listing and searching Workspace files do not require separate approval. Use the background task controls to check output or stop a command. After a Workspace tool runs, the assistant cannot switch to a managed asset within the same turn. Send a separate message for work on an asset.
+
+Each conversation has its own directory. The first Workspace tool starts the container. Only files in `/workspace` persist after idle reclamation, including virtual environments created there. Package downloads depend on the administrator’s network rules. Conversation deletion schedules removal of the volume. Administrators can also set an inactive volume retention period.
+
+To import from personal space, approve access to the selected file. You can also import an image or a Workspace download from this conversation. Export to a new path in personal space or download the attachment from the tool result. Transfers accept up to 2 MiB per file. Personal space quotas still apply. Encrypted Workspace downloads share a limit of 256 files and 32 MiB per user across conversations. Deleting a conversation removes its downloads.
+
 ## Working with the assistant
 
 On phones, use the menu button at the top left for the main navigation. Tap **Chats** beside it to switch conversations. You can also swipe right in the chat to open the conversation list and swipe right again in the list to open the main navigation.

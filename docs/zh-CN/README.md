@@ -11,6 +11,7 @@
 | [安装](install.md) | Docker Compose 部署、接入第一台主机、从源码构建、离线安装 |
 | [Agent](agents.md) | 支持的平台，安装、更新、退役、卸载，文件和日志位置 |
 | [AI 助手](ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
+| [AI Workspace](ai-workspace.md) | 可选 Sandbox 节点、Docker 或 Kubernetes、存储与隔离 |
 | [外部 AI 客户端](mcp.md) | MCP 服务、OAuth 授权、权限范围与撤销 |
 | [主机与远程访问](hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关、个人空间 |
 | [SSH 接入](ssh-gateway.md) | 交互菜单、公钥、临时证书、登录防护、远程命令、文件传输与端口转发 |

@@ -11,6 +11,7 @@ Start with [Installation](install.md) to set up the Panel and connect your first
 | [Installation](install.md) | Docker Compose setup, the first host, building from source, offline installs |
 | [Agents](agents.md) | Supported platforms, install, update, retire, uninstall, files and logs |
 | [AI assistant](ai.md) | Connecting models, what the provider receives, execution modes, memory |
+| [AI Workspace](ai-workspace.md) | Optional Sandbox node, Docker or Kubernetes, storage and isolation |
 | [External AI clients](mcp.md) | MCP settings, OAuth grants, scopes and revocation |
 | [Hosts and remote access](hosts.md) | Monitoring, alerts, the public status page, terminals, files, desktops, Docker, gateways, personal space |
 | [SSH access](ssh-gateway.md) | Interactive menu, public keys, temporary certificates, login protection, commands, file transfers and forwarding |

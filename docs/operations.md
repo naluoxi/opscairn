@@ -26,9 +26,13 @@ When upgrading from database migration 021, the Panel applies 022 to generate au
 
 When upgrading from database version 022, the Panel applies migration 023 to create the policy and ban tables. New databases already include them. Later starts skip a completed migration. On failure, the transaction rolls back. Correct the reported issue and restart the Panel to retry. Existing SSH listener and authentication settings stay unchanged. Monitoring starts by default with PROXY Protocol disabled. Check the client IPs as described in [Login protection](ssh-gateway.md#login-protection) before enabling automatic bans.
 
+## AI Workspace
+
+Migration 024 applies on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
+
 ## Back up
 
-A complete backup has four parts:
+The Panel backup has four parts:
 
 | Part | Contains |
 | --- | --- |

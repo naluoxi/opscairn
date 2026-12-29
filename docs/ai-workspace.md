@@ -1,0 +1,111 @@
+# AI Workspace
+
+[Documentation](README.md) · [简体中文](zh-CN/ai-workspace.md)
+
+AI Workspace gives each [built-in assistant](ai.md) conversation a private working directory. You can use the Panel and the other AI tools without it. The Panel stores the configuration. One separate Linux node runs the Connector, OpenSandbox and the workloads. The Connector uses its own certificate to initiate a bidirectional gRPC connection to the Panel. It never registers as a managed host.
+
+## Install on a dedicated Linux host or VM
+
+1. Use amd64 or arm64 Linux with systemd, Python 3.9+, Bash, curl, tar, coreutils, util-linux, e2fsprogs, loop devices and a kernel supporting nftables. Allow at least 2.5 GiB RAM and 8 GiB free in `/var/lib`. Add room for each reserved disk, Docker layers, logs and the OS. Use a dedicated rootful Docker Engine 28+ with its local Unix socket, standard bridge networking and no user-namespace remapping. A container shares the execution node's kernel. Keep that node separate from production hosts.
+2. In **Settings → AI Workspace**, generate a one-time registration command as an administrator. Allow outbound HTTPS to the Panel and mTLS to its gRPC address (default port 9091). Use a Panel certificate trusted by the node. HTTP is permitted only for loopback testing. No new inbound port on the node is needed.
+3. Run the command on that node as root. Protect the token from logs, history and process listings. To avoid passing it as an argument, omit `--token` and set `OPSCAIRN_SANDBOX_TOKEN` in the installer process. Existing Docker installations are checked and left at their current version. When Docker is absent, run the saved installer in a terminal to confirm installing Docker CE on Debian or Ubuntu. Noninteractive installation requires `--install-docker`.
+4. Wait for the Connector to report its version and protocol in the settings page. Configure capacity before the first tool call. Registration tokens expire after 15 minutes. If the installer saved the configuration but the token expired before enrollment, generate a fresh token. Set `OPSCAIRN_SANDBOX_TOKEN` in a root shell on the same host and run `bash ./install-sandbox.sh --upgrade`. Keep the original `--dir` argument for local packages. Docker stays installed.
+
+The matching Release installer checks the SHA-256 of the Linux package. It builds the [Debian image](../deploy/sandbox/Dockerfile) locally with Git, Python, venv, curl, ripgrep and text tools. OpenSandbox 1.3.1 inspects the cached image before pulling. The local-only tag uses `127.0.0.1:1` to prevent a missing cache entry from falling back to a public registry. Re-run the installer with `--upgrade` if the image is pruned.
+
+For a development build, run `make sandbox-assets`, copy `dist/sandbox` to the node and use the generated script with `--dir ./dist/sandbox`. For example, in a root shell with the token already set:
+
+```bash
+bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox \
+  --panel https://panel.example --grpc panel.example:9091
+```
+
+## Trust and isolation
+
+The [Server, execd, egress and Go SDK](https://github.com/opensandbox-group/OpenSandbox/releases/tag/release-1.3.1) are pinned to 1.3.1. The Server listens on `127.0.0.1:18580` and publishes sandbox endpoints on loopback. The Server requires the Docker socket. Treat its API key as a privileged credential. Keep the API, Docker socket and node accounts private. The non-root Connector has no Docker group membership. A separate systemd socket activates a privileged helper that manages only its recorded volumes. The Workspace receives its private volume, with commands running as UID/GID 1000. No host home directory, Docker socket, cluster credentials, Panel identity or model key is mounted in the workload.
+
+### Network administration
+
+The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md) in each Workspace network namespace. It denies new connections to the entire Workspace allocation pool, local node addresses, addresses resolved for the Panel, gRPC and OpenSandbox endpoints, additional protected ranges, link-local destinations, multicast and limited broadcast. The remaining destinations follow the administrator's network rules. There is no blanket block on private or public networks. Addresses shared with protected services are blocked on all ports. Use separate addresses for services that should be reachable.
+
+- **Docker** requires the standard dedicated bridge on this host. OpenSandbox 1.3.1 rejects custom Docker networks with an egress policy. The volume helper reads the actual default bridge subnets when mounting the disk. Only these subnets are used for peer isolation. Do not attach unrelated services to this bridge. To protect extra management addresses on an existing node, add a string array such as `"control_cidrs": ["192.0.2.10/32"]` to the `runtime` object and restart the Connector after tasks finish.
+- **Kubernetes** requires explicit Pod pools and control addresses. Reserve an address pool for these workloads if other Pods must remain reachable by IP. Use a CNI that enforces NetworkPolicy and restrict ingress to authorized management components. Do not expose Workspaces via Services, external IPs, ingress routes or forwarding. The Connector cannot discover translations or other clusters' addresses.
+- **On either backend**, include any other ways to reach the node, the Panel or the runtime in `--control-cidrs`. Include every frontend and backend address for NAT, virtual IPs, multiple DNS answers and alternate interfaces. Block any remaining routes in the surrounding network. The Connector checks the effective mode and requested rules before execution and lease renewal. It refuses a missing pool, unresolved endpoint or policy mismatch. Drain tasks and recreate runtimes before changing networks or addresses. Existing connections are not retroactively filtered. Do not enable the node if these controls cannot be enforced.
+- OpenSandbox 1.3.1 reserves DNS proxy traffic, blocks TCP/UDP 853, and permits local loopback, established replies and protocol infrastructure traffic. The Workspace shares loopback with its own execd and egress endpoints. Protected operations require separate credentials. Keep the workload unprivileged without `NET_ADMIN` or `NET_RAW`. Administrators are responsible for proxy forwarding, including access to management addresses through a proxy. Test permitted and blocked destinations, peer isolation and control endpoints with your own fixtures.
+- The installer does not modify the host firewall, CNI or cluster network policies. Installing or starting Docker can cause Docker itself to create bridges, forwarding and NAT rules.
+
+## Workspace environment variables
+
+On the Connector host, use `sudoedit /etc/opscairn-sandbox/config.json`. Add the following `env` member **inside the existing `runtime` object**. Keep the endpoint, key and image settings. Keep the file owned by `root:opscairn-sandbox` with mode `0640`.
+
+```json
+{
+  "env": {
+    "HTTPS_PROXY": "http://proxy.example:3128",
+    "HTTP_PROXY": "http://proxy.example:3128",
+    "NO_PROXY": "localhost,127.0.0.1"
+  }
+}
+```
+
+After jobs finish, run `sudo systemctl restart opscairn-sandbox`. The Connector sends these literal strings to OpenSandbox when it creates each Docker container or Kubernetes Pod, including when reattaching a volume. The installer preserves the map on upgrade. This does not change egress rules or grant access to a proxy.
+
+All programs in all Workspaces on this node can read and print these values. Never include credentials or authenticated proxy URLs. The Connector does not copy its process environment into the workload. Remove `env` to clear the presets.
+
+Use up to 64 string entries. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Values allow 4,096 bytes each, excluding NUL. The combined size of names and values is limited to 16 KiB. Runtime settings including `HOME`, `TMPDIR`, `PATH`, loader and shell startup variables, and the `EXECD_`, `OPENSANDBOX_`, `OPSCAIRN_`, `LD_` and `JUPYTER_` prefixes are reserved. Invalid presets prevent startup.
+
+## Existing OpenSandbox installation
+
+Pass `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`. The installer checks the service version and authenticated API and skips the managed Server and image build. On Docker, run it on the daemon host and use the same bridge, loopback, execd authentication and egress settings. Protect the key file with mode 0600.
+
+Build the image from the release Dockerfile. If you customize it, check that UID 1000 cannot write to the image layer, including `/tmp`, `/var/tmp` and `/run/lock`. Those writes bypass the volume quota. Commands use `/workspace/.tmp` for temporary files.
+
+### Connect an existing Kubernetes or K3s cluster
+
+Deploy OpenSandbox 1.3.1 and its workload controller first. The Linux installer sets up only the Connector and the volume helper. Install the cluster, Helm charts and storage driver separately. This mode does not require Docker on the Connector host. Run the Release installer in a root shell with the registration token set.
+
+```bash
+bash ./install-sandbox.sh \
+  --panel https://panel.example --grpc panel.example:9091 \
+  --endpoint https://sandbox.example --api-key-file /root/server.key \
+  --image registry.example/workspace:v1 \
+  --kubeconfig /root/pvc.yaml --namespace workspace --storage-class isolated \
+  --workspace-cidrs 10.42.0.0/24 \
+  --control-cidrs 10.43.0.1/32,192.0.2.10/32
+```
+
+Replace the example ranges with your own. `--workspace-cidrs` must cover every IPv4 and IPv6 Pod pool where a Workspace may run. Include the Kubernetes API Service IP, all node management addresses, control gateways and reachable aliases in `--control-cidrs`. Both options take canonical, comma-separated CIDRs, up to 128 in total. Use /32 or /128 for a single address. Before upgrading older nodes, set `workspace_cidrs` and `control_cidrs` as arrays of strings in the `runtime` object of `config.json`.
+
+- Install `kubectl`. Give the volume helper a self-contained kubeconfig with only `get`, `create` and `delete` on PVCs in a dedicated namespace. Configure OpenSandbox to create on-demand Pods in the same namespace.
+- Use separate upstream RBAC for the OpenSandbox Server. With egress enforcement the Server needs to create a signing Secret in the dedicated namespace. Keep this permission away from the volume helper and workloads. Version 1.3.1 lists `sandboxes` in the `sandbox.fast.io` group even with BatchSandbox. Missing `list` permission can cause `/v1/sandboxes` to return 503.
+- Build a trusted image from the matching Dockerfile. Each worker must be able to pull it or have the specified version preloaded. For preloaded images set the upstream `[kubernetes].image_pull_policy` to `"IfNotPresent"`. The installer never publishes or updates external images.
+- Configure `[execd].auth_signing_key_file`. Use a secure gateway or allow direct Connector access to the Pod's execution and egress policy endpoints on an isolated network. Block other workloads from those endpoints. Keep `dns+nft` enforcement and restrict both ingress and egress with cluster network policies. Disable privileged mode, `NET_ADMIN` and `NET_RAW` for the workload. Disable host networking, host mounts and automatic service account token mounts. In 1.3.1, `[egress].disable_ipv6 = true` enables a privileged init container. Set it to `false` to avoid this privilege and verify live IPv4 and IPv6 deny rules. Allow additional CPU and memory for the egress sidecar.
+- Grant UID/GID 1000 write access to the data volume. Prefer volume root permissions set by the storage provider. If using `fsGroup`, verify that it does not make the shared volume containing execd writable by the Workspace user.
+- Each conversation gets a randomly named PVC. Use storage that enforces the requested size, reclaims volumes with `Delete` and clears old contents before reuse. Restrict other workloads from attaching the claims. `ReadWriteOnce` allows multiple Pods on the same node. A PVC request alone cannot bound writes to an ordinary host directory, including the default K3s local-path storage. Verify capacity and usage at the storage provider. Node disk metrics describe the helper's local filesystem.
+
+## Limits and recovery
+
+The first Workspace tool call starts a sandbox. Defaults are one CPU, 2 GiB RAM, a 5 GiB volume, 30 minutes per task, four simultaneous tasks and 50 GiB of reserved volumes per node. New allocations can be refused earlier if the node lacks capacity. Docker reserves a separate fixed-size ext4 filesystem for each named volume. Filesystem metadata consumes some space. Existing disks retain their original sizes.
+
+Idle time begins after the last foreground or background task finishes. After 15 minutes by default the container is deleted. Files and virtual environments under `/workspace` return on the next call. Deleting a conversation also schedules deletion of its volume. Set a retention period in days for automatic removal of inactive data. Zero disables that policy. Export important files to personal space before deletion.
+
+The Connector keeps leases and pending cleanup across restarts. While disconnected it continues local maintenance using the last configuration. Short server leases bound the lifetime of abandoned runtimes. Reconnect the original node to finish pending deletions. Preserve the following directories together when backing up a quiescent node.
+
+| Path | Contents |
+| --- | --- |
+| `/etc/opscairn-sandbox` | Private configuration, OpenSandbox key and optional PVC credentials |
+| `/var/lib/opscairn-sandbox` | Connector identity and conversation leases |
+| `/var/lib/opscairn-sandbox-volumes` | Volume ownership journal and Docker disk images |
+| `/var/lib/opscairn-opensandbox` | Local lifecycle Server state |
+
+Use `journalctl -u opscairn-sandbox` and `journalctl -u opscairn-opensandbox` to investigate connection or startup failures. Check `systemctl status opscairn-sandbox-volume.socket` for volume errors. Resolve ownership or storage mismatches before retrying. Never prune volumes or remove records by name prefix.
+
+Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. To renew the certificate, supply a fresh token with the upgrade. The original private key stays on the node. An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
+
+## Migration and recovery
+
+On the first upgrade from schema 023 the Panel runs [migration 024](../controlplane/migrations/024_ai_workspace.sql), even without a Sandbox node. It stores node registration and policy, conversation-to-volume links with pending deletions, and encrypted chat exports. It extends execution session constraints for Workspace tasks. New databases include these changes. Fix a failed transaction and restart the Panel to retry.
+
+Before upgrading, drain tasks and let idle runtimes expire. Stop the Panel and Connector and quiesce the local Server or external storage. Make a [Panel backup](operations.md#back-up) and a matching snapshot of the directories above and any external volumes at the **same point in time**. Preserve permissions, ownership, volume labels and encryption keys. Back up Docker disk images with the filesystems unmounted. A Panel backup alone cannot reconstruct Workspace files.
+
+Restore the database, Panel files and secrets, Connector state, volume journal and underlying storage together before starting either side. Check Kubernetes claim UIDs and Docker ownership labels against the journal. A fresh PVC with the same name has a different identity. If ownership does not match, keep the Connector stopped and recover the original storage records. Start the lifecycle service, Panel and Connector and check the node status before accepting new tasks. To roll back to a pre-024 Panel, stop the Connector and restore the **pre-migration backup** with the matching Panel version.
