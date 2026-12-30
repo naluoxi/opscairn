@@ -89,6 +89,34 @@ func TestLinuxDependencyFailures(t *testing.T) {
 	}
 }
 
+func TestLinuxDependencyCollectionUnderNounset(t *testing.T) {
+	// Exercise the actual dependency scan without touching system package managers.
+	// The system Bash on macOS also covers pre-4.4 empty-array expansion.
+	cmd := exec.Command("bash", "-euc", linuxDependencies+`
+manager=apt-get
+ca_base64=
+init_kind=systemd
+installed=no
+command() {
+  if [[ $installed = no && ( $2 = install || $2 = stat || $2 = cmp ) ]]; then return 1; fi
+  return 0
+}
+flock() { return 0; }
+tar() { return 0; }
+install_packages() {
+  [[ $installed = no && $# = 2 && $1 = coreutils && $2 = diffutils ]] || return 1
+  installed=yes
+}
+fail() { echo "$2" >&2; exit 1; }
+ensure_linux_tools
+[[ $installed = yes ]]
+ensure_linux_tools
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dependency collection: %v %s", err, out)
+	}
+}
+
 func TestLinuxBashPayloadSyntax(t *testing.T) {
 	body, err := (&Service{}).Script()
 	if err != nil {
