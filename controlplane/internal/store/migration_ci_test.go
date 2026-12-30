@@ -807,3 +807,34 @@ func TestCIMigrationAuditOperationHistory(t *testing.T) {
 		t.Fatal("repeated audit migration")
 	}
 }
+
+func TestCIMigrationWorkspaceNode(t *testing.T) {
+	db, _ := ciMigrationDB(t)
+	files := os.DirFS("../..")
+	ciMigrate(t, db, migrationsBefore(t, files, 25))
+	ciMustExec(t, db, `UPDATE ai_workspace_node SET identity='sandbox:fixture', key_hash='pin', settings='{"cpu":2}';
+ INSERT INTO users(id,username,password_hash) VALUES(7,'legacy','fixture');
+ INSERT INTO ai_models(id,name,protocol,base_url,model,system_prompt,max_output_tokens,cache_mode,encrypted_key)
+ VALUES(10,'fixture','responses','','','',100,'default','x');
+ INSERT INTO ai_conversations(id,user_id,model_id,model_version,title) VALUES(11,7,10,1,'test');
+ INSERT INTO ai_workspace_volumes(workspace_id,conversation_id,retry_at) VALUES
+ (repeat('a',32),11,'2025-01-01 UTC'),(repeat('b',32),NULL,'2025-01-02 UTC');
+ ALTER TABLE schema_migrations ADD CONSTRAINT reject_node_version CHECK(version < 25)`)
+	if _, err := Migrate(t.Context(), db, files, ciQuiet); err == nil {
+		t.Fatal("expected ledger failure")
+	}
+	ciCount(t, db, "SELECT count(*) FROM information_schema.columns WHERE table_name='ai_workspace_node' AND column_name='trust_revision'", 0)
+	ciMustExec(t, db, "ALTER TABLE schema_migrations DROP CONSTRAINT reject_node_version")
+	ciMigrate(t, db, files)
+	ciCount(t, db, `SELECT count(*) FROM ai_workspace_node WHERE identity='sandbox:fixture' AND key_hash='pin'
+ AND settings='{"cpu":2}' AND config_revision=1 AND applied_revision IS NULL AND applied_settings IS NULL
+ AND trust_revision=0 AND certificate_ca_id IS NULL AND certificate_not_after IS NULL`, 1)
+	ciCount(t, db, `SELECT count(*) FROM ai_workspace_volumes WHERE
+ ((workspace_id=repeat('a',32) AND conversation_id=11 AND retry_at='2025-01-01 UTC') OR
+ (workspace_id=repeat('b',32) AND conversation_id IS NULL AND retry_at='2025-01-02 UTC'))`, 2)
+	ciMustExec(t, db, "UPDATE ai_workspace_node SET trust_revision=3, applied_revision=1, applied_settings=settings")
+	if len(ciMigrate(t, db, files).Applied) != 0 {
+		t.Fatal("migration repeated on restart")
+	}
+	ciCount(t, db, "SELECT count(*) FROM ai_workspace_node WHERE trust_revision=3 AND applied_revision=1 AND applied_settings=settings", 1)
+}
