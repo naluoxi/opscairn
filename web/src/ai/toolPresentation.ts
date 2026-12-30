@@ -132,15 +132,17 @@ export function toolPresentation(
   field(tr('ai.toolPresentation.biao'), args.table)
   if (typeof args.minutes === 'number') field(tr('ai.toolPresentation.queryFanWei'), tr('ai.toolPresentation.jinFenZhong', { minutes: args.minutes }))
 
-  const workspaceError = name?.startsWith('workspace_') && workspaceFailure([data.code, data.reason_code, error.code, error.reason_code, result.code])
+  const transfer = workspaceTransferFields(name, args)
+  const errorCodes = [data.code, data.reason_code, error.code, error.reason_code, result.code]
+  const workspaceError = (name?.startsWith('workspace_') || transfer.length > 0) && workspaceFailure(errorCodes)
   const outcome = toolOutcomeCode(tool, progress)
   if (outcome) view.state = toolOutcomeLabel(outcome)
   if (outcome === 'unknown') {
     if (name.startsWith('memory_')) message(tr('ai.toolPresentation.checkMemory'))
-    if (['personal_copy_file', 'edit_file', 'workspace_write_file', 'workspace_edit_file', 'workspace_import', 'workspace_export'].includes(name)) message(tr('ai.toolPresentation.checkFile'))
+    if (transfer.length || ['personal_copy_file', 'edit_file', 'workspace_write_file', 'workspace_edit_file'].includes(name)) message(tr('ai.toolPresentation.checkFile'))
   } else if (workspaceError) {
     message(workspaceError)
-  } else if ([data.code, data.reason_code, error.code, error.reason_code, result.code].includes('agent_updating')) {
+  } else if (errorCodes.includes('agent_updating')) {
     message(tr('common.forms.agentUpdating'))
   } else {
     message(data.error)
@@ -225,9 +227,8 @@ export function toolPresentation(
     }
     if (data.truncated === true) message(tr('ai.toolPresentation.haiYouGengDuoResult'))
   }
-  if (name === 'workspace_import' || name === 'workspace_export')
-    view.fields.push(...workspaceTransferFields(name, args))
-  if (['personal_copy_file', 'workspace_import', 'workspace_export'].includes(name) && outcome !== 'unknown') {
+  view.fields.push(...transfer)
+  if ((name === 'personal_copy_file' || transfer.length) && outcome !== 'unknown') {
     if (typeof data.bytes === 'number' && !data.code) field(tr('ai.toolPresentation.copied'), tr('ai.toolPresentation.ziJie', { bytes: data.bytes }))
     message(result.message)
   }

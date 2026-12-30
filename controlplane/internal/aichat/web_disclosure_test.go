@@ -24,3 +24,14 @@ func TestConversationDisclosureMatchesComparableValues(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryPreviewDisclosure(t *testing.T) {
+	file := Turn{libraryContext: []byte(`[{"library_id":"123456789012345","name":"private.log","text":"internal deployment note"}]`)}
+	for _, run := range []*Run{{turn: file}, {history: []Turn{file}}} {
+		for _, query := range []string{"123456789012345", "private.log", "internal deployment note"} {
+			if err := run.checkConversationDisclosure(query); err != errWebContext {
+				t.Fatalf("%q: %v", query, err)
+			}
+		}
+	}
+}

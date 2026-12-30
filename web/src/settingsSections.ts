@@ -53,6 +53,13 @@ export const settingsSections: SettingsSection[] = [
     load: () => import('./views/AIModelsView.vue'),
   },
   {
+    name: 'ai-library-settings',
+    path: 'ai-library',
+    titleKey: 'ai.library.settings',
+    requiresAdmin: true,
+    load: () => import('./components/AILibrarySettings.vue'),
+  },
+  {
     name: 'ai-workspace-settings',
     path: 'ai-workspace',
     titleKey: 'settings.aiWorkspace.title',

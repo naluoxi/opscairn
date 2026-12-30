@@ -84,3 +84,8 @@ type CopyReceipt struct {
 	Message          string `json:"message,omitempty"`
 	Unknown          bool   `json:"unknown,omitempty"`
 }
+
+// ValidAssetFile selects exactly one explicit transport and one absolute path.
+func ValidAssetFile(name, agent string, connection idgen.ID) bool {
+	return validCopyLocation(name, false, false) && validCopyAsset(agent, connection)
+}

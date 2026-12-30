@@ -35,6 +35,7 @@ The Panel reads `/etc/opscairn/config.yaml`, which the Compose file mounts read-
 | `rdp.enabled` | `RDP_ENABLED` | `false` | Browser RDP through the bundled guacd |
 | `personal_space.enabled` | `PERSONAL_SPACE_ENABLED` | `false` | Per-user file space on the Panel's volume |
 | `personal_space.default_capacity_bytes` | `PERSONAL_SPACE_DEFAULT_CAPACITY_BYTES` | 10 GiB | Used until a quota is saved under **Settings → Personal space** |
+| `ai_execution.library_dir` | `AI_LIBRARY_DIR` | `/var/lib/opscairn/ai-library` | Dedicated persistent directory for encrypted AI library files |
 | `ai_execution.shell_max_duration` | `AI_EXECUTION_SHELL_MAX_DURATION` | `24h` | Longest time an AI command can run |
 | `server.access_log_all` | `SERVER_ACCESS_LOG_ALL` | `false` | Log every HTTP request instead of only errors and slow requests |
 

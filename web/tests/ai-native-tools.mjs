@@ -125,6 +125,10 @@ try {
     const history = { ...exported, result: { attachment: { name, id: '19' } } }
     assert.deepEqual(turnWorkspaceFiles({ tools: [history] }), [{ id: '19', name: expected }])
   }
+  const delivery = { ...exported, name: 'asset_export_file', result: { ...exported.result, bytes: 2048 } }
+  assert.deepEqual(turnWorkspaceFiles({ tools: [delivery] }), [{ id: '19', name: 'a.csv', size: 2048 }])
+  assert.deepEqual(turnWorkspaceFiles({ tools: [{ ...delivery, result: { attachment: { id: '19', deleted: true } } }] }),
+    [{ id: '19', name: '', deleted: true }])
   const link = await renderToString(createSSRApp(TurnContent, {
     turn: { tools: [exported], status: 'completed' }, conversationId: '23', executionProgress: {}, resourceNames: {},
   }))

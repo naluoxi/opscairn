@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -35,7 +36,10 @@ type activeRun struct {
 	cancel       context.CancelFunc
 }
 
+func (s *Service) WithLibrary(lib *ailibrary.Store) *Service { s.Library = lib; return s }
+
 type Service struct {
+	Library          *ailibrary.Store
 	registration     *registration.Service
 	settings         *systemsettings.Service
 	web              *tavilyClient
@@ -545,7 +549,7 @@ func (s *Service) Turns(ctx context.Context, actor *auth.User, conversation idge
 		turn := byID[message.AppliedTurnID]
 		turn.UserMessages = append(turn.UserMessages, message)
 	}
-	images, err := s.loadImageGroups(ctx, ids, false)
+	files, err := s.Library.Groups(ctx, nil, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -554,8 +558,9 @@ func (s *Service) Turns(ctx context.Context, actor *auth.User, conversation idge
 		return nil, err
 	}
 	for i := range turns {
-		turns[i].Images = images[turns[i].ID]
+		displayFiles(&turns[i], files[turns[i].ID])
 		turns[i].Tools = tools[turns[i].ID]
+		markDeletedDeliveries(turns[i].Tools, files[turns[i].ID])
 		if s.execution != nil && turns[i].Status != "running" && hasFileEdit(turns[i].Tools) {
 			turns[i].FileChanges, err = s.execution.FileChanges(ctx, actor, conversation, turns[i].ID)
 			if err != nil {
@@ -674,7 +679,20 @@ func (s *Service) loadTurns(ctx context.Context, query turnQuerier, conversation
 func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, history []Turn, checkpoint contextCheckpoint, imageData bool) ([]Turn, error) {
 	var err error
 	imageBytes := 0
+	ids := make([]int64, len(history))
 	for i := range history {
+		ids[i] = int64(history[i].ID)
+	}
+	files, err := s.Library.Groups(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range history {
+		if err = s.prepareFiles(&history[i], files[history[i].ID], model.SupportsImages, imageData); err != nil {
+			return nil, err
+		}
+		history[i].Images = append(history[i].Images, history[i].libraryImages...)
+
 		history[i].UserMessages, err = s.loadUserMessages(ctx, tx, "applied_turn_id=$1 AND status='included'", history[i].ID)
 		if err != nil {
 			return nil, err
@@ -689,10 +707,6 @@ func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, h
 			} else {
 				history[i].native = portableHistory(model.Protocol, history[i])
 			}
-		}
-		history[i].Images, err = s.loadImages(ctx, history[i].ID, imageData)
-		if err != nil {
-			return nil, err
 		}
 		for _, img := range history[i].Images {
 			imageBytes += len(img.Data)
@@ -735,13 +749,21 @@ OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND
 	if running {
 		return ErrBusy
 	}
+	if s.Library != nil {
+		if err := s.Library.UnlinkChat(ctx, tx, actor.ID, conversation); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM ai_conversations WHERE id=$1 AND user_id=$2", conversation, actor.ID); err != nil {
 		return err
 	}
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "ai.conversation.delete", fmt.Sprint(conversation), auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err == nil && s.Library != nil {
+		_ = s.Library.Collect(ctx)
+	}
+	return err
 }
 
 type Run struct {
@@ -777,7 +799,7 @@ func (s *Service) Start(ctx context.Context, actor *auth.User, token string, con
 	if opt.queuedMessage != nil {
 		opt.References = opt.queuedMessage.References
 	}
-	if !validWorkspaceInput(input, opt.References, len(opt.Images) > 0) {
+	if !validWorkspaceInput(input, opt.References, len(opt.Images)+len(opt.LibraryIDs) > 0) {
 		return nil, ErrInvalid
 	}
 	resolved, err := s.audit.ResolveSession(ctx, token)
@@ -947,7 +969,14 @@ VALUES ($1,$2,$3,$4,'running',$5,$6,$7,NULLIF($8::bigint,0),NULLIF($9,''),NULLIF
 			return nil, err
 		}
 	}
-	if err := s.saveImages(ctx, tx, &turn); err != nil {
+	var pending ailibrary.PendingImages
+	commitAttempted := false
+	defer func() {
+		if !commitAttempted {
+			s.Library.FinishImages(&pending, false)
+		}
+	}()
+	if err := s.attach(ctx, tx, actor.ID, conversation, &turn, opt.LibraryIDs, model.SupportsImages, &pending); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE ai_conversations SET model_id=$2,model_version=$3,reasoning=$4,thinking_budget=$5 WHERE id=$1", conversation, model.ID, model.Version, reasoning, budget); err != nil {
@@ -967,6 +996,7 @@ VALUES ($1,$2,$3,$4,'running',$5,$6,$7,NULLIF($8::bigint,0),NULLIF($9,''),NULLIF
 	run := &Run{service: s, ctx: runCtx, cancel: cancel, actor: actor, token: token, conversation: conversation, model: model, history: history, summaryThrough: checkpoint.Through, turn: turn, toolVersion: toolVersion, executionEvent: opt.executionEvent}
 	// Register before releasing the database admission. Stop cannot miss an
 	// admitted run; stop waits for this same mutex before looking it up.
+	commitAttempted = true
 	s.mu.Lock()
 	if err := tx.Commit(); err != nil {
 		s.mu.Unlock()
@@ -975,6 +1005,7 @@ VALUES ($1,$2,$3,$4,'running',$5,$6,$7,NULLIF($8::bigint,0),NULLIF($9,''),NULLIF
 	}
 	run.display.phase = "waiting"
 	run.display.runDone = runCtx.Done()
+	s.Library.FinishImages(&pending, true)
 	s.active[turn.ID] = activeRun{conversation: conversation, user: actor.ID, cancel: cancel, display: &run.display}
 	s.mu.Unlock()
 	admitted = true

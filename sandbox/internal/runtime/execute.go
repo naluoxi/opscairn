@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"path"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ var fileProgram string
 
 func validateRequest(r workspace.Request) bool {
 	if strings.ContainsAny(r.Path, "\x00\\") || len(r.Path) > 1024 || len(r.Command) > 64<<10 ||
-		len(r.Content)+len(r.Data) > workspace.MaxFileBytes || len(r.NewText)+len(r.OldText) > workspace.MaxFileBytes ||
+		!r.ValidTransfer() || len(r.Content) > workspace.MaxFileBytes || len(r.NewText)+len(r.OldText) > workspace.MaxFileBytes ||
 		r.StartLine < 0 || r.EndLine < 0 || (r.EndLine > 0 && r.StartLine > r.EndLine) {
 		return false
 	}
@@ -83,7 +84,7 @@ func (b *box) interrupt(id string) bool {
 	return false
 }
 
-func (b *box) execute(ctx context.Context, r workspace.Request, emit func(workspace.Output)) (workspace.Result, error) {
+func (b *box) runBlock(ctx context.Context, r workspace.Request, emit func(workspace.Output), block *transferBlock) (workspace.Result, error) {
 	shell := r.Tool == "workspace_execute_shell"
 	args := []string{"/bin/bash", "--noprofile", "--norc", "-c", r.Command}
 	if !shell {
@@ -95,7 +96,10 @@ func (b *box) execute(ctx context.Context, r workspace.Request, emit func(worksp
 			r.Path = "."
 		}
 		r.Path = path.Clean(strings.TrimPrefix(r.Path, "/workspace/"))
-		payload, err := json.Marshal(r)
+		payload, err := json.Marshal(struct {
+			workspace.Request
+			*transferBlock
+		}{r, block})
 		if err != nil {
 			return failure("invalid_request", "Invalid file request"), nil
 		}
@@ -104,7 +108,11 @@ func (b *box) execute(ctx context.Context, r workspace.Request, emit func(worksp
 			defer cancel()
 			_ = b.DeleteFiles(clean, []string{stage})
 		}()
-		err = b.UploadFile(ctx, bytes.NewReader(payload), osb.UploadFileOptions{
+		var source io.Reader = bytes.NewReader(payload)
+		if block != nil && r.Import != nil {
+			source = io.MultiReader(source, strings.NewReader("\n"), bytes.NewReader(block.data))
+		}
+		err = b.UploadFile(ctx, source, osb.UploadFileOptions{
 			// execd interprets decimal digits as an octal mode.
 			FileName: path.Base(stage), Metadata: osb.FileMetadata{Path: stage, Mode: 444},
 		})
@@ -159,15 +167,21 @@ func (b *box) execute(ctx context.Context, r workspace.Request, emit func(worksp
 		return workspace.Result{ExitCode: *result.ExitCode}, nil
 	}
 	var response struct {
-		Error string          `json:"error"`
-		Value json.RawMessage `json:"value"`
-		Data  []byte          `json:"data"`
+		Error   string          `json:"error"`
+		Version string          `json:"version"`
+		Size    int64           `json:"size"`
+		Value   json.RawMessage `json:"value"`
+		Data    []byte          `json:"data"`
 	}
 	if *result.ExitCode != 0 || json.Unmarshal(output.Bytes(), &response) != nil || len(response.Data) > workspace.MaxFileBytes {
 		return failure("outcome_unknown", "Could not verify the Workspace file operation"), nil
 	}
 	if response.Error != "" {
+		if response.Error == "file_too_large" && block != nil {
+			return failure("file_too_large", "Workspace file exceeds the configured transfer limit"), nil
+		}
 		messages := map[string]string{
+			"file_changed":   "File changed during transfer",
 			"invalid_path":   "Use a path within /workspace",
 			"unsafe_file":    "Links and special files are not supported",
 			"not_found":      "Workspace file not found",
@@ -181,8 +195,12 @@ func (b *box) execute(ctx context.Context, r workspace.Request, emit func(worksp
 		}
 		return failure("file_access", "Workspace file access denied"), nil
 	}
-	if r.Tool == "workspace_export" {
-		return workspace.Result{Data: response.Data}, nil
+	if block != nil {
+		block.Version = response.Version
+		if r.Export != nil {
+			block.size = response.Size
+			block.data = response.Data
+		}
 	}
 	return workspace.Result{Value: response.Value}, nil
 }

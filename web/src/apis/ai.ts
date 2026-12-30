@@ -1,3 +1,4 @@
+import type { LibraryFile } from '@/apis/aiLibrary'
 import { tr } from '@/i18n'
 import { ChatDisplayError, chatErrorKey } from '@/ai/chatErrors'
 
@@ -117,6 +118,7 @@ export interface AIToolCall {
 }
 
 export interface AIImage {
+  deleted?: boolean
   id?: string
   media_type: string
   data?: string
@@ -173,6 +175,7 @@ export interface AISendOptions {
   model_id: string
   reasoning: string
   thinking_budget: number
+  library_ids?: string[]
   images: AIImage[]
 }
 
@@ -236,6 +239,7 @@ export interface AITurn {
   tools?: AIToolCall[]
   segments?: AISegment[]
   images?: AIImage[]
+  attachments?: LibraryFile[]
   model_id?: string
   file_changes?: AIFileChange[]
   memory_changes?: AIMemoryChange[]
@@ -317,6 +321,11 @@ export interface ExecutionApproval {
     path?: string
     space_path?: string
     attachment_id?: string
+    library_id?: string
+    library_name?: string
+    library_origin_host?: string
+    agent_id?: string
+    connection_id?: string
     background?: boolean
     host_id?: string
     personal_source?: { version: string; origin_host?: string; origin_name?: string }

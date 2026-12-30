@@ -22,6 +22,7 @@ require (
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20241218021942-d13e52ed6e22
 	github.com/pkg/sftp v1.13.11
 	github.com/pquerna/otp v1.5.0
+	github.com/tink-crypto/tink-go/v2 v2.4.0
 	github.com/wasilibs/go-pgquery v0.0.0-20260915022521-81f99195012b
 	golang.org/x/crypto v0.58.0
 	golang.org/x/image v0.47.0

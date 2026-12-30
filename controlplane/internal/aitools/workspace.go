@@ -46,7 +46,7 @@ func WorkspaceDefinitions(mode operation.Mode) []Definition {
 	add("workspace_edit_file", "Replace one exact, unique occurrence of old_string with new_string in a UTF-8 Workspace file. Supply path and the two strings directly. Never pass session_id or snapshot_id.", true, []string{"path", "old_string", "new_string"}, "replace_all")
 	add("workspace_list", "List up to 256 direct entries of a Workspace directory. Defaults to /workspace.", false, []string{}, "path")
 	add("workspace_search", "Search a file or recursively search a directory in this Workspace for literal text. Returns up to 100 matching lines. Defaults to /workspace.", false, []string{"query"}, "path")
-	add("workspace_import", "Copy one file up to 2 MiB to a Workspace path. Supply exactly one source, an absolute space_path granted by personal_request_access, or an attachment_id from this conversation. May overwrite the destination.", true, []string{"path"}, "space_path", "attachment_id")
-	add("workspace_export", "Deliver a Workspace file up to 2 MiB as a downloadable chat attachment. To save it in the user's personal space instead, provide an absolute space_path including a new filename. Never invent download URLs.", true, []string{"path"}, "space_path")
+	add("workspace_import", "Copy one file up to the configured transfer limit (at most 1 GiB) to a Workspace path. Supply exactly one source, an absolute space_path granted by personal_request_access, or a library_id from this conversation. May overwrite the destination.", true, []string{"path"}, "space_path", "library_id")
+	add("workspace_export", "Deliver a Workspace file up to the configured transfer limit (at most 1 GiB) as a downloadable chat attachment. To save it in the user's personal space instead, provide an absolute space_path including a new filename. Never invent download URLs.", true, []string{"path"}, "space_path")
 	return definitions
 }

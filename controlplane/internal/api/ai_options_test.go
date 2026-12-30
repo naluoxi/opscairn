@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/credential"
@@ -39,7 +40,7 @@ func TestAIConversationOptionsImagesAndCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	vault, _ := credential.New(base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	service := aichat.New(db, ids, vault, access, audit)
+	service := aichat.New(db, ids, vault, access, audit).WithLibrary(ailibrary.New(db, ids, vault, t.TempDir()))
 	defer service.Close()
 	var mu sync.Mutex
 	requests := []string{}
@@ -138,7 +139,9 @@ segments=segments || '[{"type":"reasoning","text":"legacy-private"}]'::jsonb WHE
 		t.Fatal("image read", err)
 	}
 	var stored []byte
-	db.QueryRow("SELECT encrypted_data FROM ai_images WHERE id=$1", imageID).Scan(&stored)
+	if err := db.QueryRow("SELECT wrapped_key FROM ai_library_files WHERE id=$1", imageID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
 	if bytes.Equal(stored, buffer.Bytes()) {
 		t.Fatal("plaintext image stored")
 	}

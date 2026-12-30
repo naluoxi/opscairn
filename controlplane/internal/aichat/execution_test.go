@@ -43,14 +43,17 @@ func TestCopyCatalogIsInteractive(t *testing.T) {
 		{aitools.LatestExecutionVersion, "user", true}, {aitools.LatestExecutionVersion, "execution", false}, {9, "user", false},
 	} {
 		run := Run{toolVersion: tc.version, turn: Turn{Source: tc.source, Input: "把今天的报表复制到测试机"}}
-		found := 0
+		found, transfers := 0, 0
 		for _, def := range run.executionDefinitions() {
+			if def.Name == "asset_import_file" || def.Name == "asset_export_file" {
+				transfers++
+			}
 			if aitools.IsPersonalTool(def.Name) {
 				found++
 			}
 		}
-		if tc.want && found != 4 || !tc.want && found != 0 {
-			t.Fatalf("%+v: found %d", tc, found)
+		if tc.want && (found != 4 || transfers != 2) || !tc.want && (found != 0 || transfers != 0) {
+			t.Fatalf("%+v: found %d personal and %d asset transfers", tc, found, transfers)
 		}
 	}
 	if copyWorkflowTool("asset_execute_shell") || copyWorkflowTool("asset_edit_file") || !copyWorkflowTool("asset_list_execution_targets") {
@@ -59,7 +62,7 @@ func TestCopyCatalogIsInteractive(t *testing.T) {
 }
 
 func TestWorkspaceWorkflowDoesNotFallBackToAssets(t *testing.T) {
-	for _, name := range []string{"asset_list", "asset_execute_shell", "asset_read_file", "personal_read_file", "personal_copy_file", "database_query_sql", "workspace_unknown"} {
+	for _, name := range []string{"asset_list", "asset_execute_shell", "asset_read_file", "asset_import_file", "asset_export_file", "personal_read_file", "personal_copy_file", "database_query_sql", "workspace_unknown"} {
 		if workspaceWorkflowTool(name) {
 			t.Fatalf("unexpected Workspace fallback %q", name)
 		}

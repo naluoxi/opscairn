@@ -4,6 +4,12 @@
 
 [内置 AI 助手](ai.md)的每个会话可使用独立工作目录。此功能可选，未部署时 Panel 和原有 AI 工具照常使用。Panel 保存配置，独立的 Linux 节点运行 Connector、OpenSandbox 与执行容器。Connector 持独立证书主动向 Panel 建立 gRPC 双向连接，不占用主机资产或 Agent 身份。
 
+## 文件传输
+
+可将当前会话引用的文件库附件、已授权的个人空间文件导入 `/workspace`，也可以把工作区中的普通文件交付到文件库或导出到个人空间的新路径。文件库和个人空间分别计算容量。导入会替换工作区中的同名普通文件，导出到个人空间则要求目标不存在。来自受管资产的文件导入工作区时需要确认。导入和导出沿用会话的审批模式。
+
+单文件双向传输默认上限为 1 GiB，管理员可调低文件库单文件限制。文本工具仍限制为 2 MiB。传输期间请保持源文件不变，避免操作中断。导入时工作区应有足够的可用空间暂存新文件。文件库可在未接入 Sandbox 时独立使用。
+
 ## 在独立 Linux 主机或虚拟机上安装
 
 1. 使用 amd64 或 arm64 Linux，需 systemd 250 及以上版本、`systemd-creds`、Python 3.9+、Bash、curl、tar、coreutils、util-linux、e2fsprogs、loop 设备和支持 nftables 的内核。至少准备 2.5 GiB 内存和 `/var/lib` 下 8 GiB 可用空间，另为每个卷、镜像层、日志和系统预留容量。使用 Docker Engine 28+、本机 Unix Socket、标准 bridge 网络，关闭 rootless 与用户命名空间重映射。普通容器共享执行节点的内核，请使用与生产主机分离的节点。
@@ -145,7 +151,7 @@ bash ./install-sandbox.sh \
 
 用 `journalctl -u opscairn-sandbox` 和 `journalctl -u opscairn-opensandbox` 排查连接和启动问题。卷错误可检查 `systemctl status opscairn-sandbox-volume.socket`。遇到归属或存储不匹配，先核对记录再重试，切勿按名称前缀批量删除记录或清空卷。
 
-请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。使用协议 1 或 2 的 Connector 需要升级至协议 3，并配套升级 Egress 镜像。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。分块文件传输要求 Connector 使用协议 4。请同步升级协议 1 至 3 的旧节点及配套的 Egress 镜像。协议不匹配时无法执行工作区任务。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
 
 ## 吊销 Sandbox
 
@@ -157,8 +163,8 @@ bash ./install-sandbox.sh \
 
 ## 迁移和恢复
 
-从数据库版本 023 升级时，即使未部署 Sandbox，Panel 也会依次执行[迁移 024](../../controlplane/migrations/024_ai_workspace.sql) 和[迁移 025](../../controlplane/migrations/025_workspace_node.sql)。024 新增节点注册、会话卷映射、清理记录和加密的会话导出文件，并允许 Workspace 执行会话。025 记录配置版本、节点回执和证书轮换进度，保留已有身份与设置。已在 024 的实例只需执行 025。新数据库已包含两项变更。单次迁移失败时该事务回滚，排除故障后重启 Panel，已完成的迁移不会重复执行。
+从数据库版本 023 升级时，即使未部署 Sandbox，Panel 也会依次执行[迁移 024](../../controlplane/migrations/024_ai_workspace.sql) 和[迁移 025](../../controlplane/migrations/025_workspace_node.sql)。024 新增节点注册、会话卷映射、清理记录和加密的会话导出文件，并允许 Workspace 执行会话。025 记录配置版本、节点回执和证书轮换进度，保留已有身份与设置。随后[迁移 026](../../controlplane/migrations/026_ai_library.sql) 会将历史会话图片及交付附件全量转入加密文件库，并逐个校验，完成后删除旧数据表。已在 025 的实例从 026 开始执行。新数据库直接使用最新结构。升级前确认 Panel 可用原有的 `CREDENTIALS_MASTER_KEY`，且文件库目录（默认 `/var/lib/opscairn/ai-library`）可写、有足够的存储空间并已纳入备份。单次迁移失败时该事务回滚，排除故障后重启 Panel，已完成的迁移不会重复执行。
 
 升级前请结束任务，等待闲置容器回收，停止 Panel 和 Connector，并暂停本地 Server 或外部存储写入。按[运维指南](operations.md#备份)备份 Panel，**在同一时间点**备份上表中的目录及外部卷，保留文件权限、归属、卷标签和加密密钥。Docker 数据盘文件请在卸载文件系统后备份。仅备份 Panel 无法恢复 Workspace 中的文件。
 
-恢复时，在两端启动前成套还原数据库、Panel 文件和密钥、Connector 状态、卷归属记录和实际存储。对照卷记录检查 Kubernetes PVC 的 UID 和 Docker 卷标签。新建的同名 PVC 具有不同的身份。归属不匹配时请保持 Connector 停止，恢复原始存储记录。依次启动生命周期服务、Panel 和 Connector，检查节点状态后再开放任务。回退至 025 之前的 Panel 时，停止 Connector，使用匹配的旧版 Panel 和**迁移前的备份**还原。
+恢复时，在两端启动前成套还原数据库、Panel 文件和密钥、Connector 状态、卷归属记录和实际存储。对照卷记录检查 Kubernetes PVC 的 UID 和 Docker 卷标签。新建的同名 PVC 具有不同的身份。归属不匹配时请保持 Connector 停止，恢复原始存储记录。依次启动生命周期服务、Panel 和 Connector，检查节点状态后再开放任务。回退至 026 之前的 Panel 时，停止 Connector，使用匹配的旧版 Panel 和**迁移前的备份**还原。

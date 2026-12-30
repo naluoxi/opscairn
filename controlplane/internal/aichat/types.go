@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/memory"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
@@ -172,6 +173,10 @@ type Segment struct {
 }
 
 type Turn struct {
+	Attachments    []ailibrary.File `json:"attachments,omitempty"`
+	libraryText    string
+	libraryContext json.RawMessage
+	libraryImages  []Image
 	TurnErrorReason
 	ManualCompactionActivity *ManualCompactionActivity `json:"manual_compaction_activity,omitempty"`
 	ManualCompactionStatus   *ManualCompactionStatus   `json:"manual_compaction_status,omitempty"`
@@ -235,6 +240,7 @@ type Image struct {
 }
 
 type SendOptions struct {
+	LibraryIDs []idgen.ID           `json:"library_ids,omitempty"`
 	References []WorkspaceReference `json:"references,omitempty"`
 
 	ExpectedModeVersion *idgen.Long `json:"expected_mode_version,omitempty"`

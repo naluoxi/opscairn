@@ -93,7 +93,9 @@ export function messageNavigation(turns: readonly AITurn[]): MessageNavigationIt
     let current: MessageNavigationItem | undefined
     if (turn.source !== 'execution') {
       const count = turn.images?.length ?? 0
-      const title = excerpt(turn.input) || (count === 1 ? tr('ai.messageNavigation.image') : count ? tr('ai.messageNavigation.zhangImage', { count }) : '')
+      const files = turn.attachments?.map(file => file.deleted ? tr('ai.library.deleted') : file.name).join(', ')
+      const title = excerpt(turn.input) || (files && excerpt(files)) ||
+        (count === 1 ? tr('ai.messageNavigation.image') : count ? tr('ai.messageNavigation.zhangImage', { count }) : '')
       if (title) {
         current = { key: messageAnchorKey(turn.id), turnId: turn.id, title }
         items.push(current)

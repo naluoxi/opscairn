@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -20,7 +21,7 @@ func TestValidateRequest(t *testing.T) {
 		{Tool: "workspace_read_file", Path: "a", StartLine: 3, EndLine: 1},
 		{Tool: "workspace_read_file", Path: "a\x00b"},
 		{Tool: "workspace_edit_file", Path: "file"},
-		{Tool: "workspace_import", Path: "file", Data: make([]byte, workspace.MaxFileBytes+1)},
+		{Tool: "workspace_import", Path: "file", Size: workspace.MaxTransferBytes + 1},
 		{Tool: "execute_shell", Command: "true"},
 	} {
 		if validateRequest(req) {
@@ -41,7 +42,14 @@ func TestFileProgram(t *testing.T) {
 	}
 	run := func(req workspace.Request, wantError string) workspace.Result {
 		t.Helper()
-		payload, _ := json.Marshal(req)
+		payload, _ := json.Marshal(struct {
+			workspace.Request
+			transferBlock
+		}{req, transferBlock{Transfer: "test"}})
+		if req.Import != nil {
+			data, _ := req.Import(t.Context())
+			payload = append(append(payload, '\n'), data...)
+		}
 		name := filepath.Join(root, "request")
 		if err := os.WriteFile(name, payload, 0600); err != nil {
 			t.Fatal(err)
@@ -57,7 +65,10 @@ func TestFileProgram(t *testing.T) {
 		if err != nil || json.Unmarshal(bytes.ReplaceAll(out, []byte("\n"), nil), &reply) != nil || reply.Error != wantError {
 			t.Fatalf("%s: expected %q, got %q (%v)", req.Tool, wantError, reply.Error, err)
 		}
-		return workspace.Result{Value: reply.Value, Data: reply.Data}
+		if req.Export != nil && reply.Error == "" {
+			_ = req.Export(t.Context(), int64(len(reply.Data)), reply.Data)
+		}
+		return workspace.Result{Value: reply.Value}
 	}
 	name := "a/b.txt"
 	run(workspace.Request{Tool: "workspace_write_file", Path: name, Content: "foo\nbar\nfoo\n"}, "")
@@ -78,8 +89,11 @@ func TestFileProgram(t *testing.T) {
 		t.Fatal("directory listing")
 	}
 	binary := bytes.Repeat([]byte{0, 255}, 10000)
-	run(workspace.Request{Tool: "workspace_import", Path: "bytes", Data: binary}, "")
-	if r := run(workspace.Request{Tool: "workspace_export", Path: "bytes"}, ""); !bytes.Equal(r.Data, binary) {
+	source := func(context.Context) ([]byte, error) { return binary, nil }
+	run(workspace.Request{Tool: "workspace_import", Path: "bytes", Size: int64(len(binary)), Import: source}, "")
+	var result []byte
+	run(workspace.Request{Tool: "workspace_export", Path: "bytes", Limit: workspace.MaxTransferBytes, Export: func(_ context.Context, _ int64, b []byte) error { result = b; return nil }}, "")
+	if !bytes.Equal(result, binary) {
 		t.Fatal("binary round trip")
 	}
 	if err := os.Symlink(root, filepath.Join(dir, "link")); err != nil {
@@ -92,7 +106,7 @@ func TestFileProgram(t *testing.T) {
 	run(workspace.Request{Tool: "workspace_export", Path: "link/request"}, "file_access")
 	run(workspace.Request{Tool: "workspace_search", Path: "leaf", Query: "test"}, "file_access")
 	run(workspace.Request{Tool: "workspace_search", Path: "link/request", Query: "test"}, "file_access")
-	run(workspace.Request{Tool: "workspace_import", Path: "link/write", Data: binary}, "file_access")
+	run(workspace.Request{Tool: "workspace_import", Path: "link/write", Size: int64(len(binary)), Import: source}, "file_access")
 	if err := os.Link(filepath.Join(dir, "bytes"), filepath.Join(dir, "hard")); err != nil {
 		t.Fatal(err)
 	}

@@ -21,6 +21,8 @@ server:
 # Maximum runtime per AI shell command, independent of the five-minute foreground
 # wait and Agent lease renewals.
 ai_execution:
+  # Private ciphertext directory outside personal-space and Sandbox mounts.
+  library_dir: /var/lib/opscairn/ai-library
   shell_max_duration: 24h
 
 workspace:

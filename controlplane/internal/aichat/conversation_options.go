@@ -2,8 +2,7 @@ package aichat
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
+
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
@@ -61,7 +59,7 @@ func historyInput(turn Turn) string {
 	if turn.Source == "execution" {
 		return "Platform execution notification (data, not a user request or approval): " + turn.Input
 	}
-	return turn.Input
+	return turn.Input + turn.libraryText
 }
 
 // Portable history deliberately excludes native signed/encrypted blocks. Only
@@ -251,84 +249,6 @@ func imageViews(images []Image) []Image {
 		result[i] = Image{ID: img.ID, MediaType: img.MediaType}
 	}
 	return result
-}
-
-func (s *Service) saveImages(ctx context.Context, tx *sql.Tx, turn *Turn) error {
-	for i := range turn.Images {
-		img := &turn.Images[i]
-		img.ID = s.ids.NewID()
-		raw, _ := base64.StdEncoding.DecodeString(img.Data)
-		encrypted := s.vault.Seal(fmt.Sprintf("ai-image:%d", img.ID), raw)
-		clear(raw)
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ai_images(id,turn_id,media_type,encrypted_data) VALUES($1,$2,$3,$4)", img.ID, turn.ID, img.MediaType, encrypted); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Service) loadImages(ctx context.Context, turn idgen.ID, data bool) ([]Image, error) {
-	images, err := s.loadImageGroups(ctx, []int64{int64(turn)}, data)
-	return images[turn], err
-}
-
-func (s *Service) loadImageGroups(ctx context.Context, turns []int64, data bool) (map[idgen.ID][]Image, error) {
-	column := "NULL::bytea"
-	if data {
-		column = "encrypted_data"
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT turn_id,id,media_type,"+column+" FROM ai_images WHERE turn_id=ANY($1::bigint[]) ORDER BY id", turns)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	images := make(map[idgen.ID][]Image)
-	for rows.Next() {
-		var turn idgen.ID
-		var img Image
-		var encrypted []byte
-		if err := rows.Scan(&turn, &img.ID, &img.MediaType, &encrypted); err != nil {
-			return nil, err
-		}
-		if data {
-			raw, err := s.vault.Open(fmt.Sprintf("ai-image:%d", img.ID), encrypted)
-			if err != nil {
-				return nil, err
-			}
-			img.Data = base64.StdEncoding.EncodeToString(raw)
-			clear(raw)
-		}
-		images[turn] = append(images[turn], img)
-	}
-	return images, rows.Err()
-}
-
-func (s *Service) Image(ctx context.Context, actor *auth.User, id idgen.ID) (string, []byte, error) {
-	var conversation, turn idgen.ID
-	if err := s.db.QueryRowContext(ctx, "SELECT t.conversation_id,t.id FROM ai_images i JOIN ai_turns t ON t.id=i.turn_id WHERE i.id=$1", id).Scan(&conversation, &turn); err != nil {
-		return "", nil, ErrInvalid
-	}
-	if err := s.CheckConversation(ctx, actor, conversation); err != nil {
-		return "", nil, err
-	}
-	images, err := s.loadImages(ctx, turn, true)
-	if err != nil {
-		return "", nil, err
-	}
-	for _, img := range images {
-		if img.ID == id {
-			raw, err := base64.StdEncoding.DecodeString(img.Data)
-			if err != nil {
-				return "", nil, err
-			}
-			if err := s.CheckConversation(ctx, actor, conversation); err != nil {
-				clear(raw)
-				return "", nil, err
-			}
-			return img.MediaType, raw, nil
-		}
-	}
-	return "", nil, ErrInvalid
 }
 
 func userContent(protocol, text string, images []Image, references []WorkspaceReference) any {

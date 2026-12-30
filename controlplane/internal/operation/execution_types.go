@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/config"
@@ -27,6 +28,11 @@ var ErrPending = errors.New("执行未获得批准")
 
 type ExecutionRequest struct {
 	*WorkspaceArguments
+	AgentID           string   `json:"agent_id,omitempty"`
+	LibraryName       string   `json:"library_name,omitempty"`
+	LibraryOriginHost idgen.ID `json:"library_origin_host,omitempty"`
+	LibraryID         idgen.ID `json:"library_id,omitempty"`
+
 	Registration   *RegistrationPreview         `json:"registration,omitempty"`
 	PersonalSource *fileaccess.PersonalSnapshot `json:"personal_source,omitempty"`
 	PersonalCopy   *fileaccess.PersonalCopy     `json:"personal_copy,omitempty"`
@@ -154,7 +160,13 @@ type executionHub interface {
 	ExchangeExecution(context.Context, string, execution.Request) (execution.Response, error)
 }
 
+func (s *ExecutionService) WithLibrary(lib *ailibrary.Store) *ExecutionService {
+	s.library = lib
+	return s
+}
+
 type ExecutionService struct {
+	library            *ailibrary.Store
 	workspace          workspaceNode
 	registrationInputs sync.Map // operation ID -> one-use password channel
 	personalFiles      PersonalFileCopier
@@ -201,7 +213,7 @@ func NewExecutionService(db *sql.DB, ids *idgen.Generator, vault *credential.Vau
 }
 
 func IsExecutionTool(name string) bool {
-	if IsWorkspaceTool(name) || hostManagementAction(name) {
+	if IsWorkspaceTool(name) || IsAssetTransfer(name) || hostManagementAction(name) {
 		return true
 	}
 	switch name {

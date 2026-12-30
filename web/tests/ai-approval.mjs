@@ -34,6 +34,16 @@ try {
     ...base, action: 'workspace_export', target: 'AI Workspace', request: { transport: 'workspace', path: 'result.csv' },
   })
   assert.match(download, /源文件.*AI Workspace.*result.csv.*目标文件.*会话附件/s)
+  const assetImport = await render({
+    ...base, action: 'asset_import_file', mode: 'full', mandatory: true,
+    request: { library_id: '42', library_origin_host: '89', host_id: '90', agent_id: '105',
+      library_name: 'backup.sql', path: '/tmp/restore.sql', reason: '导入测试数据' },
+  })
+  assert.match(assetImport, /将文件导入资产.*验收主机.*导入测试数据.*来源资产.*89.*源文件.*backup.sql.*42.*目标文件.*Agent#105.*restore.sql/s)
+  const assetExport = await render({
+    ...base, action: 'asset_export_file', request: { connection_id: '15', path: '/srv/reports/users.csv' },
+  })
+  assert.match(assetExport, /从资产导出文件.*源文件.*SSH#15.*users.csv.*目标文件.*会话附件/s)
   const workspaceWrite = await render({
     ...base, action: 'workspace_write_file', target: 'AI Workspace',
     request: { transport: 'workspace', path: 'output.txt', content: '<script>unsafe()</script>' },

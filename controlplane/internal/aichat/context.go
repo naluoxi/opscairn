@@ -243,12 +243,12 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if limit == 0 && !r.manualCompact {
 		return nil
 	}
-	estimated := estimateContext(r.model, r.history, r.turn.Input, *options)
+	estimated := estimateContext(r.model, r.history, historyInput(r.turn), *options)
 	inTurn := total.usage.ModelRequests > 0 || options.lastBatch != nil || options.resuming
 	if !inTurn && len(r.history) > 0 {
 		last := r.history[len(r.history)-1]
 		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version && last.Usage.ContextTokens > 0 {
-			previous := last.Usage.ContextTokens + (utf8.RuneCountInString(r.turn.Input)+utf8.RuneCountInString(workspaceReferenceText(options.references))+1)/2 + len(options.images)*8192
+			previous := last.Usage.ContextTokens + (utf8.RuneCountInString(historyInput(r.turn))+utf8.RuneCountInString(workspaceReferenceText(options.references))+1)/2 + len(options.images)*8192
 			if previous > estimated {
 				estimated = previous
 			}
@@ -361,7 +361,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			handoff := next.items[0]
 			next.items = append(next.items, batch.compactItems(r.model.Protocol)...)
 			next.items = append(next.items, tail...)
-			if estimateContext(r.model, nil, r.turn.Input, next) >= threshold {
+			if estimateContext(r.model, nil, historyInput(r.turn), next) >= threshold {
 				next.items = append([]json.RawMessage{handoff}, tail...)
 			}
 		} else if options.replyEnd > 0 {
@@ -370,7 +370,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			next.items = append(next.items, options.items[options.replyEnd:]...)
 		}
 	}
-	if limit > 0 && estimateContext(r.model, history, r.turn.Input, next) >= threshold {
+	if limit > 0 && estimateContext(r.model, history, historyInput(r.turn), next) >= threshold {
 		return fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 	}
 
@@ -384,7 +384,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 				return 0, err
 			}
 			next.personalMemory = memory
-			occupancy := estimateContext(r.model, history, r.turn.Input, next)
+			occupancy := estimateContext(r.model, history, historyInput(r.turn), next)
 			if limit > 0 && occupancy >= threshold {
 				return 0, fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 			}

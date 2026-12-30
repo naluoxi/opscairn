@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr } from '@/i18n'
+import { bytes } from '@/apis/monitoring'
 import { computed, ref } from 'vue'
 import type { AITurn, ExecutionApproval } from '@/apis/ai'
 import { activitySegments, turnDuration, turnTimeline } from '@/ai/activity'
@@ -131,12 +132,16 @@ function openProcess(event: Event) {
   />
   <AIMemoryChanges :changes="memoryChanges" />
   <div v-if="conversationId && (artifacts.length || workspaceFiles.length)" class="credential-artifacts">
-    <a
-      v-for="file in workspaceFiles"
-      :key="'workspace-' + file.id"
-      :href="workspaceDownloadURL(conversationId, file.id)"
-      :download="file.name"
-    >{{ tr('ai.aiTurnContent.xiaZai', { label: file.name }) }}</a>
+    <template v-for="file in workspaceFiles" :key="'workspace-' + file.id">
+      <span v-if="file.deleted">{{ tr('ai.library.deleted') }}</span>
+      <a v-else class="delivery" :data-delivery-id="file.id" :href="workspaceDownloadURL(conversationId, file.id)" :download="file.name"
+        :aria-label="tr('ai.aiTurnContent.xiaZai', { label: file.name })" :title="file.name">
+        <AppIcon name="file" :size="17" />
+        <bdi>{{ file.name }}</bdi>
+        <small v-if="file.size !== undefined">{{ bytes(file.size) }}</small>
+        <AppIcon name="download" :size="16" />
+      </a>
+    </template>
     <a
       v-for="artifact in artifacts"
       :key="artifact.id"
@@ -219,7 +224,21 @@ details[open] > .process-heading .process-chevron {
   color: var(--oc-primary);
   text-decoration: none;
 }
-.credential-artifacts a:hover {
+.credential-artifacts .delivery {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  max-width: min(370px, 100%);
+  padding: 10px 12px;
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius-control);
+}
+.delivery bdi { color: var(--oc-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delivery small { color: var(--oc-secondary); }
+.delivery > :not(bdi) { flex-shrink: 0; }
+.delivery:hover { background: var(--oc-hover); }
+.credential-artifacts a:not(.delivery):hover {
   text-decoration: underline;
 }
 </style>

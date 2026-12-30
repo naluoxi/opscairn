@@ -32,6 +32,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/agentinstall"
 	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/alertnotify"
 	"github.com/naluoxi/opscairn/controlplane/internal/api"
@@ -137,7 +138,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 	defer panel.Close()
 	db := panel.DB
 
-	res, err := store.Migrate(ctx, db, controlplane.MigrationsFS, store.MigrateOptions{})
+	res, err := store.Migrate(ctx, db, controlplane.MigrationsFS, libraryMigration(cfg))
 	if err != nil {
 		return err
 	}
@@ -280,7 +281,12 @@ func run(configPath, dotEnvPath string) (runErr error) {
 			<-indexDone
 		}()
 		apiServer.WithMemory(memories)
-		chat := aichat.New(db, ids, vault, manager, authSvc).WithConversationTitles().WithApprovalReview(settings).WithWebSearch()
+		library := ailibrary.New(db, ids, vault, cfg.AIExecution.LibraryDir)
+		if err := library.Recover(ctx); err != nil {
+			return fmt.Errorf("recover AI library: %w", err)
+		}
+		go library.Maintain(retentionCtx)
+		chat := aichat.New(db, ids, vault, manager, authSvc).WithLibrary(library).WithConversationTitles().WithApprovalReview(settings).WithWebSearch()
 		chat.WithMemory(memories)
 		if err := chat.Recover(context.Background()); err != nil {
 			return fmt.Errorf("restore AI conversations: %w", err)
@@ -323,7 +329,7 @@ func run(configPath, dotEnvPath string) (runErr error) {
 		reads := operation.NewReadService(manager, authSvc, databases).WithDocker(invStore, hub)
 		registry := aitools.New(invStore, manager, databases, reads, time.Duration(cfg.Agent.OnlineThresholdSeconds)*time.Second).WithAlerts(alerts)
 		chat.WithTools(registry)
-		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer).WithWorkspace(node)
+		executions := operation.NewExecutionService(db, ids, vault, manager, authSvc, hub, sshService, databases).WithLibrary(library).WithShellMaxDuration(cfg.AIExecution.ShellMaxDuration).WithReviewer(chat).WithPersonalFileCopy(apiServer).WithWorkspace(node)
 		if err := executions.Recover(context.Background()); err != nil {
 			return fmt.Errorf("restore execution records: %w", err)
 		}
@@ -535,7 +541,7 @@ func runHostCommand(args []string) error {
 	}
 	defer db.Close()
 
-	res, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, store.MigrateOptions{})
+	res, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, libraryMigration(cfg))
 	if err != nil {
 		return err
 	}
@@ -602,7 +608,7 @@ func runUserCommand(args []string) error {
 	}
 	defer db.Close()
 
-	res, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, store.MigrateOptions{})
+	res, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, libraryMigration(cfg))
 	if err != nil {
 		return err
 	}
@@ -646,4 +652,9 @@ func runUserCommand(args []string) error {
 		return fmt.Errorf("不支持子命令 %q，请使用 add 或 list", sub)
 	}
 	return nil
+}
+
+func libraryMigration(cfg *config.Config) store.MigrateOptions {
+	vault, _ := credential.New(cfg.Credentials.MasterKey)
+	return store.MigrateOptions{MigrateLibrary: ailibrary.New(nil, nil, vault, cfg.AIExecution.LibraryDir).Migrate}
 }

@@ -1,7 +1,14 @@
 import { tr, type MessageKey } from '@/i18n'
 import type { AITurn } from '@/apis/ai'
 
+export const libraryErrors: Record<string, MessageKey> = {
+  library_invalid: 'ai.library.invalid',
+  library_quota: 'ai.library.full',
+  library_too_large: 'ai.library.tooLarge',
+}
+
 const messages: Record<string, MessageKey> = {
+  ...libraryErrors,
   invalid_arguments: 'ai.turnError.invalid',
   agent_updating: 'common.forms.agentUpdating',
   ai_unavailable: 'ai.turnError.unavailable',

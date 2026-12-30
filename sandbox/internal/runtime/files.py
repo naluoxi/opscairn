@@ -53,6 +53,74 @@ def write_file(parent, name, data):
             pass
 
 
+def version(info):
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Invalid("unsafe_file")
+    return ":".join(map(str, (info.st_dev, info.st_ino, info.st_size,
+                             info.st_mtime_ns, info.st_ctime_ns)))
+
+
+def export_block(parent, name, request):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(fd)
+        tag = version(info)
+        if info.st_size > request["limit"]:
+            raise Invalid("file_too_large")
+        offset = request["offset"]
+        if offset and tag != request["version"]:
+            raise Invalid("file_changed")
+        f.seek(offset)
+        data = f.read(LIMIT)
+        if version(os.fstat(fd)) != tag or len(data) != min(LIMIT, info.st_size - offset):
+            raise Invalid("file_changed")
+        return {"data": base64.b64encode(data).decode(), "version": tag, "size": info.st_size}
+
+
+def import_block(parent, name, request, source):
+    # Keep partial transfers separate until all bytes arrive. Only the
+    # Connector chooses the staging filename.
+    temp = ".opscairn-" + request["transfer"]
+    if request.get("abort"):
+        try:
+            os.unlink(temp, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+        return {}
+    size = request.get("size", 0)
+    offset = request["offset"]
+    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_APPEND
+    if not offset:
+        flags |= os.O_CREAT | os.O_EXCL
+    fd = os.open(temp, flags, 0o600, dir_fd=parent)
+    with os.fdopen(fd, "ab") as f:
+        info = os.fstat(fd)
+        tag = version(info)
+        if info.st_size != offset or offset and request["version"] != tag:
+            raise Invalid("file_changed")
+        data = source.read(LIMIT + 1)
+        if len(data) != min(LIMIT, size - offset):
+            raise Invalid("file_changed")
+        f.write(data)
+        f.flush()
+        info = os.fstat(fd)
+        if info.st_size != offset + len(data):
+            raise Invalid("file_changed")
+        if info.st_size < size:
+            return {"version": version(info)}
+        try:
+            dest = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            version(dest)
+            os.fchmod(fd, dest.st_mode & 0o777)
+        except FileNotFoundError:
+            pass
+        os.fsync(fd)
+        if version(os.fstat(fd)) != version(os.stat(temp, dir_fd=parent, follow_symlinks=False)):
+            raise Invalid("file_changed")
+        os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+        return {"value": {"path": request["path"], "bytes": size}}
+
+
 def search(root, path, query):
     matches = []
 
@@ -90,7 +158,7 @@ def search(root, path, query):
     return matches, False
 
 
-def perform(request):
+def perform(request, source):
     tool = request["tool"].removeprefix("workspace_")
     path = request.get("path", ".")
     info = {"path": path}
@@ -102,7 +170,7 @@ def perform(request):
             continue
         if part in ("", ".."):
             raise Invalid("invalid_path")
-        if tool in ("write_file", "import"):
+        if tool == "write_file" or tool == "import" and not request["offset"] and not request.get("abort"):
             try:
                 os.mkdir(part, 0o700, dir_fd=parent)
             except FileExistsError:
@@ -127,7 +195,9 @@ def perform(request):
         if name in ("", ".", ".."):
             raise Invalid("invalid_path")
         if tool == "export":
-            return {"data": base64.b64encode(read_file(parent, name)).decode()}
+            return export_block(parent, name, request)
+        if tool == "import":
+            return import_block(parent, name, request, source)
         if tool == "read_file":
             lines = read_file(parent, name).decode().splitlines(keepends=True)
             first = request.get("start_line", 1)
@@ -135,9 +205,7 @@ def perform(request):
             text = "".join(lines[first - 1:end])
             info.update(content=text[:65536], truncated=len(text) > 65536, total_lines=len(lines))
         else:
-            if tool == "import":
-                data = base64.b64decode(request.get("data", ""), validate=True)
-            elif tool == "write_file":
+            if tool == "write_file":
                 data = request.get("content", "").encode()
             elif tool == "edit_file":
                 text = read_file(parent, name).decode()
@@ -154,7 +222,7 @@ def perform(request):
 
 try:
     with open(sys.argv[1], "rb") as source:
-        response = perform(json.load(source))
+        response = perform(json.loads(source.readline()), source)
 except Invalid as err:
     response = {"error": str(err)}
 except FileNotFoundError:

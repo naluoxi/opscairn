@@ -80,7 +80,7 @@ func turnTranscript(turn Turn, shortenOutput bool) json.RawMessage {
 	if turn.Source == "execution" {
 		role = "platform"
 	}
-	entries := []transcriptEntry{{Role: role, Text: turn.Input, References: turn.References}}
+	entries := []transcriptEntry{{Role: role, Text: turn.Input + turn.libraryText, References: turn.References}}
 	tools := make(map[idgen.ID]ToolView, len(turn.Tools))
 	for _, tool := range turn.Tools {
 		tools[tool.ID] = tool

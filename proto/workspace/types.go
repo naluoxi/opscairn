@@ -2,14 +2,19 @@
 // channel. User IDs, login tokens and storage credentials never cross it.
 package workspace
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 const (
-	// Protocol 3 requires Workspace network and environment settings.
-	Protocol       = 3
-	MaxFileBytes   = 2 << 20
-	ServerName     = "sandbox.opscairn.internal"
-	IdentityPrefix = "sandbox:"
+	// Protocol 4 transfers binary files in bounded messages outside the JSON tool payload.
+	Protocol         = 4
+	MaxTransferBytes = 1 << 30
+	TransferChunk    = 2 << 20
+	MaxFileBytes     = 2 << 20
+	ServerName       = "sandbox.opscairn.internal"
+	IdentityPrefix   = "sandbox:"
 )
 
 type Config struct {
@@ -60,12 +65,16 @@ type Request struct {
 	Query       string `json:"query,omitempty"`
 	StartLine   int    `json:"start_line,omitempty"`
 	EndLine     int    `json:"end_line,omitempty"`
-	Data        []byte `json:"data,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	Limit       int64  `json:"limit,omitempty"`
+	// Endpoints install these callbacks locally. An empty file still uses one
+	// chunk, so the receiver can verify EOF before committing an empty file.
+	Import func(context.Context) ([]byte, error)      `json:"-"`
+	Export func(context.Context, int64, []byte) error `json:"-"`
 }
 
 type Result struct {
 	ExitCode int             `json:"exit_code"`
-	Data     []byte          `json:"data,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 	Code     string          `json:"code,omitempty"`
 	Message  string          `json:"message,omitempty"`
@@ -80,4 +89,15 @@ type Enrollment struct {
 type Identity struct {
 	Certificate string `json:"certificate"`
 	TrustBundle string `json:"trust_bundle"`
+}
+
+func (r Request) ValidTransfer() bool {
+	switch r.Tool {
+	case "workspace_import":
+		return r.Import != nil && r.Export == nil && r.Limit == 0 && r.Size >= 0 && r.Size <= MaxTransferBytes
+	case "workspace_export":
+		return r.Export != nil && r.Import == nil && r.Size == 0 && r.Limit > 0 && r.Limit <= MaxTransferBytes
+	default:
+		return r.Import == nil && r.Export == nil && r.Limit == 0 && r.Size == 0
+	}
 }
