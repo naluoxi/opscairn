@@ -28,7 +28,7 @@ Agent 每 3 秒采样，Panel 实时显示、每分钟保存。请用 `docker co
 
 ## AI Workspace
 
-从数据库版本 023 升级时自动执行迁移 024，包括未部署 Sandbox 的实例。如已接入节点，还需将 Connector 状态与数据卷备份到与 Panel 相同的时间点。升级或回退前请阅读[迁移和恢复](ai-workspace.md#迁移和恢复)。
+从数据库版本 023 升级时自动执行迁移 024 和 025，包括未部署 Sandbox 的实例。如已接入节点，还需将 Connector 状态与数据卷备份到与 Panel 相同的时间点。升级或回退前请阅读[迁移和恢复](ai-workspace.md#迁移和恢复)。
 
 ## 备份
 
@@ -36,7 +36,7 @@ Panel 的备份包括以下四部分：
 
 | 内容 | 包含的数据 |
 | --- | --- |
-| PostgreSQL 数据库 | 账号、授权、资产、加密的凭据、操作审计、监控历史、记忆，以及 Agent CA 及其私钥 |
+| PostgreSQL 数据库 | 账号、授权、资产、加密的凭据、操作审计、监控历史、记忆，以及 Agent 和 Sandbox Connector 共用的 Panel CA 及其私钥 |
 | `panel-data` 数据卷 | 下载的 JDBC 驱动，以及个人空间的文件和账号 |
 | `compose.yaml` 和 `config.yaml` | 部署配置 |
 | `.env` | `CREDENTIALS_MASTER_KEY` 和数据库密码 |
@@ -61,7 +61,7 @@ docker compose exec -T postgres pg_restore --list < "$dir/opscairn.dump" > /dev/
 echo "Backup written to $dir"
 ```
 
-数据库备份中的 Agent CA 私钥未加密，备份文件应与 `.env` 同等保管。Agent 的身份保存在各受管主机本地（位置见 [Agent](agents.md#文件和日志)），如需在恢复主机时免去重新注册，也应备份身份目录。
+数据库备份中的 Panel CA 私钥未加密，备份文件应与 `.env` 同等保管。Agent 的身份保存在各受管主机本地（位置见 [Agent](agents.md#文件和日志)），如需在恢复主机时免去重新注册，也应备份身份目录。
 
 ## 恢复
 
@@ -97,6 +97,10 @@ echo "Backup written to $dir"
 只有管理员会看到更新提示。运行正式版时，仅更高的正式版会点亮头像和菜单中的红点。运行预发布版时，更高的正式版或预发布版均可点亮红点。已被正式版取代的预发布版不会提示。打开关于窗口查看后，红点消失，可用更新仍会显示。已读记录按账号保存在当前浏览器中。
 
 Panel 启动时及之后约每 6 小时匿名检查 GitHub Releases。请求使用 GitHub 下载设置中的网络代理或环境代理，跳过 GHProxy 下载前缀。检查失败时，窗口显示未知或标明上次结果已过期。Panel 不会自动升级。
+
+### 准备测试 v0.5.0 RC
+
+从 v0.4.0 升级前，先备份数据库、Panel 文件和密钥。升级后检查迁移 024 和 025 是否完成。若已试用 AI Workspace，请按[迁移和恢复](ai-workspace.md#迁移和恢复)同步备份节点和卷，并单独升级 Connector 至协议 2。更新 Agent 后，工作区才会使用新的[文本保存方式](hosts.md)。回退时需恢复升级前的备份，不能直接将旧版镜像连接到已迁移的数据库。
 
 ### 升级到 v0.4.0
 

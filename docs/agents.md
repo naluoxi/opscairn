@@ -112,7 +112,22 @@ This permanently deletes the most recently retired Agent’s metric snapshots, s
 
 ## Certificates
 
-Agent certificates are valid for one year and renew automatically when 30 days remain. The Panel's certificate authority is valid for ten years and can be rotated under **Settings → Agent certificate**.
+Administrators can check the Panel CA, Agents and any registered [Sandbox Connector](ai-workspace.md) under **Settings → Certificate management**. If no Connector is registered, only Agents need to confirm.
+
+The Panel CA is valid for ten years. Node certificates are valid for up to one year and renew automatically when 30 days or less remain and the node is online. If a node certificate expires with its issuing CA, switch to the new CA early enough for the node to renew.
+
+### CA rotation
+
+Upgrade older Connectors before starting and keep nodes online where possible. An administrator initiates each step in **Certificate management**.
+
+1. **Prepare for CA rotation**. The Panel creates a new CA and continues issuing certificates with the old one. Wait for nodes to save and acknowledge trust in both CAs.
+2. **Switch CA issuance**. Nodes renew their certificates using their existing keys. The Connector finishes accepted tasks before reconnecting with its new certificate. Wait for every node to confirm both **Trust saved** and **Current CA certificate**.
+3. **Remove old CA trust**. Nodes now trust only the new CA. Wait for each node to confirm again.
+4. **Complete rotation**. The Panel retires the old CA. Nodes with only the old certificate can no longer reconnect.
+
+If an offline Connector blocks rotation, restore its connection when possible. Once disconnected with no activity for 45 seconds, it can be skipped if every Agent meets the current requirements. An administrator must explicitly confirm each affected step. The audit log records the decision. Skipping preserves the original key binding and volumes. If the old certificate becomes invalid, re-register using that key. To retire the node permanently, [revoke the Sandbox](ai-workspace.md#revoke-a-sandbox).
+
+If the certificate expires or the old CA is retired while the Connector is offline, generate a new registration command for the original node under **Settings → AI Workspace**. Keep `/var/lib/opscairn-sandbox/client.key` and run the installer on that node with `--upgrade` and the new token. A new key cannot take over the registered node’s volumes.
 
 ## Changing the Panel's address
 
