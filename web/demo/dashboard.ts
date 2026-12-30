@@ -1,7 +1,7 @@
 import type { DashboardStorage, DashboardTraffic } from '@/apis/dashboard'
 import { hosts } from './hosts'
 import { json, type DemoRequest } from './http'
-import { dashboardBucketWidth, demoNetworkInterval } from './traffic'
+import { dashboardBucketWidth, demoNetworkExtrema, demoNetworkInterval } from './traffic'
 
 const hourWidth = 60 * 60 * 1000
 const storage = {
@@ -40,6 +40,7 @@ function dashboardTraffic(): DashboardTraffic {
     points.push({
       at: new Date(until).toISOString(), resolution: dashboardBucketWidth / 1000,
       values: { net_uplink_recv: receiveRate, net_uplink_send: sendRate },
+      maximum: demoNetworkExtrema(assets.map(host => host.host_id), at, until).maximum,
       network_bytes: {
         sent: String(sent), received: String(received),
         interval_start: new Date(intervalStart).toISOString(), complete,

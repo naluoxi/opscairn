@@ -5,7 +5,7 @@ import type { HistoryPoint, NetworkStats } from '@/apis/monitoring'
 import type { Host, HostMetric } from '@/apis/types'
 import { copy, json, missing, problem, unavailable, unchanged, type DemoRequest } from './http'
 import { bookshopCampaign, reportCutoff } from './database'
-import { demoNetworkCounters, demoNetworkInterval, demoNetworkRates, demoStartedAt, lastStagingSample } from './traffic'
+import { demoNetworkCounters, demoNetworkExtrema, demoNetworkInterval, demoNetworkRates, demoStartedAt, lastStagingSample } from './traffic'
 import { demoRevision } from './version'
 
 export const dockerHostID = '3'
@@ -257,22 +257,22 @@ export function hostMetricHistory(hostID: string, start: number, end: number) {
       }
     }
     for (const key of Object.keys(point.values)) point.values[key] /= point.samples[key]
-    const at = Math.max(start, bucket)
-    const from = points.length ? Math.max(start, bucket - width) : at
-    const traffic = demoNetworkInterval(hostID, from, at)
-    const rates = traffic ? {
-      send_rate: 1000 * traffic.sent / traffic.duration,
-      recv_rate: 1000 * traffic.received / traffic.duration,
-    } : from === at ? demoNetworkRates(hostID, at) : undefined
-    if (rates) {
-      // Each uplink observation is an average over the same interval as its byte count.
-      for (const [key, value] of Object.entries({ net_uplink_send: rates.send_rate, net_uplink_recv: rates.recv_rate })) {
-        point.values[key] = point.minimum[key] = point.maximum[key] = value
-        point.samples[key] = 1
+    const from = Math.max(start, bucket)
+    point.bucket_start = stamp(from)
+    point.bucket_end = stamp(until)
+    const traffic = demoNetworkInterval(hostID, from, until)
+    if (traffic) {
+      const { minimum, maximum, samples } = demoNetworkExtrema([hostID], from, until)
+      for (const key of ['net_uplink_send', 'net_uplink_recv'] as const) {
+        const bytes = key === 'net_uplink_send' ? traffic.sent : traffic.received
+        point.values[key] = 1000 * bytes / traffic.duration
+        point.minimum[key] = minimum[key]
+        point.maximum[key] = maximum[key]
+        point.samples[key] = samples
       }
       point.network_bytes = {
-        sent: String(traffic?.sent ?? 0), received: String(traffic?.received ?? 0),
-        complete: traffic?.complete ?? true, interval_start: stamp(traffic?.start ?? at),
+        sent: String(traffic.sent), received: String(traffic.received),
+        complete: traffic.complete, interval_start: stamp(traffic.start),
       }
     }
     points.push(point)
