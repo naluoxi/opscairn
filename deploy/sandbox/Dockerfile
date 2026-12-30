@@ -13,7 +13,7 @@ RUN --mount=type=secret,id=apt_ca,mode=0444 set -eu; \
     fi; \
     apt-get "$@" -o APT::Update::Error-Mode=any update \
  && DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --no-install-recommends \
-      bash ca-certificates coreutils curl diffutils file findutils gawk git grep gzip \
+      bash ca-certificates coreutils curl diffutils file findutils gawk git grep gzip jq \
       less patch procps python3 python3-venv ripgrep sed tar unzip util-linux xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 workspace \
