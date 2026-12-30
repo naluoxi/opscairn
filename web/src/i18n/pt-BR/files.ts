@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "Tentar novamente",
   "files.workspaceFiles.returnShangYiJi": "Voltar ao nível superior",
   "files.workspaceFiles.save": "Salvar",
+  "files.workspaceFiles.saveFailed": "Falha ao salvar",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "Copie o rascunho antes de reabrir o arquivo para conferir as alterações.",
   "files.workspaceFiles.saveSftpFile": "Salvar arquivo SFTP",
   "files.workspaceFiles.saved": "Salvo",

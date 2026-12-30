@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "Erneut versuchen",
   "files.workspaceFiles.returnShangYiJi": "Eine Ebene nach oben",
   "files.workspaceFiles.save": "Speichern",
+  "files.workspaceFiles.saveFailed": "Speichern fehlgeschlagen",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "Kopieren Sie den Entwurf, bevor Sie die Datei zur Prüfung erneut öffnen.",
   "files.workspaceFiles.saveSftpFile": "SFTP-Datei speichern",
   "files.workspaceFiles.saved": "Gespeichert",

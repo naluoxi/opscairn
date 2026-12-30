@@ -218,6 +218,7 @@ export default {
   "files.workspaceFiles.saveSftpFile": "保存 SFTP 文件",
   "files.workspaceFiles.save": "保存",
   "files.workspaceFiles.cancel": "取消",
+  "files.workspaceFiles.saveFailed": "保存失败",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "请先复制草稿，再重新打开文件核对。",
   "files.workspaceFiles.cannotReadFilePermission": "无法读取文件权限。",
   "files.workspaceFiles.readPermission": "读取权限 · {name}",

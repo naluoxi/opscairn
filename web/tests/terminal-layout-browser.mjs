@@ -12,7 +12,7 @@ const windowsAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/
 const iphoneAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
 const androidAgent = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36'
 const fixtures = {
-  '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true },
+  '/api/auth/me': { id: '1', username: 'tester', role: 'admin', enabled: true, locale: 'zh-CN' },
   '/api/account/appearance': { version: '0', media: {} },
   '/api/settings/watermark': { value: { enabled: false } },
   '/api/hosts': [
@@ -84,6 +84,46 @@ async function openTerminal(browser, { platform, history = false, ...options }) 
       })
     },
   }
+}
+
+async function verifyTextSave({ page }) {
+  const writes = []
+  await page.route('**/api/hosts/1/files**', route => {
+    const request = route.request()
+    const file = { name: 'draft.txt', directory: false, symlink: false, size: '0', modified: '2026-01-01T00:00:00Z', mode: '0644' }
+    if (!new URL(request.url()).pathname.endsWith('/text')) return route.fulfill({ json: { path: '/etc', entries: [file] } })
+    const original = { path: '/etc/draft.txt', content: '', version: 'v1', size: '0' }
+    if (request.method() === 'GET') return route.fulfill({ json: original })
+    writes.push([request.headers()['if-match'], request.postData()])
+    if (writes.length === 1) return route.fulfill({ status: 503, json: { code: 'agent_updating' } })
+    if (writes.length === 2) return route.fulfill({ json: { ...original, content: request.postData(), version: 'v2', size: '5' } })
+    return route.fulfill({ status: 400, json: { code: 'outcome_unknown' } })
+  })
+  await page.getByRole('button', { name: '文件', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作：draft.txt' }).click()
+  await page.getByText('编辑文本', { exact: true }).click()
+  const dialog = page.getByRole('dialog').filter({ hasText: '/etc/draft.txt' })
+  const editor = dialog.locator('.monaco-editor').first()
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await editor.click()
+  await page.keyboard.insertText('draft')
+  await save.click()
+  await dialog.getByText('Agent 正在升级').waitFor()
+  assert.ok(await save.isEnabled())
+  await save.click()
+  await dialog.getByText('已保存', { exact: true }).waitFor()
+  assert.deepEqual(writes, [['v1', 'draft'], ['v1', 'draft']])
+  await editor.click()
+  await page.keyboard.insertText('X')
+  await save.click()
+  await dialog.getByText('保存失败', { exact: true }).waitFor()
+  await dialog.getByText(/请先复制草稿/).waitFor()
+  assert.ok(await save.isDisabled())
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+s')
+  assert.equal(writes.length, 3)
+  assert.equal(writes[2][0], 'v2')
+  assert.equal(await editor.locator('.view-lines').textContent(), writes[2][1])
 }
 
 async function verifyResourceOrder({ page, surface, opens }) {
@@ -374,6 +414,7 @@ try {
     assert.deepEqual(client.opens, [initial], 'font changes resize the existing PTY')
     assert.deepEqual(client.errors, [])
     await capture(client, name)
+    if (name === 'chromium-desktop') await verifyTextSave(client)
     await client.page.close()
   }
   await verifyScrollbar(firefoxBrowser, large)

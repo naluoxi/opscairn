@@ -235,6 +235,9 @@ try {
   }
   assert.equal(auditOutcome('execution.cancelled', { ...legacy, change_kind: 'cancelled' }), '已取消')
   assert.equal(auditSummary({ outcome: 'failed', reason_code: 'operation_failed' }), '')
+  const saveFailure = { outcome: 'failed', reason_code: 'save_unconfirmed' }
+  assert.equal(auditOutcome('files.save_text.failed_or_interrupted', saveFailure), '失败')
+  assert.equal(auditSummary(saveFailure, 'files.save_text.failed_or_interrupted'), '')
   assert.equal(auditOutcome('execution.unknown', legacy), '未知')
   assert.equal(auditOutcome('auth.login.failed', { ...legacy, reason_code: 'storage_error' }), '未知')
   assert.equal(auditOutcome('docker.restart.outcome_unknown', legacy), '未知')

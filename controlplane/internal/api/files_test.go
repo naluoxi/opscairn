@@ -207,6 +207,23 @@ func TestWorkspaceFileAuthorizationAndTransfers(t *testing.T) {
 		t.Fatal("wrong initial directory", err)
 	}
 	filename := filepath.ToSlash(filepath.Join(root, "payload.txt"))
+	t.Run("lost save receipt", func(t *testing.T) {
+		files := fileaccess.Service{SSH: service, Authz: access, Audit: audit}
+		session, err := files.Open(ctx, user, fileaccess.Target{Host: host, Connection: connection.ID}, "save_text", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		err = session.Finish("save_text", filename, fileaccess.ErrUnconfirmed)
+		if _, _, code := fileErrorDetail(err); code != "outcome_unknown" {
+			t.Fatalf("unsafe retry signal: %s", code)
+		}
+		var outcome, reason string
+		if err := db.QueryRowContext(ctx, `SELECT detail->>'outcome',detail->>'reason_code' FROM audit_logs
+WHERE action='files.save_text.failed_or_interrupted' AND target=$1 AND detail->>'path'=$2`, strconv.FormatInt(int64(host), 10), filename).Scan(&outcome, &reason); err != nil || outcome != "failed" || reason != "save_unconfirmed" {
+			t.Fatalf("save audit %q %q: %v", outcome, reason, err)
+		}
+	})
 	fileQuery := query + "&path=" + url.QueryEscape(filename)
 	request("POST", base+"/upload"+fileQuery, "file contents", "https://untrusted.invalid", 403)
 	request("POST", base+"/upload"+fileQuery, "file contents", server.URL, 200)

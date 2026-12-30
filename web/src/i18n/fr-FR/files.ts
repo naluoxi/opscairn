@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "Réessayer",
   "files.workspaceFiles.returnShangYiJi": "Remonter d'un niveau",
   "files.workspaceFiles.save": "Enregistrer",
+  "files.workspaceFiles.saveFailed": "Échec de l’enregistrement",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "Copiez votre brouillon avant de rouvrir le fichier pour vérifier les modifications.",
   "files.workspaceFiles.saveSftpFile": "Enregistrer le fichier SFTP",
   "files.workspaceFiles.saved": "Enregistré",
