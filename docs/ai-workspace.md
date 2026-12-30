@@ -38,7 +38,7 @@ Back up the original node's `/var/lib/systemd/credential.secret` separately and 
 
 ### Network administration
 
-The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md) in each Workspace network namespace. It denies new connections to the entire Workspace allocation pool, local node addresses, addresses resolved for the Panel, gRPC and OpenSandbox endpoints, additional protected ranges, link-local destinations, multicast and limited broadcast. The remaining destinations follow the administrator's network rules. There is no blanket block on private or public networks. Addresses shared with protected services are blocked on all ports. Use separate addresses for services that should be reachable.
+The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md) in each Workspace network namespace. By default it denies new connections to the entire Workspace allocation pool, local node addresses, addresses resolved for the Panel, gRPC and OpenSandbox endpoints, additional protected ranges, link-local destinations, multicast and limited broadcast. The remaining destinations follow the administrator's network rules. There is no blanket block on private or public networks. By default this blocks all application ports on protected addresses.
 
 - **Docker** requires the standard dedicated bridge on this host. OpenSandbox 1.3.1 rejects custom Docker networks with an egress policy. The volume helper reads the actual default bridge subnets when mounting the disk. Only these subnets are used for peer isolation. Do not attach unrelated services to this bridge. To protect extra management addresses on an existing node, add a string array such as `"control_cidrs": ["192.0.2.10/32"]` to the `runtime` object and restart the Connector after tasks finish.
 - **Kubernetes** requires explicit Pod pools and control addresses. Reserve an address pool for these workloads if other Pods must remain reachable by IP. Use a CNI that enforces NetworkPolicy and restrict ingress to authorized management components. Do not expose Workspaces via Services, external IPs, ingress routes or forwarding. The Connector cannot discover translations or other clusters' addresses.
@@ -46,7 +46,27 @@ The Connector asks OpenSandbox for a [dns+nft policy](https://github.com/opensan
 - OpenSandbox 1.3.1 reserves DNS proxy traffic, blocks TCP/UDP 853, and permits local loopback, established replies and protocol infrastructure traffic. The Workspace shares loopback with its own execd and egress endpoints. Protected operations require separate credentials. Keep the workload unprivileged without `NET_ADMIN` or `NET_RAW`. Administrators are responsible for proxy forwarding, including access to management addresses through a proxy. Test permitted and blocked destinations, peer isolation and control endpoints with your own fixtures.
 - The installer does not modify the host firewall, CNI or cluster network policies. Installing or starting Docker can cause Docker itself to create bridges, forwarding and NAT rules.
 
+### Network access and outbound exceptions
+
+Administrators set one policy for all Workspaces on the node in **Settings → AI Workspace → Network access**. Docker and Kubernetes use the same rules.
+
+| Mode | Outbound access |
+| --- | --- |
+| Allow by default | Direct internet and LAN access within the boundaries above, including DNS. Exceptions can open selected ports on protected addresses. |
+| Exceptions only | Only the listed IPs, protocols and ports. DNS is disabled. Specify proxies by IP. |
+| Offline | No external connections or DNS. Remove all exceptions first. Local loopback, protocol infrastructure traffic and replies to management requests remain available. |
+
+Each of the 64 exceptions can specify one IPv4 or IPv6 unicast address, TCP or UDP, ascending non-overlapping ports or ranges such as `7890,8000-8010`, and an optional note of up to 256 bytes. Hostnames, subnets, loopback, link-local addresses and reserved ports 53 and 853 are unavailable. Host, CNI and perimeter rules still apply.
+
+For a proxy sharing the control plane address `192.0.2.5`, choose **Allow by default** and add just `192.0.2.5`, TCP, `7890`. Applications can still connect directly to the internet. Direct access to port 9091 on that address remains blocked. Set `HTTPS_PROXY=http://192.0.2.5:7890` for applications that use a proxy. Exceptions do not route traffic automatically.
+
+**Risk** An exception exposes the selected service to every Workspace. The filter sees the proxy address only. A proxy could forward requests to otherwise protected services. Restrict destinations and ports at the proxy and avoid exposing management interfaces.
+
+After saving, wait for acknowledgement. Active tasks can finish with the old rules. Idle containers are retired and the next run mounts the original volume with the new settings. For immediate restrictions, stop tasks and verify that old containers have exited. The Connector checks the custom sidecar policy receipt and refuses execution on mismatch.
+
 ## Workspace environment variables
+
+Add, change or remove variables in **Settings → AI Workspace → Environment variables**. They follow the same rollout as network settings. Values are stored in plaintext in the Panel database and node state and are visible to every Workspace. Keep secrets out. Panel values override local presets by name. Removing an override restores the local preset. The following steps are optional for node-local presets.
 
 On the Connector host, use `sudoedit /etc/opscairn-sandbox/config.json`. Add the following `env` member **inside the existing `runtime` object**. Keep the endpoint and image settings. Keep the file owned by `root:opscairn-sandbox` with mode `0640`.
 
@@ -68,11 +88,22 @@ Use up to 64 string entries. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. Values a
 
 ## Existing OpenSandbox installation
 
+External installations must build the OpsCairn Egress sidecar. From the matching Sandbox archive for the worker architecture, copy only `Dockerfile.egress` and `opscairn-egress` into an empty directory. Run `docker build -f Dockerfile.egress -t registry.example/opscairn-egress:v1 .`, distribute the image to every worker, and set OpenSandbox `[egress].image` to this image with `mode = "dns+nft"`. Replace the example tag. Managed Docker builds this image locally during installation.
+
 Pass `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`. The installer checks the service version and authenticated API and skips the managed Server and image build. On Docker, run it on the daemon host and use the same bridge, loopback, execd authentication and egress settings. Use a root-owned key file with mode 0600.
 
 Build the image from the release Dockerfile. If you customize it, check that UID 1000 cannot write to the image layer, including `/tmp`, `/var/tmp` and `/run/lock`. Those writes bypass the volume quota. Commands use `/workspace/.tmp` for temporary files.
 
 ### Connect an existing Kubernetes or K3s cluster
+
+On Kubernetes 1.36+ with BatchSandbox, enable the [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) startup check before creating Workspaces. As a cluster administrator apply the packaged [admission policies](../deploy/sandbox/egress-kubernetes.yaml) and label the dedicated namespace. Replace the example name. Never label shared or system namespaces.
+
+```sh
+kubectl apply -f egress-kubernetes.yaml
+kubectl label namespace workspaces opscairn.io/workspace-egress=enabled
+```
+
+The policy moves OpenSandbox’s `egress` container into the init sequence and waits for a successful startup probe before launching the workload. Verify that Pods without the sidecar are rejected and that invalid rules keep the workload waiting. A readiness probe alone cannot guarantee this ordering. Use managed Docker if these admission controls are unavailable.
 
 Deploy OpenSandbox 1.3.1 and its workload controller first. The Linux installer sets up only the Connector and the volume helper. Install the cluster, Helm charts and storage driver separately. This mode does not require Docker on the Connector host. Run the Release installer in a root shell with the registration token set.
 
@@ -114,7 +145,7 @@ Settings saved offline stay pending. Expand the message to see the last values c
 
 Use `journalctl -u opscairn-sandbox` and `journalctl -u opscairn-opensandbox` to investigate connection or startup failures. Check `systemctl status opscairn-sandbox-volume.socket` for volume errors. Resolve ownership or storage mismatches before retrying. Never prune volumes or remove records by name prefix.
 
-Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. Upgrade development Connectors using protocol 1 to protocol 2. Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation). An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
+Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. Upgrade Connectors on protocol 1 or 2 to protocol 3 and update the Egress image together. Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation). An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
 
 ## Revoke a Sandbox
 

@@ -1,0 +1,73 @@
+# Kubernetes 1.36+. Use a dedicated, labelled namespace for BatchSandbox Pods.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: workspace-egress.opscairn.io
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        opscairn.io/workspace-egress: enabled
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  variables:
+    - name: index
+      expression: "object.spec.containers.map(c, c.name).indexOf('egress')"
+    - name: path
+      expression: "'/spec/initContainers/' + string(size(object.spec.initContainers))"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          [
+            JSONPatch{op: 'move', from: '/spec/containers/' + string(variables.index), path: variables.path},
+            JSONPatch{op: 'add', path: variables.path + '/restartPolicy', value: 'Always'},
+            JSONPatch{op: 'add', path: variables.path + '/startupProbe', value: Object.spec.initContainers.startupProbe{
+              httpGet: Object.spec.initContainers.startupProbe.httpGet{path: '/healthz', port: 18080},
+              periodSeconds: 1, failureThreshold: 60
+            }}
+          ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: workspace-egress.opscairn.io
+spec:
+  policyName: workspace-egress.opscairn.io
+---
+# Reject the Pod even if the mutator binding is accidentally removed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: workspace-egress.opscairn.io
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        opscairn.io/workspace-egress: enabled
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  validations:
+    - expression: |
+        has(object.spec.initContainers) && object.spec.initContainers.exists(c,
+          c.name == 'egress' && c.restartPolicy == 'Always' &&
+          has(c.startupProbe) && c.startupProbe.httpGet.path == '/healthz' &&
+          c.startupProbe.httpGet.port == 18080)
+      message: "Workspace requires the native egress sidecar and startup probe"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: workspace-egress.opscairn.io
+spec:
+  policyName: workspace-egress.opscairn.io
+  validationActions: [Deny]

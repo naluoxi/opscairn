@@ -20,7 +20,13 @@ def package(version, architecture, notice, output):
         subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                         "-ldflags", f"-X main.version={version}", "-o", binary,
                         "./sandbox/cmd/connector"], env=env, check=True)
+        guard = Path(temporary) / "opscairn-egress"
+        subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                        "-o", guard, "./sandbox/cmd/egress"], env=env, check=True)
         entries = [
+            ("opscairn-egress", guard),
+            ("Dockerfile.egress", Path("deploy/sandbox/Dockerfile.egress")),
+            ("egress-kubernetes.yaml", Path("deploy/sandbox/egress-kubernetes.yaml")),
             ("opscairn-sandbox", binary),
             ("volume-helper.py", Path("sandbox/volume-helper.py")),
             ("Dockerfile", Path("deploy/sandbox/Dockerfile")),
@@ -32,7 +38,7 @@ def package(version, architecture, notice, output):
             for name, path in entries:
                 info = tarfile.TarInfo(name)
                 info.size = path.stat().st_size
-                info.mode = 0o755 if path == binary else 0o644
+                info.mode = 0o755 if path in (binary, guard) else 0o644
                 with path.open("rb") as content:
                     bundle.addfile(info, content)
     return sha256(archive)

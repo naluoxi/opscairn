@@ -62,7 +62,7 @@ try {
   })
   const address = new URL('/settings/ai-workspace', server.resolvedUrls.local[0]).href
   const panel = page.locator('#settings-ai-workspace')
-  const fields = panel.locator('form input')
+  const fields = panel.locator('.fields input')
   const save = panel.locator('button[type="submit"]')
   const register = panel.getByRole('button', { name: '注册 Sandbox 节点' })
   await page.goto(address)
@@ -92,7 +92,7 @@ try {
   assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture_only')), false)
 
   const identity = 'sandbox:' + '1'.repeat(32)
-  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 2,
+  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 3,
     applied_config: node.config, applied_revision: '1' })
   await fields.first().waitFor()
   assert.equal(await fields.count(), 8)
@@ -128,7 +128,7 @@ try {
   await panel.getByText('设置已保存，等待节点应用。').waitFor()
   await panel.locator('.pending summary').click()
   assert.match(await panel.locator('.pending').innerText(), /50/)
-  assert.deepEqual(updates, [{ ...previous, total_disk_gib: 20 }])
+  assert.deepEqual(updates, [{ ...previous, total_disk_gib: 20, network: { mode: 'open', rules: [], variables: [] } }])
   await fill(7, 30)
   await save.click()
   await page.getByText(/闲置满 30 天/).waitFor()
@@ -168,6 +168,39 @@ try {
   await refresh.click()
   await panel.getByText('在线', { exact: true }).waitFor()
   assert.equal(await panel.locator('.pending').count(), 0)
+  const net = panel.locator('.egress')
+  await net.getByText('仅允许例外', { exact: true }).click()
+  await net.getByText('添加例外').click()
+  await net.getByLabel('IP', { exact: true }).fill('192.0.2.5')
+  await net.getByLabel('端口').fill('50-55')
+  assert.ok(await save.isDisabled())
+  await net.getByLabel('端口').fill('7890')
+  await net.getByLabel('备注').fill('软件源代理')
+  await net.getByText('添加变量').click()
+  await net.getByLabel('变量名').fill('LD_PRELOAD')
+  assert.ok(await save.isDisabled())
+  await net.getByLabel('变量名').fill('HTTPS_PROXY')
+  await net.getByLabel('变量值').fill('http://192.0.2.5:7890')
+  const capture = async name => {
+    if (process.env.OPSCAIRN_QA_DIR) {
+      await page.waitForTimeout(300)
+      await net.screenshot({ path: process.env.OPSCAIRN_QA_DIR + '/' + name + '.png' })
+    }
+  }
+  await capture('desktop')
+  await save.click()
+  await panel.locator('.pending').waitFor()
+  assert.deepEqual(updates.at(-1).network, {
+    mode: 'restricted', rules: [{ ip: '192.0.2.5', protocol: 'tcp', ports: '7890', note: '软件源代理' }],
+    variables: [{ name: 'HTTPS_PROXY', value: 'http://192.0.2.5:7890' }],
+  })
+  await net.getByText('离线', { exact: true }).click()
+  assert.ok(await save.isDisabled())
+  await net.locator('.rule-row button').click()
+  await net.locator('.env-row button').click()
+  assert.ok(await save.isEnabled())
+  await panel.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal(await net.getByLabel('端口').inputValue(), '7890')
   const revoke = panel.getByRole('button', { name: '吊销 Sandbox' })
   await revoke.click()
   await page.getByText(/旧会话将从空工作区开始/).waitFor()
@@ -175,6 +208,7 @@ try {
   assert.equal(revocations.length, 0)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
+  await capture('mobile')
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
   await revoke.click()
   await page.locator('.oc-confirm-dialog .confirm-submit').click()

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { aiWorkspaceApi, type WorkspaceConfig, type WorkspaceRegistration, type WorkspaceStatus } from '@/apis/aiWorkspace'
+import { aiWorkspaceApi, type WorkspaceConfig, type WorkspaceNetwork, type WorkspaceRegistration, type WorkspaceStatus } from '@/apis/aiWorkspace'
 import { bytes, percent } from '@/apis/monitoring'
 import { locale, tr } from '@/i18n'
 import { useSettingsDraft } from '@/settingsDrafts'
@@ -42,12 +42,50 @@ const limits = [
   ['idle_minutes', 'settings.aiWorkspace.idle', 1, 1440],
   ['retention_days', 'settings.aiWorkspace.retention', 0, 3650],
 ] as const
-const dirty = computed(() => !!form.value && limits.some(([key]) => form.value![key] !== status.value?.config[key]))
+function networkOf(config?: WorkspaceConfig): WorkspaceNetwork {
+  const n = config?.network
+  return {
+    mode: n?.mode ?? 'open',
+    rules: (n?.rules ?? []).map(r => ({ ip: r.ip, protocol: r.protocol, ports: r.ports, note: r.note ?? '' })),
+    variables: (n?.variables ?? []).map(v => ({ name: v.name, value: v.value })),
+  }
+}
+function matches(config?: WorkspaceConfig) {
+  return limits.every(([key]) => form.value?.[key] === config?.[key])
+    && JSON.stringify(networkOf(form.value)) === JSON.stringify(networkOf(config))
+}
+const network = computed(() => form.value?.network)
+const modes = ['open', 'restricted', 'offline'] as const
+const dirty = computed(() => !!form.value && !matches(status.value?.config))
 const conflict = computed(() => dirty.value && draftRevision.value !== status.value?.config_revision)
 const pending = computed(() => status.value?.registered &&
   (status.value.resources.config_pending || status.value.applied_revision !== status.value.config_revision))
+const appliedNetwork = computed(() => networkOf(status.value?.applied_config))
+const changedNetwork = computed(() => JSON.stringify(appliedNetwork.value) !== JSON.stringify(networkOf(status.value?.config)))
 const changedLimits = computed(() => limits.filter(([key]) =>
   status.value?.applied_config && status.value.applied_config[key] !== status.value.config[key]))
+const reserved = /^(?:(?:HOME|TMPDIR|PATH|PWD|SHELL|ENV|BASH_ENV|BASHOPTS|SHELLOPTS|IFS|GODEBUG|GOTRACEBACK)$|(?:EXECD|OPENSANDBOX|OPSCAIRN|LD|JUPYTER)_)/i
+function validIP(ip: string) {
+  if (/^[0-9a-f:]+$/i.test(ip) && ip.includes(':')) {
+    try {
+      const host = new URL('http://[' + ip + ']').hostname
+      return !/^\[(?:::1?\]|::ffff:|fe[89ab]|ff)/i.test(host)
+    } catch { return false }
+  }
+  const parts = ip.split('.')
+  return parts.length === 4 && parts.every(v => String(Number(v)) === v && /^\d+$/.test(v) && Number(v) <= 255)
+    && parts[0] !== '127' && !ip.startsWith('169.254.') && Number(parts[0]) < 224 && ip !== '0.0.0.0'
+}
+function validPorts(ports: string) {
+  let previous = 0
+  return ports.length <= 128 && ports.split(',').every(item => {
+    if (!/^[1-9]\d{0,4}(-[1-9]\d{0,4})?$/.test(item)) return false
+    const [low, high = low] = item.split('-').map(Number)
+    const ok = low > previous && high >= low && high <= 65535 && ![53, 853].some(p => low <= p && high >= p)
+    previous = high
+    return ok
+  })
+}
 const invalid = computed(() => {
   const draft = form.value
   if (!draft) return ''
@@ -55,6 +93,20 @@ const invalid = computed(() => {
     const n = draft[key]
     if (!Number.isInteger(n) || n < min || n > max)
       return tr('settings.aiWorkspace.range', { label: tr(label), min, max })
+  }
+  const n = draft.network
+  if (n) {
+    if (n.mode === 'offline' && n.rules.length) return tr('settings.aiWorkspace.clearRules')
+    for (const r of n.rules) {
+      if (!validIP(r.ip) || !validPorts(r.ports) || r.note?.includes('\0') || new TextEncoder().encode(r.note).length > 256)
+        return tr('settings.aiWorkspace.badRule')
+    }
+    const names = new Set(n.variables.map(v => v.name))
+    if (names.size !== n.variables.length || n.variables.some(v =>
+      !/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(v.name) || reserved.test(v.name)
+      || v.value.includes('\0') || new TextEncoder().encode(v.value).length > 4096)
+      || new TextEncoder().encode(n.variables.map(v => v.name + v.value).join('')).length > 16384)
+      return tr('settings.aiWorkspace.badEnv')
   }
   return draft.total_disk_gib < draft.disk_gib ? tr('settings.aiWorkspace.lowBudget') : ''
 })
@@ -112,7 +164,7 @@ function workspaceError(cause: unknown, registration = false) {
 
 function resetDraft(next: WorkspaceStatus) {
   draftRevision.value = next.config_revision
-  form.value = next.registered ? { ...next.config } : undefined
+  form.value = next.registered ? { ...next.config, network: networkOf(next.config) } : undefined
 }
 
 async function load() {
@@ -124,7 +176,7 @@ async function load() {
       registration.value = undefined
     // An incoming snapshot must never silently rebase a dirty retention policy.
     const changed = draftRevision.value !== next.config_revision || !!form.value !== next.registered
-    if (changed && (!next.registered || !dirty.value || limits.every(([key]) => form.value?.[key] === next.config[key]))) {
+    if (changed && (!next.registered || !dirty.value || matches(next.config))) {
       resetDraft(next)
     }
     status.value = next
@@ -275,9 +327,14 @@ watch(() => route.name, (name, _, cleanup) => {
         </dl>
         <div v-if="pending" class="pending" role="status">
           {{ tr('settings.aiWorkspace.pending') }}
-          <details v-if="status.applied_config && changedLimits.length">
+          <details v-if="status.applied_config && (changedLimits.length || changedNetwork)">
             <summary>{{ tr('settings.aiWorkspace.applied') }}</summary>
             <div v-for="[key, label] in changedLimits" :key="key">{{ tr(label) }} · {{ status.applied_config[key] }}</div>
+            <template v-if="changedNetwork">
+              <div>{{ tr('settings.aiWorkspace.network') }} · {{ tr(`settings.aiWorkspace.${appliedNetwork.mode}`) }}</div>
+              <div v-for="(rule, i) in appliedNetwork.rules" :key="i">{{ rule.ip }} · {{ rule.protocol.toUpperCase() }} · {{ rule.ports }}</div>
+              <div>{{ tr('settings.aiWorkspace.env') }} · {{ appliedNetwork.variables.map(v => v.name).join(', ') || '—' }}</div>
+            </template>
           </details>
         </div>
         <el-form label-position="top" :disabled="saving || revoking" @submit.prevent="save">
@@ -289,6 +346,40 @@ watch(() => route.name, (name, _, cleanup) => {
               </el-form-item>
             </div>
           </template>
+          <section v-if="network" class="egress">
+            <h3>{{ tr('settings.aiWorkspace.network') }}</h3>
+            <el-radio-group v-model="network.mode" :aria-label="tr('settings.aiWorkspace.network')">
+              <el-radio-button v-for="mode in modes" :key="mode" :value="mode">{{ tr(`settings.aiWorkspace.${mode}`) }}</el-radio-button>
+            </el-radio-group>
+            <p>{{ tr(`settings.aiWorkspace.${network.mode}Hint`) }}</p>
+            <template v-if="network.mode !== 'offline' || network.rules.length">
+              <div class="section-head">
+                <h3>{{ tr('settings.aiWorkspace.exceptions') }}</h3>
+                <el-button link type="primary" :disabled="network.rules.length >= 64 || network.mode === 'offline'" @click="network.rules.push({ ip: '', protocol: 'tcp', ports: '', note: '' })">+ {{ tr('settings.aiWorkspace.addRule') }}</el-button>
+              </div>
+              <p class="risk">{{ tr('settings.aiWorkspace.risk') }}</p>
+              <div v-for="(rule, i) in network.rules" :key="i" class="rule-row">
+                <el-input v-model.trim="rule.ip" placeholder="192.0.2.1" aria-label="IP" />
+                <el-select v-model="rule.protocol" aria-label="TCP / UDP">
+                  <el-option label="TCP" value="tcp" /><el-option label="UDP" value="udp" />
+                </el-select>
+                <el-input v-model.trim="rule.ports" placeholder="7890,8000-8010" :aria-label="tr('settings.aiWorkspace.ports')" />
+                <el-input v-model="rule.note" :placeholder="tr('settings.aiWorkspace.note')" :aria-label="tr('settings.aiWorkspace.note')" />
+                <el-button link type="danger" @click="network.rules.splice(i, 1)">{{ tr('settings.aiWorkspace.remove') }}</el-button>
+              </div>
+            </template>
+            <div class="section-head">
+              <h3>{{ tr('settings.aiWorkspace.env') }}</h3>
+              <el-button link type="primary" :disabled="network.variables.length >= 64" @click="network.variables.push({ name: '', value: '' })">+ {{ tr('settings.aiWorkspace.addEnv') }}</el-button>
+            </div>
+            <p>{{ tr('settings.aiWorkspace.envHint') }}</p>
+            <div v-for="(v, i) in network.variables" :key="i" class="env-row">
+              <el-input v-model.trim="v.name" placeholder="HTTPS_PROXY" :aria-label="tr('settings.aiWorkspace.name')" />
+              <el-input v-model="v.value" placeholder="http://192.0.2.1:7890" :aria-label="tr('settings.aiWorkspace.value')" />
+              <el-button link type="danger" @click="network.variables.splice(i, 1)">{{ tr('settings.aiWorkspace.remove') }}</el-button>
+            </div>
+            <p>{{ tr('settings.aiWorkspace.recreate') }}</p>
+          </section>
           <p v-if="invalid" class="oc-state-error" role="alert">{{ invalid }}</p>
           <p v-if="conflict" class="oc-state-error" role="alert">{{ tr('settings.mcp.conflict') }}</p>
           <footer class="settings-form-actions">
@@ -322,7 +413,7 @@ watch(() => route.name, (name, _, cleanup) => {
   font-size: 14px;
 }
 .endpoint { display: grid; gap: 6px; max-width: 420px; }
-.pending { color: var(--oc-secondary); gap: 6px; line-height: 1.6; }
+.pending { overflow-wrap: anywhere; color: var(--oc-secondary); gap: 6px; line-height: 1.6; }
 .pending summary { color: var(--oc-action-ink); cursor: pointer; }
 .command pre {
   margin: 0;
@@ -374,5 +465,19 @@ h3 {
 }
 @container (max-width: 340px) {
   .fields { grid-template-columns: minmax(0, 1fr); }
+}
+.egress { margin-block: 24px; border-top: 1px solid var(--oc-border); }
+.egress p { color: var(--oc-secondary); font-size: 13px; line-height: 1.65; margin: 8px 0; }
+.egress .risk { border-inline-start: 3px solid var(--oc-warning, #d08417); padding-inline-start: 10px; }
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-top: 20px; }
+.section-head h3 { margin: 0; }
+.rule-row, .env-row { display: grid; gap: 10px; align-items: center; margin: 12px 0; }
+.rule-row { grid-template-columns: minmax(0, 1.3fr) 96px minmax(0, 1fr) minmax(0, 1fr) auto; }
+.env-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+@container (max-width: 680px) {
+  .rule-row { grid-template-columns: minmax(0, 1fr) minmax(96px, 40%); }
+  .env-row { grid-template-columns: minmax(0, 1fr); }
+  .rule-row .el-button, .env-row .el-button { justify-self: start; }
+  .egress :deep(.el-radio-button__inner) { white-space: normal; padding-inline: 8px; }
 }
 </style>

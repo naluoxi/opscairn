@@ -56,7 +56,7 @@ class SandboxPackageTest(unittest.TestCase):
             notice.write_text("license fixture")
 
             def build(command, **options):
-                self.assertIn("./sandbox/cmd/connector", command)
+                self.assertIn(command[-1], ("./sandbox/cmd/connector", "./sandbox/cmd/egress"))
                 self.assertEqual(options["env"]["GOARCH"], "arm64")
                 Path(command[command.index("-o") + 1]).write_bytes(b"connector")
 
@@ -67,7 +67,8 @@ class SandboxPackageTest(unittest.TestCase):
             self.assertEqual(digest, sha256(path))
             with tarfile.open(path) as archive:
                 self.assertEqual(set(archive.getnames()), {"LICENSE", "THIRD-PARTY-NOTICES.txt",
-                    "Dockerfile", "configure.py", "volume-helper.py", "opscairn-sandbox"})
+                    "Dockerfile", "configure.py", "volume-helper.py", "opscairn-sandbox",
+                    "Dockerfile.egress", "egress-kubernetes.yaml", "opscairn-egress"})
                 self.assertEqual(archive.extractfile("Dockerfile").read(),
                                  (PROJECT / "deploy/sandbox/Dockerfile").read_bytes())
                 self.assertEqual(archive.getmember("opscairn-sandbox").mode, 0o755)

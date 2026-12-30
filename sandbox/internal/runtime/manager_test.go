@@ -17,6 +17,7 @@ import (
 
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 	"github.com/naluoxi/opscairn/proto/workspace"
+	"github.com/naluoxi/opscairn/sandbox/internal/egress"
 )
 
 // This fixture exercises the official SDK including auth, streaming and
@@ -150,7 +151,8 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 	case "GET /execd/ping":
 		reply("pong")
 	case "GET /egress/policy":
-		reply(osb.PolicyStatusResponse{Status: "ok", EnforcementMode: f.policyMode, Policy: f.req.NetworkPolicy})
+		policy, _, _ := egress.Compile(f.req.NetworkPolicy)
+		reply(osb.PolicyStatusResponse{Status: "ok", EnforcementMode: f.policyMode, Policy: policy})
 	case "POST /execd/command":
 		var cmd osb.RunCommandRequest
 		if json.NewDecoder(r.Body).Decode(&cmd) != nil || cmd.UID == nil || *cmd.UID != 1000 || cmd.GID == nil || *cmd.GID != 1000 || cmd.Cwd != "/workspace" || cmd.Timeout < 1 {
@@ -230,7 +232,7 @@ func TestLifecycle(t *testing.T) {
 	run()
 	l := m.state.Workspaces[id]
 	pvc := f.req.Volumes[0].PVC
-	if pvc == nil || pvc.ClaimName != "opscairn-"+l.Volume || *pvc.CreateIfNotExists || *pvc.DeleteOnSandboxTermination || f.req.Volumes[0].Host != nil || f.creates != 1 || f.req.NetworkPolicy.DefaultAction != "allow" {
+	if pvc == nil || pvc.ClaimName != "opscairn-"+l.Volume || *pvc.CreateIfNotExists || *pvc.DeleteOnSandboxTermination || f.req.Volumes[0].Host != nil || f.creates != 1 || f.req.NetworkPolicy.DefaultAction != "deny" {
 		t.Fatal("sandbox lifetime or mount defaults")
 	}
 	if res, _ := m.Execute(t.Context(), workspace.Request{WorkspaceID: randomID(), Tool: "workspace_list"}, nil); res.Code != "workspace_disk_limit" {

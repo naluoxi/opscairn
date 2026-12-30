@@ -100,7 +100,7 @@ The Panel checks GitHub Releases anonymously at startup and roughly every six ho
 
 ### Prepare to test the v0.5.0 RC
 
-Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 and 025 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 2. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
+Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 and 025 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 3. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
 
 ### Upgrade to v0.4.0
 

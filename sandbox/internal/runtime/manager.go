@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sync"
@@ -212,7 +213,7 @@ func (m *Manager) Configure(c workspace.Config) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.configured && c == m.state.Config {
+	if m.configured && reflect.DeepEqual(c, m.state.Config) {
 		return nil
 	}
 	previous := m.state.Config
@@ -383,7 +384,7 @@ func (m *Manager) maintain(ctx context.Context, id string, l *lease, now time.Ti
 	if l.Deleting || (inactive && !l.Prepared) || m.expiredLocked(l, now) {
 		return m.removeLocked(ctx, id, l)
 	}
-	idle := inactive && elapsed >= time.Duration(c.IdleMinutes)*time.Minute
+	idle := inactive && (elapsed >= time.Duration(c.IdleMinutes)*time.Minute || (l.box != nil && !sameRuntimeNetwork(l.box.network, c.Network)))
 	m.mu.Unlock()
 	if l.box == nil || idle {
 		return m.retire(ctx, id, l)
@@ -544,6 +545,18 @@ func (m *Manager) acquire(ctx context.Context, id string, remove bool) (*lease, 
 		if remove {
 			m.mu.Unlock()
 			return l, c, workspace.Result{}
+		}
+		// Retire stale containers under the lifecycle gate before reserving
+		// against the new limits. Never interrupt a task using the old policy.
+		if l.box != nil && !sameRuntimeNetwork(l.box.network, c.Network) {
+			busy := l.active != 0
+			m.mu.Unlock()
+			if busy || m.retireIdle(ctx, id, l) != nil {
+				l.gate.Unlock()
+				return nil, c, failure("unavailable", "Workspace network update pending")
+			}
+			l.gate.Unlock()
+			continue
 		}
 		res, pressure := m.reserveLocked(ctx, id, l, c)
 		if res.Code == "" {

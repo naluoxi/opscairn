@@ -11,6 +11,7 @@ import (
 
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 	"github.com/naluoxi/opscairn/proto/workspace"
+	"github.com/naluoxi/opscairn/sandbox/internal/egress"
 )
 
 const leaseTTL = 5 * time.Minute
@@ -70,8 +71,9 @@ func authenticatedHeader(headers map[string]string, header string) bool {
 
 type box struct {
 	*osb.Sandbox
-	execd *osb.ExecdClient
-	pool  []string
+	execd   *osb.ExecdClient
+	pool    []string
+	network *workspace.Network
 }
 
 func owner(id string, l *lease) map[string]string {
@@ -229,7 +231,16 @@ func (m *Manager) start(ctx context.Context, id string, l *lease, c workspace.Co
 	if err != nil {
 		return nil, err
 	}
+	basePolicy := opts.NetworkPolicy
+	opts.NetworkPolicy = egress.Request(basePolicy, c.Network)
 	applyEnvironment(opts.Env, m.config.Env, docker)
+	if c.Network != nil {
+		presets := map[string]string{}
+		for _, v := range c.Network.Variables {
+			presets[v.Name] = v.Value
+		}
+		applyEnvironment(opts.Env, presets, docker)
+	}
 	if docker {
 		// Docker does not support secureAccess in 1.3.1. Use the execd verifier
 		// and a one-time, per-runtime secret. The workload sees only the hash.
@@ -250,10 +261,10 @@ func (m *Manager) start(ctx context.Context, id string, l *lease, c workspace.Co
 		return nil, err
 	}
 	sidecar, err := s.GetEndpoint(ctx, osb.DefaultEgressPort)
-	if err != nil || !coversEndpoint(ctx, opts.NetworkPolicy, sidecar.Endpoint) || !authenticatedHeader(sidecar.Headers, "OPENSANDBOX-EGRESS-AUTH") {
+	if err != nil || !coversEndpoint(ctx, basePolicy, sidecar.Endpoint) || !authenticatedHeader(sidecar.Headers, "OPENSANDBOX-EGRESS-AUTH") {
 		return nil, errPolicy
 	}
-	b := &box{Sandbox: s, pool: pool}
+	b := &box{Sandbox: s, pool: pool, network: c.Network}
 	if err := m.verifyPolicy(ctx, b); err != nil {
 		return nil, err
 	}
@@ -261,7 +272,7 @@ func (m *Manager) start(ctx context.Context, id string, l *lease, c workspace.Co
 	if err != nil {
 		return nil, err
 	}
-	if !coversEndpoint(ctx, opts.NetworkPolicy, ep.Endpoint) {
+	if !coversEndpoint(ctx, basePolicy, ep.Endpoint) {
 		return nil, errPolicy
 	}
 	base := ep.Endpoint

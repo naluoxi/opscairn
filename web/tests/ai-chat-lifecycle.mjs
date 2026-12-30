@@ -1335,6 +1335,24 @@ try {
     assert.equal(state.active.value, false)
   }
 
+  // Cancelled inputs leave the composer even if a pending snapshot arrives late.
+  for (const mode of ['steer', 'queue']) {
+    const state = await fixture()
+    const message = inputMessage('cancel', mode)
+    state.mergeUserMessage({ ...message })
+    aiApi.cancelInput = async () => {}
+    aiApi.inputs = async () => [message]
+    await state.cancelRunningInput(message)
+    assert.deepEqual(state.visibleInputs.value, [])
+    state.userMessages.value = []
+    aiApi.inputs = async () => [{ ...message, status: 'cancelled' }]
+    await state.refreshInputs()
+    assert.deepEqual(state.visibleInputs.value, [])
+    state.current.value.archived = true
+    assert.equal(state.visibleInputs.value[0].status, 'cancelled')
+  }
+  aiApi.inputs = async () => []
+
   // Included queue content is displayed by the new turn, not twice in a list.
   {
     const state = await fixture()

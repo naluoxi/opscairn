@@ -5,22 +5,23 @@ package workspace
 import "encoding/json"
 
 const (
-	// Protocol 2 acknowledges settings only after persistence and supports CA renewal.
-	Protocol       = 2
+	// Protocol 3 requires Workspace network and environment settings.
+	Protocol       = 3
 	MaxFileBytes   = 2 << 20
 	ServerName     = "sandbox.opscairn.internal"
 	IdentityPrefix = "sandbox:"
 )
 
 type Config struct {
-	CPU                int `json:"cpu"`
-	MemoryMiB          int `json:"memory_mib"`
-	DiskGiB            int `json:"disk_gib"`
-	TaskTimeoutSeconds int `json:"task_timeout_seconds"`
-	MaxConcurrent      int `json:"max_concurrent"`
-	TotalDiskGiB       int `json:"total_disk_gib"`
-	IdleMinutes        int `json:"idle_minutes"`
-	RetentionDays      int `json:"retention_days"`
+	Network            *Network `json:"network,omitempty"`
+	CPU                int      `json:"cpu"`
+	MemoryMiB          int      `json:"memory_mib"`
+	DiskGiB            int      `json:"disk_gib"`
+	TaskTimeoutSeconds int      `json:"task_timeout_seconds"`
+	MaxConcurrent      int      `json:"max_concurrent"`
+	TotalDiskGiB       int      `json:"total_disk_gib"`
+	IdleMinutes        int      `json:"idle_minutes"`
+	RetentionDays      int      `json:"retention_days"`
 }
 
 func DefaultConfig() Config {
@@ -28,7 +29,7 @@ func DefaultConfig() Config {
 }
 
 func (c Config) Valid() bool {
-	return c.CPU >= 1 && c.CPU <= 64 && c.MemoryMiB >= 256 && c.MemoryMiB <= 131072 &&
+	return c.Network.Valid() && c.CPU >= 1 && c.CPU <= 64 && c.MemoryMiB >= 256 && c.MemoryMiB <= 131072 &&
 		c.DiskGiB >= 1 && c.DiskGiB <= 1024 && c.TotalDiskGiB >= c.DiskGiB && c.TotalDiskGiB <= 65536 &&
 		c.TaskTimeoutSeconds >= 10 && c.TaskTimeoutSeconds <= 86400 && c.MaxConcurrent >= 1 && c.MaxConcurrent <= 128 &&
 		c.IdleMinutes >= 1 && c.IdleMinutes <= 1440 && c.RetentionDays >= 0 && c.RetentionDays <= 3650

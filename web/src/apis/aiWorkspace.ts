@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 
 export interface WorkspaceConfig {
+  network?: WorkspaceNetwork
   cpu: number
   memory_mib: number
   disk_gib: number
@@ -54,4 +55,10 @@ export const aiWorkspaceApi = {
   save: (config: WorkspaceConfig, revision: string) => request<WorkspaceStatus>({
     url, method: 'PUT', data: { ...config, config_revision: revision },
   }),
+}
+
+export interface WorkspaceNetwork {
+  mode: 'open' | 'restricted' | 'offline'
+  rules: { ip: string, protocol: 'tcp' | 'udp', ports: string, note?: string }[]
+  variables: { name: string, value: string }[]
 }

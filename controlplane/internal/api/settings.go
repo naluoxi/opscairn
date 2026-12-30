@@ -46,7 +46,13 @@ func (s *Server) registerSettingRoutes(group *gin.RouterGroup) {
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
+		limit := int64(16 << 10)
+		if c.Request.Method == http.MethodPut && c.FullPath() == "/api/settings/ai-workspace" {
+			// Notes and environment entries allow 16 KiB each before JSON
+			// escaping, in addition to the IPs, ports and remaining settings.
+			limit = workspaceSettingsLimit
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	})
 	s.registerWorkspaceSettings(settings)
 	settings.GET("/mcp/cimd-proxy", func(c *gin.Context) {

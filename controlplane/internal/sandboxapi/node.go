@@ -182,11 +182,13 @@ func (s *Service) Configure(ctx context.Context, actor *auth.User, c workspace.C
 	}
 	s.update.Lock()
 	defer s.update.Unlock()
+	// A stale settings client must not reset network restrictions by omission.
 	data, _ := json.Marshal(c)
 	err := s.change(ctx, actor, "ai.workspace.settings", func(tx *sql.Tx, _ *auth.AuditDetail) error {
 		return updateNode(ctx, tx, `UPDATE ai_workspace_node
  SET settings=$1,config_revision=config_revision+1
- WHERE singleton AND identity IS NOT NULL AND config_revision=$2`, data, revision)
+ WHERE singleton AND identity IS NOT NULL AND config_revision=$2
+ AND ($3 OR NOT (settings ? 'network'))`, data, revision, c.Network != nil)
 	})
 	if err != nil {
 		return Status{}, err

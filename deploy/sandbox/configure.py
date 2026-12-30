@@ -198,7 +198,7 @@ no_new_privileges = true
 pids_limit = 512
 
 [egress]
-image = "opensandbox/egress:release-1.3.1"
+image = "127.0.0.1:1/opscairn-egress:{version}"
 mode = "dns+nft"
 disable_ipv6 = true
 readiness_timeout_seconds = 60.0
