@@ -35,6 +35,7 @@ Panel 读取 `/etc/opscairn/config.yaml`，Compose 文件将部署目录中的 `
 | `rdp.enabled` | `RDP_ENABLED` | `false` | 通过内置的 guacd 在浏览器中使用 RDP |
 | `personal_space.enabled` | `PERSONAL_SPACE_ENABLED` | `false` | 在 Panel 数据卷上为每个用户提供个人空间 |
 | `personal_space.default_capacity_bytes` | `PERSONAL_SPACE_DEFAULT_CAPACITY_BYTES` | 10 GiB | 在**设置 → 个人空间**中保存配额之前使用的默认值 |
+| `ai_execution.library_dir` | `AI_LIBRARY_DIR` | `/var/lib/opscairn/ai-library` | AI 文件库密文专用持久化目录 |
 | `ai_execution.shell_max_duration` | `AI_EXECUTION_SHELL_MAX_DURATION` | `24h` | AI 命令的最长运行时间 |
 | `server.access_log_all` | `SERVER_ACCESS_LOG_ALL` | `false` | 记录全部 HTTP 请求，而不仅是错误和慢请求 |
 

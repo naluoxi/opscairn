@@ -60,7 +60,22 @@ If an administrator has [connected a Sandbox node](ai-workspace.md), ask the ass
 
 Each conversation has its own directory. The first Workspace tool starts the container. Only files in `/workspace` persist after idle reclamation, including virtual environments created there. Package downloads depend on the administrator’s network rules. Conversation deletion schedules removal of the volume. Administrators can also set an inactive volume retention period.
 
-To import from personal space, approve access to the selected file. You can also import an image or a Workspace download from this conversation. Export to a new path in personal space or download the attachment from the tool result. Transfers accept up to 2 MiB per file. Personal space quotas still apply. Encrypted Workspace downloads share a limit of 256 files and 32 MiB per user across conversations. Deleting a conversation removes its downloads.
+Approve access before importing a personal space file. You can also import files referenced in this conversation. Export to a new personal space path or deliver to the library. Workspace text tools retain their 2 MiB limit.
+
+## AI file library
+
+Open **File library** in the AI sidebar to manage your uploads and AI deliveries across conversations. Neither personal space nor Sandbox is required. Search by filename, filter by source, download, delete in batches or follow the conversation title back to the message. Select files and choose **Add to chat** to reuse them without uploading again. The assistant can import only files referenced in the current conversation.
+
+Choose, drop or paste up to 16 files per message. Review logs and configuration files for sensitive information before sending.
+
+- UTF-8 text up to 16 KiB is sent in full. Longer files contribute their first 2 KiB, ending at a complete character. All text attachments share a 64 KiB budget per message.
+- Vision models receive up to four eligible PNG, JPEG or WebP images of up to 10 MiB each. Other images and binary files contribute only their name, size, media type and file ID.
+- Delivery does not automatically send file contents to the model. Explicitly attaching a file again applies the rules above. Deletion cannot retract content already sent to the model.
+- In interactive chats, specify a [managed host](hosts.md) and path to upload an attachment or retrieve a file. These transfers work over Agent or SFTP without Workspace and follow asset permissions and approval rules.
+
+Administrators can change the file limit (default 1 GiB), per-user quota (default 10 GiB) and retention period under **Settings → AI file library**. Uploads and deliveries share one quota independent of personal space. Reducing the quota keeps existing files. Completed uploads remain available for reuse or deletion if message submission fails.
+
+Retention defaults to 0 days, meaning no expiration. Enabling expiration starts the clock for existing files. New files age from creation. Deleting a conversation removes only files without other references. Explicit deletion or expiration invalidates the file in every conversation and leaves a placeholder.
 
 ## Working with the assistant
 
@@ -68,7 +83,6 @@ On phones, use the menu button at the top left for the main navigation. Tap **Ch
 
 - **Long commands.** The assistant waits up to five minutes for a command. After that the command keeps running in the background, for up to 24 hours by default, and the assistant can check its output or cancel it.
 - **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
-- **Images.** Attach up to four PNG, JPEG or WebP images per message, 10 MiB each, if the model is marked as supporting image input.
 - **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
 - **Long conversations.** The conversation is compacted automatically when it reaches 90% of the model's context size. Type `/compact` to compact it yourself.
 

@@ -60,8 +60,19 @@ On Linux and Windows, the Agent checks each device and skips SMART collection fo
 - **Gateway.** SSH, database, VNC and RDP connections can go through an Agent host or an SSH host to reach a TCP service that only that host can see. A gateway is a single hop, and the target must be an IP address.
 - **Personal space.** Each user gets a folder on the Panel's volume with a soft quota, 10 GiB by default. It is off until you set `personal_space.enabled: true`. Once **Allow Linux / macOS terminal to mount personal space** is on for a host, users can mount the folder from a terminal on Linux hosts with `mount.cifs` and on macOS hosts. In RDP sessions it appears as `\\tsclient\OpsCairn`. See the [configuration example](configuration.md#enable-personal-space).
 
-Starting with Agent v0.5.0, the workspace edits existing text files in place on Linux, macOS and Windows, preserving the file’s ACLs and extended attributes. The built-in AI and MCP file tools require a Linux or macOS Agent running as root. Upgrading the Panel alone leaves older Agents’ save behavior unchanged. SFTP over SSH still saves edits using a temporary file and an atomic rename.
+Starting with Agent v0.5.0, the workspace edits existing text files in place on Linux, macOS and Windows, preserving the file’s ACLs and extended attributes. The built-in AI and MCP text read and edit tools require a Linux or macOS Agent running as root. Upgrading the Panel alone leaves older Agents’ save behavior unchanged. SFTP over SSH still saves edits using a temporary file and an atomic rename.
 
 In-place edits require write access to the file itself. Other processes may see partial content during a save. After a power loss or disconnect, the remote file may have changed even if the workspace shows **Save failed**. Copy your draft, then reopen the file and check its contents. If the Agent is updating, you can click **Save** again after the update finishes.
 
 On macOS, the Agent creates temporary mount points in a private directory under `/private/var/tmp`. Identity and state files stay in the installation directory. When you mount or unmount personal space, macOS may ask you to allow the Agent to access network volumes. Confirm the request on the Mac. You may see the prompt again after an update.
+
+## Transfer host files in an AI conversation
+
+The [built-in AI](ai.md) can transfer one regular file at a time over an authorized Agent or SSH/SFTP connection. These tools work in interactive chats even when personal space and AI Workspace are disabled.
+
+- To upload, attach a file or reference one from your library and specify the host and full destination path. For example, “Send this package to `/srv/releases/app.zip` on the test server.” The `asset_import_file` tool creates a new file in an existing directory and never overwrites a file. SFTP uploads require server support for hard links.
+- To download, ask “Send me `/var/log/app.log` from the test server.” The `asset_export_file` tool stores the encrypted file in your library and provides a download in the chat. The transfer tools return only metadata such as file name, path, size and file ID to the model.
+
+For Windows Agent transfers, a drive path such as `C:\Reports\daily.csv` appears in the approval as `/C:/Reports/daily.csv`.
+
+The default limit is 1 GiB per file, subject to the administrator’s library settings. Both operations follow the conversation’s approval mode and are audited. Sending a file delivered from one host to a different host always requires manual confirmation, even in Full Access mode. If a transfer is interrupted and the outcome is uncertain, check the destination or library before retrying.
