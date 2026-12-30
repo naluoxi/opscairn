@@ -40,6 +40,7 @@
     "ai.workspace.download": "ワークスペースの添付ファイルをダウンロード",
     "ai.workspace.enroll": "Sandbox ノードを登録",
     "ai.workspace.registration": "Sandbox 登録トークンを発行",
+    "ai.workspace.revoke": "Sandbox ノードを失効",
     "ai.workspace.settings": "AI Workspace 設定を変更",
     "alert.webhook.test.requested": "アラート Webhook テスト要求",
     "alert.webhook.test.result": "アラート Webhook テスト",

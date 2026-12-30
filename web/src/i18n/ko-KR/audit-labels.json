@@ -40,6 +40,7 @@
     "ai.workspace.download": "워크스페이스 첨부 파일 다운로드",
     "ai.workspace.enroll": "Sandbox 노드 등록",
     "ai.workspace.registration": "Sandbox 등록 토큰 발급",
+    "ai.workspace.revoke": "Sandbox 노드 해지",
     "ai.workspace.settings": "AI Workspace 설정 변경",
     "alert.webhook.test.requested": "알림 Webhook 테스트 요청",
     "alert.webhook.test.result": "알림 Webhook 테스트",

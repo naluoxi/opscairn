@@ -40,6 +40,7 @@
     "ai.workspace.download": "下载 Workspace 附件",
     "ai.workspace.enroll": "注册 Sandbox 节点",
     "ai.workspace.registration": "签发 Sandbox 注册令牌",
+    "ai.workspace.revoke": "吊销 Sandbox 节点",
     "ai.workspace.settings": "修改 AI Workspace 设置",
     "alert.webhook.test.requested": "请求测试告警 Webhook",
     "alert.webhook.test.result": "测试告警 Webhook",

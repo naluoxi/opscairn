@@ -76,6 +76,20 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		}
 		c.JSON(http.StatusOK, out)
 	})
+	group.POST("/revoke", sameOriginMutation(), func(c *gin.Context) {
+		var in struct {
+			Identity string `json:"identity"`
+		}
+		if c.ShouldBindJSON(&in) != nil {
+			settingError(c, systemsettings.ErrInvalid)
+			return
+		}
+		if err := s.sandbox.Revoke(c.Request.Context(), actorFrom(c), in.Identity); err != nil {
+			settingError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
 	group.POST("/registration", sameOriginMutation(), func(c *gin.Context) {
 		if s.sandboxPort == 0 {
 			c.AbortWithStatusJSON(503, gin.H{"code": "settings_unavailable", "error": "请启用 mTLS 监听"})

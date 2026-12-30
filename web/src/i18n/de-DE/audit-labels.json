@@ -40,6 +40,7 @@
     "ai.workspace.download": "Anhang aus dem Arbeitsbereich herunterladen",
     "ai.workspace.enroll": "Sandbox-Knoten registrieren",
     "ai.workspace.registration": "Token zur Sandbox-Registrierung ausstellen",
+    "ai.workspace.revoke": "Sandbox-Knoten widerrufen",
     "ai.workspace.settings": "Einstellungen für AI Workspace ändern",
     "alert.webhook.test.requested": "Alarm-Webhook-Test angefordert",
     "alert.webhook.test.result": "Alarm-Webhook testen",

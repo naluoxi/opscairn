@@ -142,6 +142,40 @@ func updateNode(ctx context.Context, tx *sql.Tx, query string, args ...any) erro
 	return nil
 }
 
+// Revoke retires exactly the identity the administrator confirmed. New
+// enrollment generates a new certificate subject even if the key is reused.
+func (s *Service) Revoke(ctx context.Context, actor *auth.User, identity string) error {
+	if identity == "" {
+		return systemsettings.ErrInvalid
+	}
+	s.update.Lock()
+	defer s.update.Unlock()
+	err := s.change(ctx, actor, "ai.workspace.revoke", func(tx *sql.Tx, detail *auth.AuditDetail) error {
+		detail.WorkspaceIdentity = identity
+		if err := updateNode(ctx, tx, `UPDATE ai_workspace_node SET
+ identity=NULL,key_hash=NULL,token_hash=NULL,expires_at=NULL,version='',protocol=0,last_seen_at=NULL,
+ config_revision=config_revision+1,applied_revision=NULL,applied_settings=NULL,
+ trust_revision=0,certificate_ca_id=NULL,certificate_not_after=NULL,
+ renewal_previous=NULL,renewal_ca_id=NULL,renewal_pem=NULL WHERE singleton AND identity=$1`, identity); err != nil {
+			return err
+		}
+		// Never forward a retired node's volume IDs or pending deletions to
+		// its replacement. Chat history and exported attachments live separately.
+		_, err := tx.ExecContext(ctx, "DELETE FROM ai_workspace_volumes")
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if n := s.node; n != nil && n.identity == identity {
+		s.node = nil
+		n.close()
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *Service) Configure(ctx context.Context, actor *auth.User, c workspace.Config, revision idgen.Long) (Status, error) {
 	if !c.Valid() || revision < 1 {
 		return Status{}, systemsettings.ErrInvalid

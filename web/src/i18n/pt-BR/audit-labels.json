@@ -40,6 +40,7 @@
     "ai.workspace.download": "Baixar anexo do espaço de trabalho",
     "ai.workspace.enroll": "Registrar nó do Sandbox",
     "ai.workspace.registration": "Emitir token de registro do Sandbox",
+    "ai.workspace.revoke": "Revogar nó do Sandbox",
     "ai.workspace.settings": "Alterar configurações do AI Workspace",
     "alert.webhook.test.requested": "Solicitação de teste do webhook de alertas",
     "alert.webhook.test.result": "Testar webhook de alertas",

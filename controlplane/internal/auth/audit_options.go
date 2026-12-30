@@ -83,6 +83,7 @@ var auditActionCodes = []string{
 	"ai.workspace.download",
 	"ai.workspace.enroll",
 	"ai.workspace.registration",
+	"ai.workspace.revoke",
 	"ai.workspace.settings",
 	"alert.webhook.test.requested",
 	"alert.webhook.test.result",

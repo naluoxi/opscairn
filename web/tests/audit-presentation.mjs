@@ -55,6 +55,7 @@ try {
     for (const name of ['future_tool', '__proto__', 'constructor']) assert.equal(toolLabel(name), unknown)
     assert.equal(toolLabel(undefined), '')
     assert.equal(toolLabel('asset_execute_shell', 'agent.update'), '')
+    assert.equal(auditAction('ai.workspace.revoke', { outcome: 'succeeded' }), pack.actions['ai.workspace.revoke'])
     for (const action of ['pki.ca.cutover', 'pki.ca.retire', 'pki.ca.finalize']) {
       const detail = { outcome: 'succeeded', change_kind: 'offline_workspace_skipped', workspace_identity: 'workspace:test' }
       const label = tr('audit.auditPresentation.workspaceSkipped')

@@ -40,6 +40,7 @@
     "ai.workspace.download": "Télécharger une pièce jointe de l’espace de travail",
     "ai.workspace.enroll": "Enregistrer un nœud Sandbox",
     "ai.workspace.registration": "Émettre un jeton d’enregistrement Sandbox",
+    "ai.workspace.revoke": "Révoquer le nœud Sandbox",
     "ai.workspace.settings": "Modifier les paramètres d’AI Workspace",
     "alert.webhook.test.requested": "Test du Webhook d’alerte demandé",
     "alert.webhook.test.result": "Tester le webhook d’alerte",
