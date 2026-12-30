@@ -132,7 +132,7 @@ export const settingsSections: SettingsSection[] = [
   {
     name: 'agent-settings',
     path: 'agents',
-    titleKey: 'navigation.settingsSections.agentZhengShu',
+    titleKey: 'navigation.settingsSections.certificateManagement',
     requiresAdmin: true,
     load: () => import('./components/AgentCertificateSettings.vue'),
   },

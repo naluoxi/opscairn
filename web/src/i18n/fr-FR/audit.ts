@@ -50,6 +50,8 @@ export default {
   "audit.auditPresentation.dockerRiZhi": "Journaux Docker",
   "audit.auditPresentation.executeSql": "Exécuter SQL",
   "audit.auditPresentation.failed": "Échec",
+  "audit.auditPresentation.workspaceSkipped": "Connector hors ligne ignoré",
+  "audit.auditPresentation.workspaceSkipRequested": "Demande d’ignorer le Connector hors ligne",
   "audit.auditPresentation.fileLuJing": "Chemin du fichier",
   "audit.auditPresentation.guanLianAsset": "Actif associé",
   "audit.auditPresentation.guanLianConnection": "Connexion associée",

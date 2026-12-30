@@ -66,8 +66,16 @@ export interface AuthorityStatus {
   revision: string
   phase: 'stable' | 'preparing' | 'transition' | 'retiring'
   expiry_warning: boolean
-  authorities: Array<{ id: string; role: string; not_after: string; fingerprint: string; serial: string }>
+  authorities: Array<{ id: string; role: string; role_code?: 'active' | 'next' | 'previous'; not_after: string; fingerprint: string; serial: string }>
   agents: Array<{ agent_id: string; host_name: string; trusted: boolean; certificate_updated: boolean }>
+  workspace?: {
+    identity: string
+    online: boolean
+    can_skip: boolean
+    trusted: boolean
+    certificate_updated: boolean
+    not_after?: string
+  }
 }
 
 export type AuthorityAction = 'prepare' | 'cutover' | 'retire' | 'finalize'
@@ -118,5 +126,9 @@ export const agentEnrollmentApi = {
     data: { agent_id: agentId },
   }),
   authorities: () => request<AuthorityStatus>({ url: '/api/agent/ca' }),
-  advance: (action: AuthorityAction, revision: string) => request<void>({ url: `/api/agent/ca/${action}`, method: 'POST', data: { revision } }),
+  advance: (action: AuthorityAction, revision: string, skipOfflineWorkspace?: string) => request<void>({
+    url: `/api/agent/ca/${action}`,
+    method: 'POST',
+    data: { revision, ...(skipOfflineWorkspace ? { skip_offline_workspace: skipOfflineWorkspace } : {}) },
+  }),
 }

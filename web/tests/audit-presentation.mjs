@@ -55,6 +55,18 @@ try {
     for (const name of ['future_tool', '__proto__', 'constructor']) assert.equal(toolLabel(name), unknown)
     assert.equal(toolLabel(undefined), '')
     assert.equal(toolLabel('asset_execute_shell', 'agent.update'), '')
+    for (const action of ['pki.ca.cutover', 'pki.ca.retire', 'pki.ca.finalize']) {
+      const detail = { outcome: 'succeeded', change_kind: 'offline_workspace_skipped', workspace_identity: 'workspace:test' }
+      const label = tr('audit.auditPresentation.workspaceSkipped')
+      assert.equal(auditSummary(detail, action), label)
+      const fields = auditBusinessDetails({ action, detail })
+      assert.equal(fields.filter(row => row.value === label).length, 1)
+      assert.ok(!fields.some(row => row.value.includes(detail.workspace_identity)))
+      assert.equal(auditSummary({ outcome: 'succeeded' }, action), '')
+    }
+    const rejectedSkip = auditSummary({ workspace_skip_requested: true, reason_code: 'conflict' }, 'pki.ca.failed')
+    assert.ok(rejectedSkip.includes(tr('audit.auditPresentation.workspaceSkipRequested')))
+    assert.ok(rejectedSkip.includes(pack.reasons.conflict))
     for (const [group, labels] of Object.entries(pack)) {
       for (const [code, label] of Object.entries(labels)) {
         assert.equal(auditLabel(group, code), label, `${locale}: ${group}.${code}`)

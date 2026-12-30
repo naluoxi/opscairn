@@ -50,6 +50,8 @@ export default {
   "audit.auditPresentation.dockerRiZhi": "Docker ログ",
   "audit.auditPresentation.executeSql": "SQL を実行",
   "audit.auditPresentation.failed": "失敗",
+  "audit.auditPresentation.workspaceSkipped": "オフラインの Connector をスキップしました",
+  "audit.auditPresentation.workspaceSkipRequested": "オフラインの Connector のスキップを要求しました",
   "audit.auditPresentation.fileLuJing": "ファイルパス",
   "audit.auditPresentation.guanLianAsset": "関連資産",
   "audit.auditPresentation.guanLianConnection": "関連する接続",

@@ -86,6 +86,8 @@ type AuditDetail struct {
 	PreviousPublicFingerprint string     `json:"previous_public_fingerprint,omitempty"`
 	CertificateSerial         string     `json:"certificate_serial,omitempty"`
 	CertificateKind           string     `json:"certificate_kind,omitempty"`
+	WorkspaceIdentity         string     `json:"workspace_identity,omitempty"`
+	WorkspaceSkipRequested    bool       `json:"workspace_skip_requested,omitempty"`
 	OwnerUID                  *uint32    `json:"owner_uid,omitempty"`
 	OwnerGID                  *uint32    `json:"owner_gid,omitempty"`
 	PreviousOwnerUID          *uint32    `json:"previous_owner_uid,omitempty"`
@@ -108,8 +110,12 @@ var auditMode = regexp.MustCompile(`^[0-7]{4}$`)
 var auditRows = regexp.MustCompile(`^[0-9]{1,32}$`)
 
 var auditCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var auditWorkspaceIdentity = regexp.MustCompile(`^sandbox:[a-f0-9]{32}$`)
 
 func encodeAuditDetail(detail AuditDetail) ([]byte, error) {
+	if detail.WorkspaceIdentity != "" && !auditWorkspaceIdentity.MatchString(detail.WorkspaceIdentity) {
+		return nil, ErrAuditInvalid
+	}
 	if detail.OperationID != "" && !auditOperation.MatchString(detail.OperationID) {
 		return nil, ErrAuditInvalid
 	}

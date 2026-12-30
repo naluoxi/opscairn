@@ -1,5 +1,6 @@
 export const settingsNavigationLabels = {
   "navigation.settingsSections.alertSettings": "Alertes",
+  "navigation.settingsSections.certificateManagement": "Certificats",
   "navigation.settingsSections.appearance": "Apparence",
   "navigation.settingsSections.memoryXiangLiangModel": "Modèle vectoriel",
   "navigation.settingsSections.signInRenZhengConfig": "Authentification",
@@ -64,7 +65,7 @@ export default {
   "navigation.router.usersAndGrants": "Utilisateurs et autorisations",
   "navigation.router.workspace": "Espace de travail",
   "navigation.settingsSections.accountSecurity": "Sécurité du compte",
-  "navigation.settingsSections.agentZhengShu": "Certificat Agent",
+  "navigation.settingsSections.certificateManagement": "Gestion des certificats",
   "navigation.settingsSections.aiModel": "Modèle AI",
   "navigation.settingsSections.alertSettings": "Paramètres d’alerte",
   "navigation.settingsSections.appearance": "Apparence personnelle",

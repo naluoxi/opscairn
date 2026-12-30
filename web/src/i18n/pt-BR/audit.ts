@@ -50,6 +50,8 @@ export default {
   "audit.auditPresentation.dockerRiZhi": "Logs do Docker",
   "audit.auditPresentation.executeSql": "Executar SQL",
   "audit.auditPresentation.failed": "Falha",
+  "audit.auditPresentation.workspaceSkipped": "Connector offline ignorado",
+  "audit.auditPresentation.workspaceSkipRequested": "Solicitação para ignorar o Connector offline",
   "audit.auditPresentation.fileLuJing": "Caminho do arquivo",
   "audit.auditPresentation.guanLianAsset": "Ativo vinculado",
   "audit.auditPresentation.guanLianConnection": "Conexão associada",

@@ -58,7 +58,7 @@ export default {
   "navigation.router.usersAndGrants": "Benutzer und Berechtigungen",
   "navigation.router.workspace": "Arbeitsbereich",
   "navigation.settingsSections.accountSecurity": "Kontosicherheit",
-  "navigation.settingsSections.agentZhengShu": "Agent-Zertifikat",
+  "navigation.settingsSections.certificateManagement": "Zertifikatsverwaltung",
   "navigation.settingsSections.aiModel": "AI-Modell",
   "navigation.settingsSections.alertSettings": "Alarmeinstellungen",
   "navigation.settingsSections.appearance": "Persönliche Darstellung",
