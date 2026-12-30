@@ -38,7 +38,7 @@ bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox \
 
 ### 网络管理边界
 
-Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 [dns+nft 策略](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md)。禁止主动连接整个 Workspace 分配地址池、节点本机地址、Panel、gRPC 和 OpenSandbox 端点解析出的地址，以及额外保护的网段、链路本地地址、组播与受限广播地址。其他目的地沿用管理员已有的网络规则，不统一封锁内网或公网。受保护地址上的所有端口都会被阻止，需要访问的业务服务请使用独立地址。
+Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 [dns+nft 策略](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.3.1/docs/guides/network-security.md)。默认禁止主动连接整个 Workspace 分配地址池、节点本机地址、Panel、gRPC 和 OpenSandbox 端点解析出的地址，以及额外保护的网段、链路本地地址、组播与受限广播地址。其他目的地沿用管理员已有的网络规则，不统一封锁内网或公网。默认阻止受保护地址的所有业务端口。
 
 - **Docker** 使用专用节点的标准网桥。OpenSandbox 1.3.1 启用出站策略时不支持自定义 Docker 网络。卷助手挂载磁盘时读取默认网桥的实际子网，用于隔离其他 Workspace。不要将无关服务接入该网桥。已有节点需补充管理地址时，可在 `runtime` 对象中添加字符串数组，例如 `"control_cidrs": ["192.0.2.10/32"]`，等待任务结束后重启 Connector。
 - **Kubernetes** 需明确指定 Pod 地址池及控制面地址。如需通过 IP 访问其他 Pod，请为 Workspace 单独划分地址池。使用执行 NetworkPolicy 的 CNI，入站仅允许授权的管理组件。不要通过 Service、外部 IP、Ingress 或端口转发暴露 Workspace。Connector 无法自行识别地址转换或其他集群的地址。
@@ -46,7 +46,27 @@ Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 
 - OpenSandbox 1.3.1 保留 DNS 代理流量，阻止 TCP/UDP 853，允许容器内回环、已建立连接的响应及协议基础流量。Workspace 与自身的 execd 和出站侧车共用回环地址，访问受保护的接口需要独立凭据。禁止向工作负载授予特权模式、`NET_ADMIN` 或 `NET_RAW`。代理转发策略由管理员负责，包括防止通过代理访问管理地址。请使用自有测试端点核对放行、阻止、会话间隔离及控制面隔离。
 - 安装器不修改宿主防火墙、CNI 或集群网络策略。安装或启动 Docker 时，Docker 本身可能创建网桥、转发与 NAT 规则。
 
+### 网络访问与出站例外
+
+管理员在 **设置 → AI Workspace → 网络访问** 统一设置本节点的出站策略。Docker 和 Kubernetes 使用相同的规则。
+
+| 模式 | 工作区可以主动访问的目标 |
+| --- | --- |
+| 默认允许 | 按上述边界直连公网和内网，可用 DNS。例外可放行受保护地址的指定端口。 |
+| 仅允许例外 | 只能连接列出的 IP、协议和端口。禁用 DNS，代理地址请用 IP。 |
+| 离线 | 禁止外部连接和 DNS。先移除所有例外。容器内回环、必要的协议报文和管理请求的响应仍保留。 |
+
+每条例外指定一个 IPv4 或 IPv6 单播地址、TCP 或 UDP，以及升序且不重叠的端口或范围，如 `7890,8000-8010`。最多 64 条，每条备注最多 256 字节。不能使用域名、网段、回环、链路本地地址或保留端口 53、853。防火墙、CNI 和宿主网络仍须允许该流量。
+
+例如，控制面与代理共用 `192.0.2.5` 时，选「默认允许」，仅添加 `192.0.2.5`、TCP、`7890`。程序仍能直连互联网，但无法直连该地址的 9091 端口。需要使用代理的程序可另设 `HTTPS_PROXY=http://192.0.2.5:7890`。例外不会自动代理流量。
+
+**风险提示**　例外会向所有工作区开放指定服务。代理可能代为访问控制面或内网，出站规则只能看到代理地址。请在代理端限制可达目标和端口，并避免开放管理接口。
+
+保存后等待节点确认。运行中的任务可继续按旧规则执行，容器空闲后会回收，下一次执行使用新配置并挂载原卷。需要立即收紧权限时，先停止任务并确认旧容器已退出。Connector 会核对自定义侧车的策略回执，镜像不匹配时拒绝执行。
+
 ## Workspace 环境变量
+
+在 **设置 → AI Workspace → 环境变量** 添加、修改或移除变量。与网络策略一起生效。值以明文保存在 Panel 数据库和节点状态中，对本节点所有工作区可见。不要保存密钥。Panel 中的同名变量优先，移除后恢复节点本地预设。只需在保留本地预设时执行以下步骤。
 
 在 Connector 节点执行 `sudoedit /etc/opscairn-sandbox/config.json`，在**已有的 `runtime` 对象中**添加下面的 `env` 字段。保留原有端点和镜像配置，文件属主与属组保持 `root:opscairn-sandbox`，权限保持 `0640`。
 
@@ -68,11 +88,22 @@ Connector 通过 OpenSandbox 在每个 Workspace 的网络命名空间内应用 
 
 ## 接入现有 OpenSandbox
 
+外部部署需要自行构建 OpsCairn Egress 出站侧车。使用匹配版本和节点架构的 Sandbox 安装包，在空目录仅放入 `Dockerfile.egress` 和 `opscairn-egress`。执行 `docker build -f Dockerfile.egress -t registry.example/opscairn-egress:v1 .`，分发到所有执行节点，将 OpenSandbox 的 `[egress].image` 指向该镜像，`mode` 设为 `"dns+nft"`。请替换示例标签。托管 Docker 安装器自动完成本地构建。
+
 传入 `--endpoint https://sandbox.example --api-key-file /root/server.key --image registry.example/workspace:v1`。安装器会检查服务版本和认证后的 API，跳过本地 Server 部署与镜像构建。Docker 后端需在 Docker 守护进程所在主机安装 Connector，并沿用相同的 bridge、回环发布、execd 认证和出站限制。密钥文件须归 root 所有，权限请设为 0600。
 
 使用同一 Release 的 Dockerfile 构建镜像。自定义镜像时，请检查 UID 1000 无法写入镜像层，包括 `/tmp`、`/var/tmp` 和 `/run/lock`，避免绕过数据卷配额。命令使用 `/workspace/.tmp` 存放临时文件。
 
 ### 接入已有 Kubernetes 或 K3s 集群
+
+Kubernetes 1.36+ 的 BatchSandbox 部署还需在启动工作区前启用[原生侧车](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)启动检查。以集群管理员身份应用安装包中的[准入策略](../../deploy/sandbox/egress-kubernetes.yaml)，再标记专用命名空间。替换示例名称，切勿标记系统或共享命名空间。
+
+```sh
+kubectl apply -f egress-kubernetes.yaml
+kubectl label namespace workspaces opscairn.io/workspace-egress=enabled
+```
+
+策略将 OpenSandbox 的 `egress` 容器移到初始化阶段，等待健康检查成功后才启动主容器。验证专用命名空间内缺少侧车的 Pod 被拒绝，错误策略使业务容器保持等待。普通就绪检查无法保证这一顺序。集群不支持此准入机制时请使用托管 Docker。
 
 先部署 OpenSandbox 1.3.1 和相应的工作负载控制器。安装器只在 Linux 节点安装 Connector 与卷助手，不安装集群、Helm Chart 或存储驱动。此模式无需在 Connector 节点安装 Docker。使用已设置一次性注册令牌的 root 终端，运行 Release 中的安装脚本。
 
@@ -114,7 +145,7 @@ bash ./install-sandbox.sh \
 
 用 `journalctl -u opscairn-sandbox` 和 `journalctl -u opscairn-opensandbox` 排查连接和启动问题。卷错误可检查 `systemctl status opscairn-sandbox-volume.socket`。遇到归属或存储不匹配，先核对记录再重试，切勿按名称前缀批量删除记录或清空卷。
 
-请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。开发版协议 1 的 Connector 需要升级至协议 2。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。使用协议 1 或 2 的 Connector 需要升级至协议 3，并配套升级 Egress 镜像。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
 
 ## 吊销 Sandbox
 

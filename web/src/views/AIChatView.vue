@@ -677,6 +677,7 @@ const missingQueuedTurn = computed(() => userMessages.value.some(message =>
   message.applied_turn_id && !turns.value.some(turn => turn.id === message.applied_turn_id),
 ))
 const visibleInputs = computed(() => userMessages.value.filter(message => {
+  if (message.status === 'cancelled') return showArchived.value || current.value?.archived
   if (message.status !== 'included') return true
   if (message.mode === 'queue') return !turns.value.some(turn => turn.id === message.applied_turn_id)
   return !turns.value.some(turn => turn.segments?.some(segment => segment.message_id === message.id))
@@ -913,6 +914,7 @@ async function cancelRunningInput(message: AIUserMessage) {
   try {
     await aiApi.cancelInput(id, message.id)
     if (selected !== selection || disposed) return
+    mergeUserMessage({ ...message, status: 'cancelled' })
     inputError.value = ''
     await refreshInputs()
   } catch (cause) {
