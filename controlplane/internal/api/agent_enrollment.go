@@ -23,6 +23,9 @@ func (s *Server) WithAgentEnrollment(service *enrollment.Service, installer *age
 	s.enrollment, s.installer = service, installer
 	s.installationWebURL = settings.PublicURL
 	s.installationEndpointError = settings.ValidateAgentEndpoint()
+	if s.installationEndpointError == nil {
+		s.sandboxEndpoint = settings.AgentEndpoint
+	}
 	return s
 }
 
@@ -106,7 +109,7 @@ func enrollmentError(c *gin.Context, err error) {
 	case errors.Is(err, enrollment.ErrAgentReplacementRequired):
 		c.JSON(409, gin.H{"error": err.Error(), "code": "agent_replacement_required"})
 	case errors.Is(err, pki.ErrLifecycleDenied):
-		c.JSON(403, gin.H{"error": "仅管理员可管理 Agent 接入与证书"})
+		c.JSON(403, gin.H{"error": "仅管理员可管理节点接入与证书"})
 	case errors.Is(err, sql.ErrNoRows):
 		c.JSON(404, gin.H{"error": "资产不存在"})
 	case errors.Is(err, enrollment.ErrEnrollmentPending):
@@ -380,17 +383,32 @@ func (s *Server) registerAgentEnrollmentRoutes(group *gin.RouterGroup) {
 			enrollmentError(c, err)
 			return
 		}
+		if node := status.Workspace; node != nil {
+			node.Online = node.Online || s.sandbox != nil && s.sandbox.Connected()
+			node.CanSkip = node.CanSkip && !node.Online && s.sandbox != nil
+		}
 		c.JSON(200, status)
 	})
 	admin.POST("/agent/ca/:action", sameOriginMutation(), func(c *gin.Context) {
 		var request struct {
-			Revision idgen.Long `json:"revision"`
+			Revision             idgen.Long `json:"revision"`
+			SkipOfflineWorkspace *string    `json:"skip_offline_workspace"`
 		}
-		if c.ShouldBindJSON(&request) != nil || request.Revision <= 0 {
+		if !decodeEnrollmentInput(c, &request) {
+			return
+		}
+		if request.Revision <= 0 {
 			c.JSON(400, gin.H{"error": "请刷新证书状态后再操作"})
 			return
 		}
-		if err := s.enrollment.Authorities().Advance(c.Request.Context(), actorFrom(c), c.Param("action"), request.Revision); err != nil {
+		var skip *pki.WorkspaceSkip
+		if request.SkipOfflineWorkspace != nil {
+			skip = &pki.WorkspaceSkip{Identity: *request.SkipOfflineWorkspace}
+			if s.sandbox != nil {
+				skip.Connected = s.sandbox.Connected
+			}
+		}
+		if err := s.enrollment.Authorities().AdvanceWithWorkspace(c.Request.Context(), actorFrom(c), c.Param("action"), request.Revision, skip); err != nil {
 			enrollmentError(c, err)
 			return
 		}

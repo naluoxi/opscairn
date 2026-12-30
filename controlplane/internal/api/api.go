@@ -43,6 +43,7 @@ import (
 type Server struct {
 	sandbox         *sandboxapi.Service
 	sandboxPort     int
+	sandboxEndpoint string
 	releases        *panelrelease.Cache
 	sshGateway      *sshgate.Service
 	oauth           *oauth.Service

@@ -50,6 +50,8 @@ export default {
   "audit.auditPresentation.dockerRiZhi": "Docker 로그",
   "audit.auditPresentation.executeSql": "SQL 실행",
   "audit.auditPresentation.failed": "실패",
+  "audit.auditPresentation.workspaceSkipped": "오프라인 Connector를 건너뜀",
+  "audit.auditPresentation.workspaceSkipRequested": "오프라인 Connector 건너뛰기를 요청함",
   "audit.auditPresentation.fileLuJing": "파일 경로",
   "audit.auditPresentation.guanLianAsset": "연결된 자산",
   "audit.auditPresentation.guanLianConnection": "관련 연결",

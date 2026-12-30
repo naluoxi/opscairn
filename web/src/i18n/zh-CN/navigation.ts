@@ -66,5 +66,5 @@ export default {
   "navigation.settingsSections.quanJuShuiYin": "全局水印",
   "navigation.settingsSections.database": "数据库",
   "navigation.settingsSections.personalSpace": "个人空间",
-  "navigation.settingsSections.agentZhengShu": "Agent 证书",
+  "navigation.settingsSections.certificateManagement": "证书管理",
 } as const

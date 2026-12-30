@@ -28,7 +28,7 @@ import FileUploadConfirmation from './FileUploadConfirmation.vue'
 import FileCopyDialog from './FileCopyDialog.vue'
 import { deleteFiles } from '@/utils/deleteFiles'
 import { updateUploadProgress, useFileTransferProgress, type FileUploadProgress } from '@/composables/useFileTransferProgress'
-import { canDiscard, formError, hasFormErrorDetail } from '@/utils/forms'
+import { canDiscard, formError, hasFormErrorDetail, isAgentUpdating } from '@/utils/forms'
 import { useDirectoryHistory } from '@/composables/useDirectoryHistory'
 
 const props = defineProps<{
@@ -157,10 +157,11 @@ async function saveText() {
     editorError.value = ''
     await load()
   } catch (error) {
+    editorSaved.value = false
     editorError.value = formError(error, tr('files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui'))
-    // A lost reply may have published the new file. Keep the local draft and
-    // require an explicit reopen rather than retrying a stale/unknown operation.
-    editorBlocked.value = true
+    // The upgrade gate rejected the request before dispatch. Allow the user
+    // to retry it manually, but never replay a stale or unconfirmed save.
+    editorBlocked.value = !isAgentUpdating(error)
   } finally {
     operationBusy.value = false
   }
@@ -668,9 +669,10 @@ onUnmounted(() => {
       <div v-if="textFile" class="manual-editor">
         <el-alert
           v-if="unavailable || editorError"
-          :title="unavailable
-            ? dirty ? tr('files.workspaceFiles.connectionYiDuanKaiCaoGaoReconnectHouAction') : tr('files.workspaceFiles.connectionYiDuanKaiQingReconnectHouAction')
-            : editorError"
+          :title="editorError
+            ? tr('files.workspaceFiles.saveFailed')
+            : dirty ? tr('files.workspaceFiles.connectionYiDuanKaiCaoGaoReconnectHouAction') : tr('files.workspaceFiles.connectionYiDuanKaiQingReconnectHouAction')"
+          :description="editorError"
           type="warning"
           :closable="false"
         />

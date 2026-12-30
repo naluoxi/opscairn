@@ -55,6 +55,19 @@ try {
     for (const name of ['future_tool', '__proto__', 'constructor']) assert.equal(toolLabel(name), unknown)
     assert.equal(toolLabel(undefined), '')
     assert.equal(toolLabel('asset_execute_shell', 'agent.update'), '')
+    assert.equal(auditAction('ai.workspace.revoke', { outcome: 'succeeded' }), pack.actions['ai.workspace.revoke'])
+    for (const action of ['pki.ca.cutover', 'pki.ca.retire', 'pki.ca.finalize']) {
+      const detail = { outcome: 'succeeded', change_kind: 'offline_workspace_skipped', workspace_identity: 'workspace:test' }
+      const label = tr('audit.auditPresentation.workspaceSkipped')
+      assert.equal(auditSummary(detail, action), label)
+      const fields = auditBusinessDetails({ action, detail })
+      assert.equal(fields.filter(row => row.value === label).length, 1)
+      assert.ok(!fields.some(row => row.value.includes(detail.workspace_identity)))
+      assert.equal(auditSummary({ outcome: 'succeeded' }, action), '')
+    }
+    const rejectedSkip = auditSummary({ workspace_skip_requested: true, reason_code: 'conflict' }, 'pki.ca.failed')
+    assert.ok(rejectedSkip.includes(tr('audit.auditPresentation.workspaceSkipRequested')))
+    assert.ok(rejectedSkip.includes(pack.reasons.conflict))
     for (const [group, labels] of Object.entries(pack)) {
       for (const [code, label] of Object.entries(labels)) {
         assert.equal(auditLabel(group, code), label, `${locale}: ${group}.${code}`)
@@ -235,6 +248,9 @@ try {
   }
   assert.equal(auditOutcome('execution.cancelled', { ...legacy, change_kind: 'cancelled' }), '已取消')
   assert.equal(auditSummary({ outcome: 'failed', reason_code: 'operation_failed' }), '')
+  const saveFailure = { outcome: 'failed', reason_code: 'save_unconfirmed' }
+  assert.equal(auditOutcome('files.save_text.failed_or_interrupted', saveFailure), '失败')
+  assert.equal(auditSummary(saveFailure, 'files.save_text.failed_or_interrupted'), '')
   assert.equal(auditOutcome('execution.unknown', legacy), '未知')
   assert.equal(auditOutcome('auth.login.failed', { ...legacy, reason_code: 'storage_error' }), '未知')
   assert.equal(auditOutcome('docker.restart.outcome_unknown', legacy), '未知')

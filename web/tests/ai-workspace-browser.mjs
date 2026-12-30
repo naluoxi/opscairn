@@ -17,6 +17,7 @@ try {
   }
   const node = {
     registered: false, online: false, compatible: false, protocol: 0, version: '',
+    config_revision: '1',
     config: {
       cpu: 1, memory_mib: 2048, disk_gib: 5, task_timeout_seconds: 1800, idle_minutes: 15,
       max_concurrent: 4, total_disk_gib: 50, retention_days: 0,
@@ -27,28 +28,41 @@ try {
     },
   }
   const requests = []
+  let advertised = 'agent.example.com:19091'
   const updates = []
+  const revocations = []
   await page.routeWebSocket('**/api/**', () => {})
   await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (!path.startsWith('/api/settings/ai-workspace')) return route.fulfill({ json: fixtures[path] ?? [] })
     requests.push(request.method())
+    if (path === '/api/settings/ai-workspace/revoke') {
+      assert.equal(request.method(), 'POST')
+      revocations.push(request.postDataJSON())
+      Object.assign(node, { registered: false, online: false, identity: undefined })
+      return route.fulfill({ status: 204 })
+    }
     if (request.method() === 'POST') {
       assert.equal(path, '/api/settings/ai-workspace/registration')
       return route.fulfill({ json: {
-        panel_tag: 'v1.0.0', token: 'fixture_only', grpc_port: 7443, expires_at: new Date(Date.now() + 60000).toISOString(),
+        panel_tag: 'v1.0.0', token: 'fixture_only', grpc_port: 7443, grpc_endpoint: advertised,
+        expires_at: new Date(Date.now() + 60000).toISOString(),
       } })
     }
     if (request.method() === 'PUT') {
-      updates.push(request.postDataJSON())
-      node.config = updates.at(-1)
+      const { config_revision, ...config } = request.postDataJSON()
+      if (config_revision !== node.config_revision)
+        return route.fulfill({ status: 409, json: { code: 'setting_changed' } })
+      updates.push(config)
+      node.config = config
+      node.config_revision = String(Number(config_revision) + 1)
     }
     return route.fulfill({ json: node })
   })
   const address = new URL('/settings/ai-workspace', server.resolvedUrls.local[0]).href
   const panel = page.locator('#settings-ai-workspace')
-  const fields = panel.locator('input')
+  const fields = panel.locator('form input')
   const save = panel.locator('button[type="submit"]')
   const register = panel.getByRole('button', { name: '注册 Sandbox 节点' })
   await page.goto(address)
@@ -58,10 +72,28 @@ try {
   await register.click()
   const command = await panel.locator('pre').textContent()
   assert.ok(command.includes('/releases/download/v1.0.0/install-sandbox.sh'))
-  assert.ok(command.includes("--grpc '127.0.0.1:7443' --token 'fixture_only'"))
+  assert.ok(command.includes("--grpc 'agent.example.com:19091' --prompt-token"))
+  assert.doesNotMatch(command, /fixture_only|--token/)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await panel.getByRole('button', { name: '复制注册令牌' }).click()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'fixture_only')
+  const endpoint = panel.locator('.endpoint input')
+  await endpoint.fill("bad'endpoint:9091")
+  assert.equal(await panel.locator('pre').count(), 0)
+  await endpoint.fill('[2001:db8::10]:9091')
+  assert.match(await panel.locator('pre').textContent(), /--grpc '\[2001:db8::10\]:9091'/)
+  advertised = ''
+  await register.click()
+  await panel.locator('pre').filter({ hasText: "--grpc '127.0.0.1:7443'" }).waitFor()
+  const reenroll = panel.getByRole('button', { name: '重新注册已有节点' })
+  await reenroll.click()
+  await panel.locator('pre').filter({ hasText: '--upgrade' }).waitFor()
+  assert.doesNotMatch(await panel.locator('pre').textContent(), /--panel|--grpc|fixture_only/)
   assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture_only')), false)
 
-  Object.assign(node, { registered: true, online: true, compatible: true, version: 'v1.0.0', protocol: 1 })
+  const identity = 'sandbox:' + '1'.repeat(32)
+  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 2,
+    applied_config: node.config, applied_revision: '1' })
   await fields.first().waitFor()
   assert.equal(await fields.count(), 8)
   assert.equal(await panel.locator('pre').count(), 0)
@@ -85,22 +117,70 @@ try {
   node.online = false
   await refresh.click()
   await panel.getByText('离线', { exact: true }).waitFor()
-  await panel.getByRole('button', { name: /重新生成/ }).click()
+  await reenroll.click()
   const upgrade = await panel.locator('pre').textContent()
-  assert.ok(upgrade.includes("--upgrade --token 'fixture_only'"))
+  assert.ok(upgrade.includes('--upgrade --prompt-token'))
   assert.doesNotMatch(upgrade, /--panel|--grpc/)
+  await endpoint.fill('new.example.com:19091')
+  assert.match(await panel.locator('pre').textContent(), /--upgrade --grpc 'new.example.com:19091'/)
   const previous = node.config
   await save.click()
-  await panel.getByText('已保存').waitFor()
+  await panel.getByText('设置已保存，等待节点应用。').waitFor()
+  await panel.locator('.pending summary').click()
+  assert.match(await panel.locator('.pending').innerText(), /50/)
   assert.deepEqual(updates, [{ ...previous, total_disk_gib: 20 }])
   await fill(7, 30)
   await save.click()
   await page.getByText(/闲置满 30 天/).waitFor()
   await page.keyboard.press('Escape')
   assert.equal(updates.length, 1, 'cancelling the deletion policy leaves retention disabled')
+  await panel.getByRole('button', { name: '取消', exact: true }).click()
+  node.config = { ...node.config, retention_days: 1 }
+  node.config_revision = '3'
+  await refresh.click()
+  await page.waitForFunction(() => document.querySelectorAll('.fields input')[7]?.value === '1')
+  await fill(0, 2)
+  node.config = { ...node.config, retention_days: 0 }
+  node.config_revision = '4'
+  await save.click()
+  const reload = panel.getByRole('button', { name: '放弃草稿并重新加载' })
+  await reload.waitFor()
+  assert.equal(await fields.first().inputValue(), '2')
+  assert.equal(node.config.retention_days, 0)
+  assert.equal(await save.isDisabled(), true)
+  await reload.click()
+  await fill(0, 3)
+  node.config = { ...node.config, disk_gib: 6 }
+  node.config_revision = '5'
+  await refresh.click()
+  await reload.waitFor()
+  assert.equal(await fields.first().inputValue(), '3')
+  assert.equal(await save.isDisabled(), true, 'polling cannot rebase a stale draft')
+  await reload.click()
+  assert.equal(await fields.nth(2).inputValue(), '6')
+  node.online = true
+  node.resources.config_pending = true
+  await refresh.click()
+  await panel.getByText('节点保存设置失败，正在重试').waitFor()
+  assert.equal(await panel.locator('.pending').count(), 1)
+  Object.assign(node, { applied_config: node.config, applied_revision: node.config_revision })
+  Object.assign(node.resources, { ready: true, config_pending: false })
+  await refresh.click()
+  await panel.getByText('在线', { exact: true }).waitFor()
+  assert.equal(await panel.locator('.pending').count(), 0)
+  const revoke = panel.getByRole('button', { name: '吊销 Sandbox' })
+  await revoke.click()
+  await page.getByText(/旧会话将从空工作区开始/).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(revocations.length, 0)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await revoke.click()
+  await page.locator('.oc-confirm-dialog .confirm-submit').click()
+  await register.waitFor()
+  assert.deepEqual(revocations, [{ identity }])
+  assert.equal(await fields.count(), 0)
   const before = requests.length
   user.role = 'user'
   await page.goto(address)

@@ -32,7 +32,8 @@ ensure_linux_tools() {
           package=coreutils
         fi ;;
     esac
-    [[ " ${packages[*]} " = *" $package "* ]] || packages+=("$package")
+    # Bash before 4.4 treats an empty array as unset under nounset.
+    [[ " ${packages[*]-} " = *" $package "* ]] || packages+=("$package")
   done
   if [ -n "$manager" ]; then
     install_packages "${packages[@]}" || fail "依赖安装失败：${packages[*]}" "Could not install: ${packages[*]}"

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -26,7 +27,17 @@ import (
 type enrollmentTLSFixture struct {
 	agentv1.UnimplementedAgentChannelServer
 	calls    atomic.Int32
+	trusted  atomic.Int64
 	response *agentv1.EnrollResponse
+}
+
+func (s *enrollmentTLSFixture) RenewCertificate(ctx context.Context, req *agentv1.RenewCertificateRequest) (*agentv1.RenewCertificateResponse, error) {
+	p, _ := peer.FromContext(ctx)
+	if p == nil || len(p.AuthInfo.(credentials.TLSInfo).State.VerifiedChains) == 0 {
+		return nil, context.Canceled
+	}
+	s.trusted.Store(req.TrustedRevision)
+	return &agentv1.RenewCertificateResponse{TrustRevision: 9, CaBundlePem: s.response.CaCertPem}, nil
 }
 
 func (s *enrollmentTLSFixture) Enroll(ctx context.Context, req *agentv1.EnrollRequest) (*agentv1.EnrollResponse, error) {
@@ -122,6 +133,43 @@ func tlsEnrollmentServer(t *testing.T, ca testCA, expired, wrongName bool) (stri
 	go server.Serve(listener)
 	return listener.Addr().String(), service
 }
+func TestAgentAcceptsTransitionAfterPreviousRootExpiry(t *testing.T) {
+	ca, previous := newTestCA(t), newTestCA(t)
+	current := x509.NewCertPool()
+	current.AddCert(ca.cert)
+	previous.cert.NotAfter = time.Now().Add(-time.Minute)
+	der, err := x509.CreateCertificate(rand.Reader, previous.cert, previous.cert, &previous.key.PublicKey, previous.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca.pem = append(ca.pem, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	endpoint, service := tlsEnrollmentServer(t, ca, false, false)
+	dir := t.TempDir()
+	path, provisioned := filepath.Join(dir, "state.json"), filepath.Join(dir, "bootstrap.pem")
+	if err := os.WriteFile(provisioned, ca.pem, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := openAgentConnection(ctx, endpoint, path, "test-enrollment-token", provisioned, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if err := refreshIdentity(ctx, endpoint, path); err != nil {
+		t.Fatal(err)
+	}
+	cf := certPathsFor(path)
+	cfg, err := loadMTLSConfig(cf)
+	if err != nil || !cfg.RootCAs.Equal(current) {
+		t.Fatal("expired root remains trusted", err)
+	}
+	bundle, err := os.ReadFile(cf.CA)
+	if err != nil || !bytes.Equal(bundle, ca.pem) || service.trusted.Load() != 9 {
+		t.Fatal("transition bundle was not acknowledged verbatim", err)
+	}
+}
+
 func TestBootstrapTLSVerification(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string

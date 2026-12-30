@@ -50,6 +50,8 @@ export default {
   "audit.auditPresentation.dockerRiZhi": "Docker 日誌",
   "audit.auditPresentation.executeSql": "執行 SQL",
   "audit.auditPresentation.failed": "失敗",
+  "audit.auditPresentation.workspaceSkipped": "已略過離線的 Connector",
+  "audit.auditPresentation.workspaceSkipRequested": "已要求略過離線的 Connector",
   "audit.auditPresentation.fileLuJing": "檔案路徑",
   "audit.auditPresentation.guanLianAsset": "關聯資產",
   "audit.auditPresentation.guanLianConnection": "關聯連線",

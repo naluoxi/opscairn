@@ -6,6 +6,18 @@ option go_package = "github.com/naluoxi/opscairn/proto/workspace/v1;workspacev1"
 // handshake. No work is admitted until the current limits are acknowledged.
 service SandboxChannel {
   rpc Connect(stream Event) returns (stream Control);
+  // The TLS peer supplies the identity and key. No registration token or
+  // caller-provided identity is accepted during maintenance.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+}
+
+message RenewCertificateRequest {
+  int64 trusted_revision = 1;
+}
+message RenewCertificateResponse {
+  string ca_bundle_pem = 1;
+  int64 trust_revision = 2;
+  string client_cert_pem = 3;
 }
 
 message Control {
@@ -14,6 +26,8 @@ message Control {
     bytes configure_json = 2;
     bytes request_json = 3;
     bool cancel = 4;
+    // The Panel has consumed the results of all admitted calls.
+    bool drained = 5;
   }
 }
 message Event {
@@ -23,6 +37,8 @@ message Event {
     bytes resources_json = 3;
     Output output = 4;
     bytes result_json = 5;
+    // Stop admitting new work before reconnecting with a new certificate.
+    bool drain = 6;
   }
 }
 message Hello {

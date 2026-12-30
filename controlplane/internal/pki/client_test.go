@@ -22,7 +22,7 @@ func TestClientCertificateKeepsKeyAndAuthorityLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	ca.Cert.NotAfter = now.Add(10 * 24 * time.Hour)
+	ca.Cert.NotAfter = now.Add(10 * 24 * time.Hour).Truncate(time.Second)
 	certificate, err := ca.IssueClientCertForKey("renewal-agent", &key.PublicKey, now)
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +36,15 @@ func TestClientCertificateKeepsKeyAndAuthorityLifetime(t *testing.T) {
 	after, _ := x509.MarshalPKIXPublicKey(leaf.PublicKey)
 	if !bytes.Equal(before, after) || leaf.Subject.CommonName != "renewal-agent" || leaf.NotAfter.After(ca.Cert.NotAfter) {
 		t.Fatal("renewal changed identity/key or exceeded issuer lifetime")
+	}
+	s := authoritySnapshot{authorities: map[int64]*CA{1: ca}}
+	s.activeID.Int64 = 1
+	if s.needsRenewal(leaf, 1, now) {
+		t.Fatal("a leaf capped by its issuer must not prevent trust distribution")
+	}
+	s.activeID.Int64 = 2
+	if !s.needsRenewal(leaf, 1, now) {
+		t.Fatal("cutover did not require renewal")
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: encodeECKey(key)})
 	if _, err := tls.X509KeyPair([]byte(certificate), keyPEM); err != nil {

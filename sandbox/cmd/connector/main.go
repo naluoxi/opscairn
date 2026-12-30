@@ -8,7 +8,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -23,7 +22,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -90,7 +88,7 @@ func main() {
 	if *enrollOnly && token == "" {
 		log.Fatal("Missing registration token")
 	}
-	tlsConfig, err := identity(ctx, cfg, token)
+	id, err := identity(ctx, cfg, token)
 	if err != nil {
 		log.Fatalf("Cannot load sandbox identity: %v", err)
 	}
@@ -102,22 +100,26 @@ func main() {
 		log.Fatal(err)
 	}
 	cfg.Runtime.ControlHosts = []string{panel.Hostname(), grpcHost}
-	m, err := runtime.New(cfg.Runtime, cfg.StateDir)
+	m, err := runtime.New(cfg.Runtime, id.workspaceDir())
 	if err != nil {
 		log.Fatal("Invalid OpenSandbox configuration")
 	}
 	go m.Run(ctx)
-	cc, err := grpc.NewClient("passthrough:///"+cfg.GRPC, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 15 * time.Second, Timeout: 10 * time.Second}))
-	if err != nil {
-		log.Fatal("Cannot initialize Panel channel")
-	}
-	defer cc.Close()
 	log.Printf("Sandbox Connector %s protocol=%d", version, workspace.Protocol)
 	marker := filepath.Join(cfg.StateDir, "connected")
 	os.Remove(marker)
 	for ctx.Err() == nil {
-		err = connect(ctx, pb.NewSandboxChannelClient(cc), m, marker)
+		cc, err := grpc.NewClient("passthrough:///"+cfg.GRPC, grpc.WithTransportCredentials(credentials.NewTLS(id.transport)),
+			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 15 * time.Second, Timeout: 10 * time.Second}))
+		if err != nil {
+			log.Fatal("Cannot initialize Panel channel")
+		}
+		err = connect(ctx, pb.NewSandboxChannelClient(cc), m, marker, id)
+		cc.Close()
 		os.Remove(marker)
+		if errors.Is(err, errCertificateReplaced) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -129,7 +131,7 @@ func main() {
 	}
 }
 
-func identity(ctx context.Context, cfg config, token string) (*tls.Config, error) {
+func identity(ctx context.Context, cfg config, token string) (*localIdentity, error) {
 	keyPath := filepath.Join(cfg.StateDir, "client.key")
 	certPath := filepath.Join(cfg.StateDir, "identity.json")
 	raw, err := os.ReadFile(keyPath)
@@ -158,44 +160,37 @@ func identity(ctx context.Context, cfg config, token string) (*tls.Config, error
 	if err != nil {
 		return nil, errors.New("invalid local key")
 	}
-	saved, err := os.ReadFile(certPath)
+	previous, err := os.ReadFile(certPath)
+	if err != nil && (token == "" || !errors.Is(err, os.ErrNotExist)) {
+		return nil, err
+	}
+	var stored savedIdentity
 	if token != "" {
 		pub, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 		if err != nil {
 			return nil, err
 		}
-		saved, err = enroll(ctx, cfg.Panel, workspace.Enrollment{Token: token, PublicKey: pub})
+		saved, err := enroll(ctx, cfg.Panel, workspace.Enrollment{Token: token, PublicKey: pub})
 		if err != nil {
 			return nil, err
 		}
-	} else if err != nil {
+		if json.Unmarshal(saved, &stored.Identity) != nil {
+			return nil, errors.New("invalid sandbox identity")
+		}
+	} else if json.Unmarshal(previous, &stored) != nil {
+		return nil, errors.New("invalid sandbox identity")
+	}
+	id := &localIdentity{path: certPath, keyPEM: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw})}
+	if err := id.install(stored, false); err != nil {
 		return nil, err
 	}
-	var id workspace.Identity
-	roots := x509.NewCertPool()
-	if json.Unmarshal(saved, &id) != nil || !roots.AppendCertsFromPEM([]byte(id.TrustBundle)) {
-		return nil, errors.New("invalid Panel CA")
-	}
-	pair, err := tls.X509KeyPair([]byte(id.Certificate), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}))
-	if err != nil {
-		return nil, errors.New("client certificate does not match local key")
-	}
-	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil || !strings.HasPrefix(leaf.Subject.CommonName, workspace.IdentityPrefix) {
-		return nil, errors.New("invalid sandbox certificate")
-	}
-	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return nil, errors.New("sandbox certificate not valid, renew enrollment")
-	}
 	if token != "" {
-		if err = os.WriteFile(certPath+".tmp", saved, 0600); err != nil {
-			return nil, err
-		}
-		if err = os.Rename(certPath+".tmp", certPath); err != nil {
+		id.ScopedWorkspaces = !id.reuseLegacyJournal(previous)
+		if err := id.savedIdentity.save(certPath); err != nil {
 			return nil, err
 		}
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: roots, ServerName: workspace.ServerName}, nil
+	return id, nil
 }
 
 func enroll(ctx context.Context, base string, in workspace.Enrollment) ([]byte, error) {

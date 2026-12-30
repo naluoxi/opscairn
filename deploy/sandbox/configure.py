@@ -103,9 +103,14 @@ def validate_cidrs(runtime, kubernetes, upgrade):
 def configure(directory, version, panel, grpc, endpoint, key_file, image, namespace,
               storage_class, previous, workspace_cidrs="", control_cidrs=""):
     target = Path(directory)
+    if grpc or not previous:
+        if not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\]):[0-9]{1,5}", grpc) or not 1 <= int(grpc.rsplit(":", 1)[1]) <= 65535:
+            sys.exit("Expected --grpc host:port")
     if previous:
         old = Path(previous)
         settings = json.loads((old / "config.json").read_text())
+        if grpc:
+            settings["grpc"] = grpc
         deployment = json.loads((old / "deployment.json").read_text())
         # Migrate the original installer format. Never replace a lost key
         # with a newly generated one on upgrade.
@@ -114,8 +119,6 @@ def configure(directory, version, panel, grpc, endpoint, key_file, image, namesp
             key = read_key(old)
     else:
         origin(panel)
-        if not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\]):[0-9]{1,5}", grpc) or not 1 <= int(grpc.rsplit(":", 1)[1]) <= 65535:
-            sys.exit("Expected --grpc host:port")
         if endpoint:
             origin(endpoint)
             with Path(key_file).open("rb") as source:

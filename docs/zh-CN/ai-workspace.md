@@ -7,9 +7,9 @@
 ## 在独立 Linux 主机或虚拟机上安装
 
 1. 使用 amd64 或 arm64 Linux，需 systemd 250 及以上版本、`systemd-creds`、Python 3.9+、Bash、curl、tar、coreutils、util-linux、e2fsprogs、loop 设备和支持 nftables 的内核。至少准备 2.5 GiB 内存和 `/var/lib` 下 8 GiB 可用空间，另为每个卷、镜像层、日志和系统预留容量。使用 Docker Engine 28+、本机 Unix Socket、标准 bridge 网络，关闭 rootless 与用户命名空间重映射。普通容器共享执行节点的内核，请使用与生产主机分离的节点。
-2. 管理员进入**设置 → AI Workspace** 生成一次性注册命令。节点需通过 HTTPS 访问 Panel，并连接其 mTLS 端口，默认 9091。请使用节点信任的 Panel 证书，仅回环测试可使用 HTTP。执行节点无需新增对外监听端口。
-3. 以 root 在节点上执行命令。保护令牌，避免留在日志、历史记录或进程参数中。可省略 `--token`，改为向安装进程传入环境变量 `OPSCAIRN_SANDBOX_TOKEN`。安装器检查并复用现有 Docker，保留原版本。Debian 和 Ubuntu 未安装 Docker 时可先保存脚本，在交互终端确认安装 Docker CE。非交互安装必须显式传入 `--install-docker`。
-4. 在设置页确认 Connector 上报的版本和协议，首次调用工具前配置容量。注册令牌有效期为 15 分钟。如果首次安装已写入配置但注册时令牌过期，请重新生成令牌，在原节点的 root 终端设置新的 `OPSCAIRN_SANDBOX_TOKEN`，执行 `bash ./install-sandbox.sh --upgrade`。本地安装包保留原来的 `--dir` 参数，无需重复安装 Docker。
+2. 管理员在 **设置 → AI Workspace** 选择 **注册 Sandbox 节点**。检查 gRPC 地址。默认优先使用已配置的 Agent 对外地址，否则使用浏览器访问 Panel 的主机名和 mTLS 监听端口（默认 9091）。反向代理或端口映射场景请填写节点实际可达的地址，例如 `agent.example.com:19091`。节点还需通过 HTTPS 访问 Panel 并信任其证书，只有回环测试可用 HTTP。节点无需新增入站端口。
+3. 复制安装命令，在节点的交互终端以 root 身份运行。看到令牌提示后，单独复制并粘贴注册令牌。使用 `--prompt-token` 时输入不会回显。自动化部署请省略该参数，通过安装进程的 `OPSCAIRN_SANDBOX_TOKEN` 传入令牌。安装器检查并复用现有 Docker，保留原版本。Debian 和 Ubuntu 未安装 Docker 时可先保存脚本，在交互终端确认安装 Docker CE。非交互安装必须显式传入 `--install-docker`。
+4. 等待设置页显示节点在线、版本和协议。首次调用工具前配置容量。注册令牌 15 分钟有效。若首装已写入配置但注册中断或令牌过期，选择 **重新注册已有节点**，使用新令牌在原节点执行 `sudo bash install-sandbox.sh --upgrade --prompt-token`。本地安装包保留原来的 `--dir` 参数。gRPC 地址留空会沿用原值，填入新地址可纠正映射。注册仍使用原配置中的 Panel 地址，连接失败时请核对 `/etc/opscairn-sandbox/config.json` 的 `panel` 字段。
 
 安装脚本校验同一 Release 的 Linux 安装包 SHA-256，在本机用 [Debian Dockerfile](../../deploy/sandbox/Dockerfile) 构建含 Git、Python、venv、curl、ripgrep 和文本工具的镜像。OpenSandbox 1.3.1 优先检查本机缓存。镜像标签指向 `127.0.0.1:1`，避免缓存丢失时回退到公共仓库。如误删镜像，重新执行安装脚本并传入 `--upgrade`。
 
@@ -97,7 +97,9 @@ bash ./install-sandbox.sh \
 
 最后一个前台或后台任务结束后开始计时。默认闲置 15 分钟就删除容器。下次使用时重新挂载 `/workspace`，目录内的文件和虚拟环境仍在。删除会话会同时安排删除数据卷。可配置按闲置天数自动回收数据，默认 0 表示关闭。删除前请将重要文件导出到个人空间。
 
-Connector 重启后保留卷与会话关联和待清理记录，断线期间继续按最后一次配置维护本地资源。Server 的短期租约限制失联容器的存活时间。恢复原节点连接后可继续完成积压的删除请求。备份前暂停工作负载，成套保留下列目录。
+并发名额、CPU 或内存不足时，节点会优先释放最久未使用的空闲容器，保留卷和正在执行的任务。若首次启动失败，节点在确认实例已停止、从未派发任务且卷归属匹配后，回收这次新建的卷。
+
+离线保存的设置会标为待应用，可展开查看节点上次确认的值。其他管理员已更改设置时，当前草稿会保留，请核对后重新加载。节点运行中断线时仍按最后生效的配置维护资源。Connector 重启后，按天删除卷要等到首次成功同步配置。闲置容器回收和已记录的删除任务仍会继续。Server 的短期租约限制失联容器的存活时间。恢复原节点连接后可继续完成积压的删除请求。备份前暂停工作负载，成套保留下列目录。
 
 | 路径 | 内容 |
 | --- | --- |
@@ -108,12 +110,20 @@ Connector 重启后保留卷与会话关联和待清理记录，断线期间继�
 
 用 `journalctl -u opscairn-sandbox` 和 `journalctl -u opscairn-opensandbox` 排查连接和启动问题。卷错误可检查 `systemctl status opscairn-sandbox-volume.socket`。遇到归属或存储不匹配，先核对记录再重试，切勿按名称前缀批量删除记录或清空卷。
 
-请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。重新签发证书时可同时传入一次性令牌，沿用原私钥。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。开发版协议 1 的 Connector 需要升级至协议 2。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+
+## 吊销 Sandbox
+
+确定不再使用当前节点时，管理员可在 **设置 → AI Workspace** 选择 **吊销 Sandbox** 并确认。在线和离线节点均可吊销。Panel 断开连接，作废原证书和未使用的注册令牌，解除私钥绑定，并将操作写入审计。该节点不再参与 CA 轮换。
+
+聊天记录和已导出的附件会保留。所有旧会话的工作目录按已清空处理，原节点的待清理请求同时移除。用新令牌接入替代节点后，旧会话首次调用工作区工具会创建空卷。吊销无法撤销，请先导出需要的文件。
+
+吊销不会卸载旧主机上的服务或擦除磁盘。旧节点可能仍按最后生效的策略清理闲置卷。退役时请另行停止旧 Connector，核对备份和存储归属后再清理文件。
 
 ## 迁移和恢复
 
-从数据库版本 023 升级时，Panel 首次启动会自动执行[迁移 024](../../controlplane/migrations/024_ai_workspace.sql)，未部署 Sandbox 的实例也会执行。该迁移新增节点注册和配置、会话与卷的映射及待清理记录、加密的会话导出文件，并扩展执行会话的约束以容纳 Workspace 任务。新数据库已包含这些变更。失败时事务回滚，排除报错后重启 Panel 重试。
+从数据库版本 023 升级时，即使未部署 Sandbox，Panel 也会依次执行[迁移 024](../../controlplane/migrations/024_ai_workspace.sql) 和[迁移 025](../../controlplane/migrations/025_workspace_node.sql)。024 新增节点注册、会话卷映射、清理记录和加密的会话导出文件，并允许 Workspace 执行会话。025 记录配置版本、节点回执和证书轮换进度，保留已有身份与设置。已在 024 的实例只需执行 025。新数据库已包含两项变更。单次迁移失败时该事务回滚，排除故障后重启 Panel，已完成的迁移不会重复执行。
 
 升级前请结束任务，等待闲置容器回收，停止 Panel 和 Connector，并暂停本地 Server 或外部存储写入。按[运维指南](operations.md#备份)备份 Panel，**在同一时间点**备份上表中的目录及外部卷，保留文件权限、归属、卷标签和加密密钥。Docker 数据盘文件请在卸载文件系统后备份。仅备份 Panel 无法恢复 Workspace 中的文件。
 
-恢复时，在两端启动前成套还原数据库、Panel 文件和密钥、Connector 状态、卷归属记录和实际存储。对照卷记录检查 Kubernetes PVC 的 UID 和 Docker 卷标签。新建的同名 PVC 具有不同的身份。归属不匹配时请保持 Connector 停止，恢复原始存储记录。依次启动生命周期服务、Panel 和 Connector，检查节点状态后再开放任务。回退至 024 之前的 Panel 时，停止 Connector，使用匹配的旧版 Panel 和**迁移前的备份**还原。
+恢复时，在两端启动前成套还原数据库、Panel 文件和密钥、Connector 状态、卷归属记录和实际存储。对照卷记录检查 Kubernetes PVC 的 UID 和 Docker 卷标签。新建的同名 PVC 具有不同的身份。归属不匹配时请保持 Connector 停止，恢复原始存储记录。依次启动生命周期服务、Panel 和 Connector，检查节点状态后再开放任务。回退至 025 之前的 Panel 时，停止 Connector，使用匹配的旧版 Panel 和**迁移前的备份**还原。

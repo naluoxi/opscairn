@@ -3,6 +3,8 @@ export default {
   "audit.auditPresentation.yiPaiFa": "已派发",
   "audit.auditPresentation.success": "成功",
   "audit.auditPresentation.failed": "失败",
+  "audit.auditPresentation.workspaceSkipped": "已跳过离线 Connector",
+  "audit.auditPresentation.workspaceSkipRequested": "已请求跳过离线 Connector",
   "audit.auditPresentation.yiJuJue": "已拒绝",
   "audit.auditPresentation.benJiMingLingXing": "本机命令行",
   "audit.auditPresentation.system": "系统",

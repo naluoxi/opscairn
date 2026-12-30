@@ -66,5 +66,5 @@ export default {
   "navigation.settingsSections.quanJuShuiYin": "Global watermark",
   "navigation.settingsSections.database": "Database",
   "navigation.settingsSections.personalSpace": "Personal space",
-  "navigation.settingsSections.agentZhengShu": "Agent certificate",
+  "navigation.settingsSections.certificateManagement": "Certificate management",
 } as const

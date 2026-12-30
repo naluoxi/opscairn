@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "Reintentar",
   "files.workspaceFiles.returnShangYiJi": "Subir un nivel",
   "files.workspaceFiles.save": "Guardar",
+  "files.workspaceFiles.saveFailed": "Error al guardar",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "Copia el borrador antes de volver a abrir el archivo para revisar los cambios.",
   "files.workspaceFiles.saveSftpFile": "Guardar archivo SFTP",
   "files.workspaceFiles.saved": "Guardado",

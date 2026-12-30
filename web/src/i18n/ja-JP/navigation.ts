@@ -56,7 +56,7 @@ export default {
   "navigation.router.usersAndGrants": "ユーザーと権限",
   "navigation.router.workspace": "ワークスペース",
   "navigation.settingsSections.accountSecurity": "アカウントセキュリティ",
-  "navigation.settingsSections.agentZhengShu": "Agent 証明書",
+  "navigation.settingsSections.certificateManagement": "証明書管理",
   "navigation.settingsSections.aiModel": "AI モデル",
   "navigation.settingsSections.alertSettings": "アラート設定",
   "navigation.settingsSections.appearance": "個人の外観",

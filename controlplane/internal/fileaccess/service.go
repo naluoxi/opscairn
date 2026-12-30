@@ -257,12 +257,18 @@ func (s *Session) Finish(operation, filename string, operationErr error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	outcome := ".completed"
-	if s.target.transferID != "" && errors.Is(operationErr, ErrUnconfirmed) {
+	target := s.target
+	if target.transferID != "" && errors.Is(operationErr, ErrUnconfirmed) {
 		outcome = ".outcome_unknown"
 	} else if operationErr != nil {
 		outcome = ".failed_or_interrupted"
+		if operation == "save_text" && errors.Is(operationErr, ErrUnconfirmed) {
+			// Saving failed from the editor's perspective. The remote write may
+			// have completed, so retain that distinction in technical details.
+			target.auditDetail.ReasonCode = "save_unconfirmed"
+		}
 	}
-	if err := s.service.record(ctx, s.actor, s.target, operation+outcome, filename); err != nil {
+	if err := s.service.record(ctx, s.actor, target, operation+outcome, filename); err != nil {
 		return ErrResultAudit
 	}
 	return operationErr

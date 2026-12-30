@@ -56,7 +56,7 @@ export default {
   "navigation.router.usersAndGrants": "사용자 및 권한",
   "navigation.router.workspace": "워크스페이스",
   "navigation.settingsSections.accountSecurity": "계정 보안",
-  "navigation.settingsSections.agentZhengShu": "Agent 인증서",
+  "navigation.settingsSections.certificateManagement": "인증서 관리",
   "navigation.settingsSections.aiModel": "AI 모델",
   "navigation.settingsSections.alertSettings": "경고 설정",
   "navigation.settingsSections.appearance": "개인 외관",

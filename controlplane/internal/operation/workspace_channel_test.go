@@ -97,7 +97,7 @@ func TestWorkspaceSharedListener(t *testing.T) {
 		must(stream.Send(&pb.Event{Body: &pb.Event_Hello{Hello: &pb.Hello{Version: "test", Protocol: protocol}}}))
 		return stream
 	}
-	if _, err = connect(999).Recv(); status.Code(err) != codes.FailedPrecondition || node.Available() {
+	if _, err = connect(1).Recv(); status.Code(err) != codes.FailedPrecondition || node.Available() {
 		t.Fatal("incompatible protocol", err)
 	}
 	stream := connect(workspace.Protocol)
@@ -109,6 +109,47 @@ func TestWorkspaceSharedListener(t *testing.T) {
 	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true}`)}}))
 	for !node.Available() && ctx.Err() == nil {
 		time.Sleep(10 * time.Millisecond)
+	}
+	initial, err := node.Status(ctx, f.admin)
+	must(err)
+	if initial.AppliedRevision == nil || *initial.AppliedRevision != initial.ConfigRevision ||
+		initial.AppliedConfig == nil || *initial.AppliedConfig != initial.Config {
+		t.Fatal("missing initial configuration acknowledgement", initial)
+	}
+	next := initial.Config
+	next.CPU++
+	pending, err := node.Configure(ctx, f.admin, next, initial.ConfigRevision)
+	must(err)
+	if pending.ConfigRevision != initial.ConfigRevision+1 || *pending.AppliedConfig != initial.Config || node.Available() {
+		t.Fatal("unsynchronized settings reported as applied")
+	}
+	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true}`)}}))
+	msg, err = stream.Recv()
+	must(err)
+	if len(msg.GetConfigureJson()) == 0 {
+		t.Fatal("missing config update")
+	}
+	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true,"config_pending":true}`)}}))
+	for ctx.Err() == nil {
+		state, err := node.Status(ctx, f.admin)
+		must(err)
+		if state.Resources.ConfigPending {
+			if state.Resources.Ready || node.Available() || *state.AppliedRevision != initial.ConfigRevision {
+				t.Fatal("failed config persistence acknowledged")
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true}`)}}))
+	for !node.Available() && ctx.Err() == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	applied, err := node.Status(ctx, f.admin)
+	must(err)
+	if applied.AppliedRevision == nil || *applied.AppliedRevision != pending.ConfigRevision ||
+		applied.AppliedConfig == nil || *applied.AppliedConfig != next {
+		t.Fatal("node did not acknowledge the latest revision", applied)
 	}
 	req := workspace.Request{Tool: "workspace_list"}
 	if _, err = node.Execute(ctx, f.admin.ID, f.conversation, req, nil); !errors.Is(err, authz.ErrDenied) {

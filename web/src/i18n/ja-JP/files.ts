@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "再試行",
   "files.workspaceFiles.returnShangYiJi": "一つ上の階層に戻る",
   "files.workspaceFiles.save": "保存",
+  "files.workspaceFiles.saveFailed": "保存に失敗しました",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "下書きをコピーしてからファイルを開き直し、変更を確認してください。",
   "files.workspaceFiles.saveSftpFile": "SFTP ファイルを保存",
   "files.workspaceFiles.saved": "保存済み",

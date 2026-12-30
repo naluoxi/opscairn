@@ -297,6 +297,7 @@ export default {
   "files.workspaceFiles.retry": "重試",
   "files.workspaceFiles.returnShangYiJi": "返回上一層",
   "files.workspaceFiles.save": "儲存",
+  "files.workspaceFiles.saveFailed": "儲存失敗",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "請先複製草稿，再重新開啟檔案核對。",
   "files.workspaceFiles.saveSftpFile": "儲存 SFTP 檔案",
   "files.workspaceFiles.saved": "已儲存",

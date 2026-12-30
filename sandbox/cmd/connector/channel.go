@@ -14,12 +14,13 @@ import (
 )
 
 type executor interface {
-	Configure(workspace.Config)
+	Configure(workspace.Config) error
+	Track(workspace.Request) func()
 	Resources() workspace.Resources
 	Execute(context.Context, workspace.Request, func(workspace.Output)) (workspace.Result, error)
 }
 
-func connect(parent context.Context, client pb.SandboxChannelClient, m executor, marker string) error {
+func connect(parent context.Context, client pb.SandboxChannelClient, m executor, marker string, id *localIdentity) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
@@ -31,6 +32,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		return err
 	}
 
+	renewed := make(chan struct{})
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		id.maintain(ctx, client, renewed)
+	}()
 	var sendMu sync.Mutex
 	send := func(event *pb.Event) {
 		sendMu.Lock()
@@ -40,8 +47,18 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		}
 	}
 	var revision uint64
+	var pending *workspace.Config
 	heartbeat := func() {
+		// Retry only the latest policy. Losing a local settings write must
+		// not cancel work already running on this channel.
+		if pending != nil && m.Configure(*pending) == nil {
+			pending = nil
+		}
 		r := m.Resources()
+		r.ConfigPending = pending != nil
+		if renewed == nil || r.ConfigPending {
+			r.Ready = false
+		}
 		data, _ := json.Marshal(r)
 		send(&pb.Event{Id: revision, Body: &pb.Event_ResourcesJson{ResourcesJson: data}})
 		if r.Ready && ctx.Err() == nil {
@@ -69,11 +86,20 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		}
 	}()
 	jobs := map[uint64]context.CancelFunc{}
+	drained := false
 	finished := make(chan uint64)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {
+		// Reload the new client certificate only after the last accepted
+		// request has returned. Never replay or cancel work for a renewal.
+		if drained && len(jobs) == 0 {
+			return errCertificateReplaced
+		}
 		select {
+		case <-renewed:
+			renewed = nil
+			send(&pb.Event{Body: &pb.Event_Drain{Drain: true}})
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-failures:
@@ -85,6 +111,10 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				heartbeat()
 			}
 		case msg := <-commands:
+			if msg.GetDrained() && renewed == nil {
+				drained = true
+				continue
+			}
 			if msg.Id == 0 {
 				return errors.New("missing request id")
 			}
@@ -94,9 +124,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				if json.Unmarshal(body.ConfigureJson, &c) != nil || !c.Valid() {
 					return errors.New("invalid Panel settings")
 				}
-				m.Configure(c)
+				pending = &c
 				revision = msg.Id
 				heartbeat()
+				if pending != nil {
+					log.Print("Cannot persist workspace settings, retrying")
+				}
 			case *pb.Control_Cancel:
 				if stop := jobs[msg.Id]; stop != nil {
 					stop()
@@ -112,9 +145,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				}
 				run, stop := context.WithCancel(ctx)
 				jobs[msg.Id] = stop
+				// Register in receive order before the worker can race a later deletion.
+				done := m.Track(req)
 				workers.Add(1)
 				go func(id uint64) {
 					defer workers.Done()
+					defer done()
 					defer stop()
 					defer clear(req.Data)
 					res, err := m.Execute(run, req, func(output workspace.Output) {

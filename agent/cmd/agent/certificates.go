@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/naluoxi/opscairn/proto/paneltrust"
 	"google.golang.org/grpc/credentials"
 )
 
@@ -50,8 +51,8 @@ func loadMTLSConfig(cf certFiles) (*tls.Config, error) {
 	if err != nil {
 		return nil, errors.New("cannot read the CA certificate")
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
+	pool, err := paneltrust.Roots(caPEM, time.Now())
+	if err != nil {
 		return nil, errors.New("cannot parse the CA certificate")
 	}
 	return &tls.Config{Certificates: []tls.Certificate{certificate}, RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
@@ -83,8 +84,8 @@ func validateRenewedCertificate(cf certFiles, agentID string, certificate, ca []
 	if err != nil || leaf.Subject.CommonName != agentID {
 		return errors.New("续签证书身份不匹配")
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
+	roots, err := paneltrust.Roots(ca, time.Now())
+	if err != nil {
 		return errors.New("可信 CA 无效")
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: time.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {

@@ -28,7 +28,7 @@ When upgrading from database version 022, the Panel applies migration 023 to cre
 
 ## AI Workspace
 
-Migration 024 applies on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
+Migrations 024 and 025 apply on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
 
 ## Back up
 
@@ -36,7 +36,7 @@ The Panel backup has four parts:
 
 | Part | Contains |
 | --- | --- |
-| PostgreSQL database | Accounts, grants, assets, encrypted credentials, the audit log, monitoring history, memory, and the Agent certificate authority with its private key |
+| PostgreSQL database | Accounts, grants, assets, encrypted credentials, the audit log, monitoring history, memory, and the Panel CA shared by Agents and the Sandbox Connector, including its private key |
 | `panel-data` volume | Downloaded JDBC drivers, and personal space files and accounts |
 | `compose.yaml` and `config.yaml` | The deployment itself |
 | `.env` | `CREDENTIALS_MASTER_KEY` and the database password |
@@ -61,7 +61,7 @@ docker compose exec -T postgres pg_restore --list < "$dir/opscairn.dump" > /dev/
 echo "Backup written to $dir"
 ```
 
-The dump contains the Agent CA's private key unencrypted, so keep backups as private as `.env`. Agents keep their own identity on each host ([where](agents.md#files-and-logs)); back that up too if you want to restore a host without enrolling it again.
+The dump contains the Panel CA's private key unencrypted, so keep backups as private as `.env`. Agents keep their own identity on each host ([where](agents.md#files-and-logs)); back that up too if you want to restore a host without enrolling it again.
 
 ## Restore
 
@@ -97,6 +97,10 @@ Open **About OpsCairn** from the avatar menu to see the running version, latest 
 Only administrators see update indicators. On a stable build, a red dot appears on the avatar and menu item for a newer stable release. On a pre-release build, either a newer stable release or a newer pre-release can trigger the dots. A stable release supersedes earlier release candidates. Viewing the versions clears the dots and leaves the update labels visible. This browser remembers the tags seen by each account.
 
 The Panel checks GitHub Releases anonymously at startup and roughly every six hours. It uses the network proxy configured for GitHub downloads or the environment proxy, skipping the GHProxy download prefix. If a check fails, the dialog shows unknown versions or marks cached results as stale. The Panel does not upgrade automatically.
+
+### Prepare to test the v0.5.0 RC
+
+Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 and 025 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 2. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
 
 ### Upgrade to v0.4.0
 

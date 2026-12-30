@@ -12,12 +12,12 @@ func TestAuditQueryOptionsReturnStableCodes(t *testing.T) {
 	for _, choice := range options.Actions {
 		actions = append(actions, choice.Value)
 	}
-	if len(actions) != 408 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
-		t.Fatalf("expected 408 sorted, unique action codes, got %d", len(actions))
+	if len(actions) != 410 || !slices.IsSorted(actions) || len(slices.Compact(slices.Clone(actions))) != len(actions) {
+		t.Fatalf("expected 410 sorted, unique action codes, got %d", len(actions))
 	}
 	for _, want := range []string{
 		"agent.monitoring_cleanup", "agent.monitoring_cleanup.failed",
-		"ai.workspace.download", "ai.workspace.enroll", "ai.workspace.registration", "ai.workspace.settings",
+		"ai.workspace.certificate", "ai.workspace.download", "ai.workspace.enroll", "ai.workspace.registration", "ai.workspace.revoke", "ai.workspace.settings",
 		"agent.auto_update", "agent.cache.clear", "agent.cache.fill", "agent.update", "asset.remove", "auth.step_up", "auth.step_up.failed",
 		"docker.restart.outcome_unknown", "docker.logs.outcome_unknown", "smart.raw.read",
 		"database.result.fetch_requested", "execution.facts.completed", "execution.facts.failed",

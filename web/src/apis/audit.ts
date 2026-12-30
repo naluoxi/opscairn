@@ -52,6 +52,8 @@ export interface AuditDetail {
   expires_at?: string
   session_id?: string
   change_kind?: string
+  workspace_identity?: string
+  workspace_skip_requested?: boolean
   public_fingerprint?: string
   certificate_serial?: string
   certificate_kind?: string

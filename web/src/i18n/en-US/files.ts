@@ -218,6 +218,7 @@ export default {
   "files.workspaceFiles.saveSftpFile": "Save SFTP file",
   "files.workspaceFiles.save": "Save",
   "files.workspaceFiles.cancel": "Cancel",
+  "files.workspaceFiles.saveFailed": "Save failed",
   "files.workspaceFiles.saveResultUnknownQingBaoLiuHouHeDui": "Copy your draft before reopening the file to check the changes.",
   "files.workspaceFiles.cannotReadFilePermission": "Cannot read file permissions.",
   "files.workspaceFiles.readPermission": "Read permissions · {name}",

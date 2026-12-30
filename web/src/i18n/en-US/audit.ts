@@ -3,6 +3,8 @@ export default {
   "audit.auditPresentation.yiPaiFa": "Dispatched",
   "audit.auditPresentation.success": "Success",
   "audit.auditPresentation.failed": "Failed",
+  "audit.auditPresentation.workspaceSkipped": "Skipped offline Connector",
+  "audit.auditPresentation.workspaceSkipRequested": "Requested to skip offline Connector",
   "audit.auditPresentation.yiJuJue": "Rejected",
   "audit.auditPresentation.benJiMingLingXing": "Local command line",
   "audit.auditPresentation.system": "System",

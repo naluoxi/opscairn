@@ -107,6 +107,6 @@ After the image is available, create a draft release and dispatch **Agent releas
 
 The same export includes separate `sandbox/` archives for Linux amd64 and arm64. Each contains a Connector, volume helper, installer configuration code, Workspace Dockerfile and notices. `make sandbox-assets` also produces them locally in `dist/sandbox/` with a versioned installer that checks each archive digest. The Panel has no Connector binary or Workspace image.
 
-Verify that the draft has seven archives and `install.sh`, `install-macos.sh`, `install.ps1` and `update.ps1` before publishing. This order also works for immutable releases. The workflow runs on release publication too, unless the triggering token suppresses workflow events. Keep all eleven files available for installation and future cache misses.
+Before publishing, verify all 14 files in the draft. Expect seven Agent archives, `install.sh`, `install-macos.sh`, `install.ps1`, `update.ps1`, two Linux Sandbox archives (amd64 and arm64) and `install-sandbox.sh`. This order also works for immutable releases. The workflow runs on release publication too, unless the triggering token suppresses workflow events. Keep all 14 files available for installation and future cache misses.
 
 To inspect the same export locally, use the same build arguments with `--target agent-release --output type=local,dest=dist/export` and omit `--platform`, `--push` and `-t`. Leave `RELEASE_VERSION` unset for development.

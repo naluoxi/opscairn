@@ -96,6 +96,20 @@ class SandboxPackageTest(unittest.TestCase):
             before["runtime"].pop("image")
             self.assertEqual(before, after)
 
+    def test_upgrade_can_correct_grpc_without_changing_identity_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config.configure(root, "v1", "https://panel", "panel:9091", "", "", "", "", "", "")
+            before = json.loads((root / "config.json").read_text())
+            key = config.read_key(root)
+            for invalid in ("other:0", "other:65536", "host", "https://invalid:9"):
+                with self.assertRaisesRegex(SystemExit, "--grpc"):
+                    config.configure(root, "v1", "", invalid, "", "", "", "", "", tmp)
+            config.configure(root, "v1", "", "agent.example.com:19091", "", "", "", "", "", tmp)
+            self.assertEqual(json.loads((root / "config.json").read_text()),
+                             {**before, "grpc": "agent.example.com:19091"})
+            self.assertEqual(config.read_key(root), key)
+
     def test_external_cluster_and_untrusted_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -282,3 +296,38 @@ enroll_connector
                 if status == "1":
                     self.assertIn("--upgrade", result.stderr)
                     self.assertIn("OPSCAIRN_SANDBOX_TOKEN", result.stderr)
+
+    def test_prompt_token_does_not_consume_script_input_or_accept_two_sources(self):
+        script = PROJECT / "deploy/install-sandbox.sh"
+        for env in ({}, {"OPSCAIRN_SANDBOX_TOKEN": "fixture-only"}):
+            result = subprocess.run(["bash", script, "--prompt-token"], env=env, text=True,
+                                    input="fixture-only\n", capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("fixture-only", result.stdout + result.stderr)
+            self.assertIn("one registration" if env else "interactive terminal", result.stderr)
+
+    def test_reenroll_pauses_renewal_and_recovers_on_failure(self):
+        script = (PROJECT / "deploy/install-sandbox.sh").read_text()
+        harness = script[:script.index("while (( $# )); do")] + r"""
+previous=installed
+etc=$1
+systemctl() { echo "$1"; }
+setpriv() {
+    [[ ${*: -2:1} == "$etc/config.json.new" ]] || exit 2
+    echo enroll
+    return "$enrollment_status"
+}
+activate_connector
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            active = Path(tmp) / "config.json"
+            active.write_text("old")
+            (Path(tmp) / "config.json.new").write_text("new")
+            for status in ("1", "0"):
+                result = subprocess.run(["bash", "-c", harness, "installer", tmp], text=True, capture_output=True,
+                                        env={"OPSCAIRN_SANDBOX_TOKEN": "fixture-only", "enrollment_status": status})
+                self.assertEqual(result.returncode, int(status))
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["is-active", "stop", "enroll"] + (["start"] if status == "1" else []))
+                self.assertNotIn("fixture-only", result.stderr)
+                self.assertEqual(active.read_text(), "old" if status == "1" else "new")

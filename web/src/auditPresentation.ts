@@ -185,6 +185,13 @@ export function auditSummary(detail: AuditDetail, action?: string) {
     if (counts) return tr('audit.auditLogView.transferProgress', { completed: counts[1], total: counts[2], skipped: counts[3] })
   }
   const reason = auditLabel('reasons', detail.reason_code ?? '')
+  if (action?.startsWith('pki.ca.')) {
+    if (detail.change_kind === 'offline_workspace_skipped') return tr('audit.auditPresentation.workspaceSkipped')
+    if (detail.workspace_skip_requested) {
+      const requested = tr('audit.auditPresentation.workspaceSkipRequested')
+      return reason ? punctuation.value.withParentheses(requested, reason) : requested
+    }
+  }
   if (reason && detail.reason_code !== 'operation_failed') return reason
   const tool = auditToolName(detail, action)
   if (tool) return tool

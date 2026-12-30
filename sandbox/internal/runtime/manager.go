@@ -43,13 +43,17 @@ type Manager struct {
 	sdk    *osb.SandboxManager
 	path   string
 
-	mu     sync.Mutex
-	state  journal
-	node   workspace.Resources
-	docker bool
-	// Explicit deletion can overtake tasks already dispatched on the stream.
-	// No dispatched work survives a process restart.
-	deleted map[string]struct{}
+	mu         sync.Mutex
+	state      journal
+	node       workspace.Resources
+	docker     bool
+	configured bool
+	dispatches map[string]*dispatch
+}
+
+type dispatch struct {
+	count   int
+	deleted bool
 }
 
 type journal struct {
@@ -64,6 +68,8 @@ type lease struct {
 	GiB      int
 	LastUsed time.Time
 	Deleting bool
+	// Prepared is durable before the first user operation. Once true, a
+	// failed restart must never cause the volume to be treated as empty.
 	Prepared bool
 	// Provisioning covers timeouts and disconnects with an uncertain outcome.
 	Provisioning bool
@@ -71,13 +77,45 @@ type lease struct {
 
 	// gate serializes lifecycle changes. Several executions may use a live
 	// sandbox concurrently. mu protects the journal and counters.
-	gate        sync.Mutex
+	gate        leaseGate
 	active      int
 	cpu, memory int
 	box         *box
 	renewed     time.Time
 	stopWarning time.Time
 }
+
+// Lifecycle operations can wait for Pod termination. A caller waiting on
+// the same lease must be able to leave immediately when its task is cancelled.
+type leaseGate struct {
+	once sync.Once
+	held chan struct{}
+}
+
+func (g *leaseGate) slot() chan struct{} {
+	g.once.Do(func() { g.held = make(chan struct{}, 1) })
+	return g.held
+}
+
+func (g *leaseGate) TryLock() bool {
+	select {
+	case g.slot() <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *leaseGate) LockContext(ctx context.Context) bool {
+	select {
+	case g.slot() <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (g *leaseGate) Unlock() { <-g.held }
 
 var validID = regexp.MustCompile("^[a-f0-9]{32}$")
 
@@ -118,7 +156,7 @@ func New(config Config, stateDir string) (*Manager, error) {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return nil, err
 	}
-	m := &Manager{deleted: make(map[string]struct{}), config: config, conn: conn, sdk: osb.NewSandboxManager(conn), path: filepath.Join(stateDir, "workspaces.json")}
+	m := &Manager{dispatches: make(map[string]*dispatch), config: config, conn: conn, sdk: osb.NewSandboxManager(conn), path: filepath.Join(stateDir, "workspaces.json")}
 	data, err := os.ReadFile(m.path)
 	if errors.Is(err, os.ErrNotExist) {
 		m.state = journal{Config: workspace.DefaultConfig(), Workspaces: make(map[string]*lease)}
@@ -168,15 +206,24 @@ func (m *Manager) saveLocked() error {
 	return dir.Sync()
 }
 
-func (m *Manager) Configure(c workspace.Config) {
+func (m *Manager) Configure(c workspace.Config) error {
+	if !c.Valid() {
+		return errors.New("invalid workspace configuration")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if c.Valid() && c != m.state.Config {
-		m.state.Config = c
-		if err := m.saveLocked(); err != nil {
-			slog.Error("Failed to save workspace configuration")
-		}
+	if m.configured && c == m.state.Config {
+		return nil
 	}
+	previous := m.state.Config
+	m.state.Config = c
+	if err := m.saveLocked(); err != nil {
+		m.state.Config = previous
+		m.configured = false
+		return err
+	}
+	m.configured = true
+	return nil
 }
 
 func (m *Manager) Resources() workspace.Resources {
@@ -285,13 +332,18 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// A cold start may have an obsolete retention period. Wait for the first
+// durable Panel configuration, then keep maintaining leases across reconnects.
+func (m *Manager) expiredLocked(l *lease, now time.Time) bool {
+	days := m.state.Config.RetentionDays
+	return m.configured && l.active == 0 && days > 0 && now.Sub(l.LastUsed) >= time.Duration(days)*24*time.Hour
+}
+
 func (m *Manager) sweep(ctx context.Context, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, l := range m.state.Workspaces {
-		c := m.state.Config
-		expired := l.active == 0 && c.RetentionDays > 0 && now.Sub(l.LastUsed) >= time.Duration(c.RetentionDays)*24*time.Hour
-		if !l.Deleting && l.Prepared && !expired && !l.Provisioning && l.ID == "" {
+		if !l.Deleting && l.Prepared && !m.expiredLocked(l, now) && !l.Provisioning && l.ID == "" {
 			continue
 		}
 		if !l.gate.TryLock() {
@@ -328,12 +380,11 @@ func (m *Manager) maintain(ctx context.Context, id string, l *lease, now time.Ti
 	c := m.state.Config
 	elapsed := now.Sub(l.LastUsed)
 	inactive := l.active == 0
-	remove := l.Deleting || (inactive && !l.Prepared) || (inactive && c.RetentionDays > 0 && elapsed >= time.Duration(c.RetentionDays)*24*time.Hour)
+	if l.Deleting || (inactive && !l.Prepared) || m.expiredLocked(l, now) {
+		return m.removeLocked(ctx, id, l)
+	}
 	idle := inactive && elapsed >= time.Duration(c.IdleMinutes)*time.Minute
 	m.mu.Unlock()
-	if remove {
-		return m.remove(ctx, id, l)
-	}
 	if l.box == nil || idle {
 		return m.retire(ctx, id, l)
 	}
@@ -349,22 +400,26 @@ func (m *Manager) maintain(ctx context.Context, id string, l *lease, now time.Ti
 	return nil
 }
 
-func (m *Manager) remove(ctx context.Context, id string, l *lease) error {
-	m.mu.Lock()
-	l.Deleting = true
-	err := m.saveLocked()
+// Enter with m.mu held so the retention decision and deletion intent use
+// the same settings. Release m.mu before any remote operation and on return.
+func (m *Manager) removeLocked(ctx context.Context, id string, l *lease) error {
+	if !l.Deleting {
+		l.Deleting = true
+		if err := m.saveLocked(); err != nil {
+			l.Deleting = false
+			m.mu.Unlock()
+			return err
+		}
+	}
 	active := l.active
 	m.mu.Unlock()
-	if err != nil {
-		return err
-	}
 	if active != 0 {
 		return errors.New("workspace is busy")
 	}
-	if err = m.retire(ctx, id, l); err != nil {
+	if err := m.retire(ctx, id, l); err != nil {
 		return err
 	}
-	if _, err = m.volume(ctx, "delete", l); err != nil {
+	if _, err := m.volume(ctx, "delete", l); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -377,54 +432,49 @@ func failure(code, message string) workspace.Result {
 	return workspace.Result{Code: "workspace_" + code, Message: message, ExitCode: -1}
 }
 
+// Track runs in stream order, before launching the worker. A delete can
+// overtake earlier workers, but the Panel cannot enqueue new work after
+// detaching the volume. Keep its tombstone only until those workers drain.
+func (m *Manager) Track(req workspace.Request) func() {
+	id := req.WorkspaceID
+	m.mu.Lock()
+	d := m.dispatches[id]
+	if d == nil {
+		d = &dispatch{}
+		m.dispatches[id] = d
+	}
+	d.count++
+	d.deleted = d.deleted || req.Tool == "delete"
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		d.count--
+		if d.count == 0 {
+			delete(m.dispatches, id)
+		}
+	}
+}
+
 func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(workspace.Output)) (workspace.Result, error) {
 	if !validID.MatchString(req.WorkspaceID) || !validateRequest(req) {
 		return failure("invalid_request", "Invalid Workspace tool arguments"), nil
 	}
 	id := req.WorkspaceID
-	m.mu.Lock()
-	if req.Tool == "delete" {
-		m.deleted[id] = struct{}{}
-	} else if _, ok := m.deleted[id]; ok {
-		m.mu.Unlock()
-		return failure("unavailable", "Workspace has been removed"), nil
-	}
-	l := m.state.Workspaces[id]
-	if l == nil && req.Tool == "delete" {
-		m.mu.Unlock()
-		return workspace.Result{}, nil
-	}
+	l, c, res := m.acquire(ctx, id, req.Tool == "delete")
 	if l == nil {
-		l = &lease{Volume: randomID()}
-	}
-	// Only existing leases can be contended. Never block with m.mu held.
-	if !l.gate.TryLock() {
-		m.mu.Unlock()
-		l.gate.Lock()
-		m.mu.Lock()
-		if l != m.state.Workspaces[id] {
-			m.mu.Unlock()
-			l.gate.Unlock()
-			if req.Tool == "delete" {
-				return workspace.Result{}, nil
-			}
-			return failure("unavailable", "Workspace has been removed"), nil
+		if ctx.Err() != nil {
+			return workspace.Result{}, ctx.Err()
 		}
+		return res, nil
 	}
 	if req.Tool == "delete" {
-		m.mu.Unlock()
 		defer l.gate.Unlock()
-		if err := m.remove(ctx, id, l); err != nil {
+		m.mu.Lock()
+		if err := m.removeLocked(ctx, id, l); err != nil {
 			return failure("cleanup_pending", "Workspace deletion pending"), nil
 		}
 		return workspace.Result{}, nil
-	}
-	c := m.state.Config
-	res := m.reserveLocked(ctx, id, l, c)
-	m.mu.Unlock()
-	if res.Code != "" {
-		l.gate.Unlock()
-		return res, nil
 	}
 	defer func() {
 		m.mu.Lock()
@@ -462,51 +512,158 @@ func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(
 	return b.execute(cmdCtx, req, emit)
 }
 
-func (m *Manager) reserveLocked(ctx context.Context, id string, l *lease, c workspace.Config) workspace.Result {
+// acquire returns a lease with its lifecycle gate held. Never hold the
+// manager lock while waiting on a gate or stopping an idle runtime.
+func (m *Manager) acquire(ctx context.Context, id string, remove bool) (*lease, workspace.Config, workspace.Result) {
+	for {
+		m.mu.Lock()
+		l := m.state.Workspaces[id]
+		if l == nil {
+			if remove {
+				m.mu.Unlock()
+				return nil, workspace.Config{}, workspace.Result{}
+			}
+			l = &lease{Volume: randomID()}
+		}
+		if !l.gate.TryLock() {
+			m.mu.Unlock()
+			if !l.gate.LockContext(ctx) {
+				return nil, workspace.Config{}, workspace.Result{}
+			}
+			m.mu.Lock()
+			if l != m.state.Workspaces[id] {
+				m.mu.Unlock()
+				l.gate.Unlock()
+				if remove {
+					return nil, workspace.Config{}, workspace.Result{}
+				}
+				return nil, workspace.Config{}, failure("unavailable", "Workspace has been removed")
+			}
+		}
+		c := m.state.Config
+		if remove {
+			m.mu.Unlock()
+			return l, c, workspace.Result{}
+		}
+		res, pressure := m.reserveLocked(ctx, id, l, c)
+		if res.Code == "" {
+			m.mu.Unlock()
+			return l, c, res
+		}
+		l.gate.Unlock()
+		if !pressure {
+			m.mu.Unlock()
+			return nil, c, res
+		}
+		key, victim := m.oldestIdleLocked(l)
+		if victim == nil {
+			m.mu.Unlock()
+			return nil, c, res
+		}
+		// Another admission may already be retiring this same container.
+		// Recheck the budget after it finishes instead of evicting a second.
+		if !victim.gate.TryLock() {
+			m.mu.Unlock()
+			if !victim.gate.LockContext(ctx) {
+				return nil, c, res
+			}
+			victim.gate.Unlock()
+			continue
+		}
+		m.mu.Unlock()
+		err := m.retireIdle(ctx, key, victim)
+		victim.gate.Unlock()
+		if err != nil {
+			return nil, c, res
+		}
+	}
+}
+
+func (m *Manager) oldestIdleLocked(target *lease) (string, *lease) {
+	var key string
+	var oldest *lease
+	for id, l := range m.state.Workspaces {
+		if l == target || l.active > 0 || l.Deleting || l.ID == "" && !l.Provisioning {
+			continue
+		}
+		if oldest == nil || l.LastUsed.Before(oldest.LastUsed) {
+			key, oldest = id, l
+		}
+	}
+	return key, oldest
+}
+
+// Kubernetes may acknowledge deletion before its finalizers finish.
+// Do not count the slot as free until the old runtime has disappeared.
+func (m *Manager) retireIdle(ctx context.Context, id string, l *lease) error {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	for {
+		if err := m.retire(ctx, id, l); !errors.Is(err, errTerminationPending) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// The second result indicates whether retiring an idle runtime could help.
+func (m *Manager) reserveLocked(ctx context.Context, id string, l *lease, c workspace.Config) (workspace.Result, bool) {
 	r := m.resourcesLocked()
 	fresh := m.state.Workspaces[id] == nil
-	if _, removed := m.deleted[id]; ctx.Err() != nil || !r.Ready || l.Deleting || removed {
-		return failure("unavailable", "Workspace unavailable")
+	if d := m.dispatches[id]; ctx.Err() != nil || !r.Ready || l.Deleting || d != nil && d.deleted {
+		return failure("unavailable", "Workspace unavailable"), false
 	}
 	if r.ActiveTasks >= c.MaxConcurrent {
-		return failure("concurrency_limit", "Workspace task limit reached")
+		return failure("concurrency_limit", "Workspace task limit reached"), false
 	}
 	if fresh && r.ReservedGiB+c.DiskGiB > c.TotalDiskGiB {
-		return failure("disk_limit", "Workspace disk budget exceeded")
+		return failure("disk_limit", "Workspace disk budget exceeded"), false
 	}
 	if l.box == nil {
-		if l.ID == "" && !l.Provisioning && r.Running >= c.MaxConcurrent {
-			return failure("concurrency_limit", "Workspace runtime limit reached")
-		}
 		if m.docker {
 			vcpu, mib := c.CPU, c.MemoryMiB
+			requiredCPU, requiredMiB := vcpu, mib
 			for _, other := range m.state.Workspaces {
 				if other != l {
 					vcpu += other.cpu
 					mib += other.memory
+					if other.active > 0 {
+						requiredCPU += other.cpu
+						requiredMiB += other.memory
+					}
 				}
 			}
 			if vcpu > runtime.NumCPU() || mib > r.MemoryTotalMiB {
-				return failure("resource_limit", "Insufficient node CPU or memory")
+				return failure("resource_limit", "Insufficient node CPU or memory"), requiredCPU <= runtime.NumCPU() && requiredMiB <= r.MemoryTotalMiB
 			}
 		}
-		l.cpu, l.memory = c.CPU, c.MemoryMiB
+		if l.ID == "" && !l.Provisioning && r.Running >= c.MaxConcurrent {
+			return failure("concurrency_limit", "Workspace runtime limit reached"), true
+		}
 	}
+	lastUsed, provisioning := l.LastUsed, l.Provisioning
 	if fresh {
 		l.GiB = c.DiskGiB
 		m.state.Workspaces[id] = l
 	}
-	l.active++
 	l.LastUsed = time.Now()
 	if l.box == nil {
 		l.Provisioning = true
 	}
 	if m.saveLocked() != nil {
-		l.active--
+		l.LastUsed, l.Provisioning = lastUsed, provisioning
 		if fresh {
 			delete(m.state.Workspaces, id)
 		}
-		return failure("storage_unavailable", "Could not persist Workspace allocation")
+		return failure("storage_unavailable", "Could not persist Workspace allocation"), false
 	}
-	return workspace.Result{}
+	l.active++
+	if l.box == nil {
+		l.cpu, l.memory = c.CPU, c.MemoryMiB
+	}
+	return workspace.Result{}, false
 }

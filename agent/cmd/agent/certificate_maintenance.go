@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"log"
 	"math/rand/v2"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
+	"github.com/naluoxi/opscairn/proto/paneltrust"
 	"google.golang.org/grpc"
 )
 
@@ -97,22 +96,8 @@ func refreshIdentity(ctx context.Context, endpoint, statePath string) error {
 			return errors.New("信任更新无效")
 		}
 		bundle := []byte(response.GetCaBundlePem())
-		remaining := bundle
-		count := 0
-		for len(bytes.TrimSpace(remaining)) > 0 {
-			block, rest := pem.Decode(remaining)
-			if block == nil || block.Type != "CERTIFICATE" {
-				return errors.New("CA 集合无效")
-			}
-			certificate, err := x509.ParseCertificate(block.Bytes)
-			if err != nil || !certificate.IsCA || certificate.CheckSignatureFrom(certificate) != nil || time.Now().Before(certificate.NotBefore) || !time.Now().Before(certificate.NotAfter) {
-				return errors.New("CA 集合无效或已到期")
-			}
-			count++
-			remaining = rest
-		}
-		if count < 1 || count > 2 {
-			return errors.New("CA 集合数量无效")
+		if _, err := paneltrust.Roots(bundle, time.Now()); err != nil {
+			return err
 		}
 		if receipt.Revision == response.GetTrustRevision() && !bytes.Equal(ca, bundle) {
 			return errors.New("同一信任版本内容发生变化")

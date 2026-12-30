@@ -35,8 +35,11 @@ export function turnWorkspaceFiles(turn: AITurn) {
     const result = tool.result as { attachment?: { id?: string; name?: string }; code?: string; error?: unknown } | undefined
     const file = result?.attachment
     if (result?.code || result?.error || typeof file?.id !== 'string' || !/^[1-9]\d{0,18}$/.test(file.id)) continue
-    if (typeof file.name !== 'string' || !file.name.trim() || /[\p{Cc}\p{Cf}\\/]/u.test(file.name)) continue
-    files.set(file.id, file.name)
+    if (typeof file.name !== 'string' || /[\\/]/.test(file.name)) continue
+    // Mirror workspaceAttachmentName for exports in older chat histories.
+    const unsafe = !file.name.trim() || file.name === '.' || file.name === '..' || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(file.name)
+    const extension = file.name.match(/\.[a-zA-Z0-9]{1,16}$/)?.[0] ?? ''
+    files.set(file.id, unsafe ? `workspace-${file.id}${extension}` : file.name)
   }
   return Array.from(files, ([id, name]) => ({ id, name }))
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
@@ -60,17 +61,34 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		c.JSON(http.StatusOK, out)
 	})
 	group.PUT("", sameOriginMutation(), func(c *gin.Context) {
-		var in workspace.Config
+		var in struct {
+			workspace.Config
+			ConfigRevision idgen.Long `json:"config_revision"`
+		}
 		if c.ShouldBindJSON(&in) != nil {
 			settingError(c, systemsettings.ErrInvalid)
 			return
 		}
-		out, err := s.sandbox.Configure(c.Request.Context(), actorFrom(c), in)
+		out, err := s.sandbox.Configure(c.Request.Context(), actorFrom(c), in.Config, in.ConfigRevision)
 		if err != nil {
 			settingError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, out)
+	})
+	group.POST("/revoke", sameOriginMutation(), func(c *gin.Context) {
+		var in struct {
+			Identity string `json:"identity"`
+		}
+		if c.ShouldBindJSON(&in) != nil {
+			settingError(c, systemsettings.ErrInvalid)
+			return
+		}
+		if err := s.sandbox.Revoke(c.Request.Context(), actorFrom(c), in.Identity); err != nil {
+			settingError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
 	})
 	group.POST("/registration", sameOriginMutation(), func(c *gin.Context) {
 		if s.sandboxPort == 0 {
@@ -86,7 +104,8 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		if s.installer != nil && s.installer.UsesReleaseScripts() {
 			tag = s.installer.Manifest().Version
 		}
-		c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": expires, "grpc_port": s.sandboxPort, "panel_tag": tag})
+		c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": expires, "grpc_port": s.sandboxPort,
+			"grpc_endpoint": s.sandboxEndpoint, "panel_tag": tag})
 	})
 }
 

@@ -14,6 +14,7 @@ import (
 type AuthorityView struct {
 	ID          idgen.ID  `json:"id"`
 	Role        string    `json:"role"`
+	RoleCode    string    `json:"role_code"`
 	NotAfter    time.Time `json:"not_after"`
 	Fingerprint string    `json:"fingerprint"`
 	Serial      string    `json:"serial"`
@@ -27,11 +28,12 @@ type AgentCertificateProgress struct {
 }
 
 type AuthorityStatus struct {
-	Revision      idgen.Long                 `json:"revision"`
-	Phase         string                     `json:"phase"`
-	Authorities   []AuthorityView            `json:"authorities"`
-	Agents        []AgentCertificateProgress `json:"agents"`
-	ExpiryWarning bool                       `json:"expiry_warning"`
+	Revision      idgen.Long                    `json:"revision"`
+	Phase         string                        `json:"phase"`
+	Authorities   []AuthorityView               `json:"authorities"`
+	Agents        []AgentCertificateProgress    `json:"agents"`
+	Workspace     *WorkspaceCertificateProgress `json:"workspace,omitempty"`
+	ExpiryWarning bool                          `json:"expiry_warning"`
 }
 
 func (m *AuthorityManager) adminTransaction(ctx context.Context, actor *auth.User) (*sql.Tx, string, error) {
@@ -86,12 +88,20 @@ func (m *AuthorityManager) Status(ctx context.Context, actor *auth.User) (Author
 	for _, entry := range []struct {
 		id   sql.NullInt64
 		role string
-	}{{snapshot.activeID, "在役 CA"}, {snapshot.nextID, "待启用 CA"}, {snapshot.previousID, "待退休 CA"}} {
+		code string
+	}{
+		{snapshot.activeID, "在役 CA", "active"},
+		{snapshot.nextID, "待启用 CA", "next"},
+		{snapshot.previousID, "待退休 CA", "previous"},
+	} {
 		if !entry.id.Valid {
 			continue
 		}
 		ca := snapshot.authorities[entry.id.Int64]
-		status.Authorities = append(status.Authorities, AuthorityView{ID: idgen.ID(entry.id.Int64), Role: entry.role, NotAfter: ca.Cert.NotAfter, Fingerprint: fingerprint(ca.Cert), Serial: ca.Cert.SerialNumber.Text(16)})
+		status.Authorities = append(status.Authorities, AuthorityView{
+			ID: idgen.ID(entry.id.Int64), Role: entry.role, RoleCode: entry.code,
+			NotAfter: ca.Cert.NotAfter, Fingerprint: fingerprint(ca.Cert), Serial: ca.Cert.SerialNumber.Text(16),
+		})
 		if ca.Cert.NotAfter.Before(time.Now().Add(180 * 24 * time.Hour)) {
 			status.ExpiryWarning = true
 		}
@@ -100,13 +110,21 @@ func (m *AuthorityManager) Status(ctx context.Context, actor *auth.User) (Author
 	if err != nil {
 		return AuthorityStatus{}, err
 	}
+	status.Workspace, err = workspaceProgress(ctx, tx, snapshot, status.Agents)
+	if err != nil {
+		return AuthorityStatus{}, err
+	}
 	return status, tx.Commit()
 }
 
 // Every transition is requested by an administrator and bound to the displayed
-// revision. Retirement has a distribution stage: old trust is removed on Agent
+// revision. Retirement has a distribution stage: nodes remove the old root
 // before the administrator can finally retire the old root on the panel.
-func (m *AuthorityManager) Advance(ctx context.Context, actor *auth.User, action string, revision idgen.Long) (operationErr error) {
+func (m *AuthorityManager) Advance(ctx context.Context, actor *auth.User, action string, revision idgen.Long) error {
+	return m.AdvanceWithWorkspace(ctx, actor, action, revision, nil)
+}
+
+func (m *AuthorityManager) AdvanceWithWorkspace(ctx context.Context, actor *auth.User, action string, revision idgen.Long, skip *WorkspaceSkip) (operationErr error) {
 	var transaction *sql.Tx
 	var commitAttempted bool
 	defer func() {
@@ -117,6 +135,12 @@ func (m *AuthorityManager) Advance(ctx context.Context, actor *auth.User, action
 			return
 		}
 		detail := auth.AuditDetail{ActorType: "unknown", Outcome: "failed", ReasonCode: "operation_failed", ResourceType: "certificate_authority", ResourceName: "控制端 CA"}
+		if skip != nil {
+			detail.WorkspaceSkipRequested = true
+			if revision > 0 {
+				detail.Revision = revision
+			}
+		}
 		username := "unknown"
 		if actor != nil {
 			detail.ActorType = "user"
@@ -169,6 +193,18 @@ func (m *AuthorityManager) Advance(ctx context.Context, actor *auth.User, action
 	for _, item := range items {
 		allTrusted = allTrusted && item.Trusted
 		allNew = allNew && item.CertificateUpdated
+	}
+	node, err := workspaceProgress(ctx, tx, snapshot, items)
+	if err != nil {
+		return err
+	}
+	if skip != nil {
+		if node == nil || !node.CanSkip || node.Identity != skip.Identity || skip.Connected == nil || skip.Connected() {
+			return ErrLifecycleConflict
+		}
+	} else if node != nil {
+		allTrusted = allTrusted && node.Trusted
+		allNew = allNew && node.CertificateUpdated
 	}
 	var auditCA *CA
 	var target int64
@@ -226,6 +262,11 @@ func (m *AuthorityManager) Advance(ctx context.Context, actor *auth.User, action
 	}
 	detail := auth.AuditDetail{ActorType: "user", ActorID: actor.ID, Outcome: "succeeded", ResourceType: "certificate_authority", ResourceName: "控制端 CA",
 		CertificateKind: "ca", CertificateSerial: auditCA.Cert.SerialNumber.Text(16), PublicFingerprint: fingerprint(auditCA.Cert), CertificateNotAfter: &auditCA.Cert.NotAfter}
+	if skip != nil {
+		detail.ChangeKind = "offline_workspace_skipped"
+		detail.WorkspaceIdentity = node.Identity
+		detail.Revision = revision
+	}
 	if err := m.audit.AuditEventInTx(ctx, tx, username, "pki.ca."+action, fmt.Sprint(target), detail); err != nil {
 		return err
 	}

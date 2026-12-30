@@ -5,7 +5,8 @@ package workspace
 import "encoding/json"
 
 const (
-	Protocol       = 1
+	// Protocol 2 acknowledges settings only after persistence and supports CA renewal.
+	Protocol       = 2
 	MaxFileBytes   = 2 << 20
 	ServerName     = "sandbox.opscairn.internal"
 	IdentityPrefix = "sandbox:"
@@ -35,6 +36,7 @@ func (c Config) Valid() bool {
 
 type Resources struct {
 	Ready          bool    `json:"ready"`
+	ConfigPending  bool    `json:"config_pending,omitempty"`
 	CPUPercent     float64 `json:"cpu_percent"`
 	MemoryUsedMiB  int     `json:"memory_used_mib"`
 	MemoryTotalMiB int     `json:"memory_total_mib"`
