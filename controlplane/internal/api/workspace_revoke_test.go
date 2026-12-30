@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -190,9 +192,21 @@ VALUES(1,'test','responses','http://127.0.0.1:1/v1','test','test',1,'default',''
 		must(err)
 		c := state.Config
 		if withNetwork {
-			c.Network = &workspace.Network{Mode: "restricted", Rules: []workspace.Rule{{IP: "192.0.2.5", Protocol: "tcp", Ports: "7890"}}, Variables: []workspace.Variable{{Name: "QA_TARGET", Value: "fixture"}}}
+			// Full-length notes and values can expand sixfold during JSON encoding.
+			c.Network = &workspace.Network{Mode: "restricted"}
+			for i := range 64 {
+				c.Network.Rules = append(c.Network.Rules, workspace.Rule{
+					IP: fmt.Sprintf("192.0.2.%d", i+1), Protocol: "tcp", Ports: "7890", Note: strings.Repeat("&", 256),
+				})
+				c.Network.Variables = append(c.Network.Variables, workspace.Variable{
+					Name: fmt.Sprintf("QA%02d", i), Value: strings.Repeat("<", 252),
+				})
+			}
 		} else {
 			c.Network = nil
+		}
+		if !c.Valid() {
+			t.Fatal("invalid fixture")
 		}
 		data, err := json.Marshal(struct {
 			workspace.Config
@@ -206,7 +220,7 @@ VALUES(1,'test','responses','http://127.0.0.1:1/v1','test','test',1,'default',''
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != want {
-			t.Fatalf("save settings got %d, want %d", rec.Code, want)
+			t.Fatalf("save settings got %d, want %d (%d bytes) %.120s", rec.Code, want, len(data), rec.Body.String())
 		}
 	}
 	configure(member, true, 403)
@@ -215,7 +229,9 @@ VALUES(1,'test','responses','http://127.0.0.1:1/v1','test','test',1,'default',''
 	must(err)
 	var pushed workspace.Config
 	must(json.Unmarshal(msg.GetConfigureJson(), &pushed))
-	if pushed.Network == nil || pushed.Network.Mode != "restricted" || len(pushed.Network.Rules) != 1 || pushed.Network.Rules[0].Ports != "7890" || len(pushed.Network.Variables) != 1 || pushed.Network.Variables[0].Value != "fixture" {
+	if pushed.Network == nil || pushed.Network.Mode != "restricted" ||
+		len(pushed.Network.Rules) != 64 || pushed.Network.Rules[63].Note != strings.Repeat("&", 256) ||
+		len(pushed.Network.Variables) != 64 || pushed.Network.Variables[63].Value != strings.Repeat("<", 252) {
 		t.Fatal("missing network settings")
 	}
 	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true}`)}}))

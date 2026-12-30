@@ -40,6 +40,8 @@ func (s *Server) enrollSandbox(c *gin.Context) {
 	c.JSON(http.StatusOK, identity)
 }
 
+const workspaceSettingsLimit = 256 << 10
+
 func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 	group := settings.Group("/ai-workspace", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
@@ -61,7 +63,7 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		}
 		c.JSON(http.StatusOK, out)
 	})
-	group.PUT("", sameOriginMutation(), func(c *gin.Context) {
+	group.PUT("", sameOriginMutationWithLimit(workspaceSettingsLimit), func(c *gin.Context) {
 		var in struct {
 			workspace.Config
 			ConfigRevision idgen.Long `json:"config_revision"`
