@@ -99,7 +99,8 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	out, err = call("workspace_export", `{"path":"report.csv","description":"export","reason":"test"}`, nil)
 	var exported struct {
 		Attachment struct {
-			ID idgen.ID `json:"id"`
+			ID   idgen.ID `json:"id"`
+			Name string   `json:"name"`
 		} `json:"attachment"`
 	}
 	if err != nil || out.Failed || json.Unmarshal(out.Data, &exported) != nil || exported.Attachment.ID <= 0 {
@@ -124,6 +125,24 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	if f.reviewer.calls.Load() < 3 {
 		t.Fatal("skipped review")
 	}
+	// A zero-width joiner is valid in a workspace path, but not in the
+	// download name. Legacy attachment rows must get the same fallback.
+	out, err = call("workspace_export", `{"path":"👩‍💻.csv","description":"export","reason":"test"}`, nil)
+	if err != nil || out.Failed || json.Unmarshal(out.Data, &exported) != nil || exported.Attachment.ID == file {
+		t.Fatalf("emoji export %v %s", err, out.Data)
+	}
+	<-n.calls
+	emojiFile := exported.Attachment.ID
+	wantName := fmt.Sprintf("workspace-%d.csv", emojiFile)
+	if exported.Attachment.Name != wantName {
+		t.Fatalf("attachment name %q, want %q", exported.Attachment.Name, wantName)
+	}
+	exec("UPDATE ai_workspace_files SET name=$1 WHERE id=$2", "👩‍💻.csv", emojiFile)
+	name, raw, err = f.execution.WorkspaceDownload(ctx, f.actor, f.token, f.conversation, emojiFile)
+	if err != nil || name != wantName || string(raw) != "fixture" {
+		t.Fatalf("legacy download %q: %v", name, err)
+	}
+	exec("DELETE FROM ai_workspace_files WHERE id=$1", emojiFile)
 
 	// The budget includes every retained chat of this user. Seed only size
 	// metadata in this fixture so the test does not allocate a 32 MiB blob.

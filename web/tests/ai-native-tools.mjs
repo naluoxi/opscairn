@@ -113,10 +113,18 @@ try {
   const invalid = [
     { ...exported, name: 'workspace_read_file' }, { ...exported, status: 'failed' },
     { ...exported, result: { attachment: { name: 'a.csv', id: '../other' } } },
+    { ...exported, result: { attachment: { name: '../other.csv', id: '19' } } },
     { ...exported, arguments: { path: 'a.csv', space_path: '/a.csv' } },
     { ...exported, result: {}, arguments: exported.result },
   ]
   assert.deepEqual(turnWorkspaceFiles({ tools: invalid }), [])
+  for (const [name, expected] of [
+    ['报告📋.csv', '报告📋.csv'], ['👩‍💻.csv', 'workspace-19.csv'], ['a\u202ebad.txt', 'workspace-19.txt'],
+    ['\u200d', 'workspace-19'], ['a.\u2028csv', 'workspace-19'],
+  ]) {
+    const history = { ...exported, result: { attachment: { name, id: '19' } } }
+    assert.deepEqual(turnWorkspaceFiles({ tools: [history] }), [{ id: '19', name: expected }])
+  }
   const link = await renderToString(createSSRApp(TurnContent, {
     turn: { tools: [exported], status: 'completed' }, conversationId: '23', executionProgress: {}, resourceNames: {},
   }))

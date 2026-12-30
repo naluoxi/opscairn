@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
+	"strings"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -17,6 +19,18 @@ import (
 
 type workspacePublisher interface {
 	PublishWorkspaceFile(context.Context, *auth.User, string, []byte) error
+}
+
+var unsafeAttachmentName = regexp.MustCompile(`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\/]`)
+var attachmentExtension = regexp.MustCompile(`\.[a-zA-Z0-9]{1,16}$`)
+
+// A valid workspace path can include formatting characters, e.g. the joiner
+// in a composite emoji. Keep the file downloadable without displaying them.
+func workspaceAttachmentName(name string, id idgen.ID) string {
+	if strings.TrimSpace(name) == "" || name == "." || name == ".." || unsafeAttachmentName.MatchString(name) {
+		return fmt.Sprintf("workspace-%d%s", id, attachmentExtension.FindString(name))
+	}
+	return name
 }
 
 func (s *ExecutionService) importData(ctx context.Context, owner executionOwner, r ExecutionRequest) ([]byte, error) {
@@ -82,7 +96,8 @@ func (s *ExecutionService) WorkspaceDownload(ctx context.Context, actor *auth.Us
 		clear(data)
 		return "", nil, err
 	}
-	return name, data, nil
+	// Older chat attachments may still have the original name stored.
+	return workspaceAttachmentName(name, id), data, nil
 }
 
 func (s *ExecutionService) exportData(ctx context.Context, owner executionOwner, r ExecutionRequest, data []byte) (any, bool, error) {
@@ -128,7 +143,8 @@ func (s *ExecutionService) exportData(ctx context.Context, owner executionOwner,
 	if count >= 256 || used+int64(len(data)) > 32<<20 {
 		return nil, false, executionFailure("workspace_attachment_limit", "聊天附件已达限额，请导出到个人空间")
 	}
-	id, name := s.ids.NewID(), path.Base(r.Path)
+	id := s.ids.NewID()
+	name := workspaceAttachmentName(path.Base(r.Path), id)
 	cipher := s.vault.Seal(fmt.Sprintf("ai-workspace-file:%d", id), data)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ai_workspace_files(id,conversation_id,name,size_bytes,encrypted_data) VALUES($1,$2,$3,$4,$5)`, id, owner.conversation, name, len(data), cipher); err != nil {
 		return nil, false, err
