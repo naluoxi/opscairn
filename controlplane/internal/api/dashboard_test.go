@@ -69,13 +69,16 @@ VALUES('visible',$1,60,1,8,16,1,1,16,32,1,$1::timestamptz)
 	if len(shared.Ranking) != 2 || shared.Ranking[0].HostID != 8102 || shared.Points[len(shared.Points)-1].Values["net_uplink_send"] != 111 {
 		t.Fatalf("wrong administrator aggregate: %+v", shared)
 	}
+	if peak := shared.Points[len(shared.Points)-1].Maximum["net_uplink_send"]; peak != 109 {
+		t.Fatalf("expected coincident peak 109, got %v", peak)
+	}
 	restricted := read(readerCookie)
 	if len(restricted.Ranking) != 1 || restricted.Ranking[0].HostID != 8101 ||
 		restricted.Ranking[0].Sent != "64" || restricted.Ranking[0].Received != "116" {
 		t.Fatalf("wrong reader ranking: %+v", restricted.Ranking)
 	}
 	if len(restricted.Points) != 2 || restricted.Points[0].NetworkBytes.Sent != "16" ||
-		restricted.Points[1].NetworkBytes.Sent != "48" || restricted.Points[1].Values["net_uplink_send"] != 12 {
+		restricted.Points[1].NetworkBytes.Sent != "48" || restricted.Points[1].Values["net_uplink_send"] != 12 || restricted.Points[1].Maximum["net_uplink_send"] != 14 {
 		t.Fatalf("wrong reader network series: %+v", restricted.Points)
 	}
 	if _, err := f.db.Exec("DELETE FROM host_grants WHERE user_id=$1 AND host_id=8101", reader.ID); err != nil {

@@ -19,6 +19,9 @@ export function livePoint(
   return {
     at: node.reported_at,
     resolution: 3,
+    bucket_start: node.reported_at,
+    bucket_end: node.reported_at,
+    maximum: { ...values },
     values,
     break_before:
       disconnected || last === undefined || at - last > Math.max(3, previous?.resolution ?? 3) * 1500,
@@ -34,7 +37,8 @@ export function trimMonitorHistory(points: ChartPoint[], end: number, hours: num
     const at = Date.parse(point.at)
     // The display bucket may overlap the window even when its timestamp does not.
     // The cumulative series checks the actual recorded interval separately.
-    return at >= start || (point.network_bytes && at + point.resolution * 1000 > start)
+    const close = point.bucket_end ? Date.parse(point.bucket_end) : at + point.resolution * 1000
+    return at >= start || (point.network_bytes && close > start)
   })
   if (retained.length <= 1200) return retained
   const older: ChartPoint[] = []

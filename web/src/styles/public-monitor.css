@@ -557,6 +557,11 @@
   min-block-size: calc(var(--chart-natural-height) + 49px);
 }
 
+/* Leave room for the six historical rate and traffic rows on narrow cards. */
+:where(.public-monitor) .trend-panel .metric-chart-dual-axis:has(.network-mode) {
+  grid-template-rows: auto minmax(var(--chart-natural-height), 1fr);
+}
+
 :where(.public-monitor) .trend-panel .metric-chart-dual-axis .chart-plot > svg {
   position: absolute;
   inset: 0;

@@ -414,8 +414,22 @@ async function desktop() {
     assert.equal(await page.locator('.info-panel').getByText('29 / 5', { exact: true }).count(), 1)
     await text(page, 'Historical trends').waitFor()
     await assertRegionTheme(page, false)
+    const network = page.locator('.history-content .metric-chart-dual-axis')
+    await network.waitFor()
+    assert.equal(await network.locator('.network-mode').count(), 0)
     await text(page, '6 hours').click()
     assert.equal(await page.getByRole('radio', { name: '6 hours' }).isChecked(), true)
+    const mode = network.locator('.network-mode')
+    await mode.waitFor()
+    const paths = () => network.locator('svg[role="img"] > path').evaluateAll(lines => lines.map(line => line.getAttribute('d')))
+    const mean = await paths()
+    assert.equal(mean.length, 4)
+    await mode.getByText('Peak', { exact: true }).click()
+    const peak = await paths()
+    assert.notDeepEqual(peak.slice(0, 2), mean.slice(0, 2))
+    assert.deepEqual(peak.slice(2), mean.slice(2))
+    await mode.getByText('Average', { exact: true }).click()
+    assert.deepEqual(await paths(), mean)
     const monitoringActions = page.locator('.monitor-demo-actions')
     await monitoringActions.locator('a[href="/workspace/3"]').waitFor()
     const dockerForHost = monitoringActions.locator('a[href="/docker?host=3"]')
@@ -583,12 +597,11 @@ async function desktop() {
       Object.hasOwn(point.values, 'net_uplink_send') === Object.hasOwn(point.values, 'net_uplink_recv'),
     ))
     const traffic = history.storage.points.filter(point => point.network_bytes)
-    assert.equal(traffic[0].network_bytes.sent, '0')
-    assert.equal(traffic[0].network_bytes.received, '0')
+    assert.ok(traffic.some(point => point.maximum.net_uplink_recv > point.values.net_uplink_recv))
     assert.ok(traffic.some(point => Number(point.network_bytes.sent) > 0 && Number(point.network_bytes.received) > 0))
     assert.ok(traffic.every(point =>
       Date.parse(point.network_bytes.interval_start) >= Date.parse(history.storage.start) &&
-      Date.parse(point.network_bytes.interval_start) <= Math.max(Date.parse(point.at), Date.parse(history.storage.start)),
+      Date.parse(point.network_bytes.interval_start) < Date.parse(point.bucket_end),
     ))
     assert.ok(history.storage.points.some(point => !point.network_bytes && !Object.hasOwn(point.values, 'net_uplink_recv')))
     assert.deepEqual(history.staging.points, [])

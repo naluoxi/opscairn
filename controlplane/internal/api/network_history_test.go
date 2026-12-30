@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -310,5 +311,49 @@ WHERE l.agent_id=$1`, agent).Scan(&at, &latestCPU, &memory, &disk, &rate, &sent)
 FROM agent_metric_samples WHERE agent_id=$1`, agent).Scan(&count, &sent, &received)
 	if err != nil || count != 12 || sent != "32" || received != "64" {
 		t.Fatalf("history: got %d samples, %s sent, %s received (%v)", count, sent, received, err)
+	}
+}
+
+func TestNetworkBucketClosingEdges(t *testing.T) {
+	db, inv, _ := publishedFixture(t)
+	end := time.Now().UTC().Truncate(time.Second)
+	if end.Second() < 5 {
+		end = end.Add(-10 * time.Second)
+	}
+	start := end.Add(-720 * time.Hour)
+	width := 72 * time.Minute
+	bin := end.Truncate(width).Add(-width)
+	// A five-minute archive can straddle a 72-minute display boundary.
+	archive := bin.Add(-12 * 24 * time.Hour).Truncate(width)
+	for archive.Truncate(5 * time.Minute).Equal(archive) {
+		archive = archive.Add(width)
+	}
+	from := archive.Truncate(5 * time.Minute)
+	if _, err := db.Exec(`
+ INSERT INTO agent_metric_rollups(agent_id,bucket_at,resolution,cpu_count,net_uplink_send_sum,net_uplink_send_count,net_uplink_send_max,net_sent_bytes,net_received_bytes,net_observation_count,net_interval_start)
+ VALUES ('agent-private',$1,300,2,20,2,17,100,120,2,$1),('agent-private',$2,60,1,1,1,1,30,35,1,$2)`, from, bin.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_metric_samples(id,agent_id,sampled_at,cpu_usage,memory_usage,disk_usage,net_uplink_send,net_sent_bytes,net_received_bytes,net_interval_start)
+ VALUES (901,'agent-private',$1,1,1,1,4,20,25,$1::timestamptz-interval '3 seconds'),
+ (902,'agent-private',$2,1,1,1,8,10,15,$2::timestamptz-interval '3 seconds')`, bin.Add(time.Minute), end.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	points, err := inv.History(t.Context(), 1, start, end)
+	if err != nil || len(points) != 4 {
+		t.Fatalf("history: %+v %v", points, err)
+	}
+	for i, want := range []time.Time{from.Add(5 * time.Minute), bin.Add(-48*time.Hour + time.Minute), bin.Add(width), end} {
+		p := points[i]
+		if !p.BucketEnd.Equal(want) || !p.BucketStart.Before(p.BucketEnd) || p.NetworkBytes == nil {
+			t.Fatalf("bucket %d: %+v want %v", i, p, want)
+		}
+		short, err := inv.History(t.Context(), 1, p.BucketStart, p.BucketEnd)
+		if err != nil || len(short) != 1 || !reflect.DeepEqual(short[0].NetworkBytes, p.NetworkBytes) {
+			t.Fatalf("short window %d: %+v %v", i, short, err)
+		}
+	}
+	if points[0].Maximum["net_uplink_send"] != 17 {
+		t.Fatal("archive lost its maximum")
 	}
 }

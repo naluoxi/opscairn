@@ -33,6 +33,10 @@ Open a host for CPU, memory, disk and network figures and charts covering anythi
 
 **TCP / UDP connection counts** exclude Unix sockets. A dash means the value is unavailable. Older Agents and historical samples keep their original total. Upgrade the Panel before upgrading Agents.
 
+From 6 hours onward, switch between the average and peak upload and download rates in each bucket. The 1-hour chart keeps its original rate view. Hover or tap a point for its time range, rates and recorded totals. The dashed totals stay at bucket ends when you switch. An archive that spans a display boundary stays together, so the point can fall at the end of its last full archive interval.
+
+The Dashboard combines visible hosts in aligned 3-second reporting slots and shows the highest combined rate in each 5-minute bucket. If only rollups remain, their original peak times are unknown and the combined peak is unavailable.
+
 Network charts on host and public node detail pages show upload and download rates on the left and recorded byte totals for the selected window as dashed lines on the right. The Panel can recover the total bytes across a gap when successive reports establish the same host boot and uplink counters. It assigns the difference to the ending sample without reconstructing the intervening speeds. An interval must fit entirely within the window to contribute. Archived sums are excluded if their bucket or any interval in it crosses a window boundary.
 
 ![Host details with system information and resource history](assets/en/host.webp)

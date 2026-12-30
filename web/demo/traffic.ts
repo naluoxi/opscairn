@@ -136,3 +136,30 @@ export function demoNetworkInterval(hostID: string, start: number, end: number) 
   }
   return { duration, sent, received, start: observed[0].start, complete: duration === end - start }
 }
+
+// Sample the same counters as the mean. Aggregate simultaneous observations
+// before taking the peak, including for the multi-host dashboard.
+export function demoNetworkExtrema(ids: string[], start: number, end: number) {
+  const minimum = { net_uplink_send: Infinity, net_uplink_recv: Infinity }
+  const maximum = { net_uplink_send: 0, net_uplink_recv: 0 }
+  let samples = 0
+  for (let at = start; at < end; at += 3000) {
+    let send = 0
+    let recv = 0
+    let observed = false
+    for (const id of ids) {
+      const part = demoNetworkInterval(id, at, Math.min(end, at + 3000))
+      if (!part) continue
+      observed = true
+      send += 1000 * part.sent / part.duration
+      recv += 1000 * part.received / part.duration
+    }
+    if (!observed) continue
+    samples++
+    minimum.net_uplink_send = Math.min(minimum.net_uplink_send, send)
+    minimum.net_uplink_recv = Math.min(minimum.net_uplink_recv, recv)
+    maximum.net_uplink_send = Math.max(maximum.net_uplink_send, send)
+    maximum.net_uplink_recv = Math.max(maximum.net_uplink_recv, recv)
+  }
+  return { minimum, maximum, samples }
+}

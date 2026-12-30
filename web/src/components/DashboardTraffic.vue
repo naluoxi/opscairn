@@ -7,7 +7,6 @@ import type { Host } from '@/apis/types'
 import { tr } from '@/i18n'
 import { dashboardNetworkTrafficChart } from '@/networkRates'
 import AppIcon from './AppIcon.vue'
-import MetricChart from './MetricChart.vue'
 import NetworkHistoryChart from './NetworkHistoryChart.vue'
 
 const props = defineProps<{
@@ -38,13 +37,12 @@ const status = computed(() => props.failed
 <template>
   <section class="oc-panel dashboard-network" aria-labelledby="dashboard-network-title">
     <NetworkHistoryChart
-      v-if="chart.byteScale"
+      v-if="chart.points.length"
       :chart="chart"
       :rate-series="series"
       :start="start"
       :end="end"
       :wide-plot-height="210"
-      connect-nulls
       match-tooltip-markers
       show-time-ticks
     >
@@ -52,21 +50,6 @@ const status = computed(() => props.failed
         <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
       </template>
     </NetworkHistoryChart>
-    <MetricChart
-      v-else-if="chart.points.length"
-      :points="chart.points"
-      :series="series"
-      :start="start"
-      :end="end"
-      :network-rate-scale="chart.scale"
-      :wide-plot-height="210"
-      match-tooltip-markers
-      show-time-ticks
-    >
-      <template #title>
-        <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>
-      </template>
-    </MetricChart>
     <template v-else>
       <header class="traffic-header">
         <h2 id="dashboard-network-title">{{ tr('monitoring.dashboardView.networkTrend') }}</h2>

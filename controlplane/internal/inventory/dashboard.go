@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"sort"
@@ -32,6 +33,8 @@ type DashboardTrafficRank struct {
 
 type dashboardHostPart struct {
 	bucket, intervalStart        time.Time
+	observations                 [][3]float64 // three-second slot, upload, download
+	archived                     bool
 	sendRateSum, recvRateSum     float64
 	sendRateCount, recvRateCount int64
 	observed, samples            int64
@@ -174,6 +177,11 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 				combined.recvRateSum += bucket.recvRateSum / float64(bucket.recvRateCount)
 				combined.recvRateCount++
 			}
+			for i, rates := range bucket.slots {
+				combined.slots[i][0] += rates[0]
+				combined.slots[i][1] += rates[1]
+			}
+			combined.archived = combined.archived || bucket.archived
 			combined.samples += bucket.samples
 			combined.addBytes(&bucket.dashboardHostPart, start)
 		}
@@ -197,7 +205,10 @@ func (s *Store) DashboardTraffic(ctx context.Context, visible []idgen.ID, now ti
 	return result, session.Err()
 }
 
+// Combine only hosts in the current authorization scope, and only within
+// the same reporting slot. Independent host peaks need not coincide.
 type dashboardBucket struct {
+	slots [dashboardBucketWidth / (3 * time.Second)][2]float64
 	dashboardHostPart
 }
 
@@ -227,6 +238,12 @@ func dashboardHostBuckets(parts []dashboardHostPart, start time.Time) (map[time.
 		bucket.recvRateSum += part.recvRateSum
 		bucket.sendRateCount += part.sendRateCount
 		bucket.recvRateCount += part.recvRateCount
+		for _, observation := range part.observations {
+			slot := &bucket.slots[int(observation[0])]
+			slot[0] = max(slot[0], observation[1])
+			slot[1] = max(slot[1], observation[2])
+		}
+		bucket.archived = bucket.archived || part.archived
 		bucket.samples += part.samples
 		bucket.addBytes(part, start)
 		totals.addBytes(part, start)
@@ -241,6 +258,18 @@ func (b *dashboardBucket) point(at time.Time) HistoryPoint {
 	}
 	if b.recvRateCount > 0 {
 		point.Values["net_uplink_recv"] = b.recvRateSum
+	}
+	// Rollups have lost the timing needed to align multiple hosts.
+	if !b.archived {
+		point.Maximum = make(map[string]float64, 2)
+		for i, key := range []string{"net_uplink_send", "net_uplink_recv"} {
+			if _, ok := point.Values[key]; !ok {
+				continue
+			}
+			for _, rates := range b.slots {
+				point.Maximum[key] = max(point.Maximum[key], rates[i])
+			}
+		}
 	}
 	if !b.intervalStart.IsZero() {
 		point.NetworkBytes = &NetworkBytes{
@@ -271,8 +300,12 @@ func readDashboardHostTraffic(ctx context.Context, db historyReader, ids []int64
 		var part dashboardHostPart
 		var at sql.NullTime
 		var sent, received sql.NullString
+		var observations []byte
 		if err := rows.Scan(&host, &part.bucket, &part.sendRateSum, &part.recvRateSum, &part.sendRateCount, &part.recvRateCount,
-			&sent, &received, &at, &part.observed, &part.samples); err != nil {
+			&sent, &received, &at, &part.observed, &part.samples, &observations, &part.archived); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(observations, &part.observations); err != nil {
 			return nil, err
 		}
 		part.bucket = part.bucket.UTC()
@@ -304,21 +337,23 @@ WITH ` + rawHistorySQL("$5") + `, requested AS (
          m.net_sent_bytes AS sent, m.net_received_bytes AS received, m.net_interval_start AS interval_start,
          CASE WHEN m.net_sent_bytes IS NOT NULL AND m.net_uplink_send IS NOT NULL AND m.net_uplink_recv IS NOT NULL
                    AND m.sampled_at - m.net_interval_start <= interval '6 seconds' THEN 1 ELSE 0 END::bigint AS observed,
-         1 AS samples
+         1 AS samples, m.net_uplink_send AS upload, m.net_uplink_recv AS download, false AS archived
   FROM requested r JOIN agents a ON a.host_id=r.host_id
   JOIN raw_samples m ON m.agent_id=a.id AND m.sampled_at>=r.from_at AND m.sampled_at>=$6 AND m.sampled_at<$3
   UNION ALL
   SELECT r.host_id, m.bucket_at, m.net_uplink_send_sum, m.net_uplink_recv_sum,
          coalesce(m.net_uplink_send_count,0), coalesce(m.net_uplink_recv_count,0),
          m.net_sent_bytes, m.net_received_bytes, m.net_interval_start,
-         coalesce(m.net_observation_count,0), coalesce(m.cpu_count,0)
+         coalesce(m.net_observation_count,0), coalesce(m.cpu_count,0), NULL, NULL, true
   FROM requested r JOIN agents a ON a.host_id=r.host_id
   JOIN agent_metric_rollups m ON m.agent_id=a.id AND m.bucket_at>=r.from_at AND m.bucket_at>=$6 AND m.bucket_at<$3
        AND m.bucket_at + m.resolution * interval '1 second'<=$3
 )
 SELECT host_id, date_bin($4::integer * interval '1 second',at,'1970-01-01'::timestamptz) AS bucket,
        coalesce(sum(send_sum),0), coalesce(sum(recv_sum),0), sum(send_count), sum(recv_count),
-       sum(sent)::text, sum(received)::text, min(interval_start), sum(observed)::bigint, sum(samples)
+       sum(sent)::text, sum(received)::text, min(interval_start), sum(observed)::bigint, sum(samples),
+       json_agg(json_build_array(floor(extract(epoch from (at - date_bin($4::integer * interval '1 second',at,'1970-01-01'::timestamptz)))/3),upload,download)),
+       bool_or(archived)
 FROM source
 GROUP BY host_id,bucket,date_bin($4::integer * interval '1 second',interval_start,'1970-01-01'::timestamptz)
 ORDER BY host_id,bucket`

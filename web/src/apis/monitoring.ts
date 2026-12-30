@@ -61,6 +61,9 @@ export interface HostDetails {
 }
 
 export interface ChartPoint {
+  bucket_start?: string
+  bucket_end?: string
+  maximum?: Record<string, number> | null
   at: string
   resolution: number
   break_before?: boolean

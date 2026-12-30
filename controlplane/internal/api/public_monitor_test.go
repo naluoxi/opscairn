@@ -214,7 +214,7 @@ WHERE m.agent_id='agent-private' AND l.agent_id=m.agent_id AND m.sampled_at=l.sa
 		if value, ok := points[1].Values["disk"]; !ok || value != 0 {
 			t.Fatalf("%s: missing real zero", label)
 		}
-		if points[2].Values["disk"] != 25 || points[0].Values["net_uplink_send"] != 2 {
+		if len(points[0].Maximum) != 1 || points[0].Maximum["net_uplink_send"] != 2 || points[2].Values["disk"] != 25 || points[0].Values["net_uplink_send"] != 2 {
 			t.Fatalf("%s: unexpected points %+v", label, points)
 		}
 		if value, ok := points[2].Values["net_uplink_recv"]; !ok || value != 0 {

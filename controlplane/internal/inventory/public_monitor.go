@@ -71,9 +71,12 @@ func (s *Store) publicRead(ctx context.Context) (*sql.Tx, error) {
 }
 
 type PublicTrendPoint struct {
+	Maximum      map[string]float64 `json:"maximum,omitempty"`
 	At           time.Time          `json:"at"`
 	Resolution   int                `json:"resolution"`
 	Values       map[string]float64 `json:"values"`
+	BucketStart  time.Time          `json:"bucket_start,omitzero"`
+	BucketEnd    time.Time          `json:"bucket_end,omitzero"`
 	NetworkBytes *NetworkBytes      `json:"network_bytes,omitempty"`
 }
 
@@ -110,7 +113,13 @@ func (s *Store) PublicHistory(ctx context.Context, key string, start, end time.T
 				values[key] = v
 			}
 		}
-		out = append(out, PublicTrendPoint{At: point.At, Resolution: point.Resolution, Values: values, NetworkBytes: point.NetworkBytes})
+		maximum := make(map[string]float64, 2)
+		for _, key := range []string{"net_uplink_send", "net_uplink_recv"} {
+			if v, ok := point.Maximum[key]; ok {
+				maximum[key] = v
+			}
+		}
+		out = append(out, PublicTrendPoint{At: point.At, BucketStart: point.BucketStart, BucketEnd: point.BucketEnd, Maximum: maximum, Resolution: point.Resolution, Values: values, NetworkBytes: point.NetworkBytes})
 	}
 	return out, nil
 }
