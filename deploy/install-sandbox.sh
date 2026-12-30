@@ -13,7 +13,7 @@ lib=/usr/local/lib/$unit
 system=/etc/systemd/system
 panel='' grpc='' endpoint='' api_key_file='' image=''
 kubeconfig='' namespace='' storage_class='' dir='' previous=''
-workspace_cidrs='' control_cidrs=''
+workspace_cidrs='' control_cidrs='' apt_mirror=''
 # Do not inherit the export flag from a caller's environment variable.
 unset token
 token=${OPSCAIRN_SANDBOX_TOKEN:-}
@@ -64,13 +64,15 @@ activate_connector() {
 usage() {
     cat <<'EOF'
 install-sandbox.sh --panel https://panel.example --grpc panel.example:9091 [--prompt-token | --token TOKEN]
-                   [--dir PACKAGE_DIR] [--install-docker] [--control-cidrs CIDR,...]
+                   [--dir PACKAGE_DIR] [--install-docker] [--apt-mirror BASE_URL] [--control-cidrs CIDR,...]
                    [--endpoint URL --api-key-file FILE --image OCI_REFERENCE
                     [--kubeconfig FILE --namespace NAME --storage-class NAME
                      --workspace-cidrs CIDR,...]]
-install-sandbox.sh --upgrade [--dir PACKAGE_DIR] [--grpc HOST:PORT] [--prompt-token | --token TOKEN]
+install-sandbox.sh --upgrade [--dir PACKAGE_DIR] [--apt-mirror BASE_URL] [--grpc HOST:PORT] [--prompt-token | --token TOKEN]
 
 --prompt-token reads silently from the terminal. For automation, set OPSCAIRN_SANDBOX_TOKEN.
+--apt-mirror sets the managed Workspace build's Debian and Debian Security mirror
+(e.g. https://mirrors.ustc.edu.cn). Upgrades reuse the saved mirror by default.
 --upgrade preserves the installed gRPC address unless --grpc is explicitly supplied.
 
 Set OPSCAIRN_SANDBOX_TOKEN to avoid passing a token on the command line.
@@ -88,7 +90,7 @@ while (( $# )); do
         --install-docker) install_docker=yes ;;
         --upgrade) previous=$etc ;;
         --prompt-token) prompt_token=yes ;;
-        --panel|--grpc|--token|--dir|--endpoint|--api-key-file|--image|--kubeconfig|--namespace|--storage-class|--workspace-cidrs|--control-cidrs)
+        --panel|--grpc|--token|--dir|--endpoint|--api-key-file|--image|--kubeconfig|--namespace|--storage-class|--workspace-cidrs|--control-cidrs|--apt-mirror)
             [[ -n ${2:-} ]] || die "Missing value for $1"
             option=${1#--}
             option=${option//-/_}
@@ -165,7 +167,7 @@ printf '%s  %s\n' "$checksum" "$tmp/package.tar.gz" | sha256sum --check --status
 tar -xzf "$tmp/package.tar.gz" -C "$tmp"
 python3 -I "$tmp/configure.py" "$tmp" "$version" "$panel" "$grpc" "$endpoint" \
     "$api_key_file" "$image" "$namespace" "$storage_class" "$previous" \
-    "$workspace_cidrs" "$control_cidrs"
+    "$workspace_cidrs" "$control_cidrs" "$apt_mirror"
 
 install_engine() {
     if [[ $install_docker != yes ]]; then
@@ -232,7 +234,17 @@ if [[ -f $tmp/server.cred ]]; then
     done
     # Only the release Dockerfile is a build input. Never send config or keys.
     local_image="127.0.0.1:1/opscairn-workspace:$version"
-    docker build --pull=false --tag "$local_image" - < "$tmp/Dockerfile"
+    apt_mirror=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("apt_mirror", ""))' < "$tmp/deployment.json")
+    build_options=()
+    if [[ -n $apt_mirror ]]; then
+        build_options+=(--build-arg "APT_MIRROR=$apt_mirror")
+        if [[ $apt_mirror == https://* ]]; then
+            ca=/etc/ssl/certs/ca-certificates.crt
+            [[ -s $ca ]] || die "HTTPS mirrors require a CA bundle at $ca"
+            build_options+=(--secret "id=apt_ca,src=$ca")
+        fi
+    fi
+    docker build --pull=false --tag "$local_image" "${build_options[@]}" - < "$tmp/Dockerfile"
     docker image inspect "$local_image" >/dev/null || die 'Build must load the image into the local Docker Engine'
 else
     python3 -I "$tmp/configure.py" check "$tmp/config.json"

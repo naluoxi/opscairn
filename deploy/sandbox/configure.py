@@ -100,8 +100,21 @@ def validate_cidrs(runtime, kubernetes, upgrade):
             sys.exit("Expected canonical IPv4 or IPv6 CIDRs with a nonzero prefix and no mapped addresses")
 
 
+def mirror_url(value):
+    if isinstance(value, str) and len(value) <= 1024 and re.fullmatch(
+            r"https?://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?(?:/[a-zA-Z0-9._~-]+)*/?", value):
+        parsed = urlsplit(value)
+        labels = parsed.hostname.split(".")
+        if (len(parsed.hostname) <= 253 and all(1 <= len(label) <= 63 and not label.startswith("-")
+                and not label.endswith("-") for label in labels)
+                and not {".", ".."}.intersection(parsed.path.split("/"))
+                and (":" not in parsed.netloc or 1 <= int(parsed.netloc.split(":")[1]) <= 65535)):
+            return value.rstrip("/")
+    sys.exit("Expected --apt-mirror http(s)://host[:port][/path] without credentials, query or fragment")
+
+
 def configure(directory, version, panel, grpc, endpoint, key_file, image, namespace,
-              storage_class, previous, workspace_cidrs="", control_cidrs=""):
+              storage_class, previous, workspace_cidrs="", control_cidrs="", apt_mirror=""):
     target = Path(directory)
     if grpc or not previous:
         if not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\]):[0-9]{1,5}", grpc) or not 1 <= int(grpc.rsplit(":", 1)[1]) <= 65535:
@@ -143,6 +156,10 @@ def configure(directory, version, panel, grpc, endpoint, key_file, image, namesp
         if control_cidrs:
             settings["runtime"]["control_cidrs"] = control_cidrs.split(",")
 
+    if apt_mirror or "apt_mirror" in deployment:
+        if not deployment["managed"]:
+            sys.exit("--apt-mirror requires the managed Docker image build")
+        deployment["apt_mirror"] = mirror_url(apt_mirror or deployment["apt_mirror"])
     namespace, storage_class = deployment["namespace"], deployment["storage_class"]
     if namespace:
         if not (re.fullmatch(r"[a-z0-9-]+", namespace) and re.fullmatch(r"[a-z0-9.-]+", storage_class)):
