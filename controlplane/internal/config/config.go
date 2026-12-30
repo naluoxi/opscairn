@@ -34,6 +34,7 @@ type Config struct {
 const DefaultShellMaxDuration = 24 * time.Hour
 
 type AIExecution struct {
+	LibraryDir       string        `yaml:"library_dir"`
 	ShellMaxDuration time.Duration `yaml:"shell_max_duration"`
 }
 
@@ -117,7 +118,7 @@ type Database struct {
 // Default 返回内置默认值，先于配置文件生效。
 func Default() Config {
 	return Config{
-		AIExecution:   AIExecution{ShellMaxDuration: DefaultShellMaxDuration},
+		AIExecution:   AIExecution{LibraryDir: "/var/lib/opscairn/ai-library", ShellMaxDuration: DefaultShellMaxDuration},
 		PersonalSpace: PersonalSpace{DataDir: "/var/lib/opscairn/personal-space", DefaultCapacityBytes: 10 << 30, DisconnectGraceSeconds: 60},
 		Server:        Server{Addr: ":8080", NodeID: 1, AccessLogSlowThreshold: time.Second},
 		Agent: Agent{
@@ -232,6 +233,7 @@ func (c *Config) applyEnv(dotEnv map[string]string) error {
 		}
 		c.AIExecution.ShellMaxDuration = duration
 	}
+	setStr("AI_LIBRARY_DIR", func(v string) { c.AIExecution.LibraryDir = v })
 	setStr("WORKSPACE_DATA_DIR", func(v string) { c.Workspace.DataDir = v })
 	setStr("WORKSPACE_JDBC_WORKER_JAR", func(v string) { c.Workspace.JDBCWorkerJar = v })
 	setStr("WORKSPACE_JAVA", func(v string) { c.Workspace.Java = v })
@@ -336,6 +338,13 @@ func (c *Config) validate() error {
 			}
 		}
 		return fmt.Errorf("server.trusted_proxies[%d]: %q must be a proxy IP address or CIDR (wildcards are not allowed)", i, proxy)
+	}
+	c.AIExecution.LibraryDir = filepath.Clean(c.AIExecution.LibraryDir)
+	if c.AIExecution.LibraryDir == string(filepath.Separator) || !filepath.IsAbs(c.AIExecution.LibraryDir) {
+		return fmt.Errorf("ai_execution.library_dir must be absolute")
+	}
+	if rel, err := filepath.Rel(c.PersonalSpace.DataDir, c.AIExecution.LibraryDir); err == nil && filepath.IsLocal(rel) {
+		return fmt.Errorf("ai_execution.library_dir must be outside personal_space.data_dir")
 	}
 	if c.Workspace.DataDir != "" && !filepath.IsAbs(c.Workspace.DataDir) {
 		return fmt.Errorf("workspace.data_dir must be an absolute path")

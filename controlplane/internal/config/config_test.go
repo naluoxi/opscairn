@@ -229,3 +229,13 @@ func TestShellMaxDurationConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryDirectoryIsolation(t *testing.T) {
+	for _, dir := range []string{"relative", "/", "/var/lib/opscairn/personal-space/users/x"} {
+		cfg := Default()
+		cfg.AIExecution.LibraryDir = dir
+		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "library_dir") {
+			t.Fatal(dir, err)
+		}
+	}
+}
