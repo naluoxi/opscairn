@@ -46,86 +46,75 @@ export function networkRateChart<T extends ChartPoint>(points: T[], start: numbe
 export const cumulativeSend = 'net_cumulative_sent'
 export const cumulativeReceive = 'net_cumulative_received'
 
+const directions = [
+  ['net_uplink_send', cumulativeSend],
+  ['net_uplink_recv', cumulativeReceive],
+] as const
+
+export function networkPeakScale(points: ChartPoint[]) {
+  let peak: number | undefined
+  for (const point of points) {
+    for (const [key] of directions) {
+      const value = point.maximum?.[key]
+      if (isNetworkRate(value) && isNetworkRate(point.values[key])) peak = Math.max(peak ?? 0, value)
+    }
+  }
+  return peak === undefined ? undefined : scaleFor(peak)
+}
+
 export function networkTrafficChart<T extends ChartPoint>(points: T[], start: number, end: number, historyStart = start) {
-  const rates = networkRateChart(points, start, end)
   let sent = 0n
   let received = 0n
+  let previous: T | undefined
   let hasBytes = false
-  let previousComplete = false
-  let previousAt: number | undefined
-  const plotted = points.flatMap(point => {
+  const plotted: T[] = []
+  for (const point of points) {
     const at = Date.parse(point.at)
-    if (at > end) return []
+    const close = point.bucket_end ? Date.parse(point.bucket_end) : Math.min(end, at + point.resolution * 1000)
+    if (at > end || close > end || close <= start) continue
     const bytes = point.network_bytes
     const intervalStart = bytes?.interval_start ? Date.parse(bytes.interval_start) : undefined
-    // A display bucket can start before the window even though every included
-    // observation is within it. When the live window has moved, keep the bucket
-    // only if its earliest measured interval still fits.
-    const atBoundary = at < start && at + point.resolution * 1000 > start &&
-      (historyStart === start || (intervalStart !== undefined && intervalStart >= start))
-    if (at < start && !atBoundary) return []
-    if (!bytes || (intervalStart !== undefined && intervalStart < start)) {
-      previousComplete = false
-      return atBoundary ? [] : [point]
+    // A moving public window can expire part of a stored bucket. Never
+    // prorate an indivisible increment or count it before its closing edge.
+    const expired = historyStart < start && (point.bucket_start ? Date.parse(point.bucket_start) : at) < start
+    const measured = bytes && (intervalStart === undefined ? !expired : intervalStart >= start)
+    if (expired && !measured) continue
+    if (measured) {
+      sent += BigInt(bytes.sent)
+      received += BigInt(bytes.received)
+      hasBytes = true
     }
-    hasBytes = true
-    sent += BigInt(bytes.sent)
-    received += BigInt(bytes.received)
-    const gap = point.break_before || !previousComplete || !bytes.complete ||
-      previousAt === undefined || at - previousAt > point.resolution * 1000
-    previousComplete = bytes.complete
-    previousAt = at
-    return [{
+
+    const values: Record<string, number> = expired ? {} : { ...point.values }
+    const gap = !previous || (point.break_before ?? (at - Date.parse(previous.at) > point.resolution * 1000))
+    const breaks: Record<string, boolean> = {}
+    for (const [key, cumulative] of directions) {
+      const rate = isNetworkRate(point.values[key])
+      // Missing byte observations do not interrupt a continuous rate.
+      // Recovery bytes still contribute to all subsequent totals.
+      breaks[key] = breaks[cumulative] = gap || !rate || !isNetworkRate(previous?.values[key])
+      if (measured && rate) values[cumulative] = Number(cumulative === cumulativeSend ? sent : received)
+    }
+    plotted.push({
       ...point,
-      at: atBoundary ? new Date(start).toISOString() : point.at,
-      values: {
-        ...(atBoundary ? {} : point.values),
-        [cumulativeSend]: Number(sent),
-        [cumulativeReceive]: Number(received),
-      },
-      series_break_before: { [cumulativeSend]: gap, [cumulativeReceive]: gap },
-    }]
-  })
+      bucket_start: expired ? new Date(start).toISOString() : point.bucket_start ?? new Date(Math.max(at, start)).toISOString(),
+      bucket_end: point.bucket_end ?? new Date(close).toISOString(),
+      values,
+      series_break_before: breaks,
+    })
+    previous = point
+  }
+  const rates = networkRateChart(plotted, -Infinity, end)
   const scale = scaleFor(Math.max(Number(sent), Number(received)))
   const byteScale = hasBytes ? { unit: scale.unit.slice(0, -2), divisor: scale.divisor } : undefined
   return { points: hasBytes ? plotted : rates.points, scale: rates.scale, byteScale }
 }
 
 export function dashboardNetworkTrafficChart(points: ChartPoint[], start: number, end: number) {
-  const chart = networkTrafficChart(points, start, end)
-  let previous: ChartPoint | undefined
-  let hasRates = false
-  let hasCumulative = false
-  const plotted = chart.points.map(point => {
-    // Dashboard buckets are timestamped at their end. A skipped bucket is a gap.
-    const gap = point.break_before || !previous || Date.parse(point.at) - Date.parse(previous.at) !== point.resolution * 1000
-    const sendRate = isNetworkRate(point.values.net_uplink_send)
-    const receiveRate = isNetworkRate(point.values.net_uplink_recv)
-    const sendBreak = gap || !isNetworkRate(previous?.values.net_uplink_send) || !sendRate
-    const receiveBreak = gap || !isNetworkRate(previous?.values.net_uplink_recv) || !receiveRate
-    previous = point
-
-    // Keep a rate gap visibly empty. Its recorded bytes are already in later totals.
-    const values = { ...point.values }
-    if (!sendRate) delete values[cumulativeSend]
-    if (!receiveRate) delete values[cumulativeReceive]
-    hasRates ||= sendRate || receiveRate
-    hasCumulative ||= values[cumulativeSend] !== undefined || values[cumulativeReceive] !== undefined
-    return {
-      ...point,
-      values,
-      // Only a rate gap breaks the cumulative path. Missing byte values stay absent.
-      series_break_before: {
-        net_uplink_send: sendBreak,
-        net_uplink_recv: receiveBreak,
-        [cumulativeSend]: sendBreak,
-        [cumulativeReceive]: receiveBreak,
-      },
-    }
-  })
-  return {
-    points: hasRates ? plotted : [],
-    scale: chart.scale,
-    byteScale: hasCumulative ? chart.byteScale : undefined,
-  }
+  // Unlike history's date_bin key, a dashboard timestamp already closes the bucket.
+  return networkTrafficChart(points.map(point => ({
+    ...point,
+    bucket_start: new Date(Date.parse(point.at) - point.resolution * 1000).toISOString(),
+    bucket_end: point.at,
+  })), start, end)
 }

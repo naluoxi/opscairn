@@ -6,7 +6,7 @@ try {
   const { livePoint, trimMonitorHistory } = await server.ssrLoadModule('/src/publicMonitorHistory.ts')
   const base = Date.UTC(2026, 0, 1)
   const time = seconds => new Date(base + seconds * 1000).toISOString()
-  const { cumulativeReceive, cumulativeSend, formatNetworkRate, formatNetworkRates, networkRateChart, networkTrafficChart } =
+  const { cumulativeReceive, cumulativeSend, formatNetworkRate, formatNetworkRates, networkRateChart, networkPeakScale, networkTrafficChart } =
     await server.ssrLoadModule('/src/networkRates.ts')
   for (const [value, expected] of [
     [0, '0.00 B/s'], [0.001, '<0.01 B/s'], [1023, '1023.00 B/s'], [1024, '1.00 KiB/s'],
@@ -35,7 +35,7 @@ try {
   assert.deepEqual(networkRateChart([point(0, { net_uplink_recv: NaN }), point(1, {})], base, base + 1000).points, [])
 
   const recorded = (seconds, sent, received, complete = true) => ({
-    ...point(seconds, { net_uplink_send: 2 }),
+    ...point(seconds, { net_uplink_send: 2, net_uplink_recv: 1 }),
     network_bytes: { sent: String(sent), received: String(received), complete },
   })
   const traffic = [recorded(0, 1024, 1), recorded(1, 0, 0), point(2, { net_uplink_send: 0 }),
@@ -45,8 +45,8 @@ try {
   assert.equal(totals.byteScale.unit, 'KiB')
   assert.deepEqual(totals.points.map(sample => sample.values[cumulativeSend]), [1024, 1024, undefined, 2048, 3072, 4096, 5120])
   assert.deepEqual(totals.points.map(sample => sample.values[cumulativeReceive]), [1, 1, undefined, 3, 6, 10, 10])
-  assert.deepEqual(totals.points.map(sample => sample.series_break_before?.[cumulativeSend]), [true, false, undefined, true, true, true, false])
-  assert.equal(totals.points[0].at, new Date(base + 500).toISOString())
+  assert.deepEqual(totals.points.map(sample => sample.series_break_before?.[cumulativeSend]), [true, false, false, false, false, false, false])
+  assert.equal(totals.points[0].bucket_start, new Date(base + 500).toISOString())
   assert.equal(networkTrafficChart(traffic, base + 1500, base + 6000, base + 500).points[0].values[cumulativeSend], undefined,
     'Do not charge a partly expired bucket from a previous public query to a later window')
   assert.equal(networkTrafficChart(history, base, base + 4000).byteScale, undefined, 'Legacy rates do not establish byte totals')
@@ -67,6 +67,20 @@ try {
   const clipped = networkTrafficChart([partial], base + 500, base + 1000, base)
   assert.equal(clipped.points[0].values[cumulativeSend], 8, 'Keep a partly visible display bucket with fully in-window bytes')
 
+  const wide = [
+    { ...recorded(0, 100, 25), resolution: 4320, maximum: { net_uplink_recv: 1024 ** 2 } },
+    { ...recorded(4320, 35, 10), resolution: 4320, bucket_end: time(8800) },
+    { ...recorded(8640, 15, 12), resolution: 4320, bucket_start: time(8800) },
+  ]
+  const long = networkTrafficChart(wide, base + 500, base + 9300000)
+  assert.equal(long.points[0].bucket_start, new Date(base + 500).toISOString())
+  assert.deepEqual(long.points.map(p => p.bucket_end), [time(4320), time(8800), time(9300)])
+  assert.deepEqual(long.points.map(p => p.values[cumulativeSend]), [100, 135, 150])
+  assert.equal(networkPeakScale(long.points).unit, 'MiB/s')
+  assert.equal(long.scale.unit, 'B/s')
+  assert.equal(networkPeakScale(traffic), undefined)
+  assert.equal(networkPeakScale([{ ...traffic[0], maximum: { net_uplink_send: 0 } }]).unit, 'B/s')
+
   const sample = { online: true, reported_at: time(10), cpu: 31, send_rate: 0 }
   const initial = livePoint(sample, undefined, false)
   assert.equal(initial.at, sample.reported_at)
@@ -75,6 +89,9 @@ try {
   assert.equal(livePoint({ ...sample, reported_at: time(9) }, initial, false), undefined)
   assert.equal(livePoint({ ...sample, online: false }, initial, false), undefined)
   assert.equal(livePoint({ ...sample, reported_at: time(13) }, initial, false).break_before, false)
+  const delayed = livePoint({ ...sample, reported_at: time(13.2) }, initial, false)
+  const tail = networkTrafficChart([initial, delayed], base, base + 14000)
+  assert.equal(tail.points[1].series_break_before.net_uplink_send, false, 'Respect live sampling jitter')
   assert.equal(livePoint({ ...sample, reported_at: time(13) }, initial, true).break_before, true)
   assert.equal(livePoint({ ...sample, reported_at: time(16) }, initial, false).break_before, true)
 
@@ -98,7 +115,7 @@ try {
     return networkTrafficChart(retained, nextEnd - 21600000, nextEnd, base)
   }
   const eligible = rolledHistory(1)
-  assert.equal(eligible.points[0].at, time(1))
+  assert.equal(eligible.points[0].bucket_start, time(1))
   assert.equal(eligible.points[0].values.net_uplink_send, undefined)
   assert.equal(eligible.scale.unit, 'B/s')
   assert.deepEqual(eligible.points.map(p => p.values[cumulativeSend]), [100, 110, undefined])

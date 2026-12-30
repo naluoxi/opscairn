@@ -13,6 +13,8 @@ const props = defineProps<{
   unit?: string
   networkRateScale?: NetworkRateScale
   byteScale?: NetworkRateScale
+  peakScale?: NetworkRateScale
+  peakMix?: number
   detail?: boolean
   fixedHeight?: boolean
   showTimeTicks?: boolean
@@ -41,8 +43,9 @@ const plotSpan = computed(() => plotBottom.value - plotTop)
 const timeLabelY = computed(() => plotBottom.value + 27)
 const tooltip = ref<HTMLElement>()
 const tooltipPosition = ref({ left: '0px', top: '0px' })
-const unit = computed(() => props.networkRateScale?.unit ?? props.unit)
-const divisor = computed(() => props.networkRateScale?.divisor ?? props.divisor ?? 1)
+const rateScale = computed(() => (props.peakMix ?? 0) >= 0.5 ? props.peakScale : props.networkRateScale)
+const unit = computed(() => rateScale.value?.unit ?? props.unit)
+const divisor = computed(() => rateScale.value?.divisor ?? props.divisor ?? 1)
 const dashPattern = '6 4'
 const header = ref<HTMLElement>()
 const title = ref<HTMLElement>()
@@ -79,14 +82,49 @@ watchPostEffect((onCleanup) => {
   })
 })
 
-function sampleValue(point: T, key: string) {
+function observedValue(point: T, key: string) {
   const value = point.values[key]
   if (value == null) return undefined
   return props.networkRateScale && !isNetworkRate(value) ? undefined : value
 }
 
+// Interpolate screen heights, not raw byte rates. A change of unit or a
+// very large peak must not consume most of the motion in the first frame.
+function sampleValue(point: T, key: string) {
+  const mean = observedValue(point, key)
+  if (!props.peakScale || key !== 'net_uplink_send' && key !== 'net_uplink_recv') return mean
+  const mix = props.peakMix
+  if (!mix) return mean
+  const peak = point.maximum?.[key]
+  if (!isNetworkRate(peak) || mean === undefined) return undefined
+  if (mix === 1) return peak
+  return ((1 - mix) * mean / meanHigh.value + mix * peak / peakHigh.value) * rateHigh.value
+}
+
+const meanHigh = computed(() => rateBound(false, props.networkRateScale))
+const peakHigh = computed(() => rateBound(true, props.peakScale))
+const rateHigh = computed(() => {
+  const mix = props.peakMix ?? 0
+  return meanHigh.value * (1 - mix) + peakHigh.value * mix
+})
+
+function rateBound(maximum: boolean, scale?: NetworkRateScale) {
+  if (!scale) return 1
+  let high = 0
+  for (const point of props.points) {
+    for (const { key, byteAxis } of props.series) {
+      if (byteAxis) continue
+      const mean = observedValue(point, key)
+      const value = maximum ? point.maximum?.[key] : mean
+      if (mean !== undefined && isNetworkRate(value)) high = Math.max(high, value)
+    }
+  }
+  return (high ? roundedBound(high / scale.divisor) : 0.01) * scale.divisor
+}
+
 const ticks = [0, 0.5, 1]
 const bounds = computed(() => {
+  if (props.peakScale) return { low: 0, high: rateHigh.value / divisor.value }
   if (props.percent) return { low: 0, high: 100 }
   let low = 0
   let peak = 0
@@ -131,14 +169,15 @@ function valueY(value: number, byteAxis?: boolean) {
 const zeroY = computed(() => valueY(0))
 const zeroOffset = computed(() => (zeroY.value - plotTop) / plotSpan.value)
 
+function tickLabel(tick: number, low: number, high: number, scale?: NetworkRateScale) {
+  const value = Number((low + (high - low) * tick).toPrecision(2))
+  if (props.percent) return `${value}%`
+  const label = value > 0 && (high - low) / 2 < 1e-6 ? value.toExponential() : String(value)
+  return scale ? `${label} ${scale.unit}` : label
+}
+
 const tickLabels = computed(() =>
-  ticks.map((tick) => {
-    const { low, high } = bounds.value
-    const value = Number((low + (high - low) * tick).toPrecision(2))
-    if (props.percent) return `${value}%`
-    const label = value > 0 && (high - low) / 2 < 1e-6 ? value.toExponential() : String(value)
-    return props.networkRateScale ? `${label} ${props.networkRateScale.unit}` : label
-  }),
+  ticks.map(tick => tickLabel(tick, bounds.value.low, bounds.value.high, rateScale.value)),
 )
 const axisLabelInset = 5
 const byteLabels = computed(() => props.byteScale
@@ -156,9 +195,9 @@ const timeTicks = computed(() => {
 let observer: ResizeObserver | undefined
 let touchOrigin: { x: number; y: number; pointerId: number } | undefined
 const hoverX = computed(() =>
-  hovering.value ? sampleX(hovering.value.at) : 0,
+  hovering.value ? sampleX(shownSample.value ?? hovering.value) : 0,
 )
-const shownSample = computed(() => props.byteScale && hovering.value
+const shownSample = computed(() => props.networkRateScale && hovering.value
   ? props.points.find(point => point.at === hovering.value?.at) ?? hovering.value
   : hovering.value)
 const markers = computed(() =>
@@ -195,6 +234,39 @@ watchPostEffect(() => {
   }
 })
 
+const tooltipTime = computed(() => {
+  const point = shownSample.value
+  if (!point) return ''
+  if (!props.peakScale || !point.bucket_start || !point.bucket_end || point.bucket_start === point.bucket_end) {
+    return new Date(sampleTime(point)).toLocaleString(locale.value)
+  }
+  const start = new Date(point.bucket_start)
+  const end = new Date(point.bucket_end)
+  const date = new Intl.DateTimeFormat(locale.value, { month: 'numeric', day: 'numeric' })
+  const time = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const lastDay = date.format(start) === date.format(end) ? '' : date.format(end) + ' '
+  return `${date.format(start)} ${time.format(start)} – ${lastDay}${time.format(end)}`
+})
+
+const tooltipRows = computed(() => {
+  const point = shownSample.value
+  if (!point) return []
+  const rows = props.series.map(line => ({
+    ...line, value: formatValue(observedValue(point, line.key), line.byteAxis),
+  }))
+  if (!props.peakScale) return rows
+  const rates = rows.filter(row => !row.byteAxis)
+  const directions = rates.map(row => tr(row.key === 'net_uplink_send' ? 'monitoring.public.upload' : 'monitoring.public.download'))
+  return [
+    ...rates.map((row, i) => ({ ...row, name: tr('monitoring.networkHistory.meanRate', { direction: directions[i] }) })),
+    ...rates.map((row, i) => ({
+      ...row, key: row.key + '-peak', name: tr('monitoring.networkHistory.peakRate', { direction: directions[i] }),
+      value: formatNetworkRate(point.maximum?.[row.key], props.peakScale),
+    })),
+    ...rows.filter(row => row.byteAxis),
+  ]
+})
+
 function formatValue(value: number | undefined, byteAxis?: boolean): string {
   if (byteAxis) return formatNetworkRate(value, props.byteScale)
   if (props.networkRateScale) return formatNetworkRate(value, props.networkRateScale)
@@ -211,8 +283,12 @@ function legendUnit(byteAxis?: boolean) {
 }
 type PlotPoint = { x: number; y: number }
 
-function sampleX(at: string) {
-  return (Date.parse(at) - props.start) / (props.end - props.start) * chartWidth.value
+function sampleTime(point: T) {
+  return Date.parse(props.networkRateScale && point.bucket_end ? point.bucket_end : point.at)
+}
+
+function sampleX(point: T) {
+  return (sampleTime(point) - props.start) / (props.end - props.start) * chartWidth.value
 }
 
 function coordinates({ x, y }: PlotPoint) {
@@ -247,8 +323,9 @@ function smoothSegment(run: PlotPoint[], index: number) {
   return ` C${first} ${second} ${coordinates(right)}`
 }
 
-const paths = computed(() =>
-  props.series.map((series, index) => {
+// Keep the byte paths cached while the rate paths animate.
+const pathSources = computed(() =>
+  props.series.map((series, index) => computed(() => {
     const runs: PlotPoint[][] = []
     let previous: T | undefined
     for (const point of props.points) {
@@ -261,10 +338,10 @@ const paths = computed(() =>
       const value = sampleValue(point, series.key)
       if (value === undefined) {
         // An empty observation can still mark a break before the next drawable sample.
-        if (!props.connectNulls || !continuous) previous = undefined
+        if (!props.connectNulls || !continuous || (props.peakScale && !series.byteAxis)) previous = undefined
         continue
       }
-      const x = sampleX(point.at)
+      const x = sampleX(point)
       const y = valueY(value, series.byteAxis)
       if (!continuous) runs.push([])
       runs[runs.length - 1].push({ x, y })
@@ -289,8 +366,9 @@ const paths = computed(() =>
       }
     }
     return { ...series, path, area, isolated, gradientId: `${chartId}-area-${index}` }
-  }),
+  })),
 )
+const paths = computed(() => pathSources.value.map(source => source.value))
 // Keep live updates and responsive layout changes from replaying a completed reveal.
 const windowDuration = computed(() => props.end - props.start)
 const revealed = ref(false)
@@ -308,12 +386,19 @@ function labelWidth(labels: string[]) {
 const tickPositions = computed(() => {
   const heights: number[] = []
   if (props.detail) {
-    const left = labelWidth(tickLabels.value)
+    const left = props.peakScale ? labelWidth(['1000 KiB/s']) : labelWidth(tickLabels.value)
     const right = chartWidth.value - labelWidth(byteLabels.value)
     for (const point of props.points) {
-      const x = sampleX(point.at)
+      const x = sampleX(point)
       if (x < 0 || x > chartWidth.value || (x > left && (!props.byteScale || x < right))) continue
       for (const line of props.series) {
+        if (props.peakScale && !line.byteAxis) {
+          const mean = observedValue(point, line.key)
+          const peak = point.maximum?.[line.key]
+          if (mean !== undefined) heights.push(plotBottom.value - mean / meanHigh.value * plotSpan.value)
+          if (isNetworkRate(peak)) heights.push(plotBottom.value - peak / peakHigh.value * plotSpan.value)
+          continue
+        }
         const value = sampleValue(point, line.key)
         if (value !== undefined) heights.push(valueY(value, line.byteAxis))
       }
@@ -327,6 +412,50 @@ const tickPositions = computed(() => {
     const clear = offsets.find(dy => heights.every(y => y < grid + dy - 10 || y > grid + dy + 2))
     return grid + (clear ?? offsets[0])
   })
+})
+
+const gridClip = chartId + '-grid'
+const labelClip = chartId + '-labels'
+
+// Roll the two scales through the same viewport. Keep zero anchored and
+// carry a shared tick across just one grid interval if the scale doubles.
+const axisRows = computed(() => {
+  const mix = props.peakMix ?? 0
+  const rows = ticks.map((tick, index) => ({
+    label: tickLabels.value[index],
+    grid: plotBottom.value - tick * plotSpan.value,
+    y: tickPositions.value[index],
+  }))
+  if (!props.peakScale || !props.networkRateScale || !mix || mix === 1 || meanHigh.value === peakHigh.value) return rows
+
+  const ascending = peakHigh.value > meanHigh.value
+  const lower = ascending ? meanHigh.value : peakHigh.value
+  const upper = ascending ? peakHigh.value : meanHigh.value
+  const small = ascending ? props.networkRateScale : props.peakScale
+  const large = ascending ? props.peakScale : props.networkRateScale
+  const progress = ascending ? mix : 1 - mix
+  const shared = upper === lower * 2
+  const distance = plotSpan.value * (shared ? 0.5 : 1)
+  const moving = [rows[0]]
+  for (const index of [1, 2]) {
+    const row = rows[index]
+    const shift = progress * distance
+    const offset = shared && index === 2
+      ? (rows[1].y - rows[1].grid - (row.y - row.grid)) * progress
+      : 0
+    moving.push({
+      label: tickLabel(ticks[index], 0, lower / small.divisor, small),
+      grid: row.grid + shift,
+      y: row.y + shift + offset,
+    })
+    if (shared && index === 1) continue
+    moving.push({
+      label: tickLabel(ticks[index], 0, upper / large.divisor, large),
+      grid: row.grid + shift - distance,
+      y: row.y + shift - distance,
+    })
+  }
+  return moving
 })
 
 function hover(event: PointerEvent) {
@@ -343,8 +472,8 @@ function hover(event: PointerEvent) {
   const nearest = props.points.reduce<T | undefined>(
     (best, item) =>
       !best ||
-      Math.abs(new Date(item.at).getTime() - instant) <
-        Math.abs(new Date(best.at).getTime() - instant)
+      Math.abs(sampleTime(item) - instant) <
+        Math.abs(sampleTime(best) - instant)
         ? item
         : best,
     undefined,
@@ -352,7 +481,7 @@ function hover(event: PointerEvent) {
   // Touch targets allow a small pixel radius without selecting across large data gaps.
   const pixelTolerance = event.pointerType !== 'mouse' ? 12 : nearest?.break_before !== undefined ? 6 : 0
   const timeTolerance = (props.end - props.start) / chartWidth.value * pixelTolerance
-  if (!nearest || Math.abs(new Date(nearest.at).getTime() - instant) > Math.max(nearest.resolution * 2000, timeTolerance)) {
+  if (!nearest || Math.abs(sampleTime(nearest) - instant) > Math.max(nearest.resolution * 2000, timeTolerance)) {
     hovering.value = undefined
     return
   }
@@ -412,7 +541,10 @@ onBeforeUnmount(() => {
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
             </svg>
             <i v-else aria-hidden="true" :style="{ background: line.color }" />
-            <span>{{ line.name }}{{ legendUnit(line.byteAxis) }}</span>
+            <span v-if="peakScale && !line.byteAxis" class="rate-label">
+              {{ line.name }} <span>{{ legendUnit() }}</span>
+            </span>
+            <span v-else>{{ line.name }}{{ legendUnit(line.byteAxis) }}</span>
           </span>
         </div>
       </div>
@@ -456,13 +588,21 @@ onBeforeUnmount(() => {
             <stop :offset="zeroOffset" :stop-color="line.color" stop-opacity="0" />
             <stop v-if="zeroOffset < 1" offset="1" :stop-color="line.color" stop-opacity="0.20" />
           </linearGradient>
+          <clipPath :id="gridClip">
+            <rect :y="plotTop - 0.5" :width="chartWidth" :height="plotSpan + 1" />
+          </clipPath>
+          <clipPath :id="labelClip">
+            <rect :y="plotTop" :width="chartWidth" :height="tickPositions[0] - plotTop - 13" />
+          </clipPath>
         </defs>
-        <g v-for="tick in ticks" :key="tick">
+        <g :clip-path="peakScale ? `url(#${gridClip})` : undefined">
           <line
+            v-for="(row, index) in axisRows"
+            :key="index"
             x1="0"
             :x2="chartWidth"
-            :y1="plotBottom - tick * plotSpan"
-            :y2="plotBottom - tick * plotSpan"
+            :y1="row.grid"
+            :y2="row.grid"
             stroke="var(--oc-border)"
             stroke-dasharray="4 4"
           />
@@ -498,14 +638,20 @@ onBeforeUnmount(() => {
           />
         </g>
         <g class="chart-overlay-axis" pointer-events="none">
-          <g v-for="(y, index) in tickPositions" :key="index" :transform="`translate(0,${y})`">
-            <text :x="axisLabelInset">
-              {{ tickLabels[index] }}
-            </text>
-            <text v-if="byteScale" :x="chartWidth - axisLabelInset" text-anchor="end" class="chart-byte-tick">
-              {{ byteLabels[index] }}
+          <text :x="axisLabelInset" :y="axisRows[0].y">{{ axisRows[0].label }}</text>
+          <g :clip-path="peakScale ? `url(#${labelClip})` : undefined">
+            <text v-for="(row, index) in axisRows.slice(1)" :key="index" :x="axisLabelInset" :y="row.y">
+              {{ row.label }}
             </text>
           </g>
+          <text
+            v-for="(label, index) in byteLabels"
+            :key="index"
+            :x="chartWidth - axisLabelInset"
+            :y="tickPositions[index]"
+            text-anchor="end"
+            class="chart-byte-tick"
+          >{{ label }}</text>
         </g>
         <g v-if="hovering">
           <line
@@ -550,8 +696,8 @@ onBeforeUnmount(() => {
         role="tooltip"
         :style="tooltipPosition"
       >
-        <div class="tooltip-time">{{ new Date(hovering.at).toLocaleString(locale) }}</div>
-        <div v-for="line in series" :key="line.key" class="tooltip-row">
+        <div class="tooltip-time">{{ tooltipTime }}</div>
+        <div v-for="line in tooltipRows" :key="line.key" class="tooltip-row">
           <span class="tooltip-marker" :class="{ 'tooltip-marker-wide': matchTooltipMarkers }" aria-hidden="true">
             <svg v-if="matchTooltipMarkers && line.dashed" viewBox="0 0 16 8">
               <path d="M0,4 H16" :stroke="line.color" stroke-width="2" :stroke-dasharray="dashPattern" />
@@ -559,7 +705,7 @@ onBeforeUnmount(() => {
             <i v-else :style="{ background: line.color }" />
           </span>
           <span>{{ line.name }}</span>
-          <strong>{{ formatValue(sampleValue(shownSample!, line.key), line.byteAxis) }}</strong>
+          <strong>{{ line.value }}</strong>
         </div>
       </div>
     </div>
@@ -634,6 +780,12 @@ onBeforeUnmount(() => {
   align-items: baseline;
   column-gap: 4px;
   max-width: 100%;
+}
+
+/* Switching between B/s and larger units must not wrap the header. */
+.rate-label > span {
+  display: inline-block;
+  min-width: 5ch;
 }
 
 .chart-legend-item > :is(i, svg) {
@@ -754,6 +906,7 @@ svg text {
   margin-left: auto;
   padding-left: 16px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 @media (max-width: 600px) {
