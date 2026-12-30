@@ -51,7 +51,8 @@ def go_notices(product, targets):
     for goos, goarch, goarm in targets:
         env = dict(os.environ, CGO_ENABLED="0", GOOS=goos, GOARCH=goarch, GOARM=goarm)
         packages = subprocess.check_output(
-            ["go", "list", "-mod=readonly", "-deps", "-f", PACKAGE_FORMAT, f"./{package}"],
+            ["go", "list", "-mod=readonly", "-deps", "-f", PACKAGE_FORMAT, f"./{package}",
+             *(["./sandbox/cmd/egress"] if product == "sandbox" else [])],
             text=True, env=env,
         )
         package_records.update(packages.splitlines())

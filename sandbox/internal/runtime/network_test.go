@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"net/netip"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 	"github.com/naluoxi/opscairn/proto/workspace"
@@ -89,5 +91,89 @@ func TestPolicyChangePreventsExecution(t *testing.T) {
 	res, err := m.Execute(t.Context(), r, nil)
 	if err != nil || res.Code != "workspace_network_policy" || f.commands != commands {
 		t.Fatal("executed a task after a policy change")
+	}
+}
+
+func TestNetworkChangeRetiresOnlyIdleRuntime(t *testing.T) {
+	f := newFixture(t)
+	m := f.manager(t.TempDir())
+	r := workspace.Request{WorkspaceID: randomID(), Tool: "workspace_execute_shell", Command: "test"}
+	run := func(want string) {
+		t.Helper()
+		if res, err := m.Execute(t.Context(), r, nil); err != nil || res.Code != want {
+			t.Fatalf("execution returned %s, %v", res.Code, err)
+		}
+	}
+	run("")
+	l := m.state.Workspaces[r.WorkspaceID]
+	volume := l.Volume
+	l.active = 1
+	c := workspace.DefaultConfig()
+	c.MemoryMiB = 256
+	c.Network = &workspace.Network{Mode: "offline", Variables: []workspace.Variable{{Name: "PRESET", Value: "next"}}}
+	if err := m.Configure(c); err != nil {
+		t.Fatal(err)
+	}
+	run("workspace_unavailable")
+	if f.kills != 0 || f.creates != 1 {
+		t.Fatal("interrupted active task")
+	}
+	l.active = 0
+	run("")
+	run("")
+	if f.creates != 2 || f.kills != 1 || l.Volume != volume || f.req.Env["PRESET"] != "next" {
+		t.Fatal("failed to replace container on the retained volume")
+	}
+}
+
+func TestEquivalentNetworkKeepsContainer(t *testing.T) {
+	withNote := func(note string) *workspace.Network {
+		return &workspace.Network{Mode: "open", Rules: []workspace.Rule{
+			{IP: "192.0.2.5", Protocol: "tcp", Ports: "7890", Note: note},
+		}}
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after *workspace.Network
+	}{
+		{"legacy limits edit", nil, &workspace.Network{Mode: "open", Rules: []workspace.Rule{}, Variables: []workspace.Variable{}}},
+		{"note edit", withNote("proxy"), withNote("package proxy")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			m := f.manager(t.TempDir())
+			c := workspace.DefaultConfig()
+			c.MemoryMiB = 256
+			c.Network = tc.before
+			r := workspace.Request{WorkspaceID: randomID(), Tool: "workspace_execute_shell", Command: "test"}
+			run := func() {
+				t.Helper()
+				if res, err := m.Execute(t.Context(), r, nil); err != nil || res.Code != "" {
+					t.Fatalf("execution returned %s, %v", res.Code, err)
+				}
+			}
+			if err := m.Configure(c); err != nil {
+				t.Fatal(err)
+			}
+			run()
+			l := m.state.Workspaces[r.WorkspaceID]
+			if tc.before == nil {
+				c.TotalDiskGiB++
+			}
+			c.Network = tc.after
+			if err := m.Configure(c); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(m.state.Config, c) {
+				t.Fatal("settings not updated")
+			}
+			if err := m.maintain(t.Context(), r.WorkspaceID, l, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			run()
+			if f.kills != 0 || f.creates != 1 {
+				t.Fatal("recreated container for unchanged network")
+			}
+		})
 	}
 }

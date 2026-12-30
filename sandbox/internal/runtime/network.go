@@ -10,12 +10,30 @@ import (
 	"time"
 
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
+	"github.com/naluoxi/opscairn/proto/workspace"
+	"github.com/naluoxi/opscairn/sandbox/internal/egress"
 )
 
 // A workload may contact addresses permitted by the administrator's network.
 // Protect the whole allocation pool, including peers that do not yet exist.
 // Exclude link-local and multicast destinations shared with the node or peers.
 var sharedLinks = []string{"169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "fe80::/10", "ff00::/8"}
+
+// Only compare settings that reach the running container. Legacy nodes
+// omitted the network block, which has the same effect as an empty open policy.
+func sameRuntimeNetwork(a, b *workspace.Network) bool {
+	if a == nil {
+		a = &workspace.Network{Mode: "open"}
+	}
+	if b == nil {
+		b = &workspace.Network{Mode: "open"}
+	}
+	return a.Mode == b.Mode && slices.Equal(a.Variables, b.Variables) &&
+		slices.EqualFunc(a.Rules, b.Rules, func(x, y workspace.Rule) bool {
+			x.Note, y.Note = "", ""
+			return x == y
+		})
+}
 
 func validCIDRs(cidrs []string) bool {
 	for _, raw := range cidrs {
@@ -125,12 +143,12 @@ func matchesPolicy(got, want *osb.NetworkPolicy) bool {
 		len(got.Egress) != len(want.Egress) || len(got.Egress) == 0 {
 		return false
 	}
-	needed := make(map[string]bool, len(want.Egress))
+	needed := make(map[string]string, len(want.Egress))
 	for _, rule := range want.Egress {
-		needed[rule.Target] = true
+		needed[rule.Target] = rule.Action
 	}
 	for _, rule := range got.Egress {
-		if rule.Action != "deny" || len(rule.Ports) != 0 || !needed[rule.Target] {
+		if len(rule.Ports) != 0 || rule.Action == "" || rule.Action != needed[rule.Target] {
 			return false
 		}
 		delete(needed, rule.Target)
@@ -140,6 +158,10 @@ func matchesPolicy(got, want *osb.NetworkPolicy) bool {
 
 func (m *Manager) verifyPolicy(ctx context.Context, b *box) error {
 	want, err := m.networkPolicy(ctx, b.pool)
+	if err != nil {
+		return errPolicy
+	}
+	want, _, err = egress.Compile(egress.Request(want, b.network))
 	if err != nil {
 		return errPolicy
 	}

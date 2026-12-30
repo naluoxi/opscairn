@@ -42,6 +42,7 @@ func (s *Server) enrollSandbox(c *gin.Context) {
 
 func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 	group := settings.Group("/ai-workspace", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
 		if err := s.settings.CheckAdmin(c.Request.Context(), actorFrom(c)); err != nil {
 			settingError(c, err)
 			c.Abort()

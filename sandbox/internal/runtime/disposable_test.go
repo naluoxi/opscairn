@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -23,7 +24,9 @@ import (
 // Run only in a disposable Linux VM. Uses two newly generated workspace IDs,
 // an independent journal, and a TCP fixture owned by this test. Never points
 // the manager at the connector's real state directory.
-func TestDisposableOpenSandbox(t *testing.T) {
+func TestDisposableOpenSandbox(t *testing.T) { disposable(t, false) }
+func TestDisposableNetwork(t *testing.T)     { disposable(t, true) }
+func disposable(t *testing.T, networkOnly bool) {
 	file := os.Getenv("OPSCAIRN_DISPOSABLE_OPEN_SANDBOX")
 	if file == "" {
 		t.Skip("requires a disposable VM and an explicit connector config")
@@ -109,6 +112,10 @@ func TestDisposableOpenSandbox(t *testing.T) {
 	shell := func(id, cmd string) workspace.Result {
 		t.Helper()
 		return call(id, workspace.Request{Tool: "workspace_execute_shell", Command: cmd})
+	}
+	if networkOnly {
+		verifyNetworkModes(t, host, m, c, a, shell)
+		return
 	}
 	// Check the two optional synthetic presets without printing their values
 	// or embedding them in the command visible to execd.
@@ -274,4 +281,98 @@ s.accept()
 		t.Fatal("volume reservation leaked")
 	}
 	t.Log("individual volume deletion passed")
+}
+
+func verifyNetworkModes(t *testing.T, host net.IP, m *Manager, c workspace.Config, id string, shell func(string, string) workspace.Result) {
+	for _, port := range []int{7890, 9091} {
+		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: host, Port: port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		// A synthetic HTTP proxy. Never forward user traffic or requests.
+		server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.String() != "http://probe.invalid/check" {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, "proxy-ok")
+		})}
+		defer server.Close()
+		go server.Serve(ln)
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: host, Port: port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		go func() {
+			var buf [1]byte
+			for {
+				_, peer, err := udp.ReadFromUDP(buf[:])
+				if err != nil {
+					return
+				}
+				udp.WriteToUDP(buf[:], peer)
+			}
+		}()
+	}
+	for _, mode := range []string{"open", "restricted", "offline"} {
+		t.Log(mode)
+		n := &workspace.Network{Mode: mode}
+		if mode != "offline" {
+			n.Rules = []workspace.Rule{{IP: host.String(), Protocol: "tcp", Ports: "7890"}, {IP: host.String(), Protocol: "udp", Ports: "9091"}}
+			n.Variables = []workspace.Variable{
+				{Name: "NET_TEST", Value: "$(HOME) $$ " + mode},
+				{Name: "http_proxy", Value: "http://" + host.String() + ":7890"},
+			}
+		}
+		c.Network = n
+		if err := m.Configure(c); err != nil {
+			t.Fatal(err)
+		}
+		cmd := fmt.Sprintf(`python3 -I - <<'PY'
+import socket,os,pathlib,urllib.request
+host,mode='%s','%s'
+assert os.getenv("NET_TEST")== (None if mode=="offline" else "$(HOME) $$ "+mode)
+p=pathlib.Path('/workspace/net-proof')
+if mode!='offline':
+ assert urllib.request.urlopen("http://probe.invalid/check",timeout=3).read()==b'proxy-ok'
+ print("HTTP proxy OK")
+else: assert 'http_proxy' not in os.environ
+if mode=='open':
+ with socket.create_connection(('pypi.org',443),timeout=10) as s:
+  p.write_text(s.getpeername()[0])
+else:
+ with socket.socket() as s:
+  s.settimeout(2)
+  assert s.connect_ex((p.read_text(),443))!=0
+  print("direct IP blocked")
+for kind in [socket.SOCK_STREAM,socket.SOCK_DGRAM]:
+ for port in (7890,9091):
+  with socket.socket(socket.AF_INET,kind) as s:
+   s.settimeout(1)
+   try:
+    s.connect((host,port))
+    if kind==socket.SOCK_DGRAM:
+     s.send(b'x')
+     assert s.recv(1)==b'x'
+    ok=True
+   except OSError: ok=False
+   print(kind,port,ok,flush=True)
+   assert ok==(mode!='offline' and ((kind==socket.SOCK_STREAM)==(port==7890)))
+if mode=='open':
+ opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+ for site in ['https://pypi.org/','https://deb.debian.org/']:
+  print(site,opener.open(site,timeout=12).status)
+else:
+ try: socket.getaddrinfo('pypi.org',443)
+ except OSError: pass
+ else: raise AssertionError('DNS allowed')
+PY`, host.String(), mode)
+		r := shell(id, cmd)
+		t.Log(string(r.Value))
+		if r.ExitCode != 0 {
+			t.Fatal("network mode check failed")
+		}
+	}
 }

@@ -182,6 +182,48 @@ VALUES(1,'test','responses','http://127.0.0.1:1/v1','test','test',1,'default',''
 	previous := enroll()
 	old := dial(previous)
 	stream := connect(old)
+	// Exercise administrator settings across HTTP, PostgreSQL and the live
+	// authenticated stream. Legacy forms must not erase a configured policy.
+	configure := func(actor string, withNetwork bool, want int) {
+		t.Helper()
+		state, err := node.Status(ctx, f.admin)
+		must(err)
+		c := state.Config
+		if withNetwork {
+			c.Network = &workspace.Network{Mode: "restricted", Rules: []workspace.Rule{{IP: "192.0.2.5", Protocol: "tcp", Ports: "7890"}}, Variables: []workspace.Variable{{Name: "QA_TARGET", Value: "fixture"}}}
+		} else {
+			c.Network = nil
+		}
+		data, err := json.Marshal(struct {
+			workspace.Config
+			Revision idgen.Long `json:"config_revision"`
+		}{c, state.ConfigRevision})
+		must(err)
+		req := httptest.NewRequest(http.MethodPut, base, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: actor})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("save settings got %d, want %d", rec.Code, want)
+		}
+	}
+	configure(member, true, 403)
+	configure(admin, true, 200)
+	msg, err := stream.Recv()
+	must(err)
+	var pushed workspace.Config
+	must(json.Unmarshal(msg.GetConfigureJson(), &pushed))
+	if pushed.Network == nil || pushed.Network.Mode != "restricted" || len(pushed.Network.Rules) != 1 || pushed.Network.Rules[0].Ports != "7890" || len(pushed.Network.Variables) != 1 || pushed.Network.Variables[0].Value != "fixture" {
+		t.Fatal("missing network settings")
+	}
+	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResourcesJson{ResourcesJson: []byte(`{"ready":true}`)}}))
+	for !node.Available() && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	must(ctx.Err())
+	configure(admin, false, 409)
 	id := current()
 	if id == "" || id != previous.Certificates[0].Leaf.Subject.CommonName {
 		t.Fatal("missing Connector identity")

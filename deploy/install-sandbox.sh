@@ -232,6 +232,11 @@ if [[ -f $tmp/server.cred ]]; then
         ref=opensandbox/$component:release-1.3.1
         docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref"
     done
+    mkdir "$tmp/egress"
+    cp "$tmp/opscairn-egress" "$tmp/egress/"
+    cp "$tmp/Dockerfile.egress" "$tmp/egress/Dockerfile"
+    docker build --network=none --pull=false --tag "127.0.0.1:1/opscairn-egress:$version" "$tmp/egress"
+    docker image inspect "127.0.0.1:1/opscairn-egress:$version" >/dev/null
     # Only the release Dockerfile is a build input. Never send config or keys.
     local_image="127.0.0.1:1/opscairn-workspace:$version"
     apt_mirror=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("apt_mirror", ""))' < "$tmp/deployment.json")
