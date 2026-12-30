@@ -21,6 +21,8 @@ type HistoryPoint struct {
 	Minimum      map[string]float64 `json:"minimum"`
 	Maximum      map[string]float64 `json:"maximum"`
 	Samples      map[string]int     `json:"samples"`
+	BucketStart  time.Time          `json:"bucket_start,omitzero"`
+	BucketEnd    time.Time          `json:"bucket_end,omitzero"`
 	NetworkBytes *NetworkBytes      `json:"network_bytes,omitempty"`
 }
 
@@ -105,12 +107,12 @@ func (s *Store) queryHistory(ctx context.Context, db historyReader, host idgen.I
 	defer rows.Close()
 	out := []HistoryPoint{}
 	for rows.Next() {
-		var at time.Time
+		var at, bucketStart, bucketEnd time.Time
 		var data []byte
 		var sent, received sql.NullString
 		var intervalStart sql.NullTime
 		var complete bool
-		if err := rows.Scan(&at, &data, &sent, &received, &intervalStart, &complete); err != nil {
+		if err := rows.Scan(&at, &bucketStart, &bucketEnd, &data, &sent, &received, &intervalStart, &complete); err != nil {
 			return nil, err
 		}
 		stats := map[string]aggregate{}
@@ -118,6 +120,9 @@ func (s *Store) queryHistory(ctx context.Context, db historyReader, host idgen.I
 			return nil, err
 		}
 		point := HistoryPoint{At: at, Resolution: seconds, Values: map[string]float64{}, Minimum: map[string]float64{}, Maximum: map[string]float64{}, Samples: map[string]int{}}
+		// Keep At as the shared UTC bin key. Network totals belong at the
+		// closing edge of the contributing raw or indivisible archive buckets.
+		point.BucketStart, point.BucketEnd = bucketStart, bucketEnd
 		if sent.Valid && received.Valid && intervalStart.Valid {
 			point.NetworkBytes = &NetworkBytes{Sent: sent.String, Received: received.String, Complete: complete, IntervalStart: intervalStart.Time}
 		}

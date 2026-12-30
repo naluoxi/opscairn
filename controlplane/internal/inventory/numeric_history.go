@@ -121,12 +121,14 @@ func buildHistorySQL(public bool) string {
 	}
 	const width = "($4::integer * interval '1 second')"
 	return `WITH ` + rawHistorySQL("$6") + `, buckets AS (
- SELECT date_bin(` + width + `,m.sampled_at,'1970-01-01'::timestamptz) AS bucket,` + aggregateMetrics(metrics, false) + "," + aggregateNetworkBytes(false, true) + `
+ SELECT date_bin(` + width + `,m.sampled_at,'1970-01-01'::timestamptz) AS bucket,
+ null::timestamptz AS first_archive,null::timestamptz AS last_archive,true AS raw,` + aggregateMetrics(metrics, false) + "," + aggregateNetworkBytes(false, true) + `
  FROM raw_samples m JOIN agents a ON a.id=m.agent_id
  WHERE a.host_id=$1 AND m.sampled_at >= $2 AND m.sampled_at < $3 AND ($5='' OR m.agent_id=$5)
  GROUP BY 1
  UNION ALL
- SELECT date_bin(` + width + `,m.bucket_at,'1970-01-01'::timestamptz) AS bucket,` + aggregateMetrics(metrics, true) + "," + aggregateNetworkBytes(true, true) + `
+ SELECT date_bin(` + width + `,m.bucket_at,'1970-01-01'::timestamptz) AS bucket,
+ min(m.bucket_at),max(m.bucket_at + m.resolution * interval '1 second'),false,` + aggregateMetrics(metrics, true) + "," + aggregateNetworkBytes(true, true) + `
  FROM agent_metric_rollups m JOIN agents a ON a.id=m.agent_id
  WHERE a.host_id=$1 AND m.bucket_at >= $2 AND m.bucket_at < $3
    AND ($5='' OR (m.agent_id=$5 AND m.bucket_at + m.resolution * interval '1 second' <= $3))
@@ -139,11 +141,14 @@ func buildHistorySQL(public bool) string {
  SELECT bucket,jsonb_object_agg(metric,jsonb_build_object('sum',total,'count',n,'min',low,'max',high)) AS values
  FROM series GROUP BY bucket
 ), traffic AS (
- SELECT bucket,sum(net_sent_bytes)::text AS sent,sum(net_received_bytes)::text AS received,min(net_interval_start) AS interval_start,
+ SELECT bucket,
+        greatest($2,CASE WHEN bool_or(raw) THEN bucket ELSE min(first_archive) END) AS bucket_start,
+        least($3,CASE WHEN bool_or(raw) THEN greatest(bucket + ` + width + `,max(last_archive)) ELSE max(last_archive) END) AS bucket_end,
+        sum(net_sent_bytes)::text AS sent,sum(net_received_bytes)::text AS received,min(net_interval_start) AS interval_start,
         coalesce(sum(net_observation_count)=sum(cpu_count),false) AS complete
  FROM buckets GROUP BY bucket
 )
-SELECT m.bucket,m.values,t.sent,t.received,t.interval_start,t.complete
+SELECT m.bucket,t.bucket_start,t.bucket_end,m.values,t.sent,t.received,t.interval_start,t.complete
 FROM metrics m JOIN traffic t USING (bucket) ORDER BY m.bucket` + limit
 }
 
