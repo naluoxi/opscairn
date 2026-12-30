@@ -134,6 +134,8 @@ type Control struct {
 	//	*Control_RequestJson
 	//	*Control_Cancel
 	//	*Control_Drained
+	//	*Control_ImportData
+	//	*Control_ExportAck
 	Body          isControl_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -219,6 +221,24 @@ func (x *Control) GetDrained() bool {
 	return false
 }
 
+func (x *Control) GetImportData() []byte {
+	if x != nil {
+		if x, ok := x.Body.(*Control_ImportData); ok {
+			return x.ImportData
+		}
+	}
+	return nil
+}
+
+func (x *Control) GetExportAck() bool {
+	if x != nil {
+		if x, ok := x.Body.(*Control_ExportAck); ok {
+			return x.ExportAck
+		}
+	}
+	return false
+}
+
 type isControl_Body interface {
 	isControl_Body()
 }
@@ -240,6 +260,15 @@ type Control_Drained struct {
 	Drained bool `protobuf:"varint,5,opt,name=drained,proto3,oneof"`
 }
 
+type Control_ImportData struct {
+	// Exactly one bounded reply per import request. Cancellation aborts the file.
+	ImportData []byte `protobuf:"bytes,6,opt,name=import_data,json=importData,proto3,oneof"`
+}
+
+type Control_ExportAck struct {
+	ExportAck bool `protobuf:"varint,7,opt,name=export_ack,json=exportAck,proto3,oneof"`
+}
+
 func (*Control_ConfigureJson) isControl_Body() {}
 
 func (*Control_RequestJson) isControl_Body() {}
@@ -247,6 +276,10 @@ func (*Control_RequestJson) isControl_Body() {}
 func (*Control_Cancel) isControl_Body() {}
 
 func (*Control_Drained) isControl_Body() {}
+
+func (*Control_ImportData) isControl_Body() {}
+
+func (*Control_ExportAck) isControl_Body() {}
 
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -258,6 +291,8 @@ type Event struct {
 	//	*Event_Output
 	//	*Event_ResultJson
 	//	*Event_Drain
+	//	*Event_PullImport
+	//	*Event_ExportChunk
 	Body          isEvent_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -352,6 +387,24 @@ func (x *Event) GetDrain() bool {
 	return false
 }
 
+func (x *Event) GetPullImport() bool {
+	if x != nil {
+		if x, ok := x.Body.(*Event_PullImport); ok {
+			return x.PullImport
+		}
+	}
+	return false
+}
+
+func (x *Event) GetExportChunk() *ExportChunk {
+	if x != nil {
+		if x, ok := x.Body.(*Event_ExportChunk); ok {
+			return x.ExportChunk
+		}
+	}
+	return nil
+}
+
 type isEvent_Body interface {
 	isEvent_Body()
 }
@@ -377,6 +430,14 @@ type Event_Drain struct {
 	Drain bool `protobuf:"varint,6,opt,name=drain,proto3,oneof"`
 }
 
+type Event_PullImport struct {
+	PullImport bool `protobuf:"varint,7,opt,name=pull_import,json=pullImport,proto3,oneof"`
+}
+
+type Event_ExportChunk struct {
+	ExportChunk *ExportChunk `protobuf:"bytes,8,opt,name=export_chunk,json=exportChunk,proto3,oneof"`
+}
+
 func (*Event_Hello) isEvent_Body() {}
 
 func (*Event_ResourcesJson) isEvent_Body() {}
@@ -386,6 +447,62 @@ func (*Event_Output) isEvent_Body() {}
 func (*Event_ResultJson) isEvent_Body() {}
 
 func (*Event_Drain) isEvent_Body() {}
+
+func (*Event_PullImport) isEvent_Body() {}
+
+func (*Event_ExportChunk) isEvent_Body() {}
+
+type ExportChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Size          int64                  `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportChunk) Reset() {
+	*x = ExportChunk{}
+	mi := &file_workspace_v1_workspace_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportChunk) ProtoMessage() {}
+
+func (x *ExportChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_v1_workspace_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportChunk.ProtoReflect.Descriptor instead.
+func (*ExportChunk) Descriptor() ([]byte, []int) {
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ExportChunk) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ExportChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
 
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -397,7 +514,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[4]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -409,7 +526,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[4]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -422,7 +539,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{4}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Hello) GetVersion() string {
@@ -449,7 +566,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[5]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -461,7 +578,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[5]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -474,7 +591,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{5}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Output) GetStream() string {
@@ -501,14 +618,18 @@ const file_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x18RenewCertificateResponse\x12\"\n" +
 	"\rca_bundle_pem\x18\x01 \x01(\tR\vcaBundlePem\x12%\n" +
 	"\x0etrust_revision\x18\x02 \x01(\x03R\rtrustRevision\x12&\n" +
-	"\x0fclient_cert_pem\x18\x03 \x01(\tR\rclientCertPem\"\xa5\x01\n" +
+	"\x0fclient_cert_pem\x18\x03 \x01(\tR\rclientCertPem\"\xe9\x01\n" +
 	"\aControl\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12'\n" +
 	"\x0econfigure_json\x18\x02 \x01(\fH\x00R\rconfigureJson\x12#\n" +
 	"\frequest_json\x18\x03 \x01(\fH\x00R\vrequestJson\x12\x18\n" +
 	"\x06cancel\x18\x04 \x01(\bH\x00R\x06cancel\x12\x1a\n" +
-	"\adrained\x18\x05 \x01(\bH\x00R\adrainedB\x06\n" +
-	"\x04body\"\xf2\x01\n" +
+	"\adrained\x18\x05 \x01(\bH\x00R\adrained\x12!\n" +
+	"\vimport_data\x18\x06 \x01(\fH\x00R\n" +
+	"importData\x12\x1f\n" +
+	"\n" +
+	"export_ack\x18\a \x01(\bH\x00R\texportAckB\x06\n" +
+	"\x04body\"\xde\x02\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x124\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1c.opscairn.workspace.v1.HelloH\x00R\x05hello\x12'\n" +
@@ -516,8 +637,14 @@ const file_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x06output\x18\x04 \x01(\v2\x1d.opscairn.workspace.v1.OutputH\x00R\x06output\x12!\n" +
 	"\vresult_json\x18\x05 \x01(\fH\x00R\n" +
 	"resultJson\x12\x16\n" +
-	"\x05drain\x18\x06 \x01(\bH\x00R\x05drainB\x06\n" +
-	"\x04body\"=\n" +
+	"\x05drain\x18\x06 \x01(\bH\x00R\x05drain\x12!\n" +
+	"\vpull_import\x18\a \x01(\bH\x00R\n" +
+	"pullImport\x12G\n" +
+	"\fexport_chunk\x18\b \x01(\v2\".opscairn.workspace.v1.ExportChunkH\x00R\vexportChunkB\x06\n" +
+	"\x04body\"5\n" +
+	"\vExportChunk\x12\x12\n" +
+	"\x04size\x18\x01 \x01(\x03R\x04size\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"=\n" +
 	"\x05Hello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\rR\bprotocol\"4\n" +
@@ -540,27 +667,29 @@ func file_workspace_v1_workspace_proto_rawDescGZIP() []byte {
 	return file_workspace_v1_workspace_proto_rawDescData
 }
 
-var file_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_workspace_v1_workspace_proto_goTypes = []any{
 	(*RenewCertificateRequest)(nil),  // 0: opscairn.workspace.v1.RenewCertificateRequest
 	(*RenewCertificateResponse)(nil), // 1: opscairn.workspace.v1.RenewCertificateResponse
 	(*Control)(nil),                  // 2: opscairn.workspace.v1.Control
 	(*Event)(nil),                    // 3: opscairn.workspace.v1.Event
-	(*Hello)(nil),                    // 4: opscairn.workspace.v1.Hello
-	(*Output)(nil),                   // 5: opscairn.workspace.v1.Output
+	(*ExportChunk)(nil),              // 4: opscairn.workspace.v1.ExportChunk
+	(*Hello)(nil),                    // 5: opscairn.workspace.v1.Hello
+	(*Output)(nil),                   // 6: opscairn.workspace.v1.Output
 }
 var file_workspace_v1_workspace_proto_depIdxs = []int32{
-	4, // 0: opscairn.workspace.v1.Event.hello:type_name -> opscairn.workspace.v1.Hello
-	5, // 1: opscairn.workspace.v1.Event.output:type_name -> opscairn.workspace.v1.Output
-	3, // 2: opscairn.workspace.v1.SandboxChannel.Connect:input_type -> opscairn.workspace.v1.Event
-	0, // 3: opscairn.workspace.v1.SandboxChannel.RenewCertificate:input_type -> opscairn.workspace.v1.RenewCertificateRequest
-	2, // 4: opscairn.workspace.v1.SandboxChannel.Connect:output_type -> opscairn.workspace.v1.Control
-	1, // 5: opscairn.workspace.v1.SandboxChannel.RenewCertificate:output_type -> opscairn.workspace.v1.RenewCertificateResponse
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	5, // 0: opscairn.workspace.v1.Event.hello:type_name -> opscairn.workspace.v1.Hello
+	6, // 1: opscairn.workspace.v1.Event.output:type_name -> opscairn.workspace.v1.Output
+	4, // 2: opscairn.workspace.v1.Event.export_chunk:type_name -> opscairn.workspace.v1.ExportChunk
+	3, // 3: opscairn.workspace.v1.SandboxChannel.Connect:input_type -> opscairn.workspace.v1.Event
+	0, // 4: opscairn.workspace.v1.SandboxChannel.RenewCertificate:input_type -> opscairn.workspace.v1.RenewCertificateRequest
+	2, // 5: opscairn.workspace.v1.SandboxChannel.Connect:output_type -> opscairn.workspace.v1.Control
+	1, // 6: opscairn.workspace.v1.SandboxChannel.RenewCertificate:output_type -> opscairn.workspace.v1.RenewCertificateResponse
+	5, // [5:7] is the sub-list for method output_type
+	3, // [3:5] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_workspace_v1_workspace_proto_init() }
@@ -573,6 +702,8 @@ func file_workspace_v1_workspace_proto_init() {
 		(*Control_RequestJson)(nil),
 		(*Control_Cancel)(nil),
 		(*Control_Drained)(nil),
+		(*Control_ImportData)(nil),
+		(*Control_ExportAck)(nil),
 	}
 	file_workspace_v1_workspace_proto_msgTypes[3].OneofWrappers = []any{
 		(*Event_Hello)(nil),
@@ -580,6 +711,8 @@ func file_workspace_v1_workspace_proto_init() {
 		(*Event_Output)(nil),
 		(*Event_ResultJson)(nil),
 		(*Event_Drain)(nil),
+		(*Event_PullImport)(nil),
+		(*Event_ExportChunk)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -587,7 +720,7 @@ func file_workspace_v1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workspace_v1_workspace_proto_rawDesc), len(file_workspace_v1_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

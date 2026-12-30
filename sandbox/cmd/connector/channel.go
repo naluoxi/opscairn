@@ -85,7 +85,11 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 			}
 		}
 	}()
-	jobs := map[uint64]context.CancelFunc{}
+	type job struct {
+		stop      context.CancelFunc
+		responses chan *pb.Control
+	}
+	jobs := map[uint64]*job{}
 	drained := false
 	finished := make(chan uint64)
 	tick := time.NewTicker(5 * time.Second)
@@ -131,12 +135,21 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 					log.Print("Cannot persist workspace settings, retrying")
 				}
 			case *pb.Control_Cancel:
-				if stop := jobs[msg.Id]; stop != nil {
-					stop()
+				if job := jobs[msg.Id]; job != nil {
+					job.stop()
+				}
+			case *pb.Control_ImportData, *pb.Control_ExportAck:
+				// Drop late blocks for cancelled jobs. Never stall other requests or heartbeats.
+				if job := jobs[msg.Id]; job != nil {
+					select {
+					case job.responses <- msg:
+					default:
+						job.stop()
+					}
 				}
 			case *pb.Control_RequestJson:
 				var req workspace.Request
-				if revision == 0 || jobs[msg.Id] != nil || json.Unmarshal(body.RequestJson, &req) != nil || len(req.Data) > workspace.MaxFileBytes {
+				if revision == 0 || jobs[msg.Id] != nil || json.Unmarshal(body.RequestJson, &req) != nil {
 					return errors.New("invalid workspace request")
 				}
 				if len(jobs) >= 256 {
@@ -144,7 +157,9 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 					continue
 				}
 				run, stop := context.WithCancel(ctx)
-				jobs[msg.Id] = stop
+				responses := make(chan *pb.Control, 1)
+				jobs[msg.Id] = &job{stop, responses}
+				attachTransfer(&req, msg.Id, send, responses)
 				// Register in receive order before the worker can race a later deletion.
 				done := m.Track(req)
 				workers.Add(1)
@@ -152,7 +167,7 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 					defer workers.Done()
 					defer done()
 					defer stop()
-					defer clear(req.Data)
+
 					res, err := m.Execute(run, req, func(output workspace.Output) {
 						send(&pb.Event{Id: id, Body: &pb.Event_Output{Output: &pb.Output{Stream: output.Stream, Text: []byte(output.Text)}}})
 					})
@@ -165,7 +180,7 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 						res = workspace.Result{Code: "workspace_outcome_unknown", ExitCode: -1}
 					}
 					send(resultEvent(id, res))
-					clear(res.Data)
+
 					select {
 					case finished <- id:
 					case <-ctx.Done():
@@ -184,4 +199,38 @@ func resultEvent(id uint64, res workspace.Result) *pb.Event {
 		data = []byte(`{"code":"workspace_outcome_unknown","exit_code":-1}`)
 	}
 	return &pb.Event{Id: id, Body: &pb.Event_ResultJson{ResultJson: data}}
+}
+
+// Each operation has one in-flight block. The channel carries binary bytes
+// directly, never through the command output, audit log, or model context.
+func attachTransfer(req *workspace.Request, id uint64, send func(*pb.Event), responses <-chan *pb.Control) {
+	switch req.Tool {
+	case "workspace_import":
+		req.Import = func(ctx context.Context) ([]byte, error) {
+			send(&pb.Event{Id: id, Body: &pb.Event_PullImport{PullImport: true}})
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case frame := <-responses:
+				data, ok := frame.Body.(*pb.Control_ImportData)
+				if !ok || len(data.ImportData) > workspace.TransferChunk {
+					return nil, errors.New("invalid import block")
+				}
+				return data.ImportData, nil
+			}
+		}
+	case "workspace_export":
+		req.Export = func(ctx context.Context, size int64, data []byte) error {
+			send(&pb.Event{Id: id, Body: &pb.Event_ExportChunk{ExportChunk: &pb.ExportChunk{Size: size, Data: data}}})
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case frame := <-responses:
+				if !frame.GetExportAck() {
+					return errors.New("invalid export acknowledgement")
+				}
+				return nil
+			}
+		}
+	}
 }

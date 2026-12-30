@@ -149,14 +149,6 @@ CREATE TABLE ai_execution_notifications (
     CONSTRAINT ai_execution_notifications_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'pending'::text, 'delivered'::text, 'cancelled'::text])))
 );
 
-CREATE TABLE ai_images (
-    id bigint NOT NULL,
-    turn_id bigint NOT NULL,
-    media_type text NOT NULL,
-    encrypted_data bytea NOT NULL,
-    CONSTRAINT ai_images_media_type_check CHECK ((media_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
-);
-
 CREATE TABLE ai_models (
     id bigint NOT NULL,
     name text NOT NULL,
@@ -1066,9 +1058,6 @@ ALTER TABLE ONLY ai_conversations
 ALTER TABLE ONLY ai_execution_notifications
     ADD CONSTRAINT ai_execution_notifications_pkey PRIMARY KEY (execution_id);
 
-ALTER TABLE ONLY ai_images
-    ADD CONSTRAINT ai_images_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY ai_models
     ADD CONSTRAINT ai_models_pkey PRIMARY KEY (id);
 
@@ -1307,8 +1296,6 @@ CREATE INDEX ai_conversations_owner_archive ON ai_conversations USING btree (use
 
 CREATE INDEX ai_execution_notifications_pending ON ai_execution_notifications USING btree (conversation_id, execution_id) WHERE (status = 'pending'::text);
 
-CREATE INDEX ai_images_turn ON ai_images USING btree (turn_id, id);
-
 CREATE UNIQUE INDEX ai_one_running_turn_per_user ON ai_turns USING btree (user_id) WHERE (status = 'running'::text);
 
 CREATE INDEX ai_tool_calls_turn ON ai_tool_calls USING btree (turn_id, id);
@@ -1477,9 +1464,6 @@ ALTER TABLE ONLY ai_execution_notifications
 
 ALTER TABLE ONLY ai_execution_notifications
     ADD CONSTRAINT ai_execution_notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
-
-ALTER TABLE ONLY ai_images
-    ADD CONSTRAINT ai_images_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES ai_turns(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY ai_personal_access_requests
     ADD CONSTRAINT ai_personal_access_requests_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES ai_tool_calls(id) ON DELETE CASCADE;
@@ -2429,15 +2413,6 @@ CREATE TABLE ai_workspace_volumes (
 );
 CREATE INDEX ai_workspace_cleanup ON ai_workspace_volumes(retry_at) WHERE conversation_id IS NULL;
 
-CREATE TABLE ai_workspace_files (
-    id bigint PRIMARY KEY,
-    conversation_id bigint NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
-    name text NOT NULL,
-    size_bytes integer NOT NULL CHECK (size_bytes BETWEEN 0 AND 2097152),
-    encrypted_data bytea NOT NULL
-);
-CREATE INDEX ai_workspace_files_chat ON ai_workspace_files(conversation_id);
-
 ALTER TABLE execution_sessions
     DROP CONSTRAINT execution_sessions_transport_check,
     DROP CONSTRAINT execution_sessions_resource_kind_check,
@@ -2460,3 +2435,55 @@ ALTER TABLE ai_workspace_node
     ADD COLUMN renewal_previous text,
     ADD COLUMN renewal_ca_id bigint REFERENCES certificate_authorities(id),
     ADD COLUMN renewal_pem text;
+
+CREATE TABLE ai_library_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    max_bytes bigint NOT NULL DEFAULT 1073741824 CHECK (max_bytes BETWEEN 1048576 AND 1073741824),
+    quota_bytes bigint NOT NULL DEFAULT 10737418240 CHECK (quota_bytes BETWEEN 1048576 AND 1099511627776),
+    retention_days integer NOT NULL DEFAULT 0 CHECK (retention_days BETWEEN 0 AND 36500),
+    retention_start timestamptz
+);
+INSERT INTO ai_library_settings DEFAULT VALUES;
+
+CREATE TABLE ai_library_files (
+    id bigint PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    media_type text NOT NULL,
+    source text NOT NULL CHECK (source IN ('upload','delivery')),
+    size_bytes bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 1073741824),
+    origin_host bigint NOT NULL DEFAULT 0,
+    object_name text UNIQUE CHECK (object_name ~ '^[0-9a-f]{32}$'),
+    wrapped_key bytea,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((object_name IS NULL) = (wrapped_key IS NULL))
+);
+CREATE INDEX ai_library_user ON ai_library_files(user_id,created_at DESC,id DESC);
+
+-- A file may be reused by multiple turns and conversations. Keep the
+-- reference after explicit deletion so history can show a placeholder.
+CREATE TABLE ai_library_refs (
+    file_id bigint NOT NULL REFERENCES ai_library_files(id) ON DELETE CASCADE,
+    conversation_id bigint NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+    turn_id bigint REFERENCES ai_turns(id) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('image','attachment','delivery')),
+    position integer NOT NULL DEFAULT 0,
+    UNIQUE (file_id,conversation_id,turn_id,kind)
+);
+CREATE INDEX ai_library_turn ON ai_library_refs(turn_id);
+CREATE INDEX ai_library_conversation ON ai_library_refs(conversation_id);
+
+-- Retain deletion work across crashes, including cascading account deletes.
+CREATE TABLE ai_library_gc (
+    object_name text PRIMARY KEY
+);
+CREATE FUNCTION ai_library_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.object_name IS NOT NULL THEN
+        INSERT INTO ai_library_gc VALUES (OLD.object_name) ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER ai_library_unlink AFTER DELETE OR UPDATE OF object_name ON ai_library_files
+FOR EACH ROW EXECUTE FUNCTION ai_library_enqueue();

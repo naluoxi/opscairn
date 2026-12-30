@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -31,11 +33,17 @@ type workspaceFixture struct {
 
 func (n *workspaceFixture) Available() bool { return n.online }
 func (n *workspaceFixture) Execute(ctx context.Context, user, conversation idgen.ID, req workspace.Request, emit func(workspace.Output)) (workspace.Result, error) {
-	req.Data = append([]byte{}, req.Data...)
+	if req.Import != nil {
+		data, err := req.Import(ctx)
+		if err != nil {
+			return workspace.Result{}, err
+		}
+		req.Content = string(data)
+	}
 	n.calls <- req
 	switch req.Tool {
 	case "workspace_export":
-		return workspace.Result{Data: []byte("fixture")}, nil
+		return workspace.Result{}, req.Export(ctx, 7, []byte("fixture"))
 	case "workspace_execute_shell":
 		emit(workspace.Output{Stream: "stdout", Text: "sample"})
 		emit(workspace.Output{Stream: "stderr", Text: "diagnostic"})
@@ -46,12 +54,31 @@ func (n *workspaceFixture) Execute(ctx context.Context, user, conversation idgen
 	}
 }
 
+type workspaceSpace struct {
+	*observedPersonalCopy
+	saved string
+}
+
+func (s *workspaceSpace) PublishWorkspaceFile(_ context.Context, _ *auth.User, name string, size int64, body io.Reader) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != size || name != "/result.bin" {
+		return errors.New("bad publication")
+	}
+	s.saved = string(data)
+	return nil
+}
+
 func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	f := newApprovalReviewFixture(t)
 	ctx := t.Context()
 	n := &workspaceFixture{calls: make(chan workspace.Request, 10)}
-	f.execution.WithWorkspace(n)
-	f.execution.WithPersonalFileCopy(&observedPersonalCopy{entries: map[string]personalspace.Entry{"/granted": {Version: "v1", Size: 7}}})
+	library := ailibrary.New(f.db, f.ids, f.vault, t.TempDir())
+	f.execution.WithWorkspace(n).WithLibrary(library)
+	space := &workspaceSpace{observedPersonalCopy: &observedPersonalCopy{entries: map[string]personalspace.Entry{"/granted": {Version: "v1", Size: 7}}}}
+	f.execution.WithPersonalFileCopy(space)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := f.db.Exec(q, args...); err != nil {
@@ -78,12 +105,17 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	if _, err := call("workspace_import", imp, nil); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("guessed personal path", err)
 	}
+	for _, sources := range []string{`"library_id":"1","attachment_id":"1"`, `"library_id":"1","space_path":"/granted"`, `"library_id":"0"`} {
+		if _, err := call("workspace_import", `{"path":"sample","description":"import","reason":"test",`+sources+`}`, nil); operation.ExecutionErrorCode(err) != "workspace_invalid_request" {
+			t.Fatalf("invalid source %s: %v", sources, err)
+		}
+	}
 	if len(n.calls) != 0 {
 		t.Fatal("invalid request reached sandbox")
 	}
 	exec("INSERT INTO ai_personal_file_grants(conversation_id,path,version,directory) VALUES($1,'/granted','v1',false)", f.conversation)
 	out, err := call("workspace_import", imp, nil)
-	if err != nil || out.Failed || string((<-n.calls).Data) != "fixture" {
+	if err != nil || out.Failed || (<-n.calls).Content != "fixture" {
 		t.Fatalf("import %v %s", err, out.Data)
 	}
 	edit := `{"path":"sample","description":"replace","reason":"test","old_string":"fixture","new_string":"changed","replace_all":false}`
@@ -109,7 +141,16 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	}
 	<-n.calls
 	file := exported.Attachment.ID
-	name, raw, err := f.execution.WorkspaceDownload(ctx, f.actor, f.token, f.conversation, file)
+	download := func(file idgen.ID) (string, []byte, error) {
+		meta, body, err := f.execution.WorkspaceDownload(ctx, f.actor, f.token, f.conversation, file)
+		if err != nil {
+			return "", nil, err
+		}
+		defer body.Close()
+		data, err := io.ReadAll(body)
+		return meta.Name, data, err
+	}
+	name, raw, err := download(file)
 	if err != nil || name != "report.csv" || string(raw) != "fixture" {
 		t.Fatal("download", err)
 	}
@@ -120,7 +161,7 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 		t.Fatal("cross-user download")
 	}
 	out, err = call("workspace_import", fmt.Sprintf(`{"attachment_id":"%d","path":"copy","description":"restore","reason":"test"}`, file), nil)
-	if err != nil || out.Failed || string((<-n.calls).Data) != "fixture" {
+	if err != nil || out.Failed || (<-n.calls).Content != "fixture" {
 		t.Fatalf("attachment %v %s", err, out.Data)
 	}
 	if f.reviewer.calls.Load() < 3 {
@@ -138,31 +179,37 @@ func TestWorkspaceExecutionAndDelivery(t *testing.T) {
 	if exported.Attachment.Name != wantName {
 		t.Fatalf("attachment name %q, want %q", exported.Attachment.Name, wantName)
 	}
-	exec("UPDATE ai_workspace_files SET name=$1 WHERE id=$2", "👩‍💻.csv", emojiFile)
-	name, raw, err = f.execution.WorkspaceDownload(ctx, f.actor, f.token, f.conversation, emojiFile)
+	name, raw, err = download(emojiFile)
 	if err != nil || name != wantName || string(raw) != "fixture" {
-		t.Fatalf("legacy download %q: %v", name, err)
+		t.Fatal("download", name, err)
 	}
-	exec("DELETE FROM ai_workspace_files WHERE id=$1", emojiFile)
-
-	// The budget includes every retained chat of this user. Seed only size
-	// metadata in this fixture so the test does not allocate a 32 MiB blob.
-	exec(`INSERT INTO ai_workspace_files(id,conversation_id,name,size_bytes,encrypted_data)
-	SELECT i,$1,'fixture',2097152,'fixture' FROM generate_series(1,16) i`, f.conversation)
+	out, err = call("workspace_import", fmt.Sprintf(`{"library_id":"%d","path":"copy","description":"restore","reason":"test"}`, file), nil)
+	if err != nil || out.Failed || (<-n.calls).Content != "fixture" {
+		t.Fatalf("library import %v %s", err, out.Data)
+	}
+	// Lowering the shared quota blocks new exports but preserves existing files.
+	unlinked, err := library.Upload(ctx, f.actor.ID, "unlinked.bin", strings.NewReader(strings.Repeat("x", 1<<20)), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = call("workspace_import", fmt.Sprintf(`{"library_id":"%d","path":"copy","description":"import","reason":"test"}`, unlinked.ID), nil); !errors.Is(err, authz.ErrNotFound) || len(n.calls) > 0 {
+		t.Fatal("unreferenced file admitted", err)
+	}
+	exec("UPDATE ai_library_settings SET quota_bytes=1048576")
 	out, err = call("workspace_export", `{"path":"tiny","description":"export","reason":"test"}`, nil)
 	if err != nil || !out.Failed || !strings.Contains(string(out.Data), "workspace_attachment_limit") {
 		t.Fatalf("aggregate limit %v %s", err, out.Data)
 	}
 	<-n.calls
-	exec("UPDATE ai_workspace_files SET size_bytes=0 WHERE id BETWEEN 1 AND 16")
-	exec(`INSERT INTO ai_workspace_files(id,conversation_id,name,size_bytes,encrypted_data)
-	SELECT i,$1,'fixture',0,'fixture' FROM generate_series(17,255) i`, f.conversation)
-	out, err = call("workspace_export", `{"path":"tiny","description":"export","reason":"test"}`, nil)
-	if err != nil || !out.Failed || !strings.Contains(string(out.Data), "workspace_attachment_limit") {
-		t.Fatalf("file count limit %v %s", err, out.Data)
+	if _, raw, err = download(file); err != nil || string(raw) != "fixture" {
+		t.Fatal("existing file after quota reduction", err)
+	}
+
+	out, err = call("workspace_export", `{"path":"tiny","space_path":"/result.bin","description":"export","reason":"test"}`, nil)
+	if err != nil || out.Failed || space.saved != "fixture" {
+		t.Fatalf("personal export while library over quota %v %s", err, out.Data)
 	}
 	<-n.calls
-
 	if err = f.execution.SetMode(ctx, f.actor, f.token, f.conversation, operation.RequestApproval, false); err != nil {
 		t.Fatal(err)
 	}

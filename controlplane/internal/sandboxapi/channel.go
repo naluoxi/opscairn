@@ -265,7 +265,7 @@ func (s *Service) readyLocked() bool {
 // the work before a tombstone can become eligible for dispatch.
 func (s *Service) Execute(ctx context.Context, user, conversation idgen.ID, req workspace.Request, emit func(workspace.Output)) (workspace.Result, error) {
 	var empty workspace.Result
-	if user <= 0 || conversation <= 0 || req.WorkspaceID != "" || !strings.HasPrefix(req.Tool, "workspace_") || len(req.Data) > workspace.MaxFileBytes {
+	if user <= 0 || conversation <= 0 || req.WorkspaceID != "" || !strings.HasPrefix(req.Tool, "workspace_") || !req.ValidTransfer() {
 		return empty, authz.ErrDenied
 	}
 	node := s.readyNode()
@@ -307,7 +307,12 @@ func (s *Service) call(ctx context.Context, n *connection, req workspace.Request
 		return result, err
 	}
 	id := s.sequence.Add(1)
-	call := &pendingCall{events: make(chan *pb.Event, 128), done: make(chan struct{})}
+	eventBuffer := 128
+	if req.Import != nil || req.Export != nil {
+		// Files use one block in flight, unlike bursty shell output.
+		eventBuffer = 1
+	}
+	call := &pendingCall{events: make(chan *pb.Event, eventBuffer), done: make(chan struct{})}
 	s.mu.Lock()
 	if s.node != n || !s.readyLocked() || ctx.Err() != nil {
 		s.mu.Unlock()
@@ -333,23 +338,82 @@ func (s *Service) call(ctx context.Context, n *connection, req workspace.Request
 		// Release the read lock immediately after enqueue, not on task completion.
 		_ = lock.Rollback()
 	}
+	// A receiver releases a partial file on failure. Do not leave the
+	// Connector waiting for a response if the source or destination fails.
+	cancelCall := func() {
+		select {
+		case n.out <- &pb.Control{Id: id, Body: &pb.Control_Cancel{Cancel: true}}:
+		default:
+			n.close()
+		}
+	}
+	reply := func(frame *pb.Control) error {
+		select {
+		case n.out <- frame:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-n.ctx.Done():
+			return ErrUnknown
+		}
+	}
+	var transferred, size int64
+	var started bool
 	done := ctx.Done()
 	var timeout <-chan time.Time
 	for {
 		select {
 		case <-done:
 			done = nil
-			select {
-			case n.out <- &pb.Control{Id: id, Body: &pb.Control_Cancel{Cancel: true}}:
-			default:
-				n.close()
-			}
+			cancelCall()
 			timeout = time.After(15 * time.Second)
 		case <-timeout:
 			return result, ErrUnknown
 		case <-n.ctx.Done():
 			return result, ErrUnknown
 		case msg := <-call.events:
+			if msg.GetPullImport() {
+				if timeout != nil {
+					continue
+				}
+				if req.Import == nil || started && transferred >= req.Size {
+					cancelCall()
+					return result, ErrUnknown
+				}
+				data, err := req.Import(ctx)
+				if err != nil || int64(len(data)) != min(workspace.TransferChunk, req.Size-transferred) {
+					cancelCall()
+					return workspace.Result{Code: "workspace_file_access", Message: "Could not read the source file"}, nil
+				}
+				started = true
+				transferred += int64(len(data))
+				if err = reply(&pb.Control{Id: id, Body: &pb.Control_ImportData{ImportData: data}}); err != nil {
+					cancelCall()
+					return result, err
+				}
+				continue
+			}
+			if chunk := msg.GetExportChunk(); chunk != nil {
+				if timeout != nil {
+					continue
+				}
+				if req.Export == nil || chunk.Size < 0 || chunk.Size > req.Limit || started && (chunk.Size != size || transferred >= size) || int64(len(chunk.Data)) != min(workspace.TransferChunk, chunk.Size-transferred) {
+					cancelCall()
+					return result, ErrUnknown
+				}
+				started = true
+				size = chunk.Size
+				if err = req.Export(ctx, size, chunk.Data); err != nil {
+					cancelCall()
+					return result, err
+				}
+				transferred += int64(len(chunk.Data))
+				if err = reply(&pb.Control{Id: id, Body: &pb.Control_ExportAck{ExportAck: true}}); err != nil {
+					cancelCall()
+					return result, err
+				}
+				continue
+			}
 			if output := msg.GetOutput(); output != nil {
 				if emit != nil && (output.Stream == "stdout" || output.Stream == "stderr") {
 					emit(workspace.Output{Stream: output.Stream, Text: string(output.Text)})
@@ -357,8 +421,11 @@ func (s *Service) call(ctx context.Context, n *connection, req workspace.Request
 				continue
 			}
 			raw := msg.GetResultJson()
-			if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &result) != nil || len(result.Data) > workspace.MaxFileBytes {
+			if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &result) != nil {
 				return workspace.Result{}, ErrUnknown
+			}
+			if result.Code == "" && (req.Import != nil && (!started || transferred != req.Size) || req.Export != nil && (!started || transferred != size)) {
+				return result, ErrUnknown
 			}
 			return result, nil
 		}

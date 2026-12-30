@@ -32,7 +32,7 @@ func decodeExecution(raw json.RawMessage) (ExecutionRequest, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || request.Registration != nil || request.WorkspaceArguments != nil {
+	if decoder.Decode(&request) != nil || request.AgentID != "" || request.LibraryID != 0 || request.LibraryName != "" || request.LibraryOriginHost != 0 || request.Registration != nil || request.WorkspaceArguments != nil {
 		return request, executionFailure("invalid_execution_arguments", "执行参数无效")
 	}
 	if decoder.Decode(new(any)) != io.EOF {
@@ -168,6 +168,9 @@ func executionRisk(mode Mode, action string, request ExecutionRequest, binding e
 	if IsWorkspaceTool(action) {
 		return workspaceRisk(action, mode, request, binding)
 	}
+	if action == "asset_import_file" && request.LibraryOriginHost != 0 && request.LibraryOriginHost != binding.Resource.ID {
+		return Risk{Approval: true, Mandatory: true, Level: "medium", Code: "cross_asset_copy"}
+	}
 	if action == "personal_copy_file" {
 		if request.PersonalCopy == nil {
 			return Risk{Denied: true, Code: "invalid_copy_proposal"}
@@ -201,6 +204,24 @@ func executionRisk(mode Mode, action string, request ExecutionRequest, binding e
 		return transactionLifecycleRisk(mode, action, binding.TransactionState, nil)
 	}
 	return ordinaryExecutionRisk(mode)
+}
+
+// Bind Panel-only tools to the exact arguments of a live user turn.
+func (s *ExecutionService) verifyInteractiveCall(ctx context.Context, owner executionOwner, tool idgen.ID, action string, raw []byte) error {
+	var encrypted []byte
+	err := s.db.QueryRowContext(ctx, `SELECT tc.encrypted_arguments FROM ai_tool_calls tc JOIN ai_turns t ON t.id=tc.turn_id
+ JOIN ai_conversations c ON c.id=t.conversation_id
+ WHERE tc.id=$1 AND tc.name=$2 AND tc.status='running' AND t.source='user' AND t.status='running'
+ AND c.id=$3 AND c.user_id=$4 AND t.user_id=c.user_id AND NOT c.archived AND c.tool_version=$5`, tool, action, owner.conversation, owner.actor.ID, InlineSessionToolVersion).Scan(&encrypted)
+	if err != nil {
+		return authz.ErrDenied
+	}
+	stored, err := s.vault.Open(fmt.Sprintf("ai-tool-args:%d", tool), encrypted)
+	defer clear(stored)
+	if err != nil || !bytes.Equal(stored, raw) {
+		return ErrExecution
+	}
+	return nil
 }
 
 func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token string, conversation, tool idgen.ID, action string, raw json.RawMessage, emit func(ApprovalView) error) (ExecutionOutcome, error) {
@@ -250,7 +271,13 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	var request ExecutionRequest
 	workspace := IsWorkspaceTool(action)
-	if workspace {
+	assetTransfer := IsAssetTransfer(action)
+	if assetTransfer {
+		request, err = assetTransferRequest(action, raw, mode)
+		if err != nil {
+			return outcome, err
+		}
+	} else if workspace {
 		request, err = workspaceRequest(action, raw, mode)
 		if err != nil {
 			return outcome, err
@@ -314,7 +341,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	}
 	missingReason := strings.TrimSpace(request.Reason) == ""
 	shellReasonOptional := toolVersion == InlineSessionToolVersion && action == "execute_shell" && mode == FullAccess
-	if !workspace && toolVersion >= 5 && action != "personal_copy_file" && action != "get_execution_status" && action != "get_database_session_context" &&
+	if !workspace && !assetTransfer && toolVersion >= 5 && action != "personal_copy_file" && action != "get_execution_status" && action != "get_database_session_context" &&
 		(strings.TrimSpace(request.Description) == "" || missingReason && !shellReasonOptional) {
 		return outcome, executionFailure("execution_intent_required", "请提供操作目的与执行原因")
 	}
@@ -331,8 +358,11 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return outcome, err
 	}
 	var item *managedExecution
-	newSession := workspace || action == "open_execution_session" || action == "query_sql" || action == "personal_copy_file"
-	if workspace {
+	oneShot := workspace || assetTransfer || action == "query_sql" || action == "personal_copy_file"
+	newSession := oneShot || action == "open_execution_session"
+	if assetTransfer {
+		item, err = s.assetTransferSession(ctx, panelOwner(actor, token, conversation), tool, action, raw, &request)
+	} else if workspace {
 		item, err = s.workspaceSession(ctx, panelOwner(actor, token, conversation), tool, action, raw, &request)
 	} else if action == "personal_copy_file" {
 		item, err = s.personalCopySession(ctx, actor, conversation, tool, &request)
@@ -348,7 +378,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	if err != nil {
 		return outcome, err
 	}
-	if workspace || action == "query_sql" || action == "personal_copy_file" {
+	if oneShot {
 		// One-shot operations create a private item outside the session registry.
 		item.op.Lock()
 	}
@@ -551,7 +581,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		return s.completeExecution(actor, view.ID, item, action, data, unknown, dispatchErr)
 	}
 	data, unknown, dispatchErr := s.dispatch(ctx, actor, token, item, action, request, sealed.SQLFacts, mode, view.ID)
-	if newSession && action != "query_sql" && action != "personal_copy_file" && dispatchErr != nil {
+	if newSession && !oneShot && dispatchErr != nil {
 		item.binding.State = "lost"
 	}
 	return s.completeExecution(actor, view.ID, item, action, data, unknown, dispatchErr)
@@ -593,7 +623,7 @@ func (s *ExecutionService) completeExecution(actor *auth.User, operationID idgen
 		status = "failed"
 	}
 	var unknownResult []byte
-	if action == "personal_copy_file" {
+	if action == "personal_copy_file" || IsAssetTransfer(action) {
 		unknownResult = []byte(`{"error":"重新复制前请检查目标文件","code":"outcome_unknown"}`)
 	} else if IsWorkspaceTool(action) {
 		unknownResult = []byte(`{"error":"请先检查工作区和目标文件，勿自动重试","code":"outcome_unknown"}`)
@@ -720,6 +750,10 @@ func (s *ExecutionService) removeSession(item *managedExecution) {
 
 func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token string, item *managedExecution, action string, request ExecutionRequest, sqlFacts *dbworkspace.ExecutionSQLFacts, mode Mode, operationID idgen.ID) (any, bool, error) {
 	b := &item.binding
+	if IsAssetTransfer(action) {
+		b.State = "closed"
+		return s.transferAsset(ctx, panelOwner(actor, token, item.conversation), operationID, *b, request)
+	}
 	if action == "personal_copy_file" {
 		b.State = "closed"
 		target := fileaccess.Target{Host: b.Resource.ID, Agent: b.AgentID, Connection: b.SSH.ID}.BindSSH(b.SSH.Fingerprint)

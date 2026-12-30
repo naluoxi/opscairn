@@ -28,6 +28,9 @@ message Control {
     bool cancel = 4;
     // The Panel has consumed the results of all admitted calls.
     bool drained = 5;
+    // Exactly one bounded reply per import request. Cancellation aborts the file.
+    bytes import_data = 6;
+    bool export_ack = 7;
   }
 }
 message Event {
@@ -39,7 +42,13 @@ message Event {
     bytes result_json = 5;
     // Stop admitting new work before reconnecting with a new certificate.
     bool drain = 6;
+    bool pull_import = 7;
+    ExportChunk export_chunk = 8;
   }
+}
+message ExportChunk {
+  int64 size = 1;
+  bytes data = 2;
 }
 message Hello {
   string version = 1;

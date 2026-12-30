@@ -1,6 +1,7 @@
 package operation_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,14 +11,18 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/enrollment"
+	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
 	agentv1 "github.com/naluoxi/opscairn/proto/agent/v1"
@@ -33,7 +38,7 @@ import (
 // emulates a Connector and returns synthetic results without running a shell.
 func TestWorkspaceSharedListener(t *testing.T) {
 	f := newApprovalReviewFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	must := func(err error) {
 		t.Helper()
@@ -166,6 +171,88 @@ func TestWorkspaceSharedListener(t *testing.T) {
 	}
 	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResultJson{ResultJson: []byte(`{"value":{"entries":[]}}`)}}))
 	must(<-done)
+	// Round-trip real encrypted storage over the shared mTLS channel.
+	// The test peer sends deterministic binary data in bounded frames.
+	f.execution.WithWorkspace(node).WithLibrary(ailibrary.New(f.db, f.ids, f.vault, t.TempDir()))
+	_, err = f.db.Exec("UPDATE ai_conversations SET tool_version=$1 WHERE id=$2", operation.InlineSessionToolVersion, f.conversation)
+	must(err)
+	var output operation.ExecutionOutcome
+	start := func(action, args string) uint64 {
+		tool := f.ids.NewID()
+		_, err := f.db.Exec("INSERT INTO ai_tool_calls(id,turn_id,call_id,name,status,encrypted_arguments) VALUES($1,$2,$3,$4,'running',$5)", tool, f.turn, fmt.Sprint(tool), action, f.vault.Seal(fmt.Sprintf("ai-tool-args:%d", tool), []byte(args)))
+		must(err)
+		go func() {
+			out, e := f.execution.Execute(ctx, f.actor, f.token, f.conversation, tool, action, json.RawMessage(args), nil)
+			output = out
+			done <- e
+		}()
+		request, e := stream.Recv()
+		must(e)
+		var decoded workspace.Request
+		must(json.Unmarshal(request.GetRequestJson(), &decoded))
+		if decoded.Tool != action || decoded.WorkspaceID != dispatched.WorkspaceID {
+			t.Fatal("wrong transfer binding")
+		}
+		return request.Id
+	}
+	complete := func(id uint64) {
+		must(stream.Send(&pb.Event{Id: id, Body: &pb.Event_ResultJson{ResultJson: []byte(`{"value":{}}`)}}))
+		must(<-done)
+		if output.Failed {
+			t.Fatal(string(output.Data))
+		}
+	}
+	size := int64(2*workspace.TransferChunk + 3)
+	if os.Getenv("OPSCAIRN_LARGE_FILE_TEST") == "1" {
+		size = workspace.MaxTransferBytes
+	}
+	chunk := func(offset int64) []byte {
+		return bytes.Repeat([]byte{byte(offset / workspace.TransferChunk)}, int(min(workspace.TransferChunk, size-offset)))
+	}
+	exportID := start("workspace_export", `{"path":"data.bin","description":"export","reason":"test"}`)
+	for offset := int64(0); offset < size; offset += workspace.TransferChunk {
+		must(stream.Send(&pb.Event{Id: exportID, Body: &pb.Event_ExportChunk{ExportChunk: &pb.ExportChunk{Size: size, Data: chunk(offset)}}}))
+		ack, e := stream.Recv()
+		must(e)
+		if ack.Id != exportID || !ack.GetExportAck() {
+			t.Fatal("missing export ack")
+		}
+	}
+	complete(exportID)
+	var delivered struct {
+		ID string `json:"library_id"`
+	}
+	must(json.Unmarshal(output.Data, &delivered))
+	if delivered.ID == "" {
+		t.Fatal("no delivered file ID")
+	}
+	importID := start("workspace_import", fmt.Sprintf(`{"library_id":"%s","path":"copy.bin","description":"import","reason":"test"}`, delivered.ID))
+	for offset := int64(0); offset < size; offset += workspace.TransferChunk {
+		must(stream.Send(&pb.Event{Id: importID, Body: &pb.Event_PullImport{PullImport: true}}))
+		block, e := stream.Recv()
+		must(e)
+		if block.Id != importID || !bytes.Equal(block.GetImportData(), chunk(offset)) {
+			t.Fatalf("round trip mismatch at %d", offset)
+		}
+	}
+	complete(importID)
+	t.Logf("verified %d bytes via encrypted library and mTLS in each direction", size)
+	// Even a complete last block must not be published until the final
+	// result confirms the operation.
+	broken := start("workspace_export", `{"path":"interrupted.bin","description":"export","reason":"test"}`)
+	must(stream.Send(&pb.Event{Id: broken, Body: &pb.Event_ExportChunk{ExportChunk: &pb.ExportChunk{Size: 3, Data: []byte("abc")}}}))
+	ack, e := stream.Recv()
+	must(e)
+	if ack.Id != broken || !ack.GetExportAck() {
+		t.Fatal("missing export acknowledgement")
+	}
+	must(stream.Send(&pb.Event{Id: broken, Body: &pb.Event_ResultJson{ResultJson: []byte(`{"code":"workspace_cancelled","exit_code":-1}`)}}))
+	must(<-done)
+	var count int
+	must(f.db.QueryRow("SELECT count(*) FROM ai_library_files WHERE name='interrupted.bin'").Scan(&count))
+	if !output.Failed || count != 0 {
+		t.Fatal("cancelled export published")
+	}
 	_, err = f.db.Exec("DELETE FROM ai_conversations WHERE id=$1", f.conversation)
 	must(err)
 	var detached bool

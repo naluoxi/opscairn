@@ -1,18 +1,16 @@
 package operation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/fileaccess"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
@@ -50,7 +48,7 @@ var workspaceFields = map[string][]string{
 	"workspace_edit_file":     {"path", "old_string", "new_string", "replace_all"},
 	"workspace_list":          {"path"},
 	"workspace_search":        {"path", "query"},
-	"workspace_import":        {"path", "space_path", "attachment_id"},
+	"workspace_import":        {"path", "space_path", "library_id", "attachment_id"},
 	"workspace_export":        {"path", "space_path"},
 }
 
@@ -106,9 +104,22 @@ func workspaceRequest(action string, raw []byte, mode Mode) (ExecutionRequest, e
 		action == "workspace_search" && (r.Query == "" || len(r.Query) > 4096) {
 		return ExecutionRequest{}, invalid
 	}
-	if action == "workspace_import" && fields["space_path"] == fields["attachment_id"] ||
-		fields["attachment_id"] && r.AttachmentID <= 0 || fields["space_path"] && !fileaccess.ValidPersonalPath(r.SpacePath) {
+	if fields["space_path"] && !fileaccess.ValidPersonalPath(r.SpacePath) {
 		return ExecutionRequest{}, invalid
+	}
+	if action == "workspace_import" {
+		// Accept the former argument name in existing conversations. Both
+		// identifiers resolve through the same library and access checks.
+		if fields["attachment_id"] {
+			if fields["library_id"] {
+				return ExecutionRequest{}, invalid
+			}
+			r.LibraryID, r.AttachmentID = r.AttachmentID, 0
+		}
+		fromLibrary := fields["attachment_id"] || fields["library_id"]
+		if fields["space_path"] == fromLibrary || fromLibrary && r.LibraryID <= 0 {
+			return ExecutionRequest{}, invalid
+		}
 	}
 	return r, nil
 }
@@ -119,21 +130,21 @@ func (s *ExecutionService) workspaceSession(ctx context.Context, owner execution
 	if !s.WorkspaceAvailable() {
 		return nil, executionFailure("workspace_unavailable", sandboxapi.ErrOffline.Error())
 	}
-	var encrypted []byte
-	err := s.db.QueryRowContext(ctx, `SELECT tc.encrypted_arguments FROM ai_tool_calls tc JOIN ai_turns t ON tc.turn_id=t.id
- JOIN ai_conversations c ON c.id=t.conversation_id
- WHERE tc.id=$1 AND tc.name=$2 AND tc.status='running' AND t.source='user' AND t.status='running'
- AND c.id=$3 AND c.user_id=$4 AND t.user_id=c.user_id AND NOT c.archived AND c.tool_version=$5`, tool, action, owner.conversation, owner.actor.ID, InlineSessionToolVersion).Scan(&encrypted)
-	if err != nil {
-		return nil, authz.ErrDenied
+	if err := s.verifyInteractiveCall(ctx, owner, tool, action, raw); err != nil {
+		return nil, err
 	}
-	stored, err := s.vault.Open(fmt.Sprintf("ai-tool-args:%d", tool), encrypted)
-	defer clear(stored)
-	if err != nil || !bytes.Equal(stored, raw) {
-		return nil, ErrExecution
+	if r.LibraryID > 0 {
+		if s.library == nil {
+			return nil, ErrExecution
+		}
+		file, err := s.library.Stat(ctx, owner.actor.ID, owner.conversation, r.LibraryID)
+		if err != nil {
+			return nil, err
+		}
+		r.LibraryName, r.LibraryOriginHost = file.Name, file.OriginHost
 	}
 	if r.SpacePath != "" {
-		if err = s.authorizeCopySpace(ctx, owner.actor); err != nil {
+		if err := s.authorizeCopySpace(ctx, owner.actor); err != nil {
 			return nil, err
 		}
 		if action == "workspace_import" {
@@ -155,7 +166,7 @@ func workspaceRisk(action string, mode Mode, r ExecutionRequest, b executionBind
 		return Risk{}
 	case action == "workspace_execute_shell":
 		return shellExecutionRisk(mode, r, b)
-	case r.PersonalSource != nil && r.PersonalSource.OriginHost > 0:
+	case r.LibraryOriginHost > 0 || r.PersonalSource != nil && r.PersonalSource.OriginHost > 0:
 		return Risk{Approval: true, Mandatory: true, Level: "medium", Code: "cross_asset_copy"}
 	default:
 		return ordinaryExecutionRisk(mode)
@@ -206,16 +217,27 @@ func (s *ExecutionService) workspaceFile(ctx context.Context, owner executionOwn
 	if action == "workspace_edit_file" {
 		req.OldText, req.NewText = *r.OldString, *r.NewString
 	}
-	if action == "workspace_import" {
-		data, err := s.importData(ctx, owner, r)
+	if action == "workspace_import" || action == "workspace_export" {
+		limits, err := s.library.Limits(ctx)
 		if err != nil {
 			return nil, false, err
 		}
-		defer clear(data)
-		req.Data = data
+		if action == "workspace_export" {
+			req.Limit = limits.MaxBytes
+			return s.exportWorkspace(ctx, owner, r, req)
+		}
+		body, size, err := s.importSource(ctx, owner, r)
+		if err != nil {
+			return nil, false, err
+		}
+		defer body.Close()
+		if size < 0 || size > limits.MaxBytes {
+			return nil, false, executionFailure("workspace_file_too_large", "文件超过传输上限")
+		}
+		req.Size = size
+		req.Import = importChunks(body, size)
 	}
 	res, err := s.workspace.Execute(ctx, owner.actor.ID, owner.conversation, req, nil)
-	defer clear(res.Data)
 	if errors.Is(err, sandboxapi.ErrUnknown) || res.Code == "workspace_outcome_unknown" {
 		return nil, true, ErrOutcomeUnknown
 	}
@@ -225,13 +247,60 @@ func (s *ExecutionService) workspaceFile(ctx context.Context, owner executionOwn
 	if res.Code != "" {
 		return map[string]string{"message": res.Message}, false, executionFailure(res.Code, res.Message)
 	}
-	if action == "workspace_export" {
-		if err = s.identity(ctx, owner.actor, owner.token); err != nil {
-			return nil, false, err
-		}
-		return s.exportData(ctx, owner, r, res.Data)
-	}
 	return res.Value, false, nil
+}
+
+// Start the sink only after the Connector reports the actual file size.
+// Only a successful final result releases EOF, which both sinks require
+// before publishing their staged object.
+func (s *ExecutionService) exportWorkspace(ctx context.Context, owner executionOwner, r ExecutionRequest, req workspace.Request) (any, bool, error) {
+	var writer *io.PipeWriter
+	var output any
+	var sinkErr error
+	var unknown bool
+	finished := make(chan struct{})
+	req.Export = func(_ context.Context, size int64, chunk []byte) error {
+		if writer == nil {
+			reader, w := io.Pipe()
+			writer = w
+			go func() {
+				defer close(finished)
+				defer reader.Close()
+				output, unknown, sinkErr = s.exportData(ctx, owner, r, size, reader)
+			}()
+		}
+		_, err := writer.Write(chunk)
+		return err
+	}
+	res, err := s.workspace.Execute(ctx, owner.actor.ID, owner.conversation, req, nil)
+	if writer != nil {
+		var identityErr error
+		if err == nil && res.Code == "" {
+			identityErr = s.identity(ctx, owner.actor, owner.token)
+		}
+		if err != nil || res.Code != "" || identityErr != nil {
+			_ = writer.CloseWithError(io.ErrUnexpectedEOF)
+		} else {
+			_ = writer.Close()
+		}
+		<-finished
+		if identityErr != nil {
+			return nil, false, identityErr
+		}
+		if errors.Is(err, io.ErrClosedPipe) && sinkErr != nil {
+			return nil, unknown, sinkErr
+		}
+	}
+	if err != nil {
+		return nil, false, executionFailure("workspace_unavailable", sandboxapi.ErrOffline.Error())
+	}
+	if res.Code != "" {
+		return map[string]string{"message": res.Message}, false, executionFailure(res.Code, res.Message)
+	}
+	if writer == nil {
+		return nil, false, ErrExecution
+	}
+	return output, unknown, sinkErr
 }
 
 // Preserve line counts and structured entries when a read exceeds the model

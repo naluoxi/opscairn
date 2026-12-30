@@ -35,12 +35,12 @@ func TestEnrollOnlyToTrustedOrigin(t *testing.T) {
 
 func TestResultEventSize(t *testing.T) {
 	for _, n := range []int{workspace.MaxFileBytes, 3 << 20} {
-		ev := resultEvent(17, workspace.Result{Data: make([]byte, n)})
+		ev := resultEvent(17, workspace.Result{Message: strings.Repeat("x", n)})
 		var result workspace.Result
 		if ev.Id != 17 || json.Unmarshal(ev.GetResultJson(), &result) != nil {
 			t.Fatal("missing response")
 		}
-		if n == workspace.MaxFileBytes && len(result.Data) != n || n > workspace.MaxFileBytes && result.Code != "workspace_outcome_unknown" {
+		if n == workspace.MaxFileBytes && len(result.Message) != n || n > workspace.MaxFileBytes && result.Code != "workspace_outcome_unknown" {
 			t.Fatal("wrong result size", n, result.Code)
 		}
 	}

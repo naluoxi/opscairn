@@ -227,12 +227,15 @@ func workspaceWorkflowTool(name string) bool {
 
 func (r *Run) executionDefinitions() []aitools.Definition {
 	definitions := aitools.ExecutionDefinitions(r.toolVersion, r.turn.ExecutionMode)
+	if r.toolVersion == operation.InlineSessionToolVersion && r.turn.Source == "user" {
+		definitions = append(definitions, aitools.AssetTransferDefinitions(r.turn.ExecutionMode)...)
+	}
 	if r.toolVersion == operation.InlineSessionToolVersion && r.turn.Source == "user" && r.service != nil && r.service.execution.WorkspaceAvailable() {
 		tools := aitools.WorkspaceDefinitions(r.turn.ExecutionMode)
 		for i := range tools {
 			if tools[i].Name == "workspace_import" && len(r.turn.Images) > 0 {
 				for j, img := range r.turn.Images {
-					tools[i].Description += fmt.Sprintf(" Image %d attachment_id=%d.", j+1, img.ID)
+					tools[i].Description += fmt.Sprintf(" Image %d library_id=%d.", j+1, img.ID)
 				}
 			}
 		}
@@ -301,7 +304,7 @@ func (r *Run) executeTool(call aitools.Call, emit func(Event) error) (aitools.Ou
 		}
 	} else if aitools.IsRegistrationTool(call.Name) {
 		outcome, toolErr = r.executeRegistration(ctx, call, view, emit)
-	} else if !declared || r.turn.Source != "user" && (aitools.IsPersonalTool(call.Name) || operation.IsWorkspaceTool(call.Name)) {
+	} else if !declared || r.turn.Source != "user" && (aitools.IsPersonalTool(call.Name) || operation.IsWorkspaceTool(call.Name) || operation.IsAssetTransfer(call.Name)) {
 		toolErr = aitools.ErrInvalid
 	} else if aitools.IsMemoryTool(r.toolVersion, call.Name) {
 		outcome, toolErr = r.executeMemoryTool(call, view)
@@ -435,7 +438,7 @@ func addUsage(total *Usage, next Usage) {
 }
 
 func (r *Run) initialOptions() requestOptions {
-	options := requestOptions{images: r.turn.Images, references: r.turn.References, visibleSummary: true, executionMode: r.turn.ExecutionMode}
+	options := requestOptions{images: append(r.turn.Images, r.turn.libraryImages...), references: r.turn.References, visibleSummary: true, executionMode: r.turn.ExecutionMode}
 	if r.toolVersion > 0 {
 		options.definitions = aitools.Definitions()
 	}
@@ -589,12 +592,17 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 				outcomes[index] = aitools.Outcome{Data: json.RawMessage(`{"started":false,"error":{"code":"outside_workspace_scope"}}`), Failed: true}
 				continue
 			}
-			if copyWorkflow && (!copyWorkflowTool(call.Name) || finalResponseOnly) {
+			if finalResponseOnly || copyWorkflow && !copyWorkflowTool(call.Name) {
 				outcomes[index] = aitools.Outcome{Data: json.RawMessage(`{"started":false,"error":{"code":"outside_copy_scope"}}`), Failed: true}
 				continue
 			}
 			if hasExecution || copyWorkflow {
 				outcomes[index], failures[index] = r.executeTool(call, emit)
+				// A delivery ends this turn. Only a successful import may be
+				// followed by further work on the host, such as a deployment.
+				if call.Name == "asset_export_file" || call.Name == "asset_import_file" && outcomes[index].Failed {
+					finalResponseOnly = true
+				}
 				if copyWorkflow && (call.Name == "personal_copy_file" || call.Name == "workspace_import" || call.Name == "personal_request_access" && outcomes[index].Failed) {
 					finalResponseOnly = true
 				}
@@ -626,7 +634,7 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 				return total, err
 			}
 			if outcomes[index].Stop {
-				finalResponseOnly = finalResponseOnly || memoryMutation(next.calls[index].Name) || aitools.IsRegistrationTool(next.calls[index].Name) || operation.IsWorkspaceTool(next.calls[index].Name)
+				finalResponseOnly = finalResponseOnly || memoryMutation(next.calls[index].Name) || aitools.IsRegistrationTool(next.calls[index].Name) || operation.IsWorkspaceTool(next.calls[index].Name) || operation.IsAssetTransfer(next.calls[index].Name)
 				for remaining := index + 1; remaining < len(outcomes); remaining++ {
 					outcomes[remaining] = aitools.Outcome{Data: json.RawMessage(`{"started":false,"error":{"code":"not_started_after_unknown_outcome"}}`), Failed: true}
 				}

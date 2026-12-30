@@ -87,6 +87,15 @@ func (s *Service) checkWebDisclosure(ctx context.Context, argument string, histo
 }
 
 func (r *Run) checkConversationDisclosure(text string) error {
+	// Check the same previews the model received, without reopening stored files.
+	if len(r.turn.libraryContext) > 0 && matchesDisclosureJSON(text, r.turn.libraryContext) {
+		return errWebContext
+	}
+	for i := range r.history {
+		if raw := r.history[i].libraryContext; len(raw) > 0 && matchesDisclosureJSON(text, raw) {
+			return errWebContext
+		}
+	}
 	rows, err := r.service.db.QueryContext(r.ctx, `WITH turns AS (
 		SELECT id,workspace_references FROM ai_turns WHERE conversation_id=$1
 	)
@@ -193,7 +202,7 @@ func visitDisclosureField(key, value string, visit func(string, string) bool) bo
 		return path != "/" && visit(key, path)
 	case "address", "database_name", "password", "token", "secret", "api_key", "private_key":
 		return visit(key, disclosureText(value))
-	case "id", "host_id", "database_id", "connection_id", "memory_id", "session_id", "execution_id", "related_host_ids":
+	case "id", "library_id", "host_id", "database_id", "connection_id", "memory_id", "session_id", "execution_id", "related_host_ids":
 		// Resource IDs are long decimal strings. Avoid matching ordinary numbers.
 		return len(value) >= 12 && visit(key, value)
 	case "name", "hostname", "host_name", "connection_name", "database":

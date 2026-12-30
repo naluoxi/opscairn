@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/agentapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -36,6 +37,14 @@ func aiErrorDetails(err error) (int, string, string) {
 		code = specific
 	}
 	switch {
+	case errors.Is(err, ailibrary.ErrInvalid):
+		return 400, "文件无效", "library_invalid"
+	case errors.Is(err, ailibrary.ErrQuota):
+		return 409, "文件库额度不足", "library_quota"
+	case errors.Is(err, ailibrary.ErrTooLarge):
+		return 413, "文件过大", "library_too_large"
+	case errors.Is(err, ailibrary.ErrUnconfirmed):
+		return 503, "请先核对文件库", "outcome_unknown"
 	case errors.Is(err, agentapi.ErrAgentUpdating):
 		return http.StatusServiceUnavailable, agentapi.ErrAgentUpdating.Error(), "agent_updating"
 	case errors.Is(err, aichat.ErrMessageStale):
@@ -90,11 +99,15 @@ func (s *Server) registerAIRoutes(group *gin.RouterGroup) {
 			return
 		}
 		limit := int64(128 * 1024)
+		if c.Request.Method == "POST" && strings.HasSuffix(c.FullPath(), "/ai/library") {
+			limit = 1 << 30
+		}
 		if c.Request.Method == "POST" && strings.HasSuffix(c.Request.URL.Path, "/messages") {
 			limit = 57 * 1024 * 1024
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	})
+	s.registerLibrary(ai)
 	s.registerAIExecutionRoutes(ai)
 	ai.GET("/conversations/:conversation_id/workspace-files/:file_id", s.downloadWorkspace)
 	s.registerAIInputRoutes(ai)

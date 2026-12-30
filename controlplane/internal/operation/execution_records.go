@@ -57,6 +57,15 @@ func (s *ExecutionService) prepare(ctx context.Context, actor *auth.User, token 
 	if err != nil || version != sealed.PolicyVersion || boundMode != mode {
 		return view, ErrExecution
 	}
+	if IsAssetTransfer(sealed.Action) {
+		var used bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM execution_operations WHERE tool_id=$1)", tool).Scan(&used); err != nil {
+			return view, err
+		}
+		if used {
+			return view, executionFailure("copy_order_used", "这条复制请求已经受理，请查看原结果")
+		}
+	}
 	if sealed.Action == "personal_copy_file" {
 		order, turn, err := s.personalCopyOrder(ctx, tx, actor.ID, conversation, tool)
 		if err != nil {
@@ -202,9 +211,9 @@ func (s *ExecutionService) consume(ctx context.Context, actor *auth.User, token 
 	}
 	defer tx.Rollback()
 	var action string
-	var requiresApproval bool
+	var requiresApproval, mandatory bool
 	var tool idgen.ID
-	if err := tx.QueryRowContext(ctx, "SELECT action,COALESCE(tool_id,0),requires_approval FROM execution_operations WHERE id=$1", operation).Scan(&action, &tool, &requiresApproval); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT action,COALESCE(tool_id,0),requires_approval,mandatory FROM execution_operations WHERE id=$1", operation).Scan(&action, &tool, &requiresApproval, &mandatory); err != nil {
 		return err
 	}
 	_, current, err := executionToolPolicy(ctx, tx, actor.ID, conversation, tool, true)
@@ -224,7 +233,17 @@ func (s *ExecutionService) consume(ctx context.Context, actor *auth.User, token 
 		}
 	}
 	registration := binding.Resource.Kind == "registration"
-	if registration || (action == "personal_copy_file" && requiresApproval) {
+	if IsAssetTransfer(action) {
+		var live bool
+		if err := tx.QueryRowContext(ctx, `SELECT true FROM ai_tool_calls tc JOIN ai_turns t ON t.id=tc.turn_id
+ WHERE tc.id=$1 AND tc.name=$2 AND tc.status='running' AND t.source='user' AND t.status='running'
+ AND t.user_id=$3 AND t.conversation_id=$4 AND NOT EXISTS (
+ SELECT 1 FROM ai_user_messages m WHERE m.target_turn_id=t.id AND m.mode='steer'
+ AND m.status='pending' AND m.id>COALESCE(tc.steering_through_id,0)) FOR UPDATE OF t`, tool, action, actor.ID, conversation).Scan(&live); err != nil {
+			return executionFailure("copy_turn_changed", "当前对话已变化，请重新提出复制")
+		}
+	}
+	if registration || (action == "personal_copy_file" && requiresApproval) || (IsAssetTransfer(action) && mandatory) {
 		// Only a decision by the signed-in user creates this audit event.
 		var confirmed bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_logs WHERE actor=$1 AND created_at >= now() - interval '10 minutes' AND action='execution.approval.allowed' AND target=$2)`, actor.Username, fmt.Sprint(operation)).Scan(&confirmed); err != nil {

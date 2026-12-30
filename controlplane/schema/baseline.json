@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 25,
-  "schema_sha256": "c961e031f8f3b60b2869992ca1a939c093e4e14a00d8b707b80fa7b16f27a3f2",
+  "version": 26,
+  "schema_sha256": "145350ac9b613f60f9208e966cc7240bd22ce9996a0d551be7391e023cdd7c3d",
   "migrations": [
     {
       "version": 0,
@@ -132,6 +132,11 @@
       "version": 25,
       "name": "025_workspace_node",
       "sha256": "8f1e464ae17a4be995d29b1f216a2ccf71af371b24f719f689bcf7a31075bbe8"
+    },
+    {
+      "version": 26,
+      "name": "026_ai_library",
+      "sha256": "aa9613b6b3219d315416637a842908a2eacdc4736ecaec95a5d0226163e02535"
     }
   ]
 }

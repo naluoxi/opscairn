@@ -1,8 +1,8 @@
 package api
 
 import (
-	"bytes"
 	"context"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -112,7 +112,7 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 	})
 }
 
-func (s *Server) PublishWorkspaceFile(ctx context.Context, actor *auth.User, name string, data []byte) error {
+func (s *Server) PublishWorkspaceFile(ctx context.Context, actor *auth.User, name string, size int64, data io.Reader) error {
 	if err := s.AuthorizePersonalFile(ctx, actor); err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (s *Server) PublishWorkspaceFile(ctx context.Context, actor *auth.User, nam
 	default:
 		return errTransferBusy
 	}
-	_, err := s.personalSpace.Upload(ctx, actor, name, false, int64(len(data)), bytes.NewReader(data))
+	_, err := s.personalSpace.Upload(ctx, actor, name, false, size, data)
 	if err == nil {
 		return nil
 	}
@@ -147,15 +147,15 @@ func (s *Server) downloadWorkspace(c *gin.Context) {
 		return
 	}
 	token, _ := c.Cookie(sessionCookie)
-	name, data, err := s.ai.Execution().WorkspaceDownload(c.Request.Context(), actorFrom(c), token, chat, file)
+	meta, data, err := s.ai.Execution().WorkspaceDownload(c.Request.Context(), actorFrom(c), token, chat, file)
 	if err != nil {
 		aiError(c, err)
 		return
 	}
-	defer clear(data)
+	defer data.Close()
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": meta.Name}))
 	c.Header("Cross-Origin-Resource-Policy", "same-origin")
-	c.Data(http.StatusOK, "application/octet-stream", data)
+	c.DataFromReader(http.StatusOK, meta.Size, "application/octet-stream", data, nil)
 }

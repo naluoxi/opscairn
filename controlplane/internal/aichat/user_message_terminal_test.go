@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/naluoxi/opscairn/controlplane/internal/ailibrary"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
 
@@ -243,8 +244,9 @@ func TestCancelSelectedQueueDoesNotInterruptFollowingMessages(t *testing.T) {
 	}
 }
 
-func TestRetainedImageStillRequiresVisionAfterReopen(t *testing.T) {
+func TestRetainedImageFallsBackToLibraryAfterReopen(t *testing.T) {
 	f := newBackgroundFixture(t)
+	f.service.WithLibrary(ailibrary.New(f.db, f.service.ids, f.service.vault, t.TempDir()))
 	ctx := context.Background()
 	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=0; UPDATE ai_models SET supports_images=true, max_context_tokens=160000"); err != nil {
 		t.Fatal(err)
@@ -286,8 +288,17 @@ func TestRetainedImageStillRequiresVisionAfterReopen(t *testing.T) {
 	if _, err := f.db.Exec("UPDATE ai_models SET supports_images=false,version=version+1 WHERE id=$1", imageTurn.ModelID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.service.Start(ctx, f.actor, f.token, f.conversation, "Continue with text only", SendOptions{ModelID: imageTurn.ModelID})
-	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "含图片") {
-		t.Fatalf("retained image did not enforce the vision capability on reopen: %v", err)
+	run, err := f.service.Start(ctx, f.actor, f.token, f.conversation, "Continue with text only", SendOptions{ModelID: imageTurn.ModelID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- run.Execute(func(Event) error { return nil }) }()
+	textOnly := f.next(t)
+	close(textOnly.release)
+	if turn := messageTurn(t, done); turn.Status != "completed" {
+		t.Fatal(turn.Error)
+	}
+	if strings.Contains(string(textOnly.body), png) || !strings.Contains(string(textOnly.body), fmt.Sprint(imageTurn.Images[0].ID)) {
+		t.Fatal("expected only the library reference on non-vision replay")
 	}
 }

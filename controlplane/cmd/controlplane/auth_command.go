@@ -43,7 +43,7 @@ func runAuthCommand(args []string) error {
 		return err
 	}
 	defer db.Close()
-	if _, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, store.MigrateOptions{}); err != nil {
+	if _, err := store.Migrate(context.Background(), db, controlplane.MigrationsFS, libraryMigration(cfg)); err != nil {
 		return err
 	}
 	ids, err := idgen.New(int64(cfg.Server.NodeID))

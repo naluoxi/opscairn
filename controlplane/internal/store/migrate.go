@@ -20,7 +20,8 @@ import (
 
 // MigrateOptions controls migration logging.
 type MigrateOptions struct {
-	Logf func(format string, args ...any)
+	MigrateLibrary func(context.Context, *sql.Tx) error
+	Logf           func(format string, args ...any)
 }
 
 // MigrateResult includes the original migration names covered by a baseline.
@@ -102,7 +103,7 @@ func Migrate(ctx context.Context, db *sql.DB, fsys fs.FS, opt MigrateOptions) (*
 		return res, nil
 	}
 	for _, m := range all[applied:] {
-		if err := applyOne(ctx, conn, schema.String, m, logf); err != nil {
+		if err := applyOne(ctx, conn, schema.String, m, logf, opt); err != nil {
 			return res, err
 		}
 		res.Applied = append(res.Applied, m.name)
@@ -137,7 +138,7 @@ func quoteIdentifier(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-func applyOne(ctx context.Context, conn *sql.Conn, schema string, m migration, logf func(string, ...any)) error {
+func applyOne(ctx context.Context, conn *sql.Conn, schema string, m migration, logf func(string, ...any), opt MigrateOptions) error {
 	tx, err := beginMigrationTx(ctx, conn, schema)
 	if err != nil {
 		return fmt.Errorf("begin transaction for migration %s: %w", m.name, err)
@@ -151,6 +152,29 @@ func applyOne(ctx context.Context, conn *sql.Conn, schema string, m migration, l
 	body, err := migrationBody(ctx, tx, m)
 	if err != nil {
 		return fmt.Errorf("prepare migration %s: %w", m.name, err)
+	}
+	if m.name == "026_ai_library" {
+		ddl, drop, ok := strings.Cut(body, "-- migrate encrypted AI files before dropping legacy storage")
+		if !ok {
+			return fmt.Errorf("missing library migration boundary")
+		}
+		if _, err = tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+		if opt.MigrateLibrary != nil {
+			if err = opt.MigrateLibrary(ctx, tx); err != nil {
+				return fmt.Errorf("migrate AI library: %w", err)
+			}
+		} else {
+			var populated bool
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM ai_images) OR EXISTS(SELECT FROM ai_workspace_files)").Scan(&populated); err != nil {
+				return err
+			}
+			if populated {
+				return fmt.Errorf("AI library migrator required")
+			}
+		}
+		body = drop
 	}
 	if _, err := tx.ExecContext(ctx, body); err != nil {
 		if m.ignoreError == "" || !strings.Contains(err.Error(), m.ignoreError) {

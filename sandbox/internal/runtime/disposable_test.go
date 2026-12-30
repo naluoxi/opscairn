@@ -60,6 +60,11 @@ func disposable(t *testing.T, networkOnly bool) {
 	}
 	c := workspace.DefaultConfig()
 	c.MemoryMiB, c.DiskGiB, c.TotalDiskGiB, c.MaxConcurrent = 512, 1, 2, 2
+	blocks := 3
+	if os.Getenv("OPSCAIRN_LARGE_FILE_TEST") == "1" {
+		c.DiskGiB, c.TotalDiskGiB = 2, 4
+		blocks = workspace.MaxTransferBytes / workspace.TransferChunk
+	}
 	m.Configure(c)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
@@ -127,13 +132,20 @@ func disposable(t *testing.T, networkOnly bool) {
 		}
 	}
 	t.Log("creating A and importing binary data")
-	payload := bytes.Repeat([]byte{'x', 0, 255, 10}, workspace.MaxFileBytes/4)
-	call(a, workspace.Request{Tool: "workspace_import", Path: "binary", Data: payload})
-	got := call(a, workspace.Request{Tool: "workspace_export", Path: "binary"})
-	if !bytes.Equal(got.Data, payload) {
+	payload := bytes.Repeat([]byte{'x', 0, 255, 10}, workspace.TransferChunk/4)
+	call(a, workspace.Request{Tool: "workspace_import", Path: "binary", Size: int64(len(payload) * blocks), Import: func(context.Context) ([]byte, error) { return payload, nil }})
+	var chunks int
+	call(a, workspace.Request{Tool: "workspace_export", Path: "binary", Limit: workspace.MaxTransferBytes, Export: func(_ context.Context, size int64, block []byte) error {
+		if size != int64(len(payload)*blocks) || !bytes.Equal(block, payload) {
+			return errors.New("invalid block")
+		}
+		chunks++
+		return nil
+	}})
+	if chunks != blocks {
 		t.Fatal("binary transfer mismatch")
 	}
-	t.Log("2 MiB binary round trip passed")
+	t.Logf("%d byte binary round trip passed", blocks*len(payload))
 	if r := shell(a, checkPresets+"test $(id -u) = 1000 && test -w /workspace && test \"$TMPDIR\" = /workspace/.tmp && test ! -S /var/run/docker.sock && echo success && echo diagnostic >&2 && exit 7"); r.ExitCode != 7 || !bytes.Contains(r.Value, []byte("diagnostic")) || !bytes.Contains(r.Value, []byte("success")) {
 		t.Fatalf("shell exit or stream %d", r.ExitCode)
 	}
