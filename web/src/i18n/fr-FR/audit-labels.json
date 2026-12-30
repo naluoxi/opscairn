@@ -36,6 +36,7 @@
     "ai.title.start": "Génération du titre de conversation AI démarrée",
     "ai.tool.finish": "Appel d’outil AI terminé",
     "ai.tool.start": "Appel d’outil AI démarré",
+    "ai.workspace.certificate": "Renouveler le certificat de Sandbox Connector",
     "ai.workspace.download": "Télécharger une pièce jointe de l’espace de travail",
     "ai.workspace.enroll": "Enregistrer un nœud Sandbox",
     "ai.workspace.registration": "Émettre un jeton d’enregistrement Sandbox",

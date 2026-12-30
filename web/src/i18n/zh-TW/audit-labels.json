@@ -36,6 +36,7 @@
     "ai.title.start": "開始產生 AI 對話標題",
     "ai.tool.finish": "結束 AI 工具呼叫",
     "ai.tool.start": "開始呼叫 AI 工具",
+    "ai.workspace.certificate": "續簽 Sandbox Connector 憑證",
     "ai.workspace.download": "下載 Workspace 附件",
     "ai.workspace.enroll": "註冊 Sandbox 節點",
     "ai.workspace.registration": "簽發 Sandbox 註冊權杖",

@@ -16,6 +16,7 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
@@ -45,20 +46,27 @@ func New(db *sql.DB, audit *auth.Service, authorities *pki.AuthorityManager, set
 }
 
 type Status struct {
-	Registered bool                `json:"registered"`
-	Online     bool                `json:"online"`
-	Compatible bool                `json:"compatible"`
-	Version    string              `json:"version"`
-	Protocol   int                 `json:"protocol"`
-	LastSeenAt *time.Time          `json:"last_seen_at,omitempty"`
-	Resources  workspace.Resources `json:"resources"`
-	Config     workspace.Config    `json:"config"`
+	Identity        string              `json:"identity,omitempty"`
+	Registered      bool                `json:"registered"`
+	Online          bool                `json:"online"`
+	Compatible      bool                `json:"compatible"`
+	Version         string              `json:"version"`
+	Protocol        int                 `json:"protocol"`
+	LastSeenAt      *time.Time          `json:"last_seen_at,omitempty"`
+	Resources       workspace.Resources `json:"resources"`
+	Config          workspace.Config    `json:"config"`
+	ConfigRevision  idgen.Long          `json:"config_revision"`
+	AppliedRevision *idgen.Long         `json:"applied_revision,omitempty"`
+	AppliedConfig   *workspace.Config   `json:"applied_config,omitempty"`
 }
 
 func (s *Service) load(ctx context.Context) (Status, error) {
 	var out Status
-	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT identity IS NOT NULL,version,protocol,last_seen_at,settings FROM ai_workspace_node WHERE singleton`).Scan(&out.Registered, &out.Version, &out.Protocol, &out.LastSeenAt, &raw)
+	var raw, applied []byte
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(identity,''),version,protocol,last_seen_at,settings,
+ config_revision,applied_revision,applied_settings FROM ai_workspace_node WHERE singleton`).Scan(
+		&out.Identity, &out.Version, &out.Protocol, &out.LastSeenAt, &raw,
+		&out.ConfigRevision, &out.AppliedRevision, &applied)
 	if err != nil {
 		return out, err
 	}
@@ -66,10 +74,18 @@ func (s *Service) load(ctx context.Context) (Status, error) {
 	if json.Unmarshal(raw, &out.Config) != nil || !out.Config.Valid() {
 		return out, systemsettings.ErrInvalid
 	}
+	if len(applied) != 0 {
+		c := workspace.DefaultConfig()
+		if json.Unmarshal(applied, &c) != nil || !c.Valid() {
+			return out, systemsettings.ErrInvalid
+		}
+		out.AppliedConfig = &c
+	}
+	out.Registered = out.Identity != ""
 	out.Compatible = out.Protocol == workspace.Protocol
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n := s.node; n != nil {
+	if n := s.node; n != nil && n.identity == out.Identity {
 		out.Online = true
 		out.Resources = n.resources
 		out.LastSeenAt = new(n.seen)
@@ -84,7 +100,15 @@ func (s *Service) Status(ctx context.Context, actor *auth.User) (Status, error) 
 	return s.load(ctx)
 }
 
-func (s *Service) change(ctx context.Context, actor *auth.User, action, query string, args ...any) error {
+// A connected node still participates in CA rotation while draining, waiting
+// for configuration or unable to accept new tasks.
+func (s *Service) Connected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.node != nil
+}
+
+func (s *Service) change(ctx context.Context, actor *auth.User, action string, apply func(*sql.Tx, *auth.AuditDetail) error) error {
 	if err := s.settings.CheckAdmin(ctx, actor); err != nil {
 		return err
 	}
@@ -97,6 +121,17 @@ func (s *Service) change(ctx context.Context, actor *auth.User, action, query st
 	if err = tx.QueryRowContext(ctx, "SELECT enabled AND role='admin' FROM users WHERE id=$1 FOR SHARE", actor.ID).Scan(&admin); err != nil || !admin {
 		return authz.ErrDenied
 	}
+	detail := auth.UserAudit(actor.ID, "succeeded", "")
+	if err = apply(tx, &detail); err != nil {
+		return err
+	}
+	if err = s.audit.AuditEventInTx(ctx, tx, actor.Username, action, "ai_workspace", detail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func updateNode(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -104,25 +139,27 @@ func (s *Service) change(ctx context.Context, actor *auth.User, action, query st
 	if rows, _ := result.RowsAffected(); rows != 1 {
 		return systemsettings.ErrConflict
 	}
-	if err = s.audit.AuditEventInTx(ctx, tx, actor.Username, action, "ai_workspace", auth.UserAudit(actor.ID, "succeeded", "")); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
-func (s *Service) Configure(ctx context.Context, actor *auth.User, c workspace.Config) (Status, error) {
-	if !c.Valid() {
+func (s *Service) Configure(ctx context.Context, actor *auth.User, c workspace.Config, revision idgen.Long) (Status, error) {
+	if !c.Valid() || revision < 1 {
 		return Status{}, systemsettings.ErrInvalid
 	}
 	s.update.Lock()
 	defer s.update.Unlock()
 	data, _ := json.Marshal(c)
-	if err := s.change(ctx, actor, "ai.workspace.settings", "UPDATE ai_workspace_node SET settings=$1 WHERE singleton AND identity IS NOT NULL", data); err != nil {
+	err := s.change(ctx, actor, "ai.workspace.settings", func(tx *sql.Tx, _ *auth.AuditDetail) error {
+		return updateNode(ctx, tx, `UPDATE ai_workspace_node
+ SET settings=$1,config_revision=config_revision+1
+ WHERE singleton AND identity IS NOT NULL AND config_revision=$2`, data, revision)
+	})
+	if err != nil {
 		return Status{}, err
 	}
 	s.mu.Lock()
 	if n := s.node; n != nil {
-		s.configureLocked(n, c)
+		s.configureLocked(n, c, revision+1)
 	}
 	s.mu.Unlock()
 	return s.load(ctx)
@@ -131,7 +168,9 @@ func (s *Service) Configure(ctx context.Context, actor *auth.User, c workspace.C
 func (s *Service) Registration(ctx context.Context, actor *auth.User) (string, time.Time, error) {
 	token := "sbx_" + secrets.RandomBase32(32)
 	expires := time.Now().UTC().Add(15 * time.Minute)
-	err := s.change(ctx, actor, "ai.workspace.registration", "UPDATE ai_workspace_node SET token_hash=$1,expires_at=$2 WHERE singleton", secrets.Hash(token), expires)
+	err := s.change(ctx, actor, "ai.workspace.registration", func(tx *sql.Tx, _ *auth.AuditDetail) error {
+		return updateNode(ctx, tx, "UPDATE ai_workspace_node SET token_hash=$1,expires_at=$2 WHERE singleton", secrets.Hash(token), expires)
+	})
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -152,17 +191,19 @@ func (s *Service) Enroll(ctx context.Context, in workspace.Enrollment) (workspac
 		return out, err
 	}
 	defer tx.Rollback()
+	ca, bundle, err := s.authorities.WorkspaceEnrollmentMaterial(ctx, tx)
+	if err != nil {
+		return out, err
+	}
 	var name string
 	err = tx.QueryRowContext(ctx, `UPDATE ai_workspace_node SET token_hash=NULL,expires_at=NULL,
+ trust_revision=0,certificate_ca_id=NULL,certificate_not_after=NULL,
+ renewal_previous=NULL,renewal_ca_id=NULL,renewal_pem=NULL,
  identity=COALESCE(identity,$2),key_hash=$3 WHERE singleton AND token_hash=$1 AND expires_at>now()
  AND (key_hash IS NULL OR key_hash=$3) RETURNING identity`, secrets.Hash(in.Token), workspace.IdentityPrefix+secrets.RandomHex(16), secrets.Hash(string(in.PublicKey))).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, authz.ErrDenied
 	}
-	if err != nil {
-		return out, err
-	}
-	ca, bundle, err := s.authorities.EnrollmentMaterial(ctx)
 	if err != nil {
 		return out, err
 	}

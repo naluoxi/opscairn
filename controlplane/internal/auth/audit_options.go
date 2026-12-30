@@ -79,6 +79,7 @@ var auditActionCodes = []string{
 	"ai.title.start",
 	"ai.tool.finish",
 	"ai.tool.start",
+	"ai.workspace.certificate",
 	"ai.workspace.download",
 	"ai.workspace.enroll",
 	"ai.workspace.registration",

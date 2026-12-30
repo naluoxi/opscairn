@@ -20,6 +20,7 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/personalspace"
 	"github.com/naluoxi/opscairn/controlplane/internal/pki"
 	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
+	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
 	"github.com/naluoxi/opscairn/proto/workspace"
 )
 
@@ -206,7 +207,7 @@ func TestWorkspaceNodeEnrollmentAndSettings(t *testing.T) {
 	if _, _, err := node.Registration(ctx, f.actor); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("ordinary user registered a sandbox")
 	}
-	if _, err := node.Configure(ctx, f.admin, workspace.DefaultConfig()); err == nil {
+	if _, err := node.Configure(ctx, f.admin, workspace.DefaultConfig(), 1); err == nil {
 		t.Fatal("settings before registration")
 	}
 	token, _, err := node.Registration(ctx, f.admin)
@@ -239,12 +240,24 @@ func TestWorkspaceNodeEnrollmentAndSettings(t *testing.T) {
 	}
 	cfg := workspace.DefaultConfig()
 	cfg.TotalDiskGiB = 2
-	if _, err = node.Configure(ctx, f.admin, cfg); err == nil {
+	if _, err = node.Configure(ctx, f.admin, cfg, 1); err == nil {
 		t.Fatal("invalid budget")
 	}
 	cfg.DiskGiB = 1
-	got, err := node.Configure(ctx, f.admin, cfg)
-	if err != nil || got.Config != cfg || !got.Registered || got.Online || node.Available() {
+	got, err := node.Configure(ctx, f.admin, cfg, 1)
+	if err != nil || got.Config != cfg || !got.Registered || got.Online || node.Available() ||
+		got.ConfigRevision != 2 || got.AppliedRevision != nil || got.AppliedConfig != nil {
 		t.Fatal("offline configuration", got, err)
+	}
+	draft := cfg
+	draft.RetentionDays = 1
+	if _, err = node.Configure(ctx, f.admin, draft, 1); !errors.Is(err, systemsettings.ErrConflict) {
+		t.Fatal("stale update", err)
+	}
+	if _, err = node.Configure(ctx, f.admin, draft, 0); !errors.Is(err, systemsettings.ErrInvalid) {
+		t.Fatal("missing revision", err)
+	}
+	if status, err := node.Status(ctx, f.admin); err != nil || status.Config != cfg || status.ConfigRevision != 2 {
+		t.Fatal("stale draft replaced retention policy", status, err)
 	}
 }

@@ -36,6 +36,7 @@
     "ai.title.start": "AI 会話タイトル生成開始",
     "ai.tool.finish": "AI ツール呼び出し終了",
     "ai.tool.start": "AI ツール呼び出し開始",
+    "ai.workspace.certificate": "Sandbox Connector の証明書を更新",
     "ai.workspace.download": "ワークスペースの添付ファイルをダウンロード",
     "ai.workspace.enroll": "Sandbox ノードを登録",
     "ai.workspace.registration": "Sandbox 登録トークンを発行",

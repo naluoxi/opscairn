@@ -26,17 +26,23 @@ type pendingCall struct {
 }
 
 type connection struct {
-	out       chan *pb.Control
-	ctx       context.Context
-	close     context.CancelFunc
-	calls     map[uint64]*pendingCall
-	revision  uint64
-	seen      time.Time
-	resources workspace.Resources
+	identity       string
+	out            chan *pb.Control
+	ctx            context.Context
+	close          context.CancelFunc
+	calls          map[uint64]*pendingCall
+	revision       uint64
+	configRevision idgen.Long
+	acknowledged   bool
+	draining       bool
+	seen           time.Time
+	resources      workspace.Resources
 }
 
-func (s *Service) configureLocked(n *connection, c workspace.Config) {
+func (s *Service) configureLocked(n *connection, c workspace.Config, revision idgen.Long) {
 	n.revision = s.sequence.Add(1)
+	n.configRevision = revision
+	n.acknowledged = false
 	n.resources.Ready = false
 	data, _ := json.Marshal(c)
 	select {
@@ -71,7 +77,7 @@ func (s *Service) Connect(stream pb.SandboxChannel_ConnectServer) error {
 	if h == nil || h.Version == "" || len(h.Version) > 100 || h.Protocol > 65535 {
 		return status.Error(codes.InvalidArgument, "invalid handshake")
 	}
-	n := &connection{out: make(chan *pb.Control, 128), ctx: ctx, close: cancel, calls: make(map[uint64]*pendingCall), seen: time.Now()}
+	n := &connection{identity: name, out: make(chan *pb.Control, 128), ctx: ctx, close: cancel, calls: make(map[uint64]*pendingCall), seen: time.Now()}
 	s.update.Lock()
 	result, err := s.db.ExecContext(ctx, `UPDATE ai_workspace_node SET version=$1,protocol=$2,last_seen_at=now()
  WHERE singleton AND identity=$3 AND key_hash=$4`, h.Version, h.Protocol, name, secrets.Hash(string(leaf.RawSubjectPublicKeyInfo)))
@@ -97,7 +103,7 @@ func (s *Service) Connect(stream pb.SandboxChannel_ConnectServer) error {
 		s.node.close()
 	}
 	s.node = n
-	s.configureLocked(n, current.Config)
+	s.configureLocked(n, current.Config, current.ConfigRevision)
 	s.mu.Unlock()
 	s.update.Unlock()
 	log.Printf("[sandbox] connector connected version=%q protocol=%d", h.Version, h.Protocol)
@@ -147,25 +153,45 @@ func (s *Service) Connect(stream pb.SandboxChannel_ConnectServer) error {
 			if now.Sub(seen) > 45*time.Second || s.authorities.ValidateClient(ctx, leaf, now) != nil {
 				return denied
 			}
-			if _, err := s.db.ExecContext(ctx, "UPDATE ai_workspace_node SET last_seen_at=$1 WHERE identity=$2", seen, name); err != nil {
+			updated, err := s.db.ExecContext(ctx, "UPDATE ai_workspace_node SET last_seen_at=$1 WHERE identity=$2", seen, name)
+			if err != nil {
 				return status.Error(codes.Unavailable, "node unavailable")
+			}
+			if count, _ := updated.RowsAffected(); count != 1 {
+				return denied
 			}
 		}
 	}
 }
 
+// Called under s.mu. A queued Send does not prove that the result reached
+// its caller. Wait for every admitted call before agreeing to reconnect.
+func (n *connection) confirmDrainLocked() {
+	if !n.draining || len(n.calls) != 0 {
+		return
+	}
+	select {
+	case n.out <- &pb.Control{Body: &pb.Control_Drained{Drained: true}}:
+	default:
+		n.close()
+	}
+}
+
 func (s *Service) receive(n *connection, msg *pb.Event) bool {
-	if data := msg.GetResourcesJson(); data != nil {
+	if msg.GetDrain() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if msg.Id != n.revision {
-			return true
-		}
+		n.draining = true
+		n.resources.Ready = false
+		n.confirmDrainLocked()
+		return true
+	}
+	if data := msg.GetResourcesJson(); data != nil {
 		var r workspace.Resources
 		if json.Unmarshal(data, &r) != nil {
 			return false
 		}
-		n.seen, n.resources = time.Now(), r
+		s.resources(n, msg.Id, r)
 		return true
 	}
 	s.mu.Lock()
@@ -185,14 +211,54 @@ func (s *Service) receive(n *connection, msg *pb.Event) bool {
 	return true
 }
 
-func (s *Service) Available() bool {
+// Only a heartbeat for the current policy confirms a durable local write.
+// Keep database I/O outside the lock used to admit and cancel jobs.
+func (s *Service) resources(n *connection, id uint64, r workspace.Resources) {
+	s.mu.Lock()
+	if id != n.revision {
+		s.mu.Unlock()
+		return
+	}
+	ack := !r.ConfigPending && !n.acknowledged
+	revision := n.configRevision
+	s.mu.Unlock()
+	var err error
+	if ack {
+		ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
+		defer cancel()
+		_, err = s.db.ExecContext(ctx, `UPDATE ai_workspace_node
+ SET applied_revision=config_revision,applied_settings=settings
+ WHERE singleton AND config_revision=$1 AND identity=$2 AND applied_revision IS DISTINCT FROM config_revision`, revision, n.identity)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.readyLocked()
+	if id != n.revision {
+		return
+	}
+	// On storage failure retry the receipt on the next heartbeat. Keep
+	// existing jobs running but don't admit new work until it succeeds.
+	n.acknowledged = !r.ConfigPending && err == nil
+	if n.draining || !n.acknowledged {
+		r.Ready = false
+	}
+	n.seen, n.resources = time.Now(), r
+}
+
+func (s *Service) readyNode() *connection {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.readyLocked() {
+		return nil
+	}
+	return s.node
+}
+
+func (s *Service) Available() bool {
+	return s.readyNode() != nil
 }
 
 func (s *Service) readyLocked() bool {
-	return s.node != nil && s.node.ctx.Err() == nil && s.node.resources.Ready && time.Since(s.node.seen) < 30*time.Second
+	return s.node != nil && !s.node.draining && s.node.ctx.Err() == nil && s.node.resources.Ready && time.Since(s.node.seen) < 30*time.Second
 }
 
 // The row lock orders admission against chat deletion. The queue receives
@@ -202,13 +268,18 @@ func (s *Service) Execute(ctx context.Context, user, conversation idgen.ID, req 
 	if user <= 0 || conversation <= 0 || req.WorkspaceID != "" || !strings.HasPrefix(req.Tool, "workspace_") || len(req.Data) > workspace.MaxFileBytes {
 		return empty, authz.ErrDenied
 	}
-	if !s.Available() {
+	node := s.readyNode()
+	if node == nil {
 		return empty, ErrOffline
 	}
-	err := s.db.QueryRowContext(ctx, `INSERT INTO ai_workspace_volumes(workspace_id,conversation_id)
- SELECT $1,id FROM ai_conversations WHERE id=$2 AND user_id=$3 AND NOT archived
+	// Lock the enrollment until the mapping is durable. A concurrent
+	// revocation must either remove this mapping or preclude its creation.
+	err := s.db.QueryRowContext(ctx, `WITH current_node AS (
+ SELECT identity FROM ai_workspace_node WHERE identity=$4 FOR SHARE)
+ INSERT INTO ai_workspace_volumes(workspace_id,conversation_id)
+ SELECT $1,id FROM ai_conversations CROSS JOIN current_node WHERE id=$2 AND user_id=$3 AND NOT archived
  ON CONFLICT(conversation_id) DO UPDATE SET conversation_id=EXCLUDED.conversation_id RETURNING workspace_id`,
-		secrets.RandomHex(16), conversation, user).Scan(&req.WorkspaceID)
+		secrets.RandomHex(16), conversation, user, node.identity).Scan(&req.WorkspaceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return empty, authz.ErrDenied
 	}
@@ -226,10 +297,10 @@ func (s *Service) Execute(ctx context.Context, user, conversation idgen.ID, req 
 	if err != nil {
 		return empty, authz.ErrDenied
 	}
-	return s.call(ctx, req, emit, tx)
+	return s.call(ctx, node, req, emit, tx)
 }
 
-func (s *Service) call(ctx context.Context, req workspace.Request, emit func(workspace.Output), lock *sql.Tx) (workspace.Result, error) {
+func (s *Service) call(ctx context.Context, n *connection, req workspace.Request, emit func(workspace.Output), lock *sql.Tx) (workspace.Result, error) {
 	var result workspace.Result
 	data, err := json.Marshal(req)
 	if err != nil {
@@ -238,16 +309,16 @@ func (s *Service) call(ctx context.Context, req workspace.Request, emit func(wor
 	id := s.sequence.Add(1)
 	call := &pendingCall{events: make(chan *pb.Event, 128), done: make(chan struct{})}
 	s.mu.Lock()
-	if !s.readyLocked() || ctx.Err() != nil {
+	if s.node != n || !s.readyLocked() || ctx.Err() != nil {
 		s.mu.Unlock()
 		return result, ErrOffline
 	}
-	n := s.node
 	n.calls[id] = call
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(n.calls, id)
+		n.confirmDrainLocked()
 		s.mu.Unlock()
 		close(call.done)
 	}()
@@ -304,13 +375,15 @@ func (s *Service) Cleanup(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		if !s.Available() {
+		node := s.readyNode()
+		if node == nil {
 			continue
 		}
 		var id string
 		err := s.db.QueryRowContext(ctx, `UPDATE ai_workspace_volumes SET retry_at=now()+interval '1 minute'
  WHERE workspace_id=(SELECT workspace_id FROM ai_workspace_volumes WHERE conversation_id IS NULL AND retry_at<=now()
- ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING workspace_id`).Scan(&id)
+ AND EXISTS(SELECT 1 FROM ai_workspace_node WHERE identity=$1)
+ ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING workspace_id`, node.identity).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -319,7 +392,7 @@ func (s *Service) Cleanup(ctx context.Context) {
 			continue
 		}
 		run, stop := context.WithTimeout(ctx, 45*time.Second)
-		res, err := s.call(run, workspace.Request{WorkspaceID: id, Tool: "delete"}, nil, nil)
+		res, err := s.call(run, node, workspace.Request{WorkspaceID: id, Tool: "delete"}, nil, nil)
 		stop()
 		if err != nil || res.Code != "" {
 			log.Print("[sandbox] workspace cleanup pending")

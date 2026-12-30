@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"github.com/naluoxi/opscairn/controlplane/internal/sandboxapi"
 	"github.com/naluoxi/opscairn/controlplane/internal/systemsettings"
@@ -60,12 +61,15 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		c.JSON(http.StatusOK, out)
 	})
 	group.PUT("", sameOriginMutation(), func(c *gin.Context) {
-		var in workspace.Config
+		var in struct {
+			workspace.Config
+			ConfigRevision idgen.Long `json:"config_revision"`
+		}
 		if c.ShouldBindJSON(&in) != nil {
 			settingError(c, systemsettings.ErrInvalid)
 			return
 		}
-		out, err := s.sandbox.Configure(c.Request.Context(), actorFrom(c), in)
+		out, err := s.sandbox.Configure(c.Request.Context(), actorFrom(c), in.Config, in.ConfigRevision)
 		if err != nil {
 			settingError(c, err)
 			return

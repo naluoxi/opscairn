@@ -5,7 +5,8 @@ package workspace
 import "encoding/json"
 
 const (
-	Protocol       = 1
+	// Protocol 2 acknowledges settings only after persistence and supports CA renewal.
+	Protocol       = 2
 	MaxFileBytes   = 2 << 20
 	ServerName     = "sandbox.opscairn.internal"
 	IdentityPrefix = "sandbox:"
