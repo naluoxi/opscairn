@@ -20,7 +20,7 @@ type executor interface {
 	Execute(context.Context, workspace.Request, func(workspace.Output)) (workspace.Result, error)
 }
 
-func connect(parent context.Context, client pb.SandboxChannelClient, m executor, marker string) error {
+func connect(parent context.Context, client pb.SandboxChannelClient, m executor, marker string, id *localIdentity) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
@@ -32,6 +32,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		return err
 	}
 
+	renewed := make(chan struct{})
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		id.maintain(ctx, client, renewed)
+	}()
 	var sendMu sync.Mutex
 	send := func(event *pb.Event) {
 		sendMu.Lock()
@@ -50,7 +56,7 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		}
 		r := m.Resources()
 		r.ConfigPending = pending != nil
-		if r.ConfigPending {
+		if renewed == nil || r.ConfigPending {
 			r.Ready = false
 		}
 		data, _ := json.Marshal(r)
@@ -80,11 +86,20 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		}
 	}()
 	jobs := map[uint64]context.CancelFunc{}
+	drained := false
 	finished := make(chan uint64)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {
+		// Reload the new client certificate only after the last accepted
+		// request has returned. Never replay or cancel work for a renewal.
+		if drained && len(jobs) == 0 {
+			return errCertificateReplaced
+		}
 		select {
+		case <-renewed:
+			renewed = nil
+			send(&pb.Event{Body: &pb.Event_Drain{Drain: true}})
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-failures:
@@ -96,6 +111,10 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				heartbeat()
 			}
 		case msg := <-commands:
+			if msg.GetDrained() && renewed == nil {
+				drained = true
+				continue
+			}
 			if msg.Id == 0 {
 				return errors.New("missing request id")
 			}
