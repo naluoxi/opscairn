@@ -19,8 +19,8 @@ import (
 )
 
 var (
-	ErrLifecycleDenied   = errors.New("无权管理 Agent 证书")
-	ErrLifecycleConflict = errors.New("请刷新查看证书阶段和 Agent 信任状态")
+	ErrLifecycleDenied   = errors.New("无权管理证书")
+	ErrLifecycleConflict = errors.New("请刷新查看 CA 轮换阶段和节点信任状态")
 	ErrRenewalIdentity   = errors.New("客户端证书身份无效或已失效")
 )
 
@@ -36,7 +36,17 @@ func NewAuthorityManager(db *sql.DB, audit *auth.Service) *AuthorityManager {
 }
 
 func (m *AuthorityManager) EnrollmentMaterial(ctx context.Context) (*CA, string, error) {
-	snapshot, err := loadAuthorities(ctx, m.db, "")
+	snapshot, err := m.readAuthorities(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return snapshot.authorities[snapshot.activeID.Int64], snapshot.trustBundle(true), nil
+}
+
+// Lock the lifecycle before the node row, as in renewal. A concurrent
+// cutover must include a newly enrolled Connector in its readiness check.
+func (m *AuthorityManager) WorkspaceEnrollmentMaterial(ctx context.Context, tx *sql.Tx) (*CA, string, error) {
+	snapshot, err := loadAuthorities(ctx, tx, " FOR SHARE")
 	if err != nil {
 		return nil, "", err
 	}
@@ -46,7 +56,7 @@ func (m *AuthorityManager) EnrollmentMaterial(ctx context.Context) (*CA, string,
 // EnrollmentPublicBundle returns the distributed CA certificates in a stable
 // PEM encoding. No original PEM text or private key is included in the output.
 func (m *AuthorityManager) EnrollmentPublicBundle(ctx context.Context) ([]byte, error) {
-	snapshot, err := loadAuthorities(ctx, m.db, "")
+	snapshot, err := m.readAuthorities(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +74,23 @@ type authoritySnapshot struct {
 	authorities                  map[int64]*CA
 }
 
-type authorityReader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+// A handshake or stream validation may run while another Panel retires a
+// CA. Read the lifecycle and all referenced material in the same snapshot.
+// Mutations keep taking explicit lifecycle locks in their own transactions.
+func (m *AuthorityManager) readAuthorities(ctx context.Context) (authoritySnapshot, error) {
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return authoritySnapshot{}, err
+	}
+	defer tx.Rollback()
+	snapshot, err := loadAuthorities(ctx, tx, "")
+	if err != nil {
+		return authoritySnapshot{}, err
+	}
+	return snapshot, tx.Commit()
 }
 
-func loadAuthorities(ctx context.Context, reader authorityReader, lock string) (authoritySnapshot, error) {
+func loadAuthorities(ctx context.Context, reader *sql.Tx, lock string) (authoritySnapshot, error) {
 	snapshot := authoritySnapshot{authorities: map[int64]*CA{}}
 	err := reader.QueryRowContext(ctx, `SELECT revision,phase,active_ca_id,next_ca_id,previous_ca_id
 FROM certificate_authority_lifecycle WHERE singleton`+lock).Scan(&snapshot.revision, &snapshot.phase, &snapshot.activeID, &snapshot.nextID, &snapshot.previousID)
@@ -115,11 +137,23 @@ func (s authoritySnapshot) trustAuthorities(distribution bool) []*CA {
 	return authorities
 }
 
+// Distribution keeps the exact transition bundle until retirement. An
+// expired previous CA must no longer authenticate a peer in the meantime.
+func (s authoritySnapshot) clientRoots(now time.Time) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for _, ca := range s.trustAuthorities(false) {
+		if !now.Before(ca.Cert.NotBefore) && now.Before(ca.Cert.NotAfter) {
+			pool.AddCert(ca.Cert)
+		}
+	}
+	return pool
+}
+
 // Read fresh trust state at each handshake, including across multiple panels.
 // This avoids accepting new roots from an untrusted endpoint or stale process
 // configuration after a phase change. Existing connections are not closed.
 func (m *AuthorityManager) ServerTLSConfig(ctx context.Context, sans []string) (*tls.Config, error) {
-	snapshot, err := loadAuthorities(ctx, m.db, "")
+	snapshot, err := m.readAuthorities(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -127,10 +161,7 @@ func (m *AuthorityManager) ServerTLSConfig(ctx context.Context, sans []string) (
 	if err != nil {
 		return nil, err
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(snapshot.trustBundle(false))) {
-		return nil, errors.New("CA 信任集合无效")
-	}
+	pool := snapshot.clientRoots(time.Now())
 	return &tls.Config{
 		Certificates: []tls.Certificate{certificate}, ClientAuth: tls.VerifyClientCertIfGiven,
 		ClientCAs: pool, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"},
@@ -176,12 +207,11 @@ func (m *AuthorityManager) ValidateClient(ctx context.Context, leaf *x509.Certif
 	if leaf == nil {
 		return ErrRenewalIdentity
 	}
-	snapshot, err := loadAuthorities(ctx, m.db, "")
+	snapshot, err := m.readAuthorities(ctx)
 	if err != nil {
 		return err
 	}
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM([]byte(snapshot.trustBundle(false)))
+	roots := snapshot.clientRoots(now)
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return ErrRenewalIdentity
 	}
@@ -192,6 +222,50 @@ type Renewal struct {
 	Certificate string
 	TrustBundle string
 	Revision    idgen.Long
+}
+
+// Recheck validity, trust and issuer using the same locked CA snapshot
+// which will sign the reply. A long-lived transport may outlive its leaf.
+func (s authoritySnapshot) renewalIssuer(leaf *x509.Certificate, acknowledged idgen.Long, now time.Time) (int64, error) {
+	if leaf == nil || acknowledged < 0 || !now.Before(leaf.NotAfter) {
+		return 0, ErrRenewalIdentity
+	}
+	chains, err := leaf.Verify(x509.VerifyOptions{Roots: s.clientRoots(now), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	if err != nil {
+		return 0, ErrRenewalIdentity
+	}
+	if acknowledged > s.revision {
+		return 0, ErrLifecycleConflict
+	}
+	for id, ca := range s.authorities {
+		if len(chains[0]) == 2 && chains[0][1].Equal(ca.Cert) {
+			return id, nil
+		}
+	}
+	return 0, ErrRenewalIdentity
+}
+
+// A leaf capped by the active root's expiry cannot be extended yet.
+// Continue distributing the next CA and recording acknowledgements so that
+// an administrator can still rotate the expiring authority.
+func (s authoritySnapshot) needsRenewal(leaf *x509.Certificate, issuer int64, now time.Time) bool {
+	return issuer != s.activeID.Int64 || (leaf.NotAfter.Sub(now) <= 30*24*time.Hour &&
+		s.authorities[issuer].Cert.NotAfter.After(leaf.NotAfter))
+}
+
+func (s authoritySnapshot) renewLeaf(leaf *x509.Certificate, issuer int64, now time.Time) (string, *x509.Certificate, error) {
+	encoded, err := s.authorities[s.activeID.Int64].IssueClientCertForKey(leaf.Subject.CommonName, leaf.PublicKey, now)
+	if err != nil {
+		return "", nil, err
+	}
+	certificate, err := parsePublicCertificate(encoded)
+	if err != nil {
+		return "", nil, err
+	}
+	if issuer == s.activeID.Int64 && !certificate.NotAfter.After(leaf.NotAfter) {
+		return "", nil, errors.New("CA 剩余有效期不足，需要管理员维护")
+	}
+	return encoded, certificate, nil
 }
 
 // Renewal always revalidates time and database identity, even if the TLS
@@ -228,10 +302,9 @@ func (m *AuthorityManager) Renew(ctx context.Context, leaf *x509.Certificate, ac
 	if err != nil {
 		return Renewal{}, err
 	}
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM([]byte(snapshot.trustBundle(false)))
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return Renewal{}, ErrRenewalIdentity
+	issuer, err := snapshot.renewalIssuer(leaf, acknowledged, now)
+	if err != nil {
+		return Renewal{}, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT a.host_id,h.name FROM agents a JOIN hosts h ON h.id=a.host_id
 WHERE a.id=$1 AND a.revoked_at IS NULL FOR UPDATE OF a`, leaf.Subject.CommonName).Scan(&host, &name); err != nil {
@@ -240,21 +313,9 @@ WHERE a.id=$1 AND a.revoked_at IS NULL FOR UPDATE OF a`, leaf.Subject.CommonName
 		}
 		return Renewal{}, err
 	}
-	var issuer int64
-	for id, ca := range snapshot.authorities {
-		if leaf.CheckSignatureFrom(ca.Cert) == nil {
-			issuer = id
-			break
-		}
-	}
-	if issuer == 0 {
-		return Renewal{}, ErrRenewalIdentity
-	}
 	ack := idgen.Long(0)
 	if acknowledged == snapshot.revision {
 		ack = acknowledged
-	} else if acknowledged > snapshot.revision {
-		return Renewal{}, ErrLifecycleConflict
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_certificate_status(agent_id,trust_revision,certificate_ca_id,certificate_fingerprint)
 VALUES($1,$2,$3,$4) ON CONFLICT(agent_id) DO UPDATE SET
@@ -263,21 +324,15 @@ certificate_fingerprint=EXCLUDED.certificate_fingerprint,updated_at=now()`, leaf
 		return Renewal{}, err
 	}
 	result := Renewal{TrustBundle: snapshot.trustBundle(true), Revision: snapshot.revision}
-	if issuer != snapshot.activeID.Int64 || leaf.NotAfter.Sub(now) <= 30*24*time.Hour {
+	if snapshot.needsRenewal(leaf, issuer, now) {
 		issuanceAttempted = true
 		err := tx.QueryRowContext(ctx, `SELECT certificate_pem FROM agent_certificate_renewals
 WHERE agent_id=$1 AND previous_fingerprint=$2 AND signing_ca_id=$3`, leaf.Subject.CommonName, fingerprint(leaf), snapshot.activeID.Int64).Scan(&result.Certificate)
 		if errors.Is(err, sql.ErrNoRows) {
-			result.Certificate, err = snapshot.authorities[snapshot.activeID.Int64].IssueClientCertForKey(leaf.Subject.CommonName, leaf.PublicKey, now)
+			var certificate *x509.Certificate
+			result.Certificate, certificate, err = snapshot.renewLeaf(leaf, issuer, now)
 			if err != nil {
 				return Renewal{}, err
-			}
-			certificate, err := parsePublicCertificate(result.Certificate)
-			if err != nil {
-				return Renewal{}, err
-			}
-			if issuer == snapshot.activeID.Int64 && !certificate.NotAfter.After(leaf.NotAfter) {
-				return Renewal{}, errors.New("CA 剩余有效期不足，需要管理员维护")
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_certificate_renewals(agent_id,previous_fingerprint,signing_ca_id,certificate_pem)
 VALUES($1,$2,$3,$4)`, leaf.Subject.CommonName, fingerprint(leaf), snapshot.activeID.Int64, result.Certificate); err != nil {

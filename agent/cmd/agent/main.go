@@ -35,6 +35,7 @@ import (
 	"github.com/naluoxi/opscairn/proto/diskhealth"
 	"github.com/naluoxi/opscairn/proto/execution"
 	"github.com/naluoxi/opscairn/proto/monitoringwire"
+	"github.com/naluoxi/opscairn/proto/paneltrust"
 	"github.com/naluoxi/opscairn/proto/personalspace"
 	"github.com/naluoxi/opscairn/proto/sshexec"
 	"github.com/naluoxi/opscairn/proto/tcpstream"
@@ -444,8 +445,8 @@ func enroll(ctx context.Context, client agentv1.AgentChannelClient, token, state
 	if err != nil {
 		return nil, errors.New("invalid client certificate in enrollment response")
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(resp.GetCaCertPem())) {
+	pool, err := paneltrust.Roots([]byte(resp.GetCaCertPem()), time.Now())
+	if err != nil {
 		return nil, errors.New("invalid CA in enrollment response")
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
