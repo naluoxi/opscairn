@@ -23,6 +23,9 @@ func (s *Server) WithAgentEnrollment(service *enrollment.Service, installer *age
 	s.enrollment, s.installer = service, installer
 	s.installationWebURL = settings.PublicURL
 	s.installationEndpointError = settings.ValidateAgentEndpoint()
+	if s.installationEndpointError == nil {
+		s.sandboxEndpoint = settings.AgentEndpoint
+	}
 	return s
 }
 

@@ -19,27 +19,59 @@ unset token
 token=${OPSCAIRN_SANDBOX_TOKEN:-}
 unset OPSCAIRN_SANDBOX_TOKEN
 install_docker=no
+prompt_token=no
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 enroll_connector() {
+    if [[ $prompt_token == yes ]]; then
+        # The script itself may arrive over stdin. Read only from the terminal.
+        IFS= read -r -s -p 'Sandbox registration token: ' token </dev/tty ||
+            die 'Cannot read the registration token. Use an interactive terminal or OPSCAIRN_SANDBOX_TOKEN.'
+        printf '\n' >&2
+        [[ $token =~ ^[A-Za-z0-9._=-]+$ ]] || die 'A registration token is required'
+    fi
     [[ -n $token ]] || return 0
+    local resume=no
+    if [[ -n $previous ]] && systemctl is-active --quiet "$unit"; then
+        # Keep automatic renewal and manual re-enrollment from replacing
+        # the same identity file concurrently.
+        systemctl stop "$unit"
+        resume=yes
+    fi
     # Only the one-shot enrollment process inherits the token. Service restarts
     # reuse the installed key and certificate without retrying enrollment.
-    OPSCAIRN_SANDBOX_TOKEN="$token" setpriv --reuid "$unit" --regid "$unit" --clear-groups --no-new-privs \
-        "$lib/opscairn-sandbox" -config "$etc/config.json" -enroll-only ||
-        die 'Registration failed. Check the Panel connection and retry with --upgrade and a fresh OPSCAIRN_SANDBOX_TOKEN.'
+    if ! OPSCAIRN_SANDBOX_TOKEN="$token" setpriv --reuid "$unit" --regid "$unit" --clear-groups --no-new-privs \
+        "$lib/opscairn-sandbox" -config "${1:-$etc/config.json}" -enroll-only; then
+        unset token
+        if [[ $resume == yes ]]; then systemctl start "$unit" || die 'Registration failed and the previous service could not restart'; fi
+        die 'Registration failed. Check the Panel connection and retry with --upgrade --prompt-token or a fresh OPSCAIRN_SANDBOX_TOKEN.'
+    fi
     unset token
+}
+
+activate_connector() {
+    if [[ -n $previous ]]; then
+        # A cancelled prompt or rejected token must not change the running
+        # node's address. Test the staged configuration before publishing it.
+        enroll_connector "$etc/config.json.new"
+        mv -f "$etc/config.json.new" "$etc/config.json"
+    else
+        enroll_connector
+    fi
 }
 
 usage() {
     cat <<'EOF'
-install-sandbox.sh --panel https://panel.example --grpc panel.example:9091 [--token TOKEN]
+install-sandbox.sh --panel https://panel.example --grpc panel.example:9091 [--prompt-token | --token TOKEN]
                    [--dir PACKAGE_DIR] [--install-docker] [--control-cidrs CIDR,...]
                    [--endpoint URL --api-key-file FILE --image OCI_REFERENCE
                     [--kubeconfig FILE --namespace NAME --storage-class NAME
                      --workspace-cidrs CIDR,...]]
-install-sandbox.sh --upgrade [--dir PACKAGE_DIR] [--token TOKEN]
+install-sandbox.sh --upgrade [--dir PACKAGE_DIR] [--grpc HOST:PORT] [--prompt-token | --token TOKEN]
+
+--prompt-token reads silently from the terminal. For automation, set OPSCAIRN_SANDBOX_TOKEN.
+--upgrade preserves the installed gRPC address unless --grpc is explicitly supplied.
 
 Set OPSCAIRN_SANDBOX_TOKEN to avoid passing a token on the command line.
 --endpoint uses an existing OpenSandbox 1.3.1 service on this Docker host
@@ -55,6 +87,7 @@ while (( $# )); do
         -h|--help) usage; exit 0 ;;
         --install-docker) install_docker=yes ;;
         --upgrade) previous=$etc ;;
+        --prompt-token) prompt_token=yes ;;
         --panel|--grpc|--token|--dir|--endpoint|--api-key-file|--image|--kubeconfig|--namespace|--storage-class|--workspace-cidrs|--control-cidrs)
             [[ -n ${2:-} ]] || die "Missing value for $1"
             option=${1#--}
@@ -69,6 +102,10 @@ while (( $# )); do
     shift
 done
 
+if [[ $prompt_token == yes ]]; then
+    [[ -z $token ]] || die 'Choose one registration token input method'
+    [[ -t 2 ]] || die 'Use --prompt-token in an interactive terminal or set OPSCAIRN_SANDBOX_TOKEN'
+fi
 [[ $(uname -s) == Linux && -d /run/systemd/system ]] || die 'Linux with systemd is required'
 [[ $EUID == 0 ]] || die 'Run as root on the execution node'
 case $(uname -m) in
@@ -89,7 +126,7 @@ flock -n 9 || die 'Another installation is running'
 
 if [[ -n $previous ]]; then
     [[ -f $etc/deployment.json && -f $etc/config.json ]] || die 'No existing installation'
-    [[ -z $panel$grpc$endpoint$api_key_file$image$kubeconfig$namespace$storage_class$workspace_cidrs$control_cidrs ]] ||
+    [[ -z $panel$endpoint$api_key_file$image$kubeconfig$namespace$storage_class$workspace_cidrs$control_cidrs ]] ||
         die 'Upgrade preserves the existing configuration'
 else
     [[ -n $panel && -n $grpc ]] || die 'Specify --panel and --grpc'
@@ -107,7 +144,7 @@ else
         die 'Docker detects its bridge automatically. Omit --workspace-cidrs'
     fi
 fi
-if [[ ! -s $state/identity.json || -n $token ]]; then
+if [[ $prompt_token != yes && ( ! -s $state/identity.json || -n $token ) ]]; then
     [[ $token =~ ^[A-Za-z0-9._=-]+$ ]] || die 'A registration token is required'
 fi
 if [[ -s $state/identity.json && ! -s $state/client.key ]]; then
@@ -218,7 +255,10 @@ install -m 0600 "$tmp/deployment.json" "$etc/"
 install -m 0600 "$tmp/opensandbox.cred" "$etc/opensandbox.cred.new"
 mv -f "$etc/opensandbox.cred.new" "$etc/opensandbox.cred"
 install -m 0640 -g "$unit" "$tmp/config.json" "$etc/config.json.new"
-mv -f "$etc/config.json.new" "$etc/config.json"
+if [[ -z $previous ]]; then
+    # Keep a failed initial installation recoverable with --upgrade.
+    mv -f "$etc/config.json.new" "$etc/config.json"
+fi
 if [[ -n $kubeconfig ]]; then
     install -m 0600 "$kubeconfig" "$etc/kubeconfig"
 fi
@@ -326,7 +366,7 @@ install -m 0644 "$tmp/$unit.service" "$tmp/$unit-volume.socket" "$tmp/$unit-volu
 systemctl daemon-reload
 systemctl enable --now "$unit-volume.socket"
 systemctl enable "$unit"
-enroll_connector
+activate_connector
 touch "$tmp/restarted"
 systemctl restart "$unit"
 for ((i=0; i<90; i++)); do

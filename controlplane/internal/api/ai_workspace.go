@@ -86,7 +86,8 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 		if s.installer != nil && s.installer.UsesReleaseScripts() {
 			tag = s.installer.Manifest().Version
 		}
-		c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": expires, "grpc_port": s.sandboxPort, "panel_tag": tag})
+		c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": expires, "grpc_port": s.sandboxPort,
+			"grpc_endpoint": s.sandboxEndpoint, "panel_tag": tag})
 	})
 }
 
