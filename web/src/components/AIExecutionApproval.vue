@@ -6,7 +6,7 @@ import type { ExecutionApproval, PersonalSelection } from '@/apis/ai'
 import { registrationActions, registrationFields } from '@/ai/registration'
 import { automaticReviewPending, humanDecisionPending } from '@/ai/approval'
 import { isShellCommand } from '@/ai/activity'
-import { workspaceActions, workspaceTransferFields } from '@/ai/workspaceTools'
+import { assetFileActions, workspaceActions, workspaceTransferFields } from '@/ai/workspaceTools'
 import AppIcon from './AppIcon.vue'
 import AIFileDiff from './AIFileDiff.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -21,6 +21,8 @@ const pending = computed(() =>
   props.operation.decision === 'pending' && props.operation.status === 'prepared',
 )
 const labels: Record<string, string> = {
+  get asset_import_file() { return tr(assetFileActions.asset_import_file[0]) },
+  get asset_export_file() { return tr(assetFileActions.asset_export_file[0]) },
   get open_execution_session() { return tr('ai.aiExecutionApproval.jianLiExecuteSession') },
   get execute_shell() { return tr('ai.aiExecutionApproval.executeMingLing') },
   get read_file() { return tr('ai.aiExecutionApproval.readFile') },
@@ -70,6 +72,8 @@ function decide(approve: boolean) {
 }
 const requestFields = computed(() => {
   if (transfer.value.length) {
+    const origin = props.operation.request.library_origin_host
+    if (origin) return [{ label: tr('ai.aiExecutionApproval.laiYuanAsset'), value: origin }, ...transfer.value]
     const source = props.operation.request.personal_source
     if (!source?.origin_host) return transfer.value
     return [{
@@ -121,6 +125,7 @@ const manual = computed(() => !props.embedded && humanDecisionPending(props.oper
 const prompt = computed(() => {
   if (registration.value && Object.prototype.hasOwnProperty.call(registrationActions, props.operation.action))
     return tr(registrationActions[props.operation.action]![0])
+  if (Object.prototype.hasOwnProperty.call(assetFileActions, props.operation.action)) return tr(assetFileActions[props.operation.action][0])
   if (reason.value) return reason.value
   if (isShellCommand(props.operation.action))
     return tr('ai.aiExecutionApproval.keYiRangWoYunXingMingLingMa')
@@ -142,6 +147,7 @@ const requestCwd = computed(() => {
 })
 const requestDescription = computed(() => {
   const text = props.operation.request.description?.trim()
+  if (Object.prototype.hasOwnProperty.call(assetFileActions, props.operation.action)) return reason.value || text
   if (!text || text === prompt.value || text === filePath.value || text === code.value) return ''
   if (reason.value && (code.value || filePath.value || props.operation.request.personal_copy)) return ''
   return text

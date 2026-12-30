@@ -1,6 +1,6 @@
 import { tr, type MessageKey } from '@/i18n'
 import { registrationActions } from './registration'
-import { workspaceActions } from './workspaceTools'
+import { assetFileActions, workspaceActions } from './workspaceTools'
 
 import type { AIExecutionProgress, AISegment, AIToolCall, AITurn } from '@/apis/ai'
 
@@ -47,6 +47,7 @@ export function canonicalToolName(name: string): string {
 const toolActions: Record<string, [label: MessageKey, icon: string, completed?: MessageKey]> = {
   ...registrationActions,
   ...workspaceActions,
+  ...assetFileActions,
   web_search: ['ai.aiActivity.searchWangYe', 'globe'],
   web_fetch: ['ai.aiActivity.readWangYe', 'globe'],
   list_execution_targets: ['ai.aiActivity.queryExecuteConnection', 'server'],
@@ -341,7 +342,7 @@ export function toolSummary(
     parts.push(args.sql)
   else if (name === 'workspace_search' && typeof args.query === 'string')
     parts.push(args.query)
-  else if ((name === 'read_file' || name === 'edit_file' || name?.startsWith('workspace_')) && typeof args.path === 'string')
+  else if ((name === 'read_file' || name === 'edit_file' || name === 'asset_import_file' || name === 'asset_export_file' || name?.startsWith('workspace_')) && typeof args.path === 'string')
     parts.push(args.path)
   else if (name?.startsWith('memory_')) {
     const kinds: Record<string, string> = { machine: tr('ai.activity.machineMemory'), personal: tr('ai.activity.personalMemory'), environment: tr('ai.activity.environmentMemory') }

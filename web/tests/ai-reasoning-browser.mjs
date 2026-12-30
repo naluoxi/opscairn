@@ -73,7 +73,7 @@ try {
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ executablePath: process.env.OPSCAIRN_CHROMIUM })
   const evidence = process.env.OPSCAIRN_REASONING_EVIDENCE_DIR
-  const page = await browser.newPage({ viewport: { width: 1260, height: 840 }, deviceScaleFactor: evidence ? 2 : 1 })
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1260, height: 840 }, deviceScaleFactor: evidence ? 2 : 1 })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.route(url => url.origin !== origin, route => route.abort())

@@ -26,6 +26,10 @@ import {
   type AIRunningInput,
   type RunningInputMode,
 } from '@/apis/ai'
+import AILibrary from '@/components/AILibrary.vue'
+import { aiLibraryApi, type LibraryFile } from '@/apis/aiLibrary'
+import { inlineImage, libraryError, useLibraryDraft } from '@/ai/library'
+import { bytes } from '@/apis/monitoring'
 import { aiPreferencesApi, type AIAccountPreferences } from '@/apis/preferences'
 import { useAuth } from '@/stores/auth'
 import { useAppearance } from '@/stores/appearance'
@@ -405,12 +409,18 @@ const workspaceAttachments = computed(() =>
 const currentConversationId = computed(() => current.value?.id ?? '')
 const reasoning = ref('')
 const thinkingBudget = ref(0)
-const pendingImages = ref<AIImage[]>([])
+const libraryVisible = ref(false)
+const libraryDraft = useLibraryDraft()
+const { files: pendingFiles, drag: draggingFiles, progress: uploadProgress } = libraryDraft
+const filePicker = ref<HTMLInputElement>()
+const pendingFileList = ref<HTMLElement>()
+watch(uploadProgress, progress => {
+  if (progress) pendingFileList.value?.querySelector('.uploading')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const hasMessageDraft = computed(() =>
-  !!input.value.trim() || pendingImages.value.length > 0 ||
+  !!input.value.trim() || pendingFiles.value.length > 0 ||
   workspaceAttachments.value.some(item => item.reference.kind !== 'target'),
 )
-const imagePicker = ref<HTMLInputElement>()
 const activeModel = computed(() =>
   models.value.find((model) => model.id === selectedModel.value),
 )
@@ -452,7 +462,7 @@ const draftTokens = computed(() => {
   if (commandMatches.value.length || (contextReading.value && !hasMessageDraft.value)) return 0
   return Math.ceil(input.value.length / 2) +
     (workspaceAttachments.value.length ? Math.ceil(JSON.stringify(workspaceAttachments.value).length / 2) : 0) +
-    pendingImages.value.length * 8192
+    (activeModel.value?.supports_images ? Math.min(4, pendingFiles.value.filter(file => inlineImage(file.type, file.size)).length) * 8192 : 0)
 })
 const contextEstimated = computed(() => contextReading.value?.estimated !== false || draftTokens.value > 0)
 const contextTokens = computed(() => {
@@ -608,12 +618,6 @@ const inputUncertain = ref(false)
 const canFoldDecisionInput = computed(() => !!currentDecision.value && !inputUncertain.value && !hasMessageDraft.value)
 const decisionInputFolded = computed(() => canFoldDecisionInput.value && !expandComposer.value)
 const inputError = ref('')
-const attachmentIssue = computed(() => {
-  if (!pendingImages.value.length) return ''
-  if (active.value) return tr('ai.aiChatView.yunXingZhongZhiZhiChiFaSongImage')
-  if (!activeModel.value?.supports_images) return tr('ai.aiChatView.currentModelWeiEnableShiJueShiJueModel')
-  return ''
-})
 const cancellingInput = ref('')
 let inputModeChosen = false
 let pendingInputAttempt: { conversationID: string; data: AIRunningInput; attachments: readonly WorkspaceAttachment[] } | undefined
@@ -718,18 +722,14 @@ const canEditContext = computed(() => !loading.value && !conversationFailed.valu
   !showArchived.value && !current.value?.archived && !stopping.value &&
   !(historyOverlay.value && historyOpen.value) &&
   !inputSubmitting.value && !inputUncertain.value && (!sending.value || !!runningTurn.value))
-const canAddImage = computed(() => !active.value && !!activeModel.value?.supports_images)
+const canAddFiles = computed(() => consoleRuntime.showAIImageAttachments && !active.value && canEditContext.value && !!activeModel.value)
 const privateInputs = ref<InstanceType<typeof AIPrivateInputs>>()
 const supportsPrivateInputs = computed(() => consoleRuntime.showAIModeControls && !diagnostic.value &&
   (!current.value || current.value.tool_version === 12))
 const canAddPrivate = computed(() => supportsPrivateInputs.value && canEditContext.value &&
   !active.value && !!activeModel.value && !modeChanging.value && !modeUnknown.value)
-const canOpenAttachments = computed(() => canAddPrivate.value || canAddImage.value || (!!props.workspaceContextOptions && canEditContext.value))
+const canOpenAttachments = computed(() => canAddPrivate.value || canAddFiles.value || (!!props.workspaceContextOptions && canEditContext.value))
 
-function attachmentCommand(command: 'image' | 'target' | 'selection') {
-  if (command === 'image') imagePicker.value?.click()
-  else emit('toggleWorkspaceContext', command)
-}
 function snapshotMessage() {
   try {
     if (props.workspaceContextError) throw new Error(props.workspaceContextError)
@@ -845,8 +845,8 @@ async function saveInputDefault() {
 
 async function sendRunningInput() {
   if (!current.value || inputSubmitting.value || stopping.value || conversationFailed.value || loading.value) return
-  if (pendingImages.value.length) {
-    void alertDialog(attachmentIssue.value || tr('ai.aiChatView.qingXianYiChuDaiFaYuanXiaoXi'), tr('ai.aiChatView.cannotFaSongImage'))
+  if (pendingFiles.value.length) {
+    void alertDialog(tr('ai.library.running'), tr('ai.library.title'))
     return
   }
   if (!pendingInputAttempt) {
@@ -1177,7 +1177,7 @@ async function select(item: AIConversation, prepared?: PendingChat) {
   modeReadFailed.value = false
   selectedModel.value = item.model_id
   input.value = ''
-  pendingImages.value = []
+  libraryDraft.reset()
   inputMode.value = inputPreferences.value.running_input_mode
   inputModeChosen = false
   reasoning.value = item.reasoning ?? ''
@@ -1202,6 +1202,7 @@ async function select(item: AIConversation, prepared?: PendingChat) {
     reasoning.value = item.reasoning ?? ''
     thinkingBudget.value = item.thinking_budget ?? 0
     await scrollToEnd(Boolean(props.embedded))
+    if (request === selection) revealLibraryTurn()
     schedulePoll()
   } catch (cause) {
     if (request === selection && !disposed) {
@@ -1262,7 +1263,7 @@ function resetConversation() {
   modeReadFailed.value = false
   turns.value = []
   input.value = ''
-  pendingImages.value = []
+  libraryDraft.reset()
   error.value = ''
   conversationFailed.value = false
   inputMode.value = inputPreferences.value.running_input_mode
@@ -1664,10 +1665,6 @@ async function send() {
     loading.value
   )
     return
-  if (attachmentIssue.value) {
-    void alertDialog(attachmentIssue.value, tr('ai.aiChatView.cannotFaSongImage'))
-    return
-  }
   if (reasoningIssue.value) {
     void alertDialog(reasoningIssue.value, tr('ai.aiChatView.siKaoSettingsUnavailable'))
     return
@@ -1680,7 +1677,7 @@ async function send() {
   const selected = selection
   const message = snapshotMessage()
   if (!message) return
-  const images = [...pendingImages.value]
+  const attachments = [...pendingFiles.value]
   closeTurnObserver()
   clearTimeout(poll)
   pollRequest++
@@ -1691,6 +1688,16 @@ async function send() {
   let started = false
   let running: AITurn | undefined
   try {
+    if (attachments.some(item => !item.id)) {
+      try {
+        await libraryDraft.upload()
+      } catch (cause) {
+        if (!disposed && selected === selection && actor === user.value?.id && !isCancel(cause))
+          void alertDialog(libraryError(cause), tr('ai.library.title'))
+        return
+      }
+      if (disposed || actor !== user.value?.id || selected !== selection) return
+    }
     if (!current.value) {
       await createChat(actor, selected, selectedMode)
       if (disposed || actor !== user.value?.id || selected !== selection || !current.value) return
@@ -1703,7 +1710,7 @@ async function send() {
       attachedPrivate.value = undefined
     }
     input.value = ''
-    pendingImages.value = []
+    libraryDraft.reset()
     await sendAIMessage(
       id,
       message.content,
@@ -1772,7 +1779,8 @@ async function send() {
         model_id: selectedModel.value,
         reasoning: reasoning.value,
         thinking_budget: thinkingBudget.value,
-        images,
+        images: [],
+        library_ids: attachments.length ? attachments.map(file => file.id!) : undefined,
         references: message.references.length ? message.references : undefined,
         expected_mode_version: expectedVersion,
       },
@@ -1794,7 +1802,7 @@ async function send() {
     if (!started && !conversationFailed.value) {
       input.value = draft
       attachedPrivate.value = privateItem
-      pendingImages.value = images
+      pendingFiles.value = attachments.map(file => ({ ...file, preview: undefined }))
     }
     if (current.value && !conversationFailed.value) {
       const id = current.value.id
@@ -1944,68 +1952,95 @@ const contextArc = computed(() => {
 
 function imageURL(image: AIImage) {
   return image.id
-    ? `/api/ai/images/${image.id}`
+    ? `/api/ai/images/${encodeURIComponent(image.id)}`
     : `data:${image.media_type};base64,${image.data}`
 }
 
-async function addImages(files: File[]) {
-  if (!files.length) return
-  if (active.value || !activeModel.value?.supports_images) {
-    void alertDialog(active.value ? tr('ai.aiChatView.yunXingZhongZhiZhiChiZiXiaoXi') : tr('ai.aiChatView.qingXianChooseYiEnableShiJueDeModel'), tr('ai.aiChatView.cannotTianJiaImage'))
-    return
-  }
-  if (files.length + pendingImages.value.length > 4) {
-    void alertDialog(tr('ai.aiChatView.meiTiaoXiaoXiZuiDuo4ZhangImage'), tr('ai.aiChatView.cannotTianJiaImage'))
-    return
-  }
-  const selected = selectedModel.value
-  const actor = user.value?.id
-  const draft = selection
-  const loaded: AIImage[] = []
-  for (const file of files) {
-    if (
-      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
-      file.size > 10 * 1024 * 1024
-    ) {
-      void alertDialog(tr('ai.aiChatView.jinZhiChiPngJpegWebpDuo10Mib'), tr('ai.aiChatView.cannotTianJiaImage'))
-      return
-    }
-    const data = await new Promise<string | undefined>((resolve) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
-      reader.onerror = reader.onabort = () => resolve(undefined)
-      reader.readAsDataURL(file)
-    }).catch(() => undefined)
-    if (disposed || draft !== selection || actor !== user.value?.id || selected !== selectedModel.value || active.value) return
-    if (!data) {
-      void alertDialog(tr('ai.aiChatView.imageReadFailedQingAgainChoose'), tr('ai.aiChatView.cannotTianJiaImage'))
-      return
-    }
-    loaded.push({ media_type: file.type, data })
-  }
-  if (pendingImages.value.length + loaded.length > 4) {
-    void alertDialog(tr('ai.aiChatView.meiTiaoXiaoXiZuiDuo4ZhangImage'), tr('ai.aiChatView.cannotTianJiaImage'))
-    return
-  }
-  pendingImages.value.push(...loaded)
+function addFiles(files: File[], references: LibraryFile[] = []) {
+  if (!canAddFiles.value) return
+  const issue = libraryDraft.add(files, references)
+  if (issue) void alertDialog(issue, tr('ai.library.title'))
+  else libraryVisible.value = false
 }
-
-function chooseImages(event: Event) {
+function chooseFiles(event: Event) {
   const target = event.target as HTMLInputElement
-  void addImages(Array.from(target.files ?? []))
+  addFiles(Array.from(target.files ?? []))
   target.value = ''
 }
-
-function pasteImages(event: ClipboardEvent) {
-  const files = Array.from(event.clipboardData?.items ?? [])
-    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-    .map((item) => item.getAsFile())
-    .filter((item): item is File => item !== null)
+function pasteFiles(event: ClipboardEvent) {
+  if (!consoleRuntime.showAIImageAttachments) return
+  const files = Array.from(event.clipboardData?.files ?? [])
+  if (!files.length) {
+    for (const item of Array.from(event.clipboardData?.items ?? [])) {
+      const file = item.kind === 'file' && item.getAsFile()
+      if (file) files.push(file)
+    }
+  }
   if (!files.length) return
   event.preventDefault()
-  void addImages(files)
+  if (!canAddFiles.value) void alertDialog(tr('ai.library.running'), tr('ai.library.title'))
+  else addFiles(files)
+}
+function dragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  draggingFiles.value = canAddFiles.value
+  event.dataTransfer.dropEffect = draggingFiles.value ? 'copy' : 'none'
+}
+function dragLeave(event: DragEvent) {
+  if (!workbench.value?.contains(event.relatedTarget as Node | null)) draggingFiles.value = false
+}
+function dropFiles(event: DragEvent) {
+  draggingFiles.value = false
+  if (!event.dataTransfer?.files.length) return
+  event.preventDefault()
+  addFiles(Array.from(event.dataTransfer.files))
+}
+function openLibrary() {
+  historyOpen.value = false
+  libraryVisible.value = true
 }
 
+let libraryTarget: LibraryFile | undefined
+function revealLibraryTurn() {
+  const target = libraryTarget
+  libraryTarget = undefined
+  if (!target || current.value?.id !== target.conversation_id) return
+  // Older deliveries only have a conversation reference. The tool result identifies the card.
+  const card = scrollPane.value?.querySelector<HTMLElement>(`[data-delivery-id="${CSS.escape(target.id)}"]`)
+  if (card) {
+    card.scrollIntoView({ block: 'center' })
+    return
+  }
+  if (!target.turn_id) return
+  const row = Array.from(scrollPane.value?.querySelectorAll<HTMLElement>('[data-turn-id]') ?? [])
+    .find(element => element.dataset.turnId === target.turn_id)
+  row?.scrollIntoView({ block: 'center' })
+}
+async function openLibraryConversation(file: LibraryFile) {
+  if (!file.conversation_id || !router) return
+  libraryTarget = file
+  libraryVisible.value = false
+  if (file.conversation_id === current.value?.id) revealLibraryTurn()
+  else if (await router.push({ name: 'ai-chat', params: { conversationId: file.conversation_id } }))
+    libraryTarget = undefined
+}
+
+function deletedLibraryFiles(ids: string[]) {
+  for (let i = pendingFiles.value.length - 1; i >= 0; i--) {
+    const id = pendingFiles.value[i].id
+    if (id && ids.includes(id)) libraryDraft.remove(i)
+  }
+  for (const turn of turns.value) {
+    for (const file of turn.attachments ?? []) if (ids.includes(file.id)) file.deleted = true
+    for (const image of turn.images ?? []) if (image.id && ids.includes(image.id)) image.deleted = true
+    for (const tool of turn.tools ?? []) {
+      if (tool.name !== 'workspace_export' && tool.name !== 'asset_export_file') continue
+      const file = (tool.result as { attachment?: LibraryFile } | undefined)?.attachment
+      if (file && ids.includes(file.id)) file.deleted = true
+    }
+  }
+}
 function keydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   if (commandMenuOpen.value && !event.shiftKey && !event.altKey) {
@@ -2101,6 +2136,9 @@ watch([scrollPane, composerArea, composerBox], ([pane, footer, composer], _, cle
 }, { flush: 'post' })
 
 watch(() => user.value?.id, () => {
+  libraryVisible.value = false
+  libraryTarget = undefined
+  libraryDraft.reset()
   input.value = ''
   if (!current.value) setSetting(restoreReasoningSetting(user.value?.id, activeModel.value))
   decisionSubmissions.clear()
@@ -2210,7 +2248,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="workbench" class="ai-workbench" :class="{ embedded, 'history-overlay': historyOverlay }">
+  <section ref="workbench" class="ai-workbench" :class="{ embedded, 'history-overlay': historyOverlay }"
+    @dragover="dragOver" @dragleave="dragLeave" @drop="dropFiles">
+    <div v-if="draggingFiles" class="file-drop"><AppIcon name="upload" :size="24" />{{ tr('ai.library.drop') }}</div>
+    <AILibrary v-if="libraryVisible" :can-attach="canAddFiles" :busy="active"
+      :can-navigate="!embedded && !active && !loading && !inputSubmitting && !inputUncertain"
+      @close="libraryVisible = false" @attach="addFiles([], $event)" @open="openLibraryConversation" @deleted="deletedLibraryFiles" />
     <button
       v-if="compact && !embedded"
       class="history-backdrop"
@@ -2242,6 +2285,9 @@ onBeforeUnmount(() => {
         >
           <AppIcon name="compose" :size="18" />
           {{ newChatLabel }}
+        </button>
+        <button v-if="consoleRuntime.showAIImageAttachments" class="library-button" type="button" @click="openLibrary">
+          <AppIcon name="folder" :size="18" />{{ tr('ai.library.title') }}
         </button>
       </div>
       <el-input
@@ -2410,17 +2456,25 @@ onBeforeUnmount(() => {
                 <template v-if="firstDiagnosticEvent && turn === turns[0]" #default>
                   <AlertDiagnosisContext :event-id="firstDiagnosticEvent" :prompt="turn.input" />
                 </template>
-                <template v-if="turn.images?.length" #attachments>
+                <template v-if="turn.images?.length || turn.attachments?.length" #attachments>
                   <div class="message-images">
-                    <a
-                      v-for="image in turn.images"
-                      :key="image.id"
-                      :href="imageURL(image)"
-                      target="_blank"
-                      rel="noopener"
-                    >
-                      <img :src="imageURL(image)" :alt="tr('ai.aiChatView.sessionImage')" loading="lazy" />
-                    </a>
+                    <template v-for="image in turn.images" :key="image.id">
+                      <span v-if="image.deleted" class="deleted-file">{{ tr('ai.library.deleted') }}</span>
+                      <a v-else :href="imageURL(image)" target="_blank" rel="noopener">
+                        <img :src="imageURL(image)" :alt="tr('ai.aiChatView.sessionImage')" loading="lazy" />
+                      </a>
+                    </template>
+                    <template v-for="file in turn.attachments" :key="file.id">
+                      <span v-if="file.deleted" class="deleted-file">{{ tr('ai.library.deleted') }}</span>
+                      <a v-else-if="inlineImage(file.media_type, file.size_bytes)" :href="imageURL(file)"
+                        target="_blank" rel="noopener" :title="file.name">
+                        <img :src="imageURL(file)" :alt="file.name" loading="lazy" />
+                      </a>
+                      <a v-else class="file-chip" :href="aiLibraryApi.download(file.id)" :download="file.name" :title="file.name">
+                        <AppIcon name="file" :size="16" /><bdi>{{ file.name }}</bdi><small>{{ bytes(file.size_bytes) }}</small>
+                        <AppIcon name="download" :size="15" />
+                      </a>
+                    </template>
                   </div>
                 </template>
               </AIUserBubble>
@@ -2614,19 +2668,48 @@ onBeforeUnmount(() => {
           <p v-if="workspaceContextError && canEditContext" class="workspace-context-error" role="status">
             {{ workspaceContextError }}
           </p>
-          <div v-if="pendingImages.length" class="pending-images">
+          <div v-if="pendingFiles.length" ref="pendingFileList" class="pending-files">
             <div
-              v-for="(image, index) in pendingImages"
+              v-for="(file, index) in pendingFiles"
               :key="index"
-              class="pending-image"
+              :class="[file.preview ? 'pending-image' : 'file-chip', { uploading: uploadProgress?.file === file }]"
+              :title="file.name"
             >
-              <img :src="imageURL(image)" :alt="tr('ai.aiChatView.daiFaSongImage')" />
+              <img v-if="file.preview" :src="file.preview" :alt="file.name" />
+              <span v-if="!file.preview || uploadProgress?.file === file" class="draft-file-icon">
+                <svg class="draft-paper" viewBox="0 0 32 38" aria-hidden="true">
+                  <path d="M5.5 1.5H20l10 10V33a3.5 3.5 0 0 1-3.5 3.5h-21A3.5 3.5 0 0 1 2 33V5a3.5 3.5 0 0 1 3.5-3.5Z" />
+                  <path d="M20 1.5v7a3 3 0 0 0 3 3h7" />
+                </svg>
+                <svg
+                  v-if="uploadProgress?.file === file"
+                  class="upload-ring"
+                  viewBox="0 0 36 36"
+                  role="progressbar"
+                  :aria-label="file.name"
+                  :aria-valuenow="uploadProgress.percent"
+                >
+                  <title>{{ uploadProgress.percent }}%</title>
+                  <circle class="upload-track" cx="18" cy="18" r="16" />
+                  <circle cx="18" cy="18" r="16" pathLength="100" :stroke-dasharray="`${uploadProgress.percent} 100`" />
+                </svg>
+              </span>
+              <span v-if="!file.preview" class="draft-file-details">
+                <bdi>{{ file.name }}</bdi>
+                <small>{{ bytes(file.size) }}</small>
+              </span>
               <button
-                :disabled="inputSubmitting || inputUncertain"
-                :aria-label="tr('ai.aiChatView.yiChuImage')"
-                @click="pendingImages.splice(index, 1)"
+                v-if="uploadProgress?.file === file"
+                type="button"
+                :title="tr('files.fileUploadConfirmation.cancelShangChuan')"
+                :aria-label="tr('files.fileUploadConfirmation.cancelShangChuan') + ' ' + file.name"
+                @click="libraryDraft.cancel"
               >
-                <AppIcon name="close" :size="12" />
+                <AppIcon name="close" :size="15" />
+              </button>
+              <button v-else type="button" :disabled="active || inputSubmitting || inputUncertain"
+                :aria-label="tr('settings.aiWorkspace.remove') + ' ' + file.name" @click="libraryDraft.remove(index)">
+                <AppIcon name="close" :size="15" />
               </button>
             </div>
           </div>
@@ -2641,7 +2724,7 @@ onBeforeUnmount(() => {
               :aria-label="tr('ai.aiChatView.xiaoXiContent')"
               :placeholder="tr(compact ? 'ai.aiChatView.messagePlaceholder' : 'ai.aiChatView.inputXiaoXiCtrlEnterFaSong')"
               :disabled="loading || conversationFailed || stopping"
-              :readonly="compacting || submittingCompaction || inputSubmitting || inputUncertain"
+              :readonly="!!uploadProgress || compacting || submittingCompaction || inputSubmitting || inputUncertain"
               aria-autocomplete="list"
               :aria-controls="commandMenuOpen ? commandListId : undefined"
               :aria-activedescendant="commandMenuOpen ? `${commandListId}-${selectedCommand}` : undefined"
@@ -2650,18 +2733,17 @@ onBeforeUnmount(() => {
               maxlength="64000"
               :rows="embedded ? 3 : 1"
               @keydown="keydown"
-              @paste="pasteImages"
+              @paste="pasteFiles"
             />
           </div>
           <div class="composer-toolbar">
             <input
               v-if="consoleRuntime.showAIImageAttachments"
-              ref="imagePicker"
+              ref="filePicker"
               type="file"
-              accept="image/png,image/jpeg,image/webp"
               multiple
               hidden
-              @change="chooseImages"
+              @change="chooseFiles"
             />
             <AppDropdown v-if="consoleRuntime.showAIImageAttachments || workspaceContextOptions"
               side="top"
@@ -2674,28 +2756,27 @@ onBeforeUnmount(() => {
                   class="attachment-control"
                   :disabled="!canOpenAttachments"
                   :aria-label="tr('ai.aiChatView.tianJiaFuJian')"
-                  :title="
-                    workspaceContextOptions || supportsPrivateInputs
-                      ? tr('ai.aiChatView.tianJiaFuJian')
-                      : activeModel?.supports_images
-                      ? tr('ai.aiChatView.tianJiaImage')
-                      : tr('ai.aiChatView.currentModelWeiEnableShiJue')
-                  "
+                  :title="tr('ai.aiChatView.tianJiaFuJian')"
                 >
                   <AppIcon name="plus" :size="16" />
                 </el-button>
               </template>
-              <AppDropdownItem v-if="consoleRuntime.showAIImageAttachments" :disabled="!canAddImage" @click="attachmentCommand('image')">{{ tr('ai.aiChatView.shangChuanImage') }}</AppDropdownItem>
+              <AppDropdownItem v-if="consoleRuntime.showAIImageAttachments" :disabled="!canAddFiles" @click="filePicker?.click()">
+                {{ tr('files.personalFilePane.shangChuanFile') }}
+              </AppDropdownItem>
+              <AppDropdownItem v-if="consoleRuntime.showAIImageAttachments" :disabled="!canAddFiles" @click="openLibrary">
+                {{ tr('ai.library.title') }}
+              </AppDropdownItem>
               <AppDropdownItem v-if="supportsPrivateInputs" :disabled="!canAddPrivate" @click="privateInputs?.open()">
                 {{ tr('ai.private.title') }}
               </AppDropdownItem>
               <template v-if="workspaceContextOptions">
-                <AppDropdownItem divided role="menuitemcheckbox" @click="attachmentCommand('target')"
+                <AppDropdownItem divided role="menuitemcheckbox" @click="emit('toggleWorkspaceContext', 'target')"
                   :aria-checked="workspaceContextOptions.target" :disabled="!canEditContext">
                   {{ tr('ai.aiChatView.ziDongFuShangCurrentMuBiao') }}
                   <AppIcon v-if="workspaceContextOptions.target" name="check" :size="14" />
                 </AppDropdownItem>
-                <AppDropdownItem role="menuitemcheckbox" @click="attachmentCommand('selection')"
+                <AppDropdownItem role="menuitemcheckbox" @click="emit('toggleWorkspaceContext', 'selection')"
                   :aria-checked="workspaceContextOptions.selection" :disabled="!canEditContext">
                   {{ tr('ai.aiChatView.ziDongFuShangXuanQu') }}
                   <AppIcon v-if="workspaceContextOptions.selection" name="check" :size="14" />
@@ -2792,7 +2873,7 @@ onBeforeUnmount(() => {
                   :class="{ 'stop-control': showStop }"
                   :disabled="composerActionDisabled"
                   :aria-label="composerActionLabel"
-                  :aria-description="commandDraftDisabled ? tr('ai.command.busy') : reasoningIssue || attachmentIssue || undefined"
+                  :aria-description="commandDraftDisabled ? tr('ai.command.busy') : reasoningIssue || undefined"
                   :title="showStop ? composerActionLabel : punctuation.withParentheses(composerActionLabel, 'Ctrl / ⌘ + Enter')"
                   @click="showStop ? stop() : send()"
                 >
@@ -2960,21 +3041,80 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   background: currentColor;
 }
-.message-images,
-.pending-images {
+.message-images,.pending-files {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }
+.message-images a:not(.file-chip) { max-width: min(240px, 100%); }
 .message-images img {
-  max-width: 240px;
+  display: block;
+  max-width: 100%;
   max-height: 180px;
   border-radius: 8px;
 }
-.pending-images {
-  gap: 14px;
-  margin: 4px 2px 10px;
+.pending-files { gap: 14px; padding: 6px; margin: 0 0 8px; max-height: min(150px, 20dvh); overflow: auto; }
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--oc-secondary);
+  font-size: 13px;
+  max-width: min(330px, 100%);
+  box-sizing: border-box;
+  background: var(--oc-surface);
+  border: 1px solid var(--oc-border);
+  border-radius: 9px;
+  padding: 6px 8px;
+  text-decoration: none;
+}
+.file-chip bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip > :is(svg,small,button) { flex-shrink: 0; }
+.draft-file-details {
+  display: grid;
+  min-width: 0;
+}
+.draft-file-details bdi { color: var(--oc-text); font-weight: 500; }
+.draft-file-details small { font-size: 12px; color: var(--oc-muted); }
+.draft-file-icon {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 38px;
+  color: #303030;
+}
+.draft-paper {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: #f3f3f3;
+  stroke: #888;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.draft-paper path + path { fill: #d9d9d9; }
+.upload-ring {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 7px;
+  top: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+}
+.upload-track { opacity: .2; }
+@media (prefers-reduced-motion: no-preference) {
+  .upload-ring circle { transition: stroke-dasharray 180ms linear; }
+}
+.pending-image .draft-file-icon {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 .pending-image {
   position: relative;
@@ -3022,7 +3162,7 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .pending-image:not(:hover):not(:focus-within) button {
+  .pending-image:not(.uploading):not(:hover):not(:focus-within) button {
     opacity: 0;
     pointer-events: none;
   }
@@ -3035,6 +3175,24 @@ onBeforeUnmount(() => {
     width: 26px;
     height: 26px;
   }
+}
+.file-chip button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; border: none; background: transparent; color: inherit; cursor: pointer; }
+.file-chip button:hover:enabled,a.file-chip:hover { color: var(--oc-primary); background: var(--oc-hover); }
+.file-chip button:disabled { opacity: .4; cursor: default; }
+.deleted-file { color: var(--oc-muted); font-size: 12px; }
+.file-drop {
+  position: absolute;
+  z-index: 10;
+  inset: 12px;
+  border: 2px dashed var(--oc-primary);
+  border-radius: var(--oc-radius-dialog);
+  background: color-mix(in srgb, var(--oc-surface) 94%, transparent);
+  color: var(--oc-primary);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 .ai-workbench {
   position: relative;
@@ -3069,11 +3227,10 @@ onBeforeUnmount(() => {
   transform: translateX(-100%);
 }
 .history-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  gap: 2px;
 }
-.new-chat-row {
+:is(.new-chat-row,.library-button) {
   display: flex;
   flex: 1;
   align-items: center;
@@ -3090,7 +3247,7 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
 }
-.new-chat-row:hover:not(:disabled) {
+:is(.new-chat-row,.library-button):hover:not(:disabled) {
   background: var(--oc-hover);
 }
 .new-chat-row:disabled {
@@ -3910,7 +4067,7 @@ html.personal-page-wallpaper .composer {
   .chat-toolbar:not(.copilot-toolbar) .conversation-name {
     padding-left: 8px;
   }
-  .new-chat-row {
+  :is(.new-chat-row,.library-button) {
     min-height: 44px;
   }
   .chat-icon-button {

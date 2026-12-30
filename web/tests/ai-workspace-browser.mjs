@@ -92,7 +92,7 @@ try {
   assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture_only')), false)
 
   const identity = 'sandbox:' + '1'.repeat(32)
-  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 3,
+  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 4,
     applied_config: node.config, applied_revision: '1' })
   await fields.first().waitFor()
   assert.equal(await fields.count(), 8)

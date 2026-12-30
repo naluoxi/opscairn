@@ -34,7 +34,9 @@ export async function auditToolCodes() {
   const tools = [...workspace.matchAll(/add\(\s*"(workspace_\w+)"/g)].map(match => match[1])
   assert.equal(new Set(tools).size, 8)
   for (const tool of tools) names.add(tool)
-  assert.equal(names.size, 55)
+  const transfer = await read('aitools/asset_transfer.go')
+  for (const match of transfer.matchAll(/makeTool\(\s*"(asset_\w+_file)"/g)) names.add(match[1])
+  assert.equal(names.size, 57)
   assert.equal(aliases.size, 22)
   return { names, aliases }
 }

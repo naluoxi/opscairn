@@ -122,7 +122,7 @@ async function verifyPendingImage(page, composer, mobile) {
   const preview = composer.locator('.pending-image')
   const { x, y, height } = await composer.boundingBox()
   const buffer = await page.screenshot({ clip: { x, y, width: height, height } })
-  await composer.locator('input[type=file][accept*="image/png"]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer })
+  await composer.locator('input[type=file]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer })
   await preview.locator('img').evaluate(img => img.decode())
   const remove = preview.locator('button')
   const opacity = () => remove.evaluate(el => getComputedStyle(el).opacity)
