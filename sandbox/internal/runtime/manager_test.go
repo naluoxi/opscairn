@@ -40,7 +40,14 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, mounts: make(map[string]int), policyMode: "dns+nft"}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
-	socket := filepath.Join(t.TempDir(), "vol.sock")
+	// The per-test directory includes the full test name and can exceed
+	// the Unix socket path limit under macOS's default TMPDIR.
+	dir, err := os.MkdirTemp("", "oc-vol-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "vol.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -269,11 +276,20 @@ func TestLifecycle(t *testing.T) {
 	if f.deletes != 1 || m.Resources().ReservedGiB != 0 {
 		t.Fatal("failed cleanup retry")
 	}
-	if _, err := m.Execute(t.Context(), workspace.Request{WorkspaceID: id, Tool: "delete"}, nil); err != nil {
+	late := workspace.Request{WorkspaceID: id, Tool: "workspace_list"}
+	remove := workspace.Request{WorkspaceID: id, Tool: "delete"}
+	done := m.Track(late)
+	deleted := m.Track(remove)
+	if _, err := m.Execute(t.Context(), remove, nil); err != nil {
 		t.Fatal(err)
 	}
-	if res, _ := m.Execute(t.Context(), workspace.Request{WorkspaceID: id, Tool: "workspace_list"}, nil); res.Code != "workspace_unavailable" || f.creates != 3 {
+	deleted()
+	if res, _ := m.Execute(t.Context(), late, nil); res.Code != "workspace_unavailable" || f.creates != 3 {
 		t.Fatal("late dispatch recreated a deleted workspace")
+	}
+	done()
+	if len(m.dispatches) != 0 {
+		t.Fatal("retained completed dispatches")
 	}
 }
 

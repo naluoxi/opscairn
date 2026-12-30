@@ -35,6 +35,7 @@ func (c Config) Valid() bool {
 
 type Resources struct {
 	Ready          bool    `json:"ready"`
+	ConfigPending  bool    `json:"config_pending,omitempty"`
 	CPUPercent     float64 `json:"cpu_percent"`
 	MemoryUsedMiB  int     `json:"memory_used_mib"`
 	MemoryTotalMiB int     `json:"memory_total_mib"`

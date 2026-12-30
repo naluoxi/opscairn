@@ -220,12 +220,7 @@ func (m *Manager) start(ctx context.Context, id string, l *lease, c workspace.Co
 	conn.RequestTimeout = 3 * time.Minute
 	m.mu.Lock()
 	docker := m.docker
-	l.Prepared = true
-	saveErr := m.saveLocked()
 	m.mu.Unlock()
-	if saveErr != nil {
-		return nil, saveErr
-	}
 	pool := m.config.WorkspaceCIDRs
 	if docker {
 		pool = storage.WorkspaceCIDRs
@@ -283,6 +278,18 @@ func (m *Manager) start(ctx context.Context, id string, l *lease, c workspace.Co
 	setup, err := s.RunCommandWithOpts(ctx, command(ctx, "/bin/mkdir", "-p", "--", "/workspace/.tmp"), nil)
 	if err != nil || setup.ExitCode == nil || *setup.ExitCode != 0 {
 		return nil, errVolume
+	}
+	// Startup may still fail after mounting a fresh volume. Until this
+	// checkpoint no user operation has been dispatched to it, so maintenance
+	// can safely reclaim the allocation even after a crash.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !l.Prepared {
+		l.Prepared = true
+		if err := m.saveLocked(); err != nil {
+			l.Prepared = false
+			return nil, err
+		}
 	}
 	l.box = b
 	l.renewed = time.Now()

@@ -14,7 +14,8 @@ import (
 )
 
 type executor interface {
-	Configure(workspace.Config)
+	Configure(workspace.Config) error
+	Track(workspace.Request) func()
 	Resources() workspace.Resources
 	Execute(context.Context, workspace.Request, func(workspace.Output)) (workspace.Result, error)
 }
@@ -40,8 +41,18 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 		}
 	}
 	var revision uint64
+	var pending *workspace.Config
 	heartbeat := func() {
+		// Retry only the latest policy. Losing a local settings write must
+		// not cancel work already running on this channel.
+		if pending != nil && m.Configure(*pending) == nil {
+			pending = nil
+		}
 		r := m.Resources()
+		r.ConfigPending = pending != nil
+		if r.ConfigPending {
+			r.Ready = false
+		}
 		data, _ := json.Marshal(r)
 		send(&pb.Event{Id: revision, Body: &pb.Event_ResourcesJson{ResourcesJson: data}})
 		if r.Ready && ctx.Err() == nil {
@@ -94,9 +105,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				if json.Unmarshal(body.ConfigureJson, &c) != nil || !c.Valid() {
 					return errors.New("invalid Panel settings")
 				}
-				m.Configure(c)
+				pending = &c
 				revision = msg.Id
 				heartbeat()
+				if pending != nil {
+					log.Print("Cannot persist workspace settings, retrying")
+				}
 			case *pb.Control_Cancel:
 				if stop := jobs[msg.Id]; stop != nil {
 					stop()
@@ -112,9 +126,12 @@ func connect(parent context.Context, client pb.SandboxChannelClient, m executor,
 				}
 				run, stop := context.WithCancel(ctx)
 				jobs[msg.Id] = stop
+				// Register in receive order before the worker can race a later deletion.
+				done := m.Track(req)
 				workers.Add(1)
 				go func(id uint64) {
 					defer workers.Done()
+					defer done()
 					defer stop()
 					defer clear(req.Data)
 					res, err := m.Execute(run, req, func(output workspace.Output) {
