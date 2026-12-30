@@ -13,6 +13,10 @@ AI Workspace gives each [built-in assistant](ai.md) conversation a private worki
 
 The matching Release installer checks the SHA-256 of the Linux package. It builds the [Debian image](../deploy/sandbox/Dockerfile) locally with Git, Python, venv, curl, ripgrep and text tools. OpenSandbox 1.3.1 inspects the cached image before pulling. The local-only tag uses `127.0.0.1:1` to prevent a missing cache entry from falling back to a public registry. Re-run the installer with `--upgrade` if the image is pruned.
 
+To use a Debian mirror for the managed Workspace image, append `--apt-mirror https://mirrors.ustc.edu.cn` to the install or upgrade command. Supply an HTTP or HTTPS base URL without credentials, query or fragment. The installer appends `/debian` and `/debian-security`. Fresh installs default to Debian’s official repositories. Upgrades reuse the selection in `/etc/opscairn-sandbox/deployment.json` unless overridden.
+
+HTTPS builds temporarily mount the node’s `/etc/ssl/certs/ca-certificates.crt` through BuildKit. HTTP retains Debian signature verification but lacks transport encryption. This option only affects APT inside the image build. Configure host APT and Docker registry access separately. If Docker client proxy settings inject `HTTP_PROXY` into containers, include `localhost,127.0.0.1,::1` in `noProxy` so OpenSandbox can reach its local health endpoints. Existing OpenSandbox services use their own image and reject this option.
+
 For a development build, run `make sandbox-assets`, copy `dist/sandbox` to the node and use the generated script with `--dir ./dist/sandbox`. For example, in a root shell with the token already set:
 
 ```bash

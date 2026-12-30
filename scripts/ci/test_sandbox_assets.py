@@ -72,6 +72,27 @@ class SandboxPackageTest(unittest.TestCase):
                                  (PROJECT / "deploy/sandbox/Dockerfile").read_bytes())
                 self.assertEqual(archive.getmember("opscairn-sandbox").mode, 0o755)
 
+    def test_build_mirror_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = (root, "v1", "https://panel", "panel:9091", "", "", "", "", "")
+            deployment = root / "deployment.json"
+            config.configure(*args, "")
+            config.configure(*args, tmp)
+            self.assertNotIn("apt_mirror", json.loads(deployment.read_text()))
+            for mirror in ("https://example.org", "http://mirror.test:8080/repo/deb-1"):
+                config.configure(*args, tmp, apt_mirror=mirror + "/")
+                config.configure(*args, tmp)
+                self.assertEqual(json.loads(deployment.read_text())["apt_mirror"], mirror)
+                self.assertNotIn(mirror, (root / "config.json").read_text())
+
+    def test_reject_unsafe_build_mirror(self):
+        for value in ("file:///var", "https://u:p@mirror", "http://mirror/?token=x", "http://mirror#ref",
+                      "https://bad host", "https://mirror/../dir", "http://mirror//", "http://mirror:65536",
+                      "http://mirror/%0a", "http://mirror/|e", "https://mirror/\nSuites: evil", "http://-bad"):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                config.mirror_url(value)
+
     def test_managed_server_and_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -117,6 +138,8 @@ class SandboxPackageTest(unittest.TestCase):
             key.write_text("synthetic")
             key.chmod(0o600)
             args = (root, "v1", "https://panel", "panel:9091", "https://lifecycle", key, "registry/worker:v1")
+            with self.assertRaisesRegex(SystemExit, "managed Docker"):
+                config.configure(*args, "", "", "", apt_mirror="https://example.org")
             config.configure(*args, "sandbox", "fast", "", "10.42.0.0/16,fd00::/48", "10.43.0.1/32")
             self.assertFalse((root / "server.toml").exists())
             self.assertEqual((root / "volume-args").read_text(),

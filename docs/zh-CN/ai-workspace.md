@@ -13,6 +13,10 @@
 
 安装脚本校验同一 Release 的 Linux 安装包 SHA-256，在本机用 [Debian Dockerfile](../../deploy/sandbox/Dockerfile) 构建含 Git、Python、venv、curl、ripgrep 和文本工具的镜像。OpenSandbox 1.3.1 优先检查本机缓存。镜像标签指向 `127.0.0.1:1`，避免缓存丢失时回退到公共仓库。如误删镜像，重新执行安装脚本并传入 `--upgrade`。
 
+本地构建 Workspace 镜像时，可在安装或升级命令后追加 `--apt-mirror https://mirrors.ustc.edu.cn`。填写 HTTP 或 HTTPS 基础地址，可含路径，不能包含凭据、查询参数或片段。安装器会追加 `/debian` 和 `/debian-security`。首次安装默认使用 Debian 官方源，升级时沿用 `/etc/opscairn-sandbox/deployment.json` 中的选择，可再次指定参数覆盖。
+
+HTTPS 构建通过 BuildKit 临时挂载节点的 `/etc/ssl/certs/ca-certificates.crt`。HTTP 仍校验 Debian 签名，但不加密传输。该选项只影响镜像构建内的 APT。宿主机 APT 与 Docker 拉取镜像所需的网络或代理需单独配置。如果 Docker 客户端会向容器注入 `HTTP_PROXY`，请在 `noProxy` 中加入 `localhost,127.0.0.1,::1`，确保 OpenSandbox 可直接访问本地健康检查接口。接入已有 OpenSandbox 服务时使用自备镜像，不接受此参数。
+
 开发构建先执行 `make sandbox-assets`，将 `dist/sandbox` 复制到节点，然后使用生成的安装脚本并指定 `--dir ./dist/sandbox`。已设置令牌的 root 终端可以运行以下命令。
 
 ```bash
