@@ -5,11 +5,12 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 const (
-	// Protocol 4 transfers binary files in bounded messages outside the JSON tool payload.
-	Protocol         = 4
+	// Protocol 5 adds volume management and generation-bound file access.
+	Protocol         = 5
 	MaxTransferBytes = 1 << 30
 	TransferChunk    = 2 << 20
 	MaxFileBytes     = 2 << 20
@@ -18,6 +19,7 @@ const (
 )
 
 type Config struct {
+	Sparse             bool     `json:"sparse,omitempty"`
 	Network            *Network `json:"network,omitempty"`
 	CPU                int      `json:"cpu"`
 	MemoryMiB          int      `json:"memory_mib"`
@@ -41,6 +43,7 @@ func (c Config) Valid() bool {
 }
 
 type Resources struct {
+	Backend        string  `json:"backend,omitempty"`
 	Ready          bool    `json:"ready"`
 	ConfigPending  bool    `json:"config_pending,omitempty"`
 	CPUPercent     float64 `json:"cpu_percent"`
@@ -54,7 +57,29 @@ type Resources struct {
 	ActiveTasks    int     `json:"active_tasks"`
 }
 
+// Instance identifies a single incarnation, never the storage name.
+// Revision changes when activity or management invalidates a preview.
+type Volume struct {
+	WorkspaceID string     `json:"workspace_id,omitempty"`
+	Instance    string     `json:"instance"`
+	Revision    string     `json:"revision"`
+	GiB         int        `json:"gib"`
+	Allocated   *int64     `json:"allocated,omitempty"`
+	Sparse      bool       `json:"sparse"`
+	Pinned      bool       `json:"pinned"`
+	Running     bool       `json:"running"`
+	Active      int        `json:"active"`
+	Deleting    bool       `json:"deleting"`
+	LastUsed    time.Time  `json:"last_used"`
+	Expires     *time.Time `json:"expires,omitempty"`
+}
+
 type Request struct {
+	IDs      []string `json:"ids,omitempty"`
+	Instance string   `json:"instance,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	After    string   `json:"after,omitempty"`
+
 	WorkspaceID string `json:"workspace_id"`
 	Tool        string `json:"tool"`
 	Command     string `json:"command,omitempty"`

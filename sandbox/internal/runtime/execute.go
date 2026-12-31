@@ -33,6 +33,10 @@ func validateRequest(r workspace.Request) bool {
 		return false
 	}
 	switch r.Tool {
+	case "pin", "unpin", "release", "remove", "remove_pinned":
+		return validID.MatchString(r.Instance) && validID.MatchString(r.Revision)
+	case "browse":
+		return validID.MatchString(r.Instance) && len(r.After) <= 255
 	case "delete", "workspace_list":
 		return true
 	case "workspace_search":

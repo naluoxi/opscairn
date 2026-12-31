@@ -163,7 +163,7 @@ def perform(request, source):
     path = request.get("path", ".")
     info = {"path": path}
     parts = path.split("/")
-    directory = tool == "list"
+    directory = tool in ("list", "browse")
     parent = os.open(".", DIRECTORY)
     for part in parts if directory else parts[:-1]:
         if part == ".":
@@ -178,7 +178,23 @@ def perform(request, source):
         nxt = os.open(part, DIRECTORY, dir_fd=parent)
         os.close(parent)
         parent = nxt
-    if tool == "list":
+    if tool == "browse":
+        import heapq
+        # Keyset pagination keeps memory bounded even for large directories.
+        after = request.get("after", "")
+        with os.scandir(parent) as scan:
+            names = heapq.nsmallest(101, (e.name for e in scan if e.name > after))
+        entries = []
+        for name in names[:100]:
+            try:
+                meta = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            entries.append({"name": name, "directory": stat.S_ISDIR(meta.st_mode),
+                            "file": stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1,
+                            "size": meta.st_size, "modified": int(meta.st_mtime)})
+        info.update(entries=entries, after=names[99] if len(names) > 100 else "")
+    elif tool == "list":
         entries = []
         with os.scandir(parent) as scan:
             for entry in scan:

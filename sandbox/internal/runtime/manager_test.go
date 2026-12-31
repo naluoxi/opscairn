@@ -31,6 +31,7 @@ type fixture struct {
 	creates, commands, kills int
 	deletes                  int
 	failDelete               bool
+	finalizeAfterPoll        bool
 	policyMode               string
 	sandbox                  *osb.SandboxInfo
 	req                      osb.CreateSandboxRequest
@@ -71,6 +72,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) volume(conn net.Conn) {
 	var req struct {
 		Action, ID string
+		IDs        []string
 		GiB        int
 	}
 	if json.NewDecoder(conn).Decode(&req) != nil {
@@ -94,6 +96,11 @@ func (f *fixture) volume(conn net.Conn) {
 		if status.OK {
 			delete(f.mounts, req.ID)
 			f.deletes++
+		}
+	case "usage":
+		status.Usage = map[string]int64{}
+		for _, id := range req.IDs {
+			status.Usage[id] = 1234
 		}
 	case "status":
 		status.TotalMiB, status.UsedMiB = 4096, 512
@@ -144,6 +151,9 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(f.sandbox)
+		if f.finalizeAfterPoll && f.sandbox.Status.Reason == "DELETING" {
+			f.sandbox = nil
+		}
 	case "GET /v1/sandboxes/test/endpoints/44772":
 		reply(osb.Endpoint{Endpoint: f.server.URL + "/execd"})
 	case "GET /v1/sandboxes/test/endpoints/18080":
@@ -171,7 +181,11 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case "DELETE /v1/sandboxes/test":
 		f.kills++
-		f.sandbox = nil
+		if f.finalizeAfterPoll {
+			f.sandbox.Status = osb.SandboxStatus{State: osb.StateStopping, Reason: "DELETING"}
+		} else {
+			f.sandbox = nil
+		}
 		w.WriteHeader(204)
 	default:
 		f.t.Errorf("unexpected SDK call: %s %s", r.Method, r.URL.Path)

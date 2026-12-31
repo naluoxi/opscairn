@@ -65,6 +65,10 @@ type journal struct {
 // A lease is journaled before the first volume or sandbox request. The two
 // random identifiers are independent. Never derive a volume name from input.
 type lease struct {
+	Instance string
+	Revision string
+	Sparse   bool
+	Pinned   bool
 	Volume   string
 	GiB      int
 	LastUsed time.Time
@@ -172,6 +176,15 @@ func New(config Config, stateDir string) (*Manager, error) {
 			return nil, errors.New("invalid workspace lease")
 		}
 		volumes[l.Volume] = true
+		if l.Instance == "" {
+			l.Instance = randomID()
+		}
+		if l.Revision == "" {
+			l.Revision = randomID()
+		}
+		if !validID.MatchString(l.Instance) || !validID.MatchString(l.Revision) {
+			return nil, errors.New("invalid workspace version")
+		}
 	}
 	return m, nil
 }
@@ -247,12 +260,13 @@ func (m *Manager) resourcesLocked() workspace.Resources {
 }
 
 type volumeStatus struct {
-	WorkspaceCIDRs []string `json:"workspace_cidrs"`
-	OK             bool     `json:"ok"`
-	Full           bool     `json:"full"`
-	Backend        string   `json:"backend"`
-	TotalMiB       int      `json:"total_mib"`
-	UsedMiB        int      `json:"used_mib"`
+	Usage          map[string]int64 `json:"usage"`
+	WorkspaceCIDRs []string         `json:"workspace_cidrs"`
+	OK             bool             `json:"ok"`
+	Full           bool             `json:"full"`
+	Backend        string           `json:"backend"`
+	TotalMiB       int              `json:"total_mib"`
+	UsedMiB        int              `json:"used_mib"`
 }
 
 var (
@@ -262,6 +276,16 @@ var (
 )
 
 func (m *Manager) volume(ctx context.Context, action string, l *lease) (volumeStatus, error) {
+	request := map[string]any{"action": action}
+	if l != nil {
+		request["id"] = l.Volume
+		request["gib"] = l.GiB
+		request["sparse"] = l.Sparse
+	}
+	return m.volumeRequest(ctx, request)
+}
+
+func (m *Manager) volumeRequest(ctx context.Context, request map[string]any) (volumeStatus, error) {
 	var s volumeStatus
 	d := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", m.config.VolumeSocket)
@@ -272,12 +296,7 @@ func (m *Manager) volume(ctx context.Context, action string, l *lease) (volumeSt
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	conn.SetDeadline(time.Now().Add(150 * time.Second))
-	request := map[string]any{"action": action}
-	if l != nil {
-		request["id"] = l.Volume
-		request["gib"] = l.GiB
-	}
-	if json.NewEncoder(conn).Encode(request) != nil || json.NewDecoder(io.LimitReader(conn, 1024)).Decode(&s) != nil || !s.OK {
+	if json.NewEncoder(conn).Encode(request) != nil || json.NewDecoder(io.LimitReader(conn, 8192)).Decode(&s) != nil || !s.OK {
 		if s.Full {
 			return s, errFull
 		}
@@ -296,6 +315,7 @@ func (m *Manager) probe(parent context.Context) {
 	m.mu.Unlock()
 	r.Ready = false
 	if err == nil {
+		r.Backend = storage.Backend
 		r.DiskTotalMiB, r.DiskUsedMiB = storage.TotalMiB, storage.UsedMiB
 	}
 	if v, e := cpu.PercentWithContext(ctx, 0, false); e == nil && len(v) > 0 {
@@ -337,7 +357,7 @@ func (m *Manager) Run(ctx context.Context) {
 // durable Panel configuration, then keep maintaining leases across reconnects.
 func (m *Manager) expiredLocked(l *lease, now time.Time) bool {
 	days := m.state.Config.RetentionDays
-	return m.configured && l.active == 0 && days > 0 && now.Sub(l.LastUsed) >= time.Duration(days)*24*time.Hour
+	return !l.Pinned && m.configured && l.active == 0 && days > 0 && now.Sub(l.LastUsed) >= time.Duration(days)*24*time.Hour
 }
 
 func (m *Manager) sweep(ctx context.Context, now time.Time) {
@@ -382,7 +402,7 @@ func (m *Manager) maintain(ctx context.Context, id string, l *lease, now time.Ti
 	elapsed := now.Sub(l.LastUsed)
 	inactive := l.active == 0
 	if l.Deleting || (inactive && !l.Prepared) || m.expiredLocked(l, now) {
-		return m.removeLocked(ctx, id, l)
+		return m.removeLocked(ctx, id, l, false)
 	}
 	idle := inactive && (elapsed >= time.Duration(c.IdleMinutes)*time.Minute || (l.box != nil && !sameRuntimeNetwork(l.box.network, c.Network)))
 	m.mu.Unlock()
@@ -403,7 +423,7 @@ func (m *Manager) maintain(ctx context.Context, id string, l *lease, now time.Ti
 
 // Enter with m.mu held so the retention decision and deletion intent use
 // the same settings. Release m.mu before any remote operation and on return.
-func (m *Manager) removeLocked(ctx context.Context, id string, l *lease) error {
+func (m *Manager) removeLocked(ctx context.Context, id string, l *lease, waitForPod bool) error {
 	if !l.Deleting {
 		l.Deleting = true
 		if err := m.saveLocked(); err != nil {
@@ -417,7 +437,13 @@ func (m *Manager) removeLocked(ctx context.Context, id string, l *lease) error {
 	if active != 0 {
 		return errors.New("workspace is busy")
 	}
-	if err := m.retire(ctx, id, l); err != nil {
+	// Interactive deletion, like release, should outlast normal Pod termination.
+	// The sweeper and detached conversations already have a durable retry queue.
+	retire := m.retire
+	if waitForPod {
+		retire = m.retireIdle
+	}
+	if err := retire(ctx, id, l); err != nil {
 		return err
 	}
 	if _, err := m.volume(ctx, "delete", l); err != nil {
@@ -458,11 +484,18 @@ func (m *Manager) Track(req workspace.Request) func() {
 }
 
 func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(workspace.Output)) (workspace.Result, error) {
+	if req.Tool == "inventory" {
+		return m.inventory(ctx, req), nil
+	}
 	if !validID.MatchString(req.WorkspaceID) || !validateRequest(req) {
 		return failure("invalid_request", "Invalid Workspace tool arguments"), nil
 	}
 	id := req.WorkspaceID
-	l, c, res := m.acquire(ctx, id, req.Tool == "delete")
+	switch req.Tool {
+	case "pin", "unpin", "release", "remove", "remove_pinned":
+		return m.manage(ctx, req), nil
+	}
+	l, c, res := m.acquire(ctx, id, req.Tool == "delete", req.Instance)
 	if l == nil {
 		if ctx.Err() != nil {
 			return workspace.Result{}, ctx.Err()
@@ -472,7 +505,7 @@ func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(
 	if req.Tool == "delete" {
 		defer l.gate.Unlock()
 		m.mu.Lock()
-		if err := m.removeLocked(ctx, id, l); err != nil {
+		if err := m.removeLocked(ctx, id, l, false); err != nil {
 			return failure("cleanup_pending", "Workspace deletion pending"), nil
 		}
 		return workspace.Result{}, nil
@@ -481,6 +514,7 @@ func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		l.active--
+		l.Revision = randomID()
 		l.LastUsed = time.Now()
 		if err := m.saveLocked(); err != nil {
 			slog.Error("Failed to save workspace lease", "workspace", id)
@@ -515,16 +549,20 @@ func (m *Manager) Execute(ctx context.Context, req workspace.Request, emit func(
 
 // acquire returns a lease with its lifecycle gate held. Never hold the
 // manager lock while waiting on a gate or stopping an idle runtime.
-func (m *Manager) acquire(ctx context.Context, id string, remove bool) (*lease, workspace.Config, workspace.Result) {
+func (m *Manager) acquire(ctx context.Context, id string, remove bool, instance string) (*lease, workspace.Config, workspace.Result) {
 	for {
 		m.mu.Lock()
 		l := m.state.Workspaces[id]
+		if instance != "" && (l == nil || !l.Prepared || l.Instance != instance) {
+			m.mu.Unlock()
+			return nil, workspace.Config{}, staleVolume()
+		}
 		if l == nil {
 			if remove {
 				m.mu.Unlock()
 				return nil, workspace.Config{}, workspace.Result{}
 			}
-			l = &lease{Volume: randomID()}
+			l = &lease{Volume: randomID(), Instance: randomID(), Sparse: m.docker && m.state.Config.Sparse}
 		}
 		if !l.gate.TryLock() {
 			m.mu.Unlock()
@@ -557,6 +595,12 @@ func (m *Manager) acquire(ctx context.Context, id string, remove bool) (*lease, 
 			}
 			l.gate.Unlock()
 			continue
+		}
+		// Keep read-only recovery available under disk pressure.
+		if l.Sparse && instance == "" && m.node.DiskTotalMiB > 0 && m.node.DiskTotalMiB-m.node.DiskUsedMiB < 512 {
+			m.mu.Unlock()
+			l.gate.Unlock()
+			return nil, c, failure("disk_limit", "Insufficient node disk space")
 		}
 		res, pressure := m.reserveLocked(ctx, id, l, c)
 		if res.Code == "" {
@@ -658,17 +702,19 @@ func (m *Manager) reserveLocked(ctx context.Context, id string, l *lease, c work
 			return failure("concurrency_limit", "Workspace runtime limit reached"), true
 		}
 	}
-	lastUsed, provisioning := l.LastUsed, l.Provisioning
+	lastUsed, provisioning, revision := l.LastUsed, l.Provisioning, l.Revision
 	if fresh {
 		l.GiB = c.DiskGiB
 		m.state.Workspaces[id] = l
 	}
+	// Invalidate an idle cleanup preview before work can survive a crash.
+	l.Revision = randomID()
 	l.LastUsed = time.Now()
 	if l.box == nil {
 		l.Provisioning = true
 	}
 	if m.saveLocked() != nil {
-		l.LastUsed, l.Provisioning = lastUsed, provisioning
+		l.LastUsed, l.Provisioning, l.Revision = lastUsed, provisioning, revision
 		if fresh {
 			delete(m.state.Workspaces, id)
 		}
