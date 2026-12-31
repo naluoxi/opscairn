@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "Alocação de disco",
+  "settings.ws.full": "Pré-alocado",
+  "settings.ws.sparse": "Esparso",
+  "settings.ws.newOnly": "Apenas novos volumes. Arquivos esparsos crescem sob demanda. A gravação pode falhar se faltar espaço.",
+  "settings.ws.free": "Espaço livre no nó",
   "settings.aiWorkspace.https": "Abra o console via HTTPS para registrar um nó.",
   "settings.aiWorkspace.mtls": "Primeiro, habilite a escuta mTLS do Panel.",
   "settings.aiWorkspace.title": "AI Workspace",

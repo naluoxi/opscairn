@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "Speicherzuweisung",
+  "settings.ws.full": "Vorab zugewiesen",
+  "settings.ws.sparse": "Sparse-Datei",
+  "settings.ws.newOnly": "Nur neue Volumes. Sparse-Dateien wachsen nach Bedarf. Bei Platzmangel können Schreibvorgänge fehlschlagen.",
+  "settings.ws.free": "Frei auf dem Knoten",
   "settings.aiWorkspace.https": "Öffnen Sie die Konsole über HTTPS, um einen Knoten zu registrieren.",
   "settings.aiWorkspace.mtls": "Aktivieren Sie zuerst den mTLS-Listener des Panels.",
   "settings.aiWorkspace.title": "AI Workspace",

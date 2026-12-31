@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "ディスク割り当て",
+  "settings.ws.full": "事前割り当て",
+  "settings.ws.sparse": "スパース",
+  "settings.ws.newOnly": "新規ボリュームにのみ適用。スパースファイルは必要に応じて拡大し、空き容量がなくなると書き込みに失敗する場合があります。",
+  "settings.ws.free": "ノードの空き容量",
   "settings.aiWorkspace.https": "ノードを登録するには HTTPS でコンソールを開いてください。",
   "settings.aiWorkspace.mtls": "先に Panel の mTLS リスナーを有効にしてください。",
   "settings.aiWorkspace.title": "AI Workspace",

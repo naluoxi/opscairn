@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "Asignación de disco",
+  "settings.ws.full": "Preasignado",
+  "settings.ws.sparse": "Disperso",
+  "settings.ws.newOnly": "Solo para volúmenes nuevos. Los archivos dispersos crecen según la demanda. La escritura puede fallar si falta espacio.",
+  "settings.ws.free": "Espacio libre del nodo",
   "settings.aiWorkspace.https": "Abre la consola mediante HTTPS para registrar un nodo.",
   "settings.aiWorkspace.mtls": "Activa primero el servicio de escucha mTLS del Panel.",
   "settings.aiWorkspace.title": "AI Workspace",

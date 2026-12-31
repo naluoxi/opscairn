@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "磁碟配置方式",
+  "settings.ws.full": "預先配置",
+  "settings.ws.sparse": "稀疏檔案",
+  "settings.ws.newOnly": "僅影響新磁碟區。稀疏檔案按需佔用磁碟，節點空間不足時寫入可能失敗。",
+  "settings.ws.free": "節點可用空間",
   "settings.aiWorkspace.https": "請透過 HTTPS 開啟主控台以註冊節點。",
   "settings.aiWorkspace.mtls": "請先啟用控制端的 mTLS 監聽。",
   "settings.aiWorkspace.title": "AI Workspace",

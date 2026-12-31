@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "Disk allocation",
+  "settings.ws.full": "Preallocated",
+  "settings.ws.sparse": "Sparse",
+  "settings.ws.newOnly": "New volumes only. Sparse files grow on demand. Writes can fail if the node runs out of space.",
+  "settings.ws.free": "Node free space",
   "settings.aiWorkspace.https": "Open the console over HTTPS to register a node.",
   "settings.aiWorkspace.mtls": "Enable the Panel’s mTLS listener first.",
   "settings.aiWorkspace.title": "AI Workspace",

@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "디스크 할당",
+  "settings.ws.full": "사전 할당",
+  "settings.ws.sparse": "희소 파일",
+  "settings.ws.newOnly": "새 볼륨에만 적용됩니다. 희소 파일은 필요에 따라 커지며 공간이 부족하면 쓰기에 실패할 수 있습니다.",
+  "settings.ws.free": "노드 여유 공간",
   "settings.aiWorkspace.https": "노드를 등록하려면 HTTPS로 콘솔을 여세요.",
   "settings.aiWorkspace.mtls": "먼저 Panel의 mTLS 리스너를 사용 설정하세요.",
   "settings.aiWorkspace.title": "AI Workspace",

@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 
 export interface WorkspaceConfig {
+  sparse?: boolean
   network?: WorkspaceNetwork
   cpu: number
   memory_mib: number
@@ -21,6 +22,7 @@ export interface WorkspaceStatus {
   protocol: number
   last_seen_at?: string
   resources: {
+    backend?: 'docker' | 'kubernetes'
     ready: boolean
     config_pending?: boolean
     cpu_percent: number

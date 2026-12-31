@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "磁盘分配方式",
+  "settings.ws.full": "预分配",
+  "settings.ws.sparse": "稀疏文件",
+  "settings.ws.newOnly": "仅影响新卷。稀疏文件按需占用磁盘，节点空间耗尽时写入可能失败。",
+  "settings.ws.free": "节点可用空间",
   "settings.aiWorkspace.https": "请通过 HTTPS 打开控制台后注册节点。",
   "settings.aiWorkspace.mtls": "请先启用控制端的 mTLS 监听。",
   "settings.aiWorkspace.title": "AI Workspace",

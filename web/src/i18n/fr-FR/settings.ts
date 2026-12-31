@@ -1,4 +1,9 @@
 export default {
+  "settings.ws.allocation": "Allocation du disque",
+  "settings.ws.full": "Préallocation",
+  "settings.ws.sparse": "Fichier creux",
+  "settings.ws.newOnly": "Nouveaux volumes uniquement. Les fichiers creux grandissent à la demande. Une écriture peut échouer si le disque est plein.",
+  "settings.ws.free": "Espace libre du nœud",
   "settings.aiWorkspace.https": "Ouvrez la console en HTTPS pour enregistrer un nœud.",
   "settings.aiWorkspace.mtls": "Activez d’abord l’écoute mTLS du Panel.",
   "settings.aiWorkspace.title": "AI Workspace",
