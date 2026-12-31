@@ -97,8 +97,25 @@ export function renderWebToolCitations(sources: readonly AIWebSource[]): string 
 }
 
 export function turnWebSources(turn: AITurn): AIWebSource[] {
-  const sources = (turn.segments ?? []).flatMap(segment => segment.web_sources ?? [])
+  const sources = (turn.segments ?? []).flatMap(segment => segment.type === 'web_sources' ? segment.web_sources ?? [] : [])
   return [...new Map(sources.map(source => [source.id, source])).values()]
+}
+
+// Build only from authorized segments in this conversation. Never register
+// references from answer text, tool arguments, or a later turn.
+export function conversationWebSources(turns: readonly AITurn[]) {
+  const byTurn = new Map<string, AIWebSource[]>()
+  const known = new Set<string>()
+  let sources: AIWebSource[] = []
+  for (const turn of turns) {
+    const added = turnWebSources(turn).filter(source => isWebToolSource(source) && !known.has(source.id))
+    if (added.length) {
+      for (const source of added) known.add(source.id)
+      sources = sources.concat(added)
+    }
+    byTurn.set(turn.id, sources)
+  }
+  return byTurn
 }
 
 export function renderAnswer(content: string, sources: readonly AIWebSource[], streaming = false) {
@@ -145,12 +162,15 @@ export function renderAnswer(content: string, sources: readonly AIWebSource[], s
         return { type: 'sourceCitation', raw: match[0], ids: match[1]!.split(',').map(id => id.trim()) }
       },
       renderer(token: Tokens.Generic) {
-        const citations = [...new Set<string>(token.ids)].flatMap(id => {
+        const citations = new Map<string, AIWebSource>()
+        for (const id of token.ids) {
           const source = catalog.get(id)
-          return source ? [source] : []
-        })
-        for (const source of citations) used.set(source.id, source)
-        return citationMarkup(citations)
+          if (!source) continue
+          const origin = source.origin_id || source.id
+          if (!citations.has(origin)) citations.set(origin, source)
+          if (!used.has(origin)) used.set(origin, source)
+        }
+        return citationMarkup([...citations.values()])
       },
     }],
   })

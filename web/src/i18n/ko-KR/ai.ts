@@ -489,6 +489,7 @@ export default {
   "ai.aiModelsView.name": "이름",
   "ai.aiModelsView.notYetConfigModel": "아직 설정된 모델이 없습니다",
   "ai.aiModelsView.outputShangXianZiDuan": "출력 상한 필드",
+  "ai.aiModelsView.explicitCacheBreakpoints": "명시적 캐시 중단점",
   "ai.aiModelsView.qianZhuiHuanCun": "프리픽스 캐시",
   "ai.aiModelsView.refresh": "새로 고침",
   "ai.aiModelsView.save": "저장",

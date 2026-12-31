@@ -282,3 +282,65 @@ func userContentBlocks(protocol, text string, images []Image) []any {
 	}
 	return parts
 }
+
+// A cancelled Responses turn can reuse the input of its last model request,
+// never the interrupted reply. Keep only complete call/result groups. Legacy,
+// steered, cross-model and unsupported histories use the portable projection.
+func interruptedHistory(model Model, turn Turn) json.RawMessage {
+	fallback := func() json.RawMessage { return portableHistory(model.Protocol, turn) }
+	if model.Protocol != "responses" || turn.Status != "cancelled" || turn.ModelID != model.ID || turn.ModelVersion != model.Version || len(turn.native) == 0 || len(turn.UserMessages) > 0 {
+		return fallback()
+	}
+	var prefix nativeHistory
+	if json.Unmarshal(turn.native, &prefix) != nil || prefix.Version != 1 || len(prefix.Items) == 0 {
+		return fallback()
+	}
+	paired := map[string]bool{}
+	pending := 0
+	for _, raw := range prefix.Items {
+		var item struct {
+			Type string
+			ID   string `json:"call_id"`
+		}
+		if json.Unmarshal(raw, &item) != nil {
+			return fallback()
+		}
+		switch item.Type {
+		case "function_call":
+			if _, ok := paired[item.ID]; ok || item.ID == "" {
+				return fallback()
+			}
+			paired[item.ID] = false
+			pending++
+		case "function_call_output":
+			if done, ok := paired[item.ID]; !ok || done {
+				return fallback()
+			}
+			paired[item.ID] = true
+			pending--
+		default:
+			if pending != 0 {
+				return fallback()
+			}
+		}
+	}
+	if pending != 0 {
+		return fallback()
+	}
+	tail := turn
+	tail.Tools = nil
+	for _, tool := range turn.Tools {
+		if !paired[tool.CallID] {
+			tail.Tools = append(tail.Tools, tool)
+		}
+	}
+	// The portable tail annotates interruption and any unconfirmed operation.
+	// Its visible text is retained even when no tool outcome was available.
+	items, err := historyItems(model.Protocol, portableHistory(model.Protocol, tail))
+	if err != nil {
+		return fallback()
+	}
+	prefix.Items = append(prefix.Items, items...)
+	raw, _ := json.Marshal(prefix)
+	return raw
+}

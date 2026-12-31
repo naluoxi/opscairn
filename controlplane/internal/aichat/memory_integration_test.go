@@ -197,7 +197,7 @@ func TestUnknownMemoryWriteStopsOtherWritesAndDisablesFurtherTools(t *testing.T)
 	}
 	finished := run.Execute(func(Event) error { return nil })
 	first, second := <-requests, <-requests
-	if first["tools"] == nil || second["tools"] != nil || backend.saveCalls != 1 || finished.Status != "completed" || len(finished.MemoryChanges) != 0 || !strings.Contains(finished.Output, "unconfirmed") {
+	if first["tools"] == nil || string(first["tools"]) != string(second["tools"]) || !strings.Contains(string(second["input"]), "finish with a text answer") || backend.saveCalls != 1 || finished.Status != "completed" || len(finished.MemoryChanges) != 0 || !strings.Contains(finished.Output, "unconfirmed") {
 		t.Fatal("an unknown memory write allowed another write or a false success")
 	}
 	var calls int

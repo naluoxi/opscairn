@@ -34,13 +34,13 @@ func TestExecutionToolResultOmitsLegacyPolicyReason(t *testing.T) {
 	}
 }
 
-func TestCopyCatalogIsInteractive(t *testing.T) {
+func TestCopyCatalogStableAcrossContinuations(t *testing.T) {
 	for _, tc := range []struct {
 		version int
 		source  string
 		want    bool
 	}{
-		{aitools.LatestExecutionVersion, "user", true}, {aitools.LatestExecutionVersion, "execution", false}, {9, "user", false},
+		{aitools.LatestExecutionVersion, "user", true}, {aitools.LatestExecutionVersion, "execution", true}, {9, "user", false},
 	} {
 		run := Run{toolVersion: tc.version, turn: Turn{Source: tc.source, Input: "把今天的报表复制到测试机"}}
 		found, transfers := 0, 0

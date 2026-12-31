@@ -39,6 +39,7 @@ type activeRun struct {
 func (s *Service) WithLibrary(lib *ailibrary.Store) *Service { s.Library = lib; return s }
 
 type Service struct {
+	traces           requestWindow
 	Library          *ailibrary.Store
 	registration     *registration.Service
 	settings         *systemsettings.Service
@@ -257,7 +258,7 @@ func validateModel(in *ModelInput) error {
 		default:
 			return ErrInvalid
 		}
-		if in.ThinkingBudget != 0 || in.CacheMode != "default" {
+		if in.ThinkingBudget != 0 || (in.CacheMode != "default" && !explicitCacheBreakpoints(in.Protocol, in.CacheMode)) {
 			return ErrInvalid
 		}
 	case "anthropic":
@@ -654,7 +655,7 @@ func (s *Service) loadTurns(ctx context.Context, query turnQuerier, conversation
 			if item.Status == "running" {
 				continue
 			}
-			if item.Status == "completed" && item.ID > checkpoint.Through {
+			if (item.Status == "completed" || item.Status == "cancelled" && len(encrypted) > 0) && item.ID > checkpoint.Through {
 				raw, err := s.vault.Open(fmt.Sprintf("ai-turn:%d", item.ID), encrypted)
 				if err != nil {
 					return nil, err
@@ -705,7 +706,7 @@ func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, h
 			if history[i].ID <= checkpoint.Through {
 				history[i] = recentHistoryTurn(history[i])
 			} else {
-				history[i].native = portableHistory(model.Protocol, history[i])
+				history[i].native = interruptedHistory(model, history[i])
 			}
 		}
 		for _, img := range history[i].Images {
@@ -767,6 +768,7 @@ OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND
 }
 
 type Run struct {
+	requestNumber   int
 	display         liveDisplay
 	service         *Service
 	ctx             context.Context
@@ -784,8 +786,7 @@ type Run struct {
 	executionEvent  *operation.BackgroundExecutionView
 	steeringThrough idgen.ID
 	webCatalog      webCatalog
-	webAvailable    bool
-	canRegister     bool
+	sent            []json.RawMessage
 }
 
 func (s *Service) Start(ctx context.Context, actor *auth.User, token string, conversation idgen.ID, input string, options ...SendOptions) (*Run, error) {
@@ -1190,6 +1191,10 @@ func (r *Run) execute(emit func(Event) error) {
 	var encrypted []byte
 	if r.turn.Status == "completed" {
 		encrypted = s.vault.Seal(fmt.Sprintf("ai-turn:%d", r.turn.ID), result.native)
+	} else if r.turn.Status == "cancelled" && r.model.Protocol == "responses" && len(r.sent) > 0 {
+		if prefix, e := json.Marshal(nativeHistory{Version: 1, Items: r.sent}); e == nil && len(prefix) <= outputByteLimit(r.model)*2 {
+			encrypted = s.vault.Seal(fmt.Sprintf("ai-turn:%d", r.turn.ID), prefix)
+		}
 	}
 	usage, _ := json.Marshal(r.turn.Usage)
 	segments, _ := json.Marshal(r.turn.Segments)

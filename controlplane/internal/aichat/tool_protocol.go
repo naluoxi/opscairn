@@ -22,6 +22,8 @@ func (e *toolCallLimitError) Error() string {
 func (e *toolCallLimitError) Unwrap() error { return ErrLimit }
 
 type requestOptions struct {
+	trace          *Run
+	kind           string
 	personalMemory string
 	executionMode  operation.Mode
 	visibleSummary bool
@@ -30,8 +32,7 @@ type requestOptions struct {
 	references     []WorkspaceReference
 	definitions    []aitools.Definition
 	items          []json.RawMessage
-	webEvidence    []json.RawMessage
-	background     []json.RawMessage
+	lastBackground string
 	lastBatch      *completedToolBatch
 	replyEnd       int // End of a no-tool reply, before newly adopted steering.
 }
@@ -82,9 +83,7 @@ func appendProviderItems(protocol string, body map[string]any, options requestOp
 	existing, _ := json.Marshal(body[field])
 	var items []json.RawMessage
 	json.Unmarshal(existing, &items)
-	items = providerItems(protocol, items, options.webEvidence)
 	items = providerItems(protocol, items, options.items)
-	items = providerItems(protocol, items, options.background)
 	body[field] = items
 	if len(options.definitions) == 0 {
 		return

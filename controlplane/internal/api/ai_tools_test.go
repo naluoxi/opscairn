@@ -87,7 +87,7 @@ func TestAIToolsReadBoundaries(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			t.Error("invalid request")
 		}
-		if len(body.Tools) != 5 {
+		if len(body.Tools) != len(aitools.Definitions())+len(aitools.WebDefinitions()) {
 			t.Error("tool schemas not declared")
 		}
 		encoded, _ := json.Marshal(body.Input)

@@ -18,14 +18,16 @@ const fixture = {
       import ElementPlus from 'element-plus'
       import 'element-plus/dist/index.css'
       import '/src/styles/theme.css'
+      import AIModelsView from '/src/views/AIModelsView.vue'
       import AIChatView from '/src/views/AIChatView.vue'
       import WorkspaceCopilot from '/src/components/WorkspaceCopilot.vue'
       import { useAuth } from '/src/stores/auth.ts'
 
       await useAuth().init()
+      const management = new URL(location.href).searchParams.has('models')
       const copilot = new URL(location.href).searchParams.has('copilot')
       const app = createApp({
-        render: () => copilot
+        render: () => management ? h(AIModelsView) : copilot
           ? h(WorkspaceCopilot, { visible: true, overlay: false, panel: { width: 390, min: 320, max: 800 } })
           : h(AIChatView),
       })
@@ -700,6 +702,38 @@ try {
   await check(alpha, '高')
   await page.reload()
   await check(alpha, '服务商默认')
+  const configured = {
+    ...models[0], model: 'example', base_url: 'https://example.org/v1', cache_mode: 'default',
+  }
+  await page.route('**/api/settings', route => route.fulfill({ json: [{ key: 'ai.approval_review_model_id' }] }))
+  await page.route('**/api/settings/web-search', route => route.fulfill({ json: { configured: false, max_results: 10, version: '1' } }))
+  await page.route('**/api/ai/models?manage=1', route => route.fulfill({ json: [configured] }))
+  await page.route('**/api/ai/models/10', route => {
+    Object.assign(configured, route.request().postDataJSON())
+    return route.fulfill({ json: { id: configured.id } })
+  })
+  await page.goto(origin + '/?models')
+  const dialog = page.getByRole('dialog')
+  const cache = dialog.getByRole('switch', { name: '显式缓存断点' })
+  const edit = page.locator('.model-edit-action').first()
+  await edit.click()
+  await cache.waitFor({ state: 'attached' })
+  assert.equal(await cache.isChecked(), false)
+  await dialog.getByText('显式缓存断点', { exact: true }).click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(configured.cache_mode, 'responses-explicit')
+  await edit.click()
+  await cache.waitFor({ state: 'attached' })
+  assert.equal(await cache.isChecked(), true)
+  const protocol = dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name: '调用格式' }) })
+  await protocol.click()
+  await page.getByRole('option', { name: 'Chat Completions' }).click()
+  await cache.waitFor({ state: 'detached' })
+  await protocol.click()
+  await page.getByRole('option', { name: 'Responses' }).click()
+  await cache.waitFor({ state: 'attached' })
+  assert.equal(await cache.isChecked(), false)
   assert.deepEqual(errors, [])
   console.log('Per-account and per-model reasoning, reload, explicit default, history, Copilot, send and fallbacks passed.')
 } finally {

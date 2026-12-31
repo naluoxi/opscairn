@@ -2,6 +2,7 @@ package aichat
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestWorkspaceCatalog(t *testing.T) {
 			t.Fatalf("unexpected tools %v", got)
 		}
 	}
-	checkHidden()
+	before := r.initialOptions().definitions
 	node.online = true
 	want := []string{"workspace_execute_shell", "workspace_read_file", "workspace_write_file", "workspace_edit_file", "workspace_list", "workspace_search", "workspace_import", "workspace_export"}
 	if got := names(r.initialOptions().definitions); !slices.Equal(got, want) {
@@ -51,11 +52,17 @@ func TestWorkspaceCatalog(t *testing.T) {
 		t.Fatalf("Workspace advertised outside of chat: %v", got)
 	}
 	r.turn.Source = "execution"
-	checkHidden()
+	if !reflect.DeepEqual(r.initialOptions().definitions, before) {
+		t.Fatal("continuation changed catalog")
+	}
 	r.turn.Source = "user"
 	r.toolVersion--
 	checkHidden()
 	r.toolVersion++
 	node.online = false
-	checkHidden()
+	r.turn.ExecutionMode = operation.FullAccess
+	r.turn.Images = []Image{{ID: 123}}
+	if !reflect.DeepEqual(r.initialOptions().definitions, before) {
+		t.Fatal("offline, mode or image altered catalog")
+	}
 }

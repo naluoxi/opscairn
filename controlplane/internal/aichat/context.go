@@ -101,12 +101,6 @@ func estimateContext(model Model, history []Turn, input string, options requestO
 		}
 		count += utf8.RuneCountInString(historyInput(turn)) + utf8.RuneCountInString(workspaceReferenceText(turn.References)) + utf8.RuneCount(turn.native)
 	}
-	for _, item := range options.webEvidence {
-		count += utf8.RuneCount(item)
-	}
-	for _, item := range options.background {
-		count += utf8.RuneCount(item)
-	}
 	for _, item := range options.items {
 		count += utf8.RuneCount(item)
 	}
@@ -193,6 +187,7 @@ func (r *Run) summarizeContext(history []Turn, options requestOptions, inTurn bo
 		}
 		input := task
 		request := options
+		request.kind = "compaction"
 		if inTurn {
 			input = historyInput(r.turn)
 			item, _ := json.Marshal(map[string]string{"role": "user", "content": task})
@@ -300,8 +295,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	summaryOptions := *options
 	summaryOptions.images = nil
 	summaryOptions.references = nil
-	summaryOptions.webEvidence = nil
-	summaryOptions.background = nil
+	summaryOptions.lastBackground = ""
 	summaryOptions.items = nil
 	var recordedTools []compactToolRecord
 	if inTurn {
@@ -311,7 +305,6 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			return err
 		}
 		summaryOptions.references = options.references
-		summaryOptions.webEvidence = options.webEvidence
 		for _, item := range providerItems(r.model.Protocol, nil, options.items) {
 			if plain, ok := summaryTextItem(item); ok {
 				if plain != nil {
@@ -348,6 +341,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 		}
 	} else {
 		next.resuming = true
+		next.lastBackground = ""
 		next.lastBatch = nil
 		next.replyEnd = 0
 		next.items = executionFactItems(r.model.Protocol, inTurnCompactionNotice, struct {

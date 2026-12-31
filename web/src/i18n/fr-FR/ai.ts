@@ -489,6 +489,7 @@ export default {
   "ai.aiModelsView.name": "Nom",
   "ai.aiModelsView.notYetConfigModel": "Aucun modèle configuré",
   "ai.aiModelsView.outputShangXianZiDuan": "Champ de limite de sortie",
+  "ai.aiModelsView.explicitCacheBreakpoints": "Points de contrôle explicites du cache",
   "ai.aiModelsView.qianZhuiHuanCun": "Cache de préfixe",
   "ai.aiModelsView.refresh": "Actualiser",
   "ai.aiModelsView.save": "Enregistrer",

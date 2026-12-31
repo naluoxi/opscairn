@@ -522,22 +522,16 @@ func TestWebSearchTurnEvidenceAndReuse(t *testing.T) {
 	if err != nil || len(reused) != 2 {
 		t.Fatal(err)
 	}
-	var newB WebSource
-	for _, c := range webCandidates(reused[1]) {
-		if c.URL == b.URL {
-			newB = c
-		}
+	if len(webCandidates(reused[1])) != 0 || !strings.Contains(string(req.body), b.ID) || strings.Contains(string(req.body), "Public web evidence retrieved earlier") {
+		t.Fatal("prior tool evidence must remain in place without new source IDs")
 	}
-	if newB.ID == "" || newB.ID == b.ID || newB.OriginID != b.ID || !strings.Contains(string(req.body), newB.ID) {
-		t.Fatal("original unquoted result not available as a scoped new ID", newB)
-	}
-	req.reply <- fixtureCompletedResponse("Types " + "[[web:" + newB.ID + "]]")
+	req.reply <- fixtureCompletedResponse("Types " + "[[web:" + b.ID + "]]")
 	if turn := <-done; turn.Status != "completed" || calls.Load() != 2 {
 		t.Fatal("reuse performed another search", turn.Status, calls.Load())
 	}
 	reopened, err := f.service.Turns(ctx, f.actor, f.conversation)
-	if err != nil || len(reopened) != 2 || !strings.Contains(reopened[1].Output, newB.ID) ||
-		!strings.Contains(reopened[0].Output, a.ID) || strings.Contains(reopened[0].Output, newB.ID) {
+	if err != nil || len(reopened) != 2 || !strings.Contains(reopened[1].Output, b.ID) ||
+		!strings.Contains(reopened[0].Output, a.ID) || strings.Contains(reopened[0].Output, b.ID) {
 		t.Fatal("refresh lost source scope", err)
 	}
 	other, err := f.service.Create(ctx, f.actor, first.model.ID)
@@ -550,7 +544,7 @@ func TestWebSearchTurnEvidenceAndReuse(t *testing.T) {
 	}
 	go func() { done <- external.Execute(func(Event) error { return nil }) }()
 	req = f.next(t)
-	if strings.Contains(string(req.body), a.ID) || strings.Contains(string(req.body), newB.ID) {
+	if strings.Contains(string(req.body), a.ID) || strings.Contains(string(req.body), b.ID) {
 		t.Fatal("separate conversation received candidate metadata")
 	}
 	req.reply <- fixtureCompletedResponse("Separate response")

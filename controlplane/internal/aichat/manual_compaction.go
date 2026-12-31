@@ -395,15 +395,13 @@ func (r *Run) runManualCompact(guard *sql.Tx, checkpoint contextCheckpoint) (Com
 		return result, err
 	}
 	options := r.initialOptions()
-	r.applyWorkspacePrompt(options)
+	r.applyWorkspacePrompt()
 	options.personalMemory, err = r.personalMemorySnapshot(false)
 	if err != nil {
 		return result, err
 	}
 	ignore := func(Event) error { return nil }
-	if err := r.prepareWeb(&options, ignore); err != nil {
-		return result, err
-	}
+
 	var total providerResult
 	if err := r.compact(&options, &total, ignore); err != nil {
 		return result, err

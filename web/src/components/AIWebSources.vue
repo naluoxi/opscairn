@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { tr } from '@/i18n'
 import { computed, ref, useId, watch } from 'vue'
-import type { AITurn } from '@/apis/ai'
+import type { AIWebSource, AITurn } from '@/apis/ai'
 import { turnTimeline } from '@/ai/activity'
 import { renderAnswer, sourceSite, turnWebSources, webSiteIconURL } from '@/ai/webSources'
 import { subscribeWebSiteIcon } from '@/ai/webSiteIcons'
 import AIWebSourceCard from './AIWebSourceCard.vue'
 import AIWebSiteIcon from './AIWebSiteIcon.vue'
 
-const props = defineProps<{ turn: AITurn }>()
+const props = defineProps<{ turn: AITurn; webSources?: AIWebSource[] }>()
 const cited = computed(() => {
-  const sources = turnWebSources(props.turn)
+  const sources = props.webSources ?? turnWebSources(props.turn)
   const reply = turnTimeline(props.turn).reply?.text
   return sources.length && reply ? renderAnswer(reply, sources).cited : []
 })

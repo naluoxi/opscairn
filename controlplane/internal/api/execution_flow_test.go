@@ -250,10 +250,9 @@ func checkShellReasonProviderRequest(t *testing.T, tools []aitools.Definition, f
 					Description string `json:"description"`
 				} `json:"properties"`
 			}
-			optional := fullAccess && name == "asset_execute_shell"
 			if json.Unmarshal(tool.Parameters, &schema) != nil || !slices.Contains(schema.Required, "description") ||
-				slices.Contains(schema.Required, "reason") == optional ||
-				strings.Contains(schema.Properties["reason"].Description, "Omit for direct Full Access Shell execution") != optional {
+				!slices.Contains(schema.Required, "reason") ||
+				strings.Contains(schema.Properties["reason"].Description, "Omit for direct Full Access Shell execution") {
 				t.Errorf("unexpected model-visible schema for %s (full=%t): %s", name, fullAccess, tool.Parameters)
 			}
 			break

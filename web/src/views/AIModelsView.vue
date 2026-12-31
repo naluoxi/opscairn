@@ -203,7 +203,9 @@ onMounted(load)
               {{
                 row.cache_mode === 'anthropic-auto'
                   ? tr('ai.aiModelsView.anthropicQianZhuiHuanCun')
-                  : tr('ai.aiModelsView.gongYingShangDefault')
+                  : row.cache_mode === 'responses-explicit'
+                    ? tr('ai.aiModelsView.explicitCacheBreakpoints')
+                    : tr('ai.aiModelsView.gongYingShangDefault')
               }}
             </template>
           </el-table-column>
@@ -329,6 +331,15 @@ onMounted(load)
                 { value: 'named', label: tr('ai.aiModelsView.dangWeiName') },
                 { value: 'numeric', label: tr('ai.aiModelsView.shuZhi') },
               ]"
+            />
+          </el-form-item>
+          <el-form-item v-if="form.protocol === 'responses'" :label="tr('ai.aiModelsView.qianZhuiHuanCun')">
+            <el-switch
+              v-model="form.cache_mode"
+              active-value="responses-explicit"
+              inactive-value="default"
+              :active-text="tr('ai.aiModelsView.explicitCacheBreakpoints')"
+              :aria-label="tr('ai.aiModelsView.explicitCacheBreakpoints')"
             />
           </el-form-item>
           <el-form-item v-if="form.protocol === 'anthropic'" :label="tr('ai.aiModelsView.qianZhuiHuanCun')">

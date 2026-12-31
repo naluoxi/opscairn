@@ -489,6 +489,7 @@ export default {
   "ai.aiModelsView.name": "名前",
   "ai.aiModelsView.notYetConfigModel": "モデルが未設定です",
   "ai.aiModelsView.outputShangXianZiDuan": "出力上限フィールド",
+  "ai.aiModelsView.explicitCacheBreakpoints": "明示的なキャッシュブレークポイント",
   "ai.aiModelsView.qianZhuiHuanCun": "プレフィックスキャッシュ",
   "ai.aiModelsView.refresh": "更新",
   "ai.aiModelsView.save": "保存",
