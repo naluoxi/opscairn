@@ -149,11 +149,19 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 		incompatible.Protocol, incompatible.CacheMode = protocol, "responses-explicit"
 		request(adminToken, "POST", "/api/ai/models", incompatible, 400)
 	}
+	for _, percent := range []int{0, -1, 100} {
+		invalid := input
+		invalid.CompactionPercent = &percent
+		request(adminToken, "POST", "/api/ai/models", invalid, 400)
+	}
 	var created struct {
 		ID idgen.ID `json:"id"`
 	}
 	json.Unmarshal(request(adminToken, "POST", "/api/ai/models", input, 200), &created)
 	modelID := created.ID
+	if !bytes.Contains(request(adminToken, "GET", "/api/ai/models?manage=1", nil, 200), []byte(`"compaction_percent":90`)) {
+		t.Fatal("missing default compaction percentage")
+	}
 	var encrypted []byte
 	if err := db.QueryRow("SELECT encrypted_key FROM ai_models WHERE id=$1", modelID).Scan(&encrypted); err != nil {
 		t.Fatal(err)
@@ -580,6 +588,8 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 	response = startWaiting(base)
 	input.APIKey = nil
 	input.CacheMode = "responses-explicit"
+	percent := 65
+	input.CompactionPercent = &percent
 	request(adminToken, "PUT", fmt.Sprintf("/api/ai/models/%d", modelID), input, 200)
 	stopped, _ = io.ReadAll(response.Body)
 	response.Body.Close()
@@ -587,13 +597,16 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 		t.Fatal("profile change did not stop admitted request")
 	}
 	request(ownerToken, "POST", base+"/messages", map[string]string{"content": "old profile"}, 409)
+	// An older editor omitting the field must not reset the stored threshold.
+	input.CompactionPercent = nil
+	request(adminToken, "PUT", fmt.Sprintf("/api/ai/models/%d", modelID), input, 200)
 	// A new model revision admits new conversations, but session revocation
 	// stops the live request independently of asset/terminal permissions.
 	next := create(ownerToken)
 	nextBase := fmt.Sprintf("/api/ai/conversations/%d", next)
 	var models []aichat.Model
-	if err := json.Unmarshal(request(adminToken, "GET", "/api/ai/models?manage=1", nil, 200), &models); err != nil || len(models) != 1 || models[0].CacheMode != "responses-explicit" {
-		t.Fatal("cache mode did not round trip")
+	if err := json.Unmarshal(request(adminToken, "GET", "/api/ai/models?manage=1", nil, 200), &models); err != nil || len(models) != 1 || models[0].CacheMode != "responses-explicit" || models[0].CompactionPercent != percent {
+		t.Fatal("model settings did not round trip")
 	}
 	mode.Store(0)
 	request(ownerToken, "POST", nextBase+"/messages", map[string]string{"content": "check cache directives"}, 200)

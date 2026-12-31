@@ -227,12 +227,38 @@ async function verifyMobileDraft(page, composer, verifyPosition) {
   await draft.blur()
 }
 
+async function verifyJumpToEnd(page) {
+  const chat = page.locator('.chat-scroll')
+  const jump = page.getByRole('button', { name: '回到底部' })
+  const distance = () => chat.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)
+  await page.waitForFunction(() => document.querySelector('.chat-scroll').scrollTop > 300)
+  await chat.evaluate(node => { node.scrollTop -= 300 })
+  await jump.waitFor()
+  assert.ok(await jump.evaluate(node => node.classList.contains('running')))
+  // A late layout change must preserve the reading position.
+  const top = await chat.evaluate(node => node.scrollTop)
+  await chat.locator('.chat-thread').evaluate(node => { node.style.paddingBottom = '240px' })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await chat.evaluate(node => node.scrollTop), top)
+  await jump.click()
+  await jump.waitFor({ state: 'hidden' })
+  assert.ok(await distance() <= 2)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await chat.evaluate(node => { node.scrollTop -= 300 })
+  await jump.press('Enter')
+  await jump.waitFor({ state: 'hidden' })
+  assert.ok(await distance() <= 2)
+  assert.ok(await chat.evaluate(node => node === document.activeElement))
+  await chat.locator('.chat-thread').evaluate(node => node.style.removeProperty('padding-bottom'))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+}
+
 async function verifyBusyCompactCommand(page) {
   const path = '/api/ai/conversations/1'
   const preferencePath = '/api/account/ai-preferences'
   const prior = responses.get(path)
   const priorPreferences = responses.get(preferencePath)
-  const running = { id: '3', input: '正在处理的请求', output: '', phase: 'waiting', status: 'running' }
+  const running = { id: '3', input: '正在处理的请求', output: '正在检查服务。\n\n'.repeat(48), phase: 'waiting', status: 'running' }
   const draft = page.locator('.composer textarea')
   const send = page.locator('.send-control')
   const option = page.getByRole('option', { name: /压缩/ })
@@ -252,6 +278,7 @@ async function verifyBusyCompactCommand(page) {
     responses.set(path, [...prior, running])
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await page.getByRole('button', { name: '停止回复', exact: true }).waitFor()
+    await verifyJumpToEnd(page)
     for (const mode of ['steer', 'queue']) {
       if (mode === 'queue') {
         responses.set(preferencePath, { running_input_mode: 'queue', version: '2' })
@@ -362,6 +389,16 @@ try {
     }))
     const pageErrors = []
     page.on('pageerror', error => pageErrors.push(error.message))
+    // Hold the secondary read past the first visible thread. Its completion
+    // must not resize the scrollport or shift the adjacent input-mode control.
+    let releaseMode
+    if (!copilot && !checkBusyCommands) {
+      const ready = new Promise(resolve => { releaseMode = resolve })
+      await page.route('**/api/ai/conversations/1/execution', async route => {
+        await ready
+        await route.fulfill({ json: { mode: 'full', mode_version: '1', operations: [] } })
+      }, { times: 1 })
+    }
     await page.goto(url)
     if (copilot) {
       await page.getByRole('button', { name: '打开会话列表' }).click()
@@ -370,6 +407,17 @@ try {
     await page.getByText(reply, { exact: true }).waitFor()
     await page.locator('.chat-scroll').locator('.el-loading-mask').waitFor({ state: 'hidden' })
     await page.evaluate(() => document.fonts.ready)
+    if (releaseMode) {
+      const layout = () => page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect()
+        return [box('.chat-scroll').height, box('.turn').y, box('.composer').y, box('.input-mode-trigger').x]
+      })
+      await page.locator('.mode-status:disabled').waitFor()
+      const pending = await layout()
+      releaseMode()
+      await page.locator('.execution-mode.full').waitFor()
+      assert.deepEqual(await layout(), pending, view + ' approval mode shifted the chat')
+    }
     const first = await streamAt(firstIndex)
     receive(first, { type: 'ready' })
 

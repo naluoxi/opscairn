@@ -233,6 +233,33 @@ func (batch *completedToolBatch) compactItems(protocol string) []json.RawMessage
 	return append(slices.Clone(batch.assistant), toolResultItems(protocol, batch.calls, projected)...)
 }
 
+func compactionThreshold(limit, percent int) int {
+	if percent == 0 { // Older callers and models constructed outside the database.
+		percent = 90
+	}
+	return int((int64(limit)*int64(percent) + 99) / 100)
+}
+
+func (r *Run) hasUncompactedHistory() bool {
+	return len(r.history) > 0 && r.history[len(r.history)-1].ID > r.summaryThrough
+}
+
+// Record the first input of the turn and each fresh handoff, before appending
+// model output or tool results. Ordinary tool calls must not move this baseline.
+func (r *Run) recordCompactionBase(options *requestOptions, usage Usage, compacted bool) {
+	limit, percent := r.model.MaxContextTokens, r.model.CompactionPercent
+	if limit == 0 || percent == 0 || percent >= 90 || options.compactionBase != 0 || r.hasUncompactedHistory() {
+		return
+	}
+	base := estimateContext(r.model, r.history, historyInput(r.turn), *options)
+	// Preserve the first reported threshold crossing if the original prompt
+	// fit our estimate. After compaction account for provider overhead too.
+	if usage.Reported && (compacted || base >= compactionThreshold(limit, percent)) {
+		base = max(base, usage.ContextTokens-usage.OutputTokens)
+	}
+	options.compactionBase = base
+}
+
 func (r *Run) compact(options *requestOptions, total *providerResult, emit func(Event) error) error {
 	limit := r.model.MaxContextTokens
 	if limit == 0 && !r.manualCompact {
@@ -254,9 +281,20 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if total.usage.ContextTokens > estimated {
 		estimated = total.usage.ContextTokens
 	}
-	threshold := int((int64(limit)*9 + 9) / 10)
-	if !r.manualCompact && estimated < threshold {
-		return nil
+	threshold := compactionThreshold(limit, r.model.CompactionPercent)
+	// An early trigger is a target, not a smaller model window. Keep room for
+	// irreducible input and the handoff under the original safety check.
+	safetyLimit := max(threshold, compactionThreshold(limit, 90))
+	if !r.manualCompact && estimated < safetyLimit {
+		if estimated < threshold || (!inTurn && !r.hasUncompactedHistory()) {
+			return nil
+		}
+		// When the retained input alone exceeds the target, wait for another
+		// target's worth of growth (at most 5% of the window). Never defer
+		// the normal safety check or move the baseline on ordinary tool steps.
+		if options.compactionBase >= threshold && estimated-options.compactionBase < min(threshold, compactionThreshold(limit, 5)) {
+			return nil
+		}
 	}
 	if err := r.authorized(r.ctx); err != nil {
 		return err
@@ -364,7 +402,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			next.items = append(next.items, options.items[options.replyEnd:]...)
 		}
 	}
-	if limit > 0 && estimateContext(r.model, history, historyInput(r.turn), next) >= threshold {
+	if limit > 0 && estimateContext(r.model, history, historyInput(r.turn), next) >= safetyLimit {
 		return fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 	}
 
@@ -379,7 +417,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			}
 			next.personalMemory = memory
 			occupancy := estimateContext(r.model, history, historyInput(r.turn), next)
-			if limit > 0 && occupancy >= threshold {
+			if limit > 0 && occupancy >= safetyLimit {
 				return 0, fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 			}
 			return occupancy, nil
@@ -451,6 +489,7 @@ FROM ai_conversations c JOIN ai_models m ON m.id=c.model_id WHERE c.id=$1 AND c.
 		}
 	}
 	r.history = history
+	next.compactionBase = 0
 	*options = next
 	total.usage.Compacted = true
 	total.usage.ContextTokens = 0

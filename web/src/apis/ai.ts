@@ -31,6 +31,7 @@ export interface AIModel {
   chat_token_limit: 'max_completion_tokens' | 'max_tokens'
   max_output_tokens: number
   max_context_tokens: number
+  compaction_percent: number
   supports_images: boolean
   effort_format: 'named' | 'numeric'
   reasoning: string

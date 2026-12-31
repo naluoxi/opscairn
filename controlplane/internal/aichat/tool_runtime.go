@@ -527,6 +527,7 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		if err != nil {
 			return total, err
 		}
+		r.recordCompactionBase(&options, next.usage, total.usage.Compacted)
 		items, err := resultItems(r.model.Protocol, next)
 		if err != nil {
 			return total, err

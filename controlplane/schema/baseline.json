@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 27,
-  "schema_sha256": "9370fc5c22182bcd84d4ba70988ea0637f7c333de9672c044aec13d499b335d0",
+  "version": 28,
+  "schema_sha256": "a74843a261c350dd8265e12997e029597070d9d9f634c6e4b9667b5f7b6cd364",
   "migrations": [
     {
       "version": 0,
@@ -142,6 +142,11 @@
       "version": 27,
       "name": "027_responses_cache_breakpoints",
       "sha256": "916925dfff91529fcb536c2fce6c68ede11cb9d9716eeebffe641cf6872fe50e"
+    },
+    {
+      "version": 28,
+      "name": "028_ai_compaction_percent",
+      "sha256": "b4805bc4d6e866d33eb60484285fc3b77356c5cf0e5e47c34449bb0bb1a5339f"
     }
   ]
 }

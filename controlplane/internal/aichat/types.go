@@ -62,6 +62,7 @@ type Model struct {
 	EffortFormat          string                 `json:"effort_format"`
 	ReasoningCapabilities *ReasoningCapabilities `json:"reasoning_capabilities"`
 	MaxContextTokens      int                    `json:"max_context_tokens"`
+	CompactionPercent     int                    `json:"compaction_percent"`
 	SupportsImages        bool                   `json:"supports_images"`
 	Reasoning             string                 `json:"reasoning"`
 	ThinkingBudget        int                    `json:"thinking_budget"`
@@ -85,6 +86,7 @@ type ModelInput struct {
 	// Omitted preserves a saved declaration; explicit null selects legacy compatibility.
 	ReasoningCapabilities json.RawMessage `json:"reasoning_capabilities,omitempty"`
 	MaxContextTokens      int             `json:"max_context_tokens"`
+	CompactionPercent     *int            `json:"compaction_percent,omitempty"`
 	SupportsImages        bool            `json:"supports_images"`
 	Reasoning             string          `json:"reasoning"`
 	ThinkingBudget        int             `json:"thinking_budget"`

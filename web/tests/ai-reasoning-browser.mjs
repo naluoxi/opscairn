@@ -703,7 +703,7 @@ try {
   await page.reload()
   await check(alpha, '服务商默认')
   const configured = {
-    ...models[0], model: 'example', base_url: 'https://example.org/v1', cache_mode: 'default',
+    ...models[0], model: 'example', base_url: 'https://example.org/v1', cache_mode: 'default', max_context_tokens: 128000,
   }
   await page.route('**/api/settings', route => route.fulfill({ json: [{ key: 'ai.approval_review_model_id' }] }))
   await page.route('**/api/settings/web-search', route => route.fulfill({ json: { configured: false, max_results: 10, version: '1' } }))
@@ -719,6 +719,10 @@ try {
   await edit.click()
   await cache.waitFor({ state: 'attached' })
   assert.equal(await cache.isChecked(), false)
+  const threshold = dialog.getByRole('spinbutton', { name: '自动压缩阈值' })
+  assert.equal(await threshold.inputValue(), '90')
+  await threshold.fill('65')
+  await threshold.blur()
   await dialog.getByText('显式缓存断点', { exact: true }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
@@ -726,6 +730,8 @@ try {
   await edit.click()
   await cache.waitFor({ state: 'attached' })
   assert.equal(await cache.isChecked(), true)
+  assert.equal(configured.compaction_percent, 65)
+  assert.equal(await threshold.inputValue(), '65')
   const protocol = dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name: '调用格式' }) })
   await protocol.click()
   await page.getByRole('option', { name: 'Chat Completions' }).click()
