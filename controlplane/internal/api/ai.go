@@ -110,6 +110,7 @@ func (s *Server) registerAIRoutes(group *gin.RouterGroup) {
 	s.registerLibrary(ai)
 	s.registerAIExecutionRoutes(ai)
 	ai.GET("/conversations/:conversation_id/workspace-files/:file_id", s.downloadWorkspace)
+	s.registerConversationWorkspace(ai)
 	s.registerAIInputRoutes(ai)
 	ai.GET("/models", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
@@ -297,7 +298,13 @@ func (s *Server) registerAIRoutes(group *gin.RouterGroup) {
 		if !ok {
 			return
 		}
-		if err := s.ai.Delete(c.Request.Context(), actorFrom(c), id); err != nil {
+		if err := s.ai.DeleteConfirmed(c.Request.Context(), actorFrom(c), id, c.GetHeader("X-Confirm-Workspace")); err != nil {
+			var pinned *aichat.PinnedWorkspace
+			if errors.As(err, &pinned) {
+				c.Header("Cache-Control", "private, no-store")
+				c.JSON(409, gin.H{"code": "workspace_pinned", "error": pinned.Error(), "guard": pinned.Guard})
+				return
+			}
 			aiError(c, err)
 			return
 		}

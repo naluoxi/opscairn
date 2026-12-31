@@ -1,7 +1,7 @@
 {
   "format_version": 1,
-  "version": 28,
-  "schema_sha256": "a74843a261c350dd8265e12997e029597070d9d9f634c6e4b9667b5f7b6cd364",
+  "version": 29,
+  "schema_sha256": "a3a410f168dc3d2e3347b23a4837e991e576ced4154087835ea214af06865bba",
   "migrations": [
     {
       "version": 0,
@@ -147,6 +147,11 @@
       "version": 28,
       "name": "028_ai_compaction_percent",
       "sha256": "b4805bc4d6e866d33eb60484285fc3b77356c5cf0e5e47c34449bb0bb1a5339f"
+    },
+    {
+      "version": 29,
+      "name": "029_workspace_pin",
+      "sha256": "81f94c039ff63439ce22e3c3b5b3d0812656b044228451e2a1a4a54380c638e0"
     }
   ]
 }

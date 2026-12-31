@@ -2489,3 +2489,6 @@ END
 $$;
 CREATE TRIGGER ai_library_unlink AFTER DELETE OR UPDATE OF object_name ON ai_library_files
 FOR EACH ROW EXECUTE FUNCTION ai_library_enqueue();
+
+-- Durable confirmation guard. Set before dispatch, clear after acknowledged unpin.
+ALTER TABLE ai_workspace_volumes ADD COLUMN pin_guard text NOT NULL DEFAULT '';
