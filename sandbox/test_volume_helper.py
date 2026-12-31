@@ -25,17 +25,20 @@ class VolumeTests(unittest.TestCase):
                 "IPAM": {"Driver": "default", "Options": None, "Config": [
                     {"Subnet": "172.17.0.0/16", "Gateway": "172.17.0.1"}]}}
 
+    def owned_root(self, root):
+        stat = Path.stat
+
+        def fake_owner(path, *args, **kwargs):
+            if path == root:
+                return SimpleNamespace(st_uid=0, st_mode=0o700)
+            return stat(path, *args, **kwargs)
+
+        return patch.object(Path, "stat", fake_owner)
+
     def test_network_discovery_only_on_docker_ensure(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            stat = Path.stat
-
-            def fake_owner(path, *args, **kwargs):
-                if path == root:
-                    return SimpleNamespace(st_uid=0, st_mode=0o700)
-                return stat(path, *args, **kwargs)
-
-            with patch.object(Path, "stat", fake_owner), patch.object(helper, "docker_volume"), \
+            root = Path(tmp).resolve()
+            with self.owned_root(root), patch.object(helper, "docker_volume"), \
                     patch.object(helper, "run", return_value=json.dumps([self.bridge()])) as run:
                 helper.handle({"action": "status"}, "docker", root)
                 run.assert_not_called()
@@ -44,6 +47,21 @@ class VolumeTests(unittest.TestCase):
                 self.assertEqual(result, {"workspace_cidrs": ["172.17.0.0/16"]})
                 helper.handle(dict(request, action="delete"), "docker", root)
                 run.assert_called_once_with("docker", "network", "inspect", "bridge")
+
+    def test_allocated_blocks_and_persisted_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            key = "e" * 32
+            image = root / self.name
+            image.write_bytes(b"test")
+            record = dict(self.record, backend="docker", options=[], sparse=True)
+            image.with_suffix(".json").write_text(json.dumps(record))
+            with self.owned_root(root), patch.object(helper, "docker_workspace_cidrs", return_value=[]):
+                usage = helper.handle({"action": "usage", "ids": [key, "a" * 32]}, "docker", root)
+                self.assertEqual(usage, {"usage": {key: image.stat().st_blocks * 512}})
+                for action in ("ensure", "delete"):
+                    with self.assertRaises(ValueError):
+                        helper.handle({"action": action, "id": key, "gib": 2, "sparse": False}, "docker", root)
 
     def test_dual_stack_bridge(self):
         bridge = self.bridge()
@@ -75,6 +93,23 @@ class VolumeTests(unittest.TestCase):
             with patch.object(helper, "run", return_value=json.dumps([bridge])):
                 with self.assertRaises(ValueError):
                     helper.docker_workspace_cidrs()
+
+    def test_disk_modes(self):
+        for sparse in (True, False):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(helper, "run") as run, \
+                    patch.object(helper.os, "posix_fallocate", create=True) as allocate, \
+                    patch.object(helper.shutil, "disk_usage", return_value=SimpleNamespace(free=4*helper.GIB)):
+                root = Path(tmp)
+                image = root / self.name
+                allocate.side_effect = lambda fd, offset, size: helper.os.ftruncate(fd, size)
+                run.side_effect = ["", "", "", "/dev/loop12", str(image), RuntimeError("stop before docker create")]
+                with patch.object(helper.os, "chown"), self.assertRaisesRegex(RuntimeError, "stop before"):
+                    helper.docker_volume(self.name, root, dict(self.record, sparse=sparse), False)
+                self.assertEqual(image.stat().st_size, 2*helper.GIB)
+                self.assertEqual(allocate.call_count, int(not sparse))
+                mount = run.call_args_list[2].args
+                self.assertEqual(mount[0], "mount")
+                self.assertEqual("discard" in mount[2].split(","), sparse)
 
     def test_foreign_docker_volume(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(helper, "run") as run:
