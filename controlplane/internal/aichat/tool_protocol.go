@@ -28,6 +28,7 @@ type requestOptions struct {
 	executionMode  operation.Mode
 	visibleSummary bool
 	resuming       bool
+	compactionBase int // Fixed input after starting or compacting this turn.
 	images         []Image
 	references     []WorkspaceReference
 	definitions    []aitools.Definition

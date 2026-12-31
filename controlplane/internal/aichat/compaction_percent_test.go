@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -56,5 +57,30 @@ func TestCompactionPercentAllowsFirstInputBelowSafetyLimit(t *testing.T) {
 	result.usage.ContextTokens = 1200
 	if err := r.compact(&requestOptions{}, &result, func(Event) error { t.Fatal("unexpected compaction"); return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLowCompactionTargetWaitsForGrowthBetweenTools(t *testing.T) {
+	f := newBackgroundFixture(t)
+	if _, err := f.db.Exec("UPDATE ai_models SET max_context_tokens=100000, compaction_percent=1"); err != nil {
+		t.Fatal(err)
+	}
+	_, done, request := startMessageRun(t, f)
+	// The fixed tool catalog alone exceeds the target. A large increase should
+	// still trigger a handoff, then small reads should continue uninterrupted.
+	var summaries []int
+	for i, tokens := range []int{40000, 40100, 47000, 41000, 41100} {
+		request.reply <- fmt.Sprintf("data: "+`{"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","name":"list_assets","call_id":"read-%d","arguments":"{}"}],"usage":{"input_tokens":%d,"output_tokens":20}}}`+"\n\n", i, tokens)
+		request = f.next(t)
+		if strings.Contains(string(request.body), contextCompactionPrompt) {
+			summaries = append(summaries, i)
+			close(request.release)
+			request = f.next(t)
+		}
+	}
+	close(request.release)
+	turn := messageTurn(t, done)
+	if turn.Status != "completed" || len(turn.Tools) != 5 || len(summaries) != 1 || summaries[0] != 2 {
+		t.Fatalf("status=%s tools=%d summary steps=%v", turn.Status, len(turn.Tools), summaries)
 	}
 }
