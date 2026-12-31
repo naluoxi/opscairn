@@ -254,6 +254,7 @@ export default {
   "ai.aiChatView.reconnectZhong": "재연결 중",
   "ai.aiChatView.restore": "복원",
   "ai.aiChatView.restoreSession": "세션 복원",
+  "ai.aiChatView.jumpToEnd": "맨 아래로 이동",
   "ai.aiChatView.retry": "다시 시도",
   "ai.aiChatView.returnSession": "세션으로 돌아가기",
   "ai.aiChatView.save": "저장",

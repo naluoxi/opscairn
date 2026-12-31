@@ -4,6 +4,8 @@ import * as consoleRuntime from '@/consoleRuntime'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, routeLocationKey, routerKey, type RouteLocationNormalized } from 'vue-router'
 import { isAxiosError, isCancel } from 'axios'
+import AIJumpToEnd from '@/components/AIJumpToEnd.vue'
+import { useChatScroll } from '@/ai/useChatScroll'
 import { useReveal } from '@/directives/reveal'
 import { ChatDisplayError, chatErrorKey, turnErrorText } from '@/ai/chatErrors'
 import { useAlertDialog, confirmDialog, promptDialog } from '@/utils/dialogs'
@@ -629,6 +631,7 @@ let inputController = new AbortController()
 let preferenceRequest = 0
 let preferenceController = new AbortController()
 const scrollPane = ref<HTMLElement>()
+const { scrollToEnd, showJump, jumpToEnd } = useChatScroll(scrollPane, chatThread)
 const composerArea = ref<HTMLElement>()
 const composerBox = ref<HTMLElement>()
 let turnObserver: AbortController | undefined
@@ -1273,15 +1276,6 @@ function resetConversation() {
   if (!models.value.some((model) => model.id === selectedModel.value))
     selectedModel.value = models.value[0]?.id ?? ''
   setSetting(restoreReasoningSetting(user.value?.id, activeModel.value))
-}
-
-async function scrollToEnd(force = true) {
-  const pane = scrollPane.value
-  const nearEnd =
-    !pane || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 100
-  await nextTick()
-  if (scrollPane.value && (force || nearEnd))
-    scrollPane.value.scrollTop = scrollPane.value.scrollHeight
 }
 
 function newestContextReport(turn: AITurn, current?: AIContextReport, incoming?: AIContextReport) {
@@ -2422,6 +2416,7 @@ onBeforeUnmount(() => {
         v-loading="loading && !chatReady"
         :element-loading-background="embedded ? undefined : 'transparent'"
         class="chat-scroll"
+        tabindex="-1"
         :inert="historyOverlay && historyOpen"
       >
         <div v-if="!loading && modelsFailed && !current" class="chat-empty" role="alert">
@@ -2584,6 +2579,12 @@ onBeforeUnmount(() => {
         :turns="turns"
         :pane="scrollPane"
         :thread="chatThread"
+      />
+      <AIJumpToEnd
+        v-if="current && chatThread && !loading && !conversationFailed && !(historyOverlay && historyOpen)"
+        :visible="showJump"
+        :running="!!runningTurn"
+        @jump="jumpToEnd"
       />
       <div v-if="visibleInputs.length && !conversationFailed && !loading" class="running-input-area" :inert="historyOverlay && historyOpen">
         <AIRunningInputs

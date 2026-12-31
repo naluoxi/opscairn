@@ -254,6 +254,7 @@ export default {
   "ai.aiChatView.reconnectZhong": "再接続中",
   "ai.aiChatView.restore": "復元",
   "ai.aiChatView.restoreSession": "セッションを復元",
+  "ai.aiChatView.jumpToEnd": "一番下へ移動",
   "ai.aiChatView.retry": "再試行",
   "ai.aiChatView.returnSession": "セッションに戻る",
   "ai.aiChatView.save": "保存",

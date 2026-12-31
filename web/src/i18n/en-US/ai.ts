@@ -737,6 +737,7 @@ export default {
   "ai.aiChatView.restore": "Restore",
   "ai.aiChatView.guiDang": "Archive",
   "ai.aiChatView.sessionListLoadFailed": "Failed to load session list.",
+  "ai.aiChatView.jumpToEnd": "Scroll to bottom",
   "ai.aiChatView.retry": "Retry",
   "ai.aiChatView.loadingSession": "Loading session…",
   "ai.aiChatView.meiYouPiPeiDeSession": "No matching sessions",

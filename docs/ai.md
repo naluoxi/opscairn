@@ -97,6 +97,7 @@ On phones, use the menu button at the top left for the main navigation. Tap **Ch
 - **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
 - **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
 - **Long conversations.** In **Settings → AI Models**, set a maximum context size and an automatic compaction threshold (1–99%, default 90%). For example, 65% of 128,000 tokens triggers compaction at 83,200 tokens. With a maximum of zero, only manual compaction is available. Type `/compact` to compact a conversation yourself.
+- **Reading earlier messages.** Scroll up to pause automatic following. Select the arrow above the composer to return to the latest message. On desktop, three dots replace the arrow during a reply. Hover to reveal the arrow or click the dots directly. On mobile, the arrow stays visible.
 
 ## Register resources as an administrator
 

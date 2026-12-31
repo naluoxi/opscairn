@@ -254,6 +254,7 @@ export default {
   "ai.aiChatView.reconnectZhong": "Wiederverbindung läuft",
   "ai.aiChatView.restore": "Wiederherstellen",
   "ai.aiChatView.restoreSession": "Unterhaltung wiederherstellen",
+  "ai.aiChatView.jumpToEnd": "Nach unten scrollen",
   "ai.aiChatView.retry": "Erneut versuchen",
   "ai.aiChatView.returnSession": "Zurück zur Unterhaltung",
   "ai.aiChatView.save": "Speichern",

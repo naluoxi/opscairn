@@ -737,6 +737,7 @@ export default {
   "ai.aiChatView.restore": "恢复",
   "ai.aiChatView.guiDang": "归档",
   "ai.aiChatView.sessionListLoadFailed": "会话列表加载失败。",
+  "ai.aiChatView.jumpToEnd": "回到底部",
   "ai.aiChatView.retry": "重试",
   "ai.aiChatView.loadingSession": "正在加载会话…",
   "ai.aiChatView.meiYouPiPeiDeSession": "没有匹配的会话",
