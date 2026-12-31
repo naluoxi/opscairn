@@ -132,6 +132,23 @@ Replace the example ranges with your own. `--workspace-cidrs` must cover every I
 - Grant UID/GID 1000 write access to the data volume. Prefer volume root permissions set by the storage provider. If using `fsGroup`, verify that it does not make the shared volume containing execd writable by the Workspace user.
 - Each conversation gets a randomly named PVC. Use storage that enforces the requested size, reclaims volumes with `Delete` and clears old contents before reuse. Restrict other workloads from attaching the claims. `ReadWriteOnce` allows multiple Pods on the same node. A PVC request alone cannot bound writes to an ordinary host directory, including the default K3s local-path storage. Verify capacity and usage at the storage provider. Node disk metrics describe the helper's local filesystem.
 
+## Manage workspaces
+
+From **Settings → AI Workspace → Manage workspaces**, administrators can search by user or conversation ID and filter by status and minimum idle days. Other users’ conversations show only an ID, account and resource information. Only the conversation owner can open the chat, list files, preview or download them. Owners can also open their workspace from the chat toolbar.
+
+- **Browse files** lists 100 entries per page. Preview up to 65,536 characters of a regular UTF-8 file up to 2 MiB. Downloads support regular files up to 1 GiB and exclude symlinks, hard links and special files. Listing workspaces never starts a container. Browsing files updates the last use time and prompts before restarting a stopped container.
+- **Pin** excludes the volume from age-based and bulk deletion. It still counts against the budget and the container can still be released. Wait for node confirmation. Unpinning restarts the idle clock. Keep backups in case of node revocation or storage failure.
+- **More → Release container** stops an idle container and retains the volume. **Delete volume** permanently removes its data and keeps the chat and exported files. The next Workspace tool call creates a new volume. Deleting a pinned volume or its conversation requires a second confirmation.
+- Select rows or all filtered results to pin, release containers or delete volumes in bulk. Release and deletion skip active tasks. Bulk deletion also skips pins. Review the count and estimated reclaimed space. The browser submits each action separately. Leaving the page stops remaining submissions. Refresh after conflicts, timeouts or disconnects before retrying.
+
+On Kubernetes, the Connector waits for the Pod to terminate before deleting the PVC. If the workspace still shows **Deleting**, cleanup continues in the background and resumes after a Connector restart. Refresh the list to check progress without resubmitting the request. The storage driver determines when the space becomes available.
+
+### Docker disk allocation
+
+Choose preallocation (default) or sparse files in **Settings → AI Workspace**. Changes apply to new volumes. Existing volumes retain their size and mode. Older images are treated as preallocated. Both modes count their full logical size against the budget. The manager estimates disk usage from allocated image blocks, including filesystem metadata. Kubernetes uses the PVC storage class. Check usage with the storage provider.
+
+Sparse files grow on demand. These volumes mount with ext4 `discard` so supported loop devices and host filesystems can reclaim blocks when files are removed. Reclamation can be delayed, especially for files still open. Below 512 MiB of free space the node refuses new sparse volumes and blocks new AI tasks on sparse volumes based on its latest sample. Running jobs can still exhaust the disk. Leave headroom and monitor free space.
+
 ## Limits and recovery
 
 The first Workspace tool call starts a sandbox. Defaults are one CPU, 2 GiB RAM, a 5 GiB volume, 30 minutes per task, four simultaneous tasks and 50 GiB of reserved volumes per node. New allocations can be refused earlier if the node lacks capacity. Docker reserves a separate fixed-size ext4 filesystem for each named volume. Filesystem metadata consumes some space. Existing disks retain their original sizes.
@@ -151,7 +168,7 @@ Settings saved offline stay pending. Expand the message to see the last values c
 
 Use `journalctl -u opscairn-sandbox` and `journalctl -u opscairn-opensandbox` to investigate connection or startup failures. Check `systemctl status opscairn-sandbox-volume.socket` for volume errors. Resolve ownership or storage mismatches before retrying. Never prune volumes or remove records by name prefix.
 
-Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. Chunked transfers require Connector protocol 4. Upgrade nodes using protocols 1 through 3 and update the Egress image at the same time. Workspace tasks stay unavailable until the protocols match. Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation). An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
+Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. Workspace management requires Connector protocol 5. Upgrade nodes using protocols 1 through 4 and update the volume helper and Egress image at the same time. Workspace tasks stay unavailable until the protocols match. Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation). An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
 
 ## Revoke a Sandbox
 
@@ -162,6 +179,8 @@ Chats and exported attachments remain available. The Panel forgets all prior wor
 Revocation leaves the old host's services and disks in place. Its last applied retention policy can still expire idle volumes. Stop the retired Connector separately and verify backups and volume ownership before cleaning up its storage.
 
 ## Migration and recovery
+
+From 028, [migration 029](../controlplane/migrations/029_workspace_pin.sql) adds a deletion confirmation guard to conversation volumes. Existing workspaces start unpinned. The node persists the pin itself. After a lost pin acknowledgement, deleting the conversation can still require confirmation. A failed migration rolls back. Fix the cause and restart to resume without rerunning completed migrations. To roll back, restore a matching pre-upgrade set of Panel, Connector, database and volume backups.
 
 Upgrading from schema 023 runs [migration 024](../controlplane/migrations/024_ai_workspace.sql) and [migration 025](../controlplane/migrations/025_workspace_node.sql), even without a Sandbox. Migration 024 adds registration, volume mappings, pending cleanup and encrypted exports, and allows Workspace execution sessions. Migration 025 records configuration revisions, node acknowledgements and certificate rotation progress. It preserves existing settings and identity. [Migration 026](../controlplane/migrations/026_ai_library.sql) transfers all historical chat images and delivered attachments to the encrypted file library and verifies each file before dropping the old tables. Installations on 025 start at 026. New databases use the latest schema. Before upgrading, verify that the Panel has access to the original `CREDENTIALS_MASTER_KEY` and that the library directory (default `/var/lib/opscairn/ai-library`) is writable, has enough free space and is included in backups. A failed migration rolls back its own transaction. Fix the cause and restart the Panel to resume without repeating completed migrations.
 
