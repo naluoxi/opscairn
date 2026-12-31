@@ -9,6 +9,7 @@ import { workspaceEndpoint, workspaceInstallCommand } from '@/utils/aiWorkspace'
 import { confirmDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { useCopyFeedback } from '@/utils/useCopyFeedback'
+import AIWorkspaceManager from './AIWorkspaceManager.vue'
 import CollectionState from './CollectionState.vue'
 
 const route = useRoute()
@@ -294,6 +295,7 @@ watch(() => route.name, (name, _, cleanup) => {
         <span v-if="!status.online && status.last_seen_at">
           {{ tr('monitoring.dashboardView.zuiHouZaiXian', { date: new Date(status.last_seen_at).toLocaleString(locale, { hour12: false }) }) }}
         </span>
+        <AIWorkspaceManager :disabled="!status.online || !status.resources.ready || !status.compatible" @changed="load" />
         <el-button link type="primary" class="push" :disabled="loading || busy" @click="load">{{ tr('assets.agentEnrollment.refreshStatus') }}</el-button>
         <el-button link type="primary" :loading="issuing" :disabled="loading || busy" @click="register(true)">{{ tr('settings.aiWorkspace.reenroll') }}</el-button>
         <el-button link type="danger" :loading="revoking" :disabled="loading || busy || dirty || !status.identity" @click="revoke">{{ tr('settings.aiWorkspace.revoke') }}</el-button>

@@ -507,8 +507,9 @@ export const aiApi = {
       method: 'PATCH',
       data,
     }),
-  remove: (id: string) =>
-    request<void>({ url: `/api/ai/conversations/${id}`, method: 'DELETE' }),
+  remove: (id: string, guard?: string) =>
+    request<void>({ url: `/api/ai/conversations/${id}`, method: 'DELETE',
+      headers: guard ? { 'X-Confirm-Workspace': guard } : undefined }),
   stopBackgroundShell: (conversation: string, execution: string, signal?: AbortSignal) =>
     request<void>({
       url: `/api/ai/conversations/${encodeURIComponent(conversation)}/execution/background/${encodeURIComponent(execution)}/stop`,
