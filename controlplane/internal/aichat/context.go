@@ -233,6 +233,13 @@ func (batch *completedToolBatch) compactItems(protocol string) []json.RawMessage
 	return append(slices.Clone(batch.assistant), toolResultItems(protocol, batch.calls, projected)...)
 }
 
+func compactionThreshold(limit, percent int) int {
+	if percent == 0 { // Older callers and models constructed outside the database.
+		percent = 90
+	}
+	return int((int64(limit)*int64(percent) + 99) / 100)
+}
+
 func (r *Run) compact(options *requestOptions, total *providerResult, emit func(Event) error) error {
 	limit := r.model.MaxContextTokens
 	if limit == 0 && !r.manualCompact {
@@ -254,8 +261,14 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if total.usage.ContextTokens > estimated {
 		estimated = total.usage.ContextTokens
 	}
-	threshold := int((int64(limit)*9 + 9) / 10)
+	threshold := compactionThreshold(limit, r.model.CompactionPercent)
+	// An early trigger is a target, not a smaller model window. Keep room for
+	// irreducible input and the handoff under the original safety check.
+	safetyLimit := max(threshold, compactionThreshold(limit, 90))
 	if !r.manualCompact && estimated < threshold {
+		return nil
+	}
+	if !r.manualCompact && !inTurn && estimated < safetyLimit && (len(r.history) == 0 || r.history[len(r.history)-1].ID <= r.summaryThrough) {
 		return nil
 	}
 	if err := r.authorized(r.ctx); err != nil {
@@ -364,7 +377,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			next.items = append(next.items, options.items[options.replyEnd:]...)
 		}
 	}
-	if limit > 0 && estimateContext(r.model, history, historyInput(r.turn), next) >= threshold {
+	if limit > 0 && estimateContext(r.model, history, historyInput(r.turn), next) >= safetyLimit {
 		return fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 	}
 
@@ -379,7 +392,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			}
 			next.personalMemory = memory
 			occupancy := estimateContext(r.model, history, historyInput(r.turn), next)
-			if limit > 0 && occupancy >= threshold {
+			if limit > 0 && occupancy >= safetyLimit {
 				return 0, fmt.Errorf("%w：压缩后仍接近上下文上限，请减少输入或选择更大上下文模型", ErrLimit)
 			}
 			return occupancy, nil

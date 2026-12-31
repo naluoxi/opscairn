@@ -508,6 +508,8 @@ export default {
   "ai.aiModelsView.zhiChiImageInput": "이미지 입력 지원",
   "ai.aiModelsView.ziDongHuanCun": "자동 캐시",
   "ai.aiModelsView.zuiDaOutputTokens": "최대 출력 토큰",
+  "ai.aiModelsView.compactionThreshold": "자동 압축 기준",
+  "ai.aiModelsView.percentRange": "1에서 99 사이의 정수를 입력하세요",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "최대 컨텍스트 토큰(0은 미설정)",
   "ai.aiPersonalFilePicker.cannotReadDirectory": "디렉터리를 읽을 수 없습니다",
   "ai.aiPersonalFilePicker.chooseGeRenSpaceFile": "개인 공간 파일 선택",

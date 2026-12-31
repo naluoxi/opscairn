@@ -508,6 +508,8 @@ export default {
   "ai.aiModelsView.zhiChiImageInput": "支援圖片輸入",
   "ai.aiModelsView.ziDongHuanCun": "自動快取",
   "ai.aiModelsView.zuiDaOutputTokens": "最大輸出 tokens",
+  "ai.aiModelsView.compactionThreshold": "自動壓縮閾值",
+  "ai.aiModelsView.percentRange": "請輸入 1 至 99 的整數",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "最大上下文 tokens（0 表示未設定）",
   "ai.aiPersonalFilePicker.cannotReadDirectory": "無法讀取資料夾",
   "ai.aiPersonalFilePicker.chooseGeRenSpaceFile": "選擇個人空間檔案",

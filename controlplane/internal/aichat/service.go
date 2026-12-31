@@ -155,7 +155,7 @@ func (s *Service) admin(ctx context.Context, actor *auth.User) error {
 	return nil
 }
 
-const modelColumns = `id,name,protocol,base_url,model,system_prompt,max_output_tokens,reasoning,thinking_budget,cache_mode,enabled,version,encrypted_key,chat_token_limit,max_context_tokens,supports_images,effort_format,reasoning_capabilities,encrypted_proxy`
+const modelColumns = `id,name,protocol,base_url,model,system_prompt,max_output_tokens,reasoning,thinking_budget,cache_mode,enabled,version,encrypted_key,chat_token_limit,max_context_tokens,supports_images,effort_format,reasoning_capabilities,encrypted_proxy,compaction_percent`
 
 type scanner interface{ Scan(...any) error }
 
@@ -164,7 +164,7 @@ func (s *Service) scanModel(row scanner, loadRoute bool) (Model, []byte, error) 
 	var key []byte
 	var capabilities, proxy []byte
 	err := row.Scan(&m.ID, &m.Name, &m.Protocol, &m.BaseURL, &m.Model, &m.SystemPrompt,
-		&m.MaxOutputTokens, &m.Reasoning, &m.ThinkingBudget, &m.CacheMode, &m.Enabled, &m.Version, &key, &m.ChatTokenLimit, &m.MaxContextTokens, &m.SupportsImages, &m.EffortFormat, &capabilities, &proxy)
+		&m.MaxOutputTokens, &m.Reasoning, &m.ThinkingBudget, &m.CacheMode, &m.Enabled, &m.Version, &key, &m.ChatTokenLimit, &m.MaxContextTokens, &m.SupportsImages, &m.EffortFormat, &capabilities, &proxy, &m.CompactionPercent)
 	if err == nil {
 		m.ReasoningCapabilities, err = decodeReasoningCapabilities(capabilities)
 	}
@@ -246,6 +246,9 @@ func validateModel(in *ModelInput) error {
 	}
 	if in.Name == "" || len(in.Name) > 120 || in.Model == "" || len(in.Model) > 200 ||
 		len(in.SystemPrompt) > 32*1024 || in.MaxOutputTokens < 1 || int64(in.MaxOutputTokens) > 2147483647 || in.MaxContextTokens < 0 || int64(in.MaxContextTokens) > 2147483647 {
+		return ErrInvalid
+	}
+	if p := in.CompactionPercent; p != nil && (*p < 1 || *p > 99) {
 		return ErrInvalid
 	}
 	if in.APIKey != nil && (len(*in.APIKey) > 16*1024 || strings.ContainsAny(*in.APIKey, "\r\n")) {
@@ -343,14 +346,14 @@ func (s *Service) SaveModel(ctx context.Context, actor *auth.User, id idgen.ID, 
 	}
 	if create {
 		_, err = tx.ExecContext(ctx, `INSERT INTO ai_models
-(id,name,protocol,base_url,model,system_prompt,max_output_tokens,reasoning,thinking_budget,cache_mode,enabled,encrypted_key,chat_token_limit,max_context_tokens,supports_images,effort_format,reasoning_capabilities,encrypted_proxy)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, id, in.Name, in.Protocol, in.BaseURL, in.Model, in.SystemPrompt, in.MaxOutputTokens, in.Reasoning, in.ThinkingBudget, in.CacheMode, in.Enabled, encrypted, in.ChatTokenLimit, in.MaxContextTokens, in.SupportsImages, in.EffortFormat, storedCapabilities, proxy)
+(id,name,protocol,base_url,model,system_prompt,max_output_tokens,reasoning,thinking_budget,cache_mode,enabled,encrypted_key,chat_token_limit,max_context_tokens,supports_images,effort_format,reasoning_capabilities,encrypted_proxy,compaction_percent)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,COALESCE($19,90))`, id, in.Name, in.Protocol, in.BaseURL, in.Model, in.SystemPrompt, in.MaxOutputTokens, in.Reasoning, in.ThinkingBudget, in.CacheMode, in.Enabled, encrypted, in.ChatTokenLimit, in.MaxContextTokens, in.SupportsImages, in.EffortFormat, storedCapabilities, proxy, in.CompactionPercent)
 	} else {
 		// Every configuration edit deliberately invalidates existing conversation
 		// admission. Never splice signed reasoning into a changed prompt/model.
 		_, err = tx.ExecContext(ctx, `UPDATE ai_models SET name=$2,protocol=$3,base_url=$4,model=$5,system_prompt=$6,
-max_output_tokens=$7,reasoning=$8,thinking_budget=$9,cache_mode=$10,enabled=$11,encrypted_key=$12,chat_token_limit=$13,max_context_tokens=$14,supports_images=$15,effort_format=$16,reasoning_capabilities=$17,encrypted_proxy=$18,version=version+1 WHERE id=$1`,
-			id, in.Name, in.Protocol, in.BaseURL, in.Model, in.SystemPrompt, in.MaxOutputTokens, in.Reasoning, in.ThinkingBudget, in.CacheMode, in.Enabled, encrypted, in.ChatTokenLimit, in.MaxContextTokens, in.SupportsImages, in.EffortFormat, storedCapabilities, proxy)
+max_output_tokens=$7,reasoning=$8,thinking_budget=$9,cache_mode=$10,enabled=$11,encrypted_key=$12,chat_token_limit=$13,max_context_tokens=$14,supports_images=$15,effort_format=$16,reasoning_capabilities=$17,encrypted_proxy=$18,compaction_percent=COALESCE($19,compaction_percent),version=version+1 WHERE id=$1`,
+			id, in.Name, in.Protocol, in.BaseURL, in.Model, in.SystemPrompt, in.MaxOutputTokens, in.Reasoning, in.ThinkingBudget, in.CacheMode, in.Enabled, encrypted, in.ChatTokenLimit, in.MaxContextTokens, in.SupportsImages, in.EffortFormat, storedCapabilities, proxy, in.CompactionPercent)
 	}
 	if err != nil {
 		return 0, err

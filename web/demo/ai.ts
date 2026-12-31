@@ -42,7 +42,7 @@ const modelID = '701'
 const toolVersion = 12
 const model = (): AIModel => ({
   id: modelID, name: copy('Demo assistant', '演示助手'), model: 'demo', protocol: 'responses',
-  chat_token_limit: 'max_completion_tokens', max_output_tokens: 2000, max_context_tokens: 32000,
+  chat_token_limit: 'max_completion_tokens', max_output_tokens: 2000, max_context_tokens: 32000, compaction_percent: 90,
   supports_images: false, effort_format: 'named', reasoning: '', thinking_budget: 0,
   cache_mode: 'default', enabled: true, version: '1', has_key: false,
 })

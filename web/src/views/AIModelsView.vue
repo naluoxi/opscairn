@@ -47,6 +47,7 @@ const rules: FormRules = {
   }],
   max_output_tokens: [{ type: 'integer', required: true, min: 1, max: 2147483647, get message() { return tr('ai.aiModelsView.enterYouXiaoDeOutputShangXian') }, trigger: 'change' }],
   max_context_tokens: [{ type: 'integer', required: true, min: 0, max: 2147483647, get message() { return tr('ai.aiModelsView.enterYouXiaoDeShangXiaWenShangXian') }, trigger: 'change' }],
+  compaction_percent: [{ type: 'integer', required: true, min: 1, max: 99, get message() { return tr('ai.aiModelsView.percentRange') }, trigger: 'change' }],
   reasoning_capabilities: [{
     validator: (_rule, _value, callback) => {
       const issue = capabilityIssue(form)
@@ -65,6 +66,7 @@ function defaults(): AIModelInput {
     chat_token_limit: 'max_completion_tokens',
     max_output_tokens: 4096,
     max_context_tokens: 0,
+    compaction_percent: 90,
     supports_images: false,
     effort_format: 'named',
     reasoning: '',
@@ -130,6 +132,7 @@ async function save() {
       system_prompt: form.system_prompt,
       max_output_tokens: form.max_output_tokens,
       max_context_tokens: form.max_context_tokens,
+      compaction_percent: form.compaction_percent,
       supports_images: form.supports_images,
       effort_format: form.effort_format,
       chat_token_limit: form.chat_token_limit,
@@ -315,6 +318,18 @@ onMounted(load)
           </el-form-item>
         </div>
         <div class="oc-form-grid">
+          <el-form-item :label="tr('ai.aiModelsView.compactionThreshold')" prop="compaction_percent">
+            <el-input-number
+              v-model="form.compaction_percent"
+              :aria-label="tr('ai.aiModelsView.compactionThreshold')"
+              :min="1"
+              :max="99"
+              :precision="0"
+              :disabled="!form.max_context_tokens"
+            >
+              <template #suffix>%</template>
+            </el-input-number>
+          </el-form-item>
           <el-form-item :label="tr('ai.aiModelsView.shiJue')">
             <el-switch
               v-model="form.supports_images"

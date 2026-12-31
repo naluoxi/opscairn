@@ -355,7 +355,7 @@ func TestRecentTranscriptMarksExecutionNotificationAndMissingResult(t *testing.T
 
 func TestCompactionKeepsSteeringReceivedDuringNoToolReply(t *testing.T) {
 	f := newBackgroundFixture(t)
-	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=0; UPDATE ai_models SET max_context_tokens=4000"); err != nil {
+	if _, err := f.db.Exec("UPDATE ai_conversations SET tool_version=0; UPDATE ai_models SET max_context_tokens=7000, compaction_percent=50"); err != nil {
 		t.Fatal(err)
 	}
 	run, done, reply := startMessageRun(t, f)

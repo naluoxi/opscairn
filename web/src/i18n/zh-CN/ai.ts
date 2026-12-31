@@ -822,6 +822,8 @@ export default {
   "ai.aiModelsView.tiHuanMiYao": "替换密钥",
   "ai.aiModelsView.buXuYaoMiYaoDeKeLiuKong": "不需要密钥的本地服务可留空",
   "ai.aiModelsView.zuiDaOutputTokens": "最大输出 tokens",
+  "ai.aiModelsView.compactionThreshold": "自动压缩阈值",
+  "ai.aiModelsView.percentRange": "请输入 1 至 99 的整数",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "最大上下文 tokens（0 表示未配置）",
   "ai.aiModelsView.zhiChiImageInput": "支持图片输入",
   "ai.aiModelsView.tuiLiQiangDuFormat": "推理强度格式",

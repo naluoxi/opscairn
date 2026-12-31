@@ -822,6 +822,8 @@ export default {
   "ai.aiModelsView.tiHuanMiYao": "Replace key",
   "ai.aiModelsView.buXuYaoMiYaoDeKeLiuKong": "Leave blank for local services that do not require a key",
   "ai.aiModelsView.zuiDaOutputTokens": "Max output tokens",
+  "ai.aiModelsView.compactionThreshold": "Auto-compaction threshold",
+  "ai.aiModelsView.percentRange": "Enter a whole number from 1 to 99",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "Max context tokens (0 means not configured)",
   "ai.aiModelsView.zhiChiImageInput": "Supports image input",
   "ai.aiModelsView.tuiLiQiangDuFormat": "Reasoning effort format",

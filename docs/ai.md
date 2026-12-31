@@ -96,7 +96,7 @@ On phones, use the menu button at the top left for the main navigation. Tap **Ch
 - **Long commands.** The assistant waits up to five minutes for a command. After that the command keeps running in the background, for up to 24 hours by default, and the assistant can check its output or cancel it.
 - **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
 - **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
-- **Long conversations.** The conversation is compacted automatically when it reaches 90% of the model's context size. Type `/compact` to compact it yourself.
+- **Long conversations.** In **Settings → AI Models**, set a maximum context size and an automatic compaction threshold (1–99%, default 90%). For example, 65% of 128,000 tokens triggers compaction at 83,200 tokens. With a maximum of zero, only manual compaction is available. Type `/compact` to compact a conversation yourself.
 
 ## Register resources as an administrator
 

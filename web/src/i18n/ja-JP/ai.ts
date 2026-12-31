@@ -508,6 +508,8 @@ export default {
   "ai.aiModelsView.zhiChiImageInput": "画像入力に対応",
   "ai.aiModelsView.ziDongHuanCun": "自動キャッシュ",
   "ai.aiModelsView.zuiDaOutputTokens": "最大出力トークン",
+  "ai.aiModelsView.compactionThreshold": "自動圧縮のしきい値",
+  "ai.aiModelsView.percentRange": "1 から 99 までの整数を入力してください",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "最大コンテキストトークン（0 は未設定）",
   "ai.aiPersonalFilePicker.cannotReadDirectory": "ディレクトリを読み取れません",
   "ai.aiPersonalFilePicker.chooseGeRenSpaceFile": "個人スペースのファイルを選択",

@@ -508,6 +508,8 @@ export default {
   "ai.aiModelsView.zhiChiImageInput": "Admite entrada de imágenes",
   "ai.aiModelsView.ziDongHuanCun": "Caché automática",
   "ai.aiModelsView.zuiDaOutputTokens": "Tokens máximos de salida",
+  "ai.aiModelsView.compactionThreshold": "Umbral de compactación automática",
+  "ai.aiModelsView.percentRange": "Introduce un número entero del 1 al 99",
   "ai.aiModelsView.zuiDaShangXiaWenTokensShiWeiConfig": "Tokens máximos de contexto (0 indica no configurado)",
   "ai.aiPersonalFilePicker.cannotReadDirectory": "No se puede leer el directorio",
   "ai.aiPersonalFilePicker.chooseGeRenSpaceFile": "Seleccionar archivos del espacio personal",
