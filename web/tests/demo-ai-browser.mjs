@@ -122,6 +122,10 @@ async function verifyScenarios(locale, labels) {
   try {
     await page.addInitScript(() => {
       window.chatReveals = []
+      window.chatSnapshots = 0
+      new MutationObserver(records => {
+        window.chatSnapshots += records.filter(record => record.target.matches('.chat-scroll')).length
+      }).observe(document, { subtree: true, attributeFilter: ['data-oc-snapshot'] })
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, options) {
         const animation = animate.call(this, frames, options)
@@ -185,6 +189,7 @@ async function verifyScenarios(locale, labels) {
       [href, '.chat-scroll', 'oc-leave-content', 150],
       ['/ai/new', '.chat-scroll', 'oc-reveal-content', 200],
     ], 'First message, URL replacement and streamed updates must not replay the chat entrance')
+    assert.equal(await page.evaluate(() => window.chatSnapshots), 0, 'Chat switches must fade a single live transcript')
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.match(docker.tools[2].result.content, /CACHE_UPSTREAM_TIMEOUT.*report-cache-old:6379/)
     assert.equal(docker.tools[4].result.containers[0].health, 'healthy')

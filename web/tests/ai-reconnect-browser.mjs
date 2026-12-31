@@ -389,6 +389,16 @@ try {
     }))
     const pageErrors = []
     page.on('pageerror', error => pageErrors.push(error.message))
+    // Hold the secondary read past the first visible thread. Its completion
+    // must not resize the scrollport or shift the adjacent input-mode control.
+    let releaseMode
+    if (!copilot && !checkBusyCommands) {
+      const ready = new Promise(resolve => { releaseMode = resolve })
+      await page.route('**/api/ai/conversations/1/execution', async route => {
+        await ready
+        await route.fulfill({ json: { mode: 'full', mode_version: '1', operations: [] } })
+      }, { times: 1 })
+    }
     await page.goto(url)
     if (copilot) {
       await page.getByRole('button', { name: '打开会话列表' }).click()
@@ -397,6 +407,17 @@ try {
     await page.getByText(reply, { exact: true }).waitFor()
     await page.locator('.chat-scroll').locator('.el-loading-mask').waitFor({ state: 'hidden' })
     await page.evaluate(() => document.fonts.ready)
+    if (releaseMode) {
+      const layout = () => page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect()
+        return [box('.chat-scroll').height, box('.turn').y, box('.composer').y, box('.input-mode-trigger').x]
+      })
+      await page.locator('.mode-status:disabled').waitFor()
+      const pending = await layout()
+      releaseMode()
+      await page.locator('.execution-mode.full').waitFor()
+      assert.deepEqual(await layout(), pending, view + ' approval mode shifted the chat')
+    }
     const first = await streamAt(firstIndex)
     receive(first, { type: 'ready' })
 

@@ -135,7 +135,9 @@ watch(() => props.disabled, (disabled) => {
         @keydown="triggerKey"
       >
         <AppIcon :name="selected.icon" :size="16" />
-        <span class="execution-mode-copy">{{ selected.label }}</span>
+        <span class="execution-mode-copy">
+          <span v-for="option in options" :key="option.mode" :aria-hidden="option.mode !== mode">{{ option.label }}</span>
+        </span>
         <span v-if="nextTurn" class="mode-timing">{{ tr('ai.aiExecutionMode.xiaLunShengXiao3') }}</span>
         <AppIcon name="chevronDown" :size="13" class="execution-mode-chevron" />
       </button>
@@ -220,6 +222,18 @@ watch(() => props.disabled, (disabled) => {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+/* Stack the localized labels so loading and mode changes keep the same footprint. */
+.execution-mode-copy {
+  display: grid;
+  white-space: nowrap;
+  text-align: start;
+}
+.execution-mode-copy > span {
+  grid-area: 1 / 1;
+}
+.execution-mode-copy > [aria-hidden="true"] {
+  visibility: hidden;
 }
 .execution-mode:hover,
 .execution-mode[aria-expanded='true'] {

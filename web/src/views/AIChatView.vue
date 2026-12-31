@@ -152,6 +152,9 @@ const modeVersion = ref<string>()
 const modeReadFailed = ref(false)
 const needsMode = computed(() => !!current.value && current.value.tool_version >= 3 && !diagnostic.value)
 const modeUnknown = computed(() => needsMode.value && !modeVersion.value)
+const modeStatus = computed(() => modeReadFailed.value
+  ? tr('ai.aiChatView.shenPiFangShiReadFailedZhongShi')
+  : tr('ai.aiChatView.ongoingReadShenPiFangShi'))
 let executionRead = 0
 let modeChannel: BroadcastChannel | undefined
 const operations = ref<ExecutionApproval[]>([])
@@ -691,7 +694,8 @@ const visibleInputs = computed(() => userMessages.value.filter(message => {
   if (message.mode === 'queue') return !turns.value.some(turn => turn.id === message.applied_turn_id)
   return !turns.value.some(turn => turn.segments?.some(segment => segment.message_id === message.id))
 }))
-const showComposerOverlap = computed(() => !props.embedded && !loading.value && !conversationFailed.value &&
+// Use the final scrollport as soon as the thread is visible, even while mode and inputs load.
+const showComposerOverlap = computed(() => chatReady.value && !conversationFailed.value &&
   turns.value.length > 0 && !showArchived.value && !current.value?.archived && !decisionInputFolded.value &&
   !visibleInputs.value.length && !currentDecision.value &&
   !error.value && !inputError.value && !executionError.value && !decisionOutcomeUnknown.value && !modelsFailed.value)
@@ -2118,12 +2122,20 @@ watch([scrollPane, composerArea, composerBox], ([pane, footer, composer], _, cle
     if (atEnd) pane.scrollTop = pane.scrollHeight
     viewportHeight = readingHeight()
   }
+  // The folded approval form uses v-show. Wait for its DOM update before
+  // measuring the restored composer, ahead of the next paint.
+  const stopOverlap = watch(showComposerOverlap, async (overlap) => {
+    if (!overlap) return
+    await nextTick()
+    if (pane === scrollPane.value && footer === composerArea.value) update()
+  })
   const observer = new ResizeObserver(update)
   observer.observe(pane)
   observer.observe(footer, { box: 'border-box' })
   if (composer) observer.observe(composer, { box: 'border-box' })
   update()
   cleanup(() => {
+    stopOverlap()
     observer.disconnect()
     main.style.removeProperty('--ai-scrollbar-width')
     main.style.removeProperty('--ai-composer-height')
@@ -2191,7 +2203,9 @@ if (!props.embedded && router) {
     }
     if (next !== pendingChat || disposed) return
     if (blocked() || actor !== user.value?.id) return false
-    await fadeOut()
+    // Fade the live pane in sequence. Overlapping snapshots double the text and
+    // can stretch when a late approval or input changes the available height.
+    await fadeOut(false)
     if (next !== pendingChat || disposed) return
     return !blocked() && actor === user.value?.id
   })
@@ -2443,7 +2457,7 @@ onBeforeUnmount(() => {
             @choose="input = $event"
           />
         </div>
-        <div v-else ref="chatThread" class="chat-thread">
+        <div v-else :key="current?.id" ref="chatThread" class="chat-thread">
           <template v-for="turn in turns" :key="turn.id">
             <div class="turn" :data-turn-id="turn.id">
               <p v-if="turn.source === 'execution'" class="execution-notice">
@@ -2787,18 +2801,20 @@ onBeforeUnmount(() => {
                 </AppDropdownItem>
               </template>
             </AppDropdown>
-            <button v-if="modeUnknown" type="button" class="mode-status"
-              :disabled="!modeReadFailed" @click="refreshExecution">
-              {{ modeReadFailed ? tr('ai.aiChatView.shenPiFangShiReadFailedZhongShi') : tr('ai.aiChatView.ongoingReadShenPiFangShi') }}
-            </button>
-            <AIExecutionMode
-              v-else-if="!diagnostic"
-              :key="current?.id ?? 'draft'"
-              :mode="executionMode"
-              :next-turn="!!runningTurn?.execution_mode && runningTurn.execution_mode !== executionMode"
-              :disabled="!consoleRuntime.showAIModeControls || modeChanging || (sending && !runningTurn) || (current && current.tool_version < 3)"
-              @change="chooseMode"
-            />
+            <div v-if="!diagnostic" class="mode-slot" :class="{ pending: modeUnknown }">
+              <AIExecutionMode
+                :key="current?.id ?? 'draft'"
+                :mode="executionMode"
+                :next-turn="!modeUnknown && !!runningTurn?.execution_mode && runningTurn.execution_mode !== executionMode"
+                :disabled="modeUnknown || !consoleRuntime.showAIModeControls || modeChanging || (sending && !runningTurn) || (current && current.tool_version < 3)"
+                @change="chooseMode"
+              />
+              <button v-if="modeUnknown" type="button" class="mode-status" :title="modeStatus"
+                :aria-label="modeStatus" :disabled="!modeReadFailed" @click="refreshExecution">
+                <AppIcon :name="modeReadFailed ? 'refresh' : 'more'" :size="16" />
+                <span>{{ modeReadFailed ? tr('ai.aiChatView.retry') : tr('common.collectionState.loading') }}</span>
+              </button>
+            </div>
             <AIInputMode
               v-if="consoleRuntime.showAIModeControls"
               :mode="inputMode"
@@ -3696,14 +3712,32 @@ html.personal-page-wallpaper .composer {
 .next-request {
   transform: rotate(180deg);
 }
+.mode-slot {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.mode-slot.pending :deep(.execution-mode) {
+  visibility: hidden;
+}
 .mode-status {
-  padding: 4px 8px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px;
   border: 0;
   border-radius: var(--oc-radius-control);
   color: var(--oc-secondary);
   background: transparent;
   font: inherit;
   font-size: 12px;
+}
+.mode-status span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mode-status:not(:disabled) {
   cursor: pointer;
@@ -3840,7 +3874,6 @@ html.personal-page-wallpaper .composer {
   flex-shrink: 0;
 }
 .composer-toolbar > :deep(.app-dropdown),
-.composer-toolbar :deep(.execution-mode),
 .composer-toolbar :deep(.input-mode-trigger) {
   flex-shrink: 0;
 }
@@ -3873,6 +3906,7 @@ html.personal-page-wallpaper .composer {
   }
 }
 @container ai-composer (max-width: 480px) {
+  .mode-status span,
   .composer-toolbar :deep(.execution-mode-copy),
   .composer-toolbar :deep(.current-setting) {
     display: none;
