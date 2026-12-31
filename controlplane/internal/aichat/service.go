@@ -39,6 +39,7 @@ type activeRun struct {
 func (s *Service) WithLibrary(lib *ailibrary.Store) *Service { s.Library = lib; return s }
 
 type Service struct {
+	traces           requestWindow
 	Library          *ailibrary.Store
 	registration     *registration.Service
 	settings         *systemsettings.Service
@@ -767,6 +768,7 @@ OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND
 }
 
 type Run struct {
+	requestNumber   int
 	display         liveDisplay
 	service         *Service
 	ctx             context.Context

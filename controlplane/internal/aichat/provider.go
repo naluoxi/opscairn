@@ -112,6 +112,36 @@ func checkpointMessage(protocol string, history []Turn) (json.RawMessage, int) {
 	return message, count
 }
 
+func officialAstra(m Model) bool {
+	return m.Protocol == "responses" && m.BaseURL == "https://api.openai.com/v1" && m.Model == "gpt-6.3-astra"
+}
+
+// Astra allows three explicit writes alongside its implicit tail. Keep the
+// same content representation when a turn ages out of that sliding window.
+func responseContent(model Model, text string, images []Image, refs []WorkspaceReference, mark bool) any {
+	content := userContent(model.Protocol, text, images, refs)
+	if !officialAstra(model) {
+		return content
+	}
+	blocks, ok := content.([]any)
+	if !ok {
+		blocks = userContentBlocks(model.Protocol, text, nil)
+	}
+	if len(blocks) == 0 {
+		return content
+	}
+	if mark {
+		for i := len(blocks) - 1; i >= 0; i-- {
+			block := blocks[i].(map[string]any)
+			if block["type"] == "input_text" {
+				block["prompt_cache_breakpoint"] = map[string]string{"mode": "explicit"}
+				break
+			}
+		}
+	}
+	return blocks
+}
+
 // buildRequest appends completed native history or explicit portable facts. It does not rewrite old
 // messages, add timestamps, preload resources or pad prompts to a cache threshold.
 func buildRequest(model Model, history []Turn, input string, options ...requestOptions) (string, map[string]any, error) {
@@ -149,9 +179,9 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 		items = append(items, system)
 		items = append(items, personalMemory...)
 		items = append(items, checkpoint...)
-		for _, turn := range history {
+		for index, turn := range history {
 			items = appendTurnPolicy(items, turn.ExecutionMode)
-			user, _ := json.Marshal(map[string]any{"role": "user", "content": userContent(model.Protocol, historyInput(turn), turn.Images, turn.References)})
+			user, _ := json.Marshal(map[string]any{"role": "user", "content": responseContent(model, historyInput(turn), turn.Images, turn.References, index >= len(history)-2)})
 			items = append(items, user)
 			output, err := historyItems(model.Protocol, turn.native)
 			if err != nil {
@@ -160,10 +190,13 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 			items = providerItems(model.Protocol, items, output)
 		}
 		items = appendTurnPolicy(items, opt.executionMode)
-		user, _ := json.Marshal(map[string]any{"role": "user", "content": userContent(model.Protocol, input, opt.images, opt.references)})
+		user, _ := json.Marshal(map[string]any{"role": "user", "content": responseContent(model, input, opt.images, opt.references, true)})
 		items = append(items, user)
 		body["input"] = items
 		body["store"] = false
+		if officialAstra(model) {
+			body["prompt_cache_options"] = map[string]string{"mode": "implicit"}
+		}
 		body["include"] = []string{"reasoning.encrypted_content"}
 		body["max_output_tokens"] = model.MaxOutputTokens
 		reasoning := map[string]any{}
@@ -266,6 +299,12 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 		return providerResult{}, err
 	}
 	defer closeIdle()
+	var opt requestOptions
+	if len(options) > 0 {
+		opt = options[0]
+	}
+	finish := opt.startTrace(model, payload)
+	defer func() { finish(measured.usage, callErr) }()
 	res, err := postProvider(ctx, client, model, suffix, payload)
 	if err != nil {
 		return providerResult{}, err
@@ -282,6 +321,8 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 			if len(reasoning) == 0 {
 				delete(payload, "reasoning")
 			}
+			finish(Usage{}, ErrRemote)
+			finish = opt.startTrace(model, payload)
 			res, err = postProvider(ctx, client, model, suffix, payload)
 			if err != nil {
 				return providerResult{}, err
@@ -294,10 +335,6 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 	}
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		return providerResult{}, ErrIncomplete
-	}
-	var opt requestOptions
-	if len(options) > 0 {
-		opt = options[0]
 	}
 	collector := streamCollector{
 		maxBytes:         outputByteLimit(model),

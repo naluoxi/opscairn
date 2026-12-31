@@ -20,6 +20,18 @@ Choose a model that supports tool calls. Users pick the model, and the reasoning
 
 Web search accepts `site:` filters for a public website or directory, such as `site:github.com/RROrg/rr DSM`. The Panel checks the full query, including the site and path, before sending it to Tavily. If it blocks the query, the tool can report a broad category such as a local path, a non-public address, credentials or protected context without echoing the matched content.
 
+### Tool availability and conversation history
+
+For a given Panel tool version, the chat catalog stays fixed across users, execution modes and Workspace availability. Seeing a tool does not grant access. Panel checks permissions, resource state, workflow scope and required approvals at execution. A disconnected Workspace reports `workspace_unavailable`. It cannot redirect a task to a managed host. Alert diagnostics and legacy conversation versions keep their own contracts. Credentials and registration still require administrator privileges where applicable.
+
+Web results stay in the original tool history. Answers may cite an earlier source ID from the same conversation. Compaction can remove evidence from model context without removing saved citations from the UI. Search again if fresh evidence is needed. Background snapshots describe the state when observed. An interrupted operation may have taken effect even without a recorded result.
+
+### Diagnosing prompt cache use
+
+Official OpenAI Responses requests for `gpt-6.3-astra` keep implicit caching and mark text blocks on up to three recent user turns with explicit breakpoints. Retention stays at the provider default. Other models and compatible endpoints receive no Astra-specific fields.
+
+Panel logs one `ai.provider.request` event per chat or compaction attempt. Compare the conversation, turn, request number, keyed fingerprints, breakpoint positions and `first_change` with the reported token counts. Positions start at one and ignore moving cache annotations. These are local comparisons, not provider hit traces. Panel keeps up to 2,048 item fingerprints for the latest request in each of up to 128 conversations in memory. Restarting clears comparisons and rotates the fingerprint key. Log retention follows the deployment's log policy. The event excludes message content, file contents, arguments and credentials. `estimated_usd` assumes published Astra Standard rates and 30-minute writes, including long-context pricing above 272,000 input tokens. Unsupported or incomplete measurements show `unknown`. Use provider bills for actual charges.
+
 ## What the provider receives
 
 The model provider receives the user's messages and attachments, part of the user's personal memory, and the results of the tools the assistant calls, such as file contents, command output and query rows. Ordinary tool results can include sensitive values. OpsCairn does not mask them based on column names or text patterns. Choose a provider permitted to process this data. Store connection passwords in credentials or database connections.

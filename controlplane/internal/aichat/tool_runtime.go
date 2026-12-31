@@ -427,7 +427,7 @@ func addUsage(total *Usage, next Usage) {
 }
 
 func (r *Run) initialOptions() requestOptions {
-	options := requestOptions{images: append(r.turn.Images, r.turn.libraryImages...), references: r.turn.References, visibleSummary: true, executionMode: r.turn.ExecutionMode}
+	options := requestOptions{trace: r, kind: "turn", images: append(r.turn.Images, r.turn.libraryImages...), references: r.turn.References, visibleSummary: true, executionMode: r.turn.ExecutionMode}
 	if r.toolVersion > 0 {
 		options.definitions = aitools.Definitions()
 	}

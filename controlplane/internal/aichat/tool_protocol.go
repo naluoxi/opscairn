@@ -22,6 +22,8 @@ func (e *toolCallLimitError) Error() string {
 func (e *toolCallLimitError) Unwrap() error { return ErrLimit }
 
 type requestOptions struct {
+	trace          *Run
+	kind           string
 	personalMemory string
 	executionMode  operation.Mode
 	visibleSummary bool

@@ -187,6 +187,7 @@ func (r *Run) summarizeContext(history []Turn, options requestOptions, inTurn bo
 		}
 		input := task
 		request := options
+		request.kind = "compaction"
 		if inTurn {
 			input = historyInput(r.turn)
 			item, _ := json.Marshal(map[string]string{"role": "user", "content": task})
