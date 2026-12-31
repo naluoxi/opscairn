@@ -115,16 +115,24 @@ def docker_volume(name, root, record, delete):
     if not path.exists():
         require(not exists and not record.get("ready"))
         pending.unlink(missing_ok=True)
-        if shutil.disk_usage(root).free < size + (GIB // 2):
+        sparse = record.get("sparse", False)
+        if shutil.disk_usage(root).free < (0 if sparse else size) + (GIB // 2):
             raise OSError(28, "insufficient capacity")
         with pending.open("xb") as image:
-            os.posix_fallocate(image.fileno(), 0, size)
+            if sparse:
+                image.truncate(size)
+            else:
+                os.posix_fallocate(image.fileno(), 0, size)
         run("mkfs.ext4", "-F", "-m", "0", "-E", "nodiscard", pending)
         pending.replace(path)
     require(path.stat().st_size == size)
     mount.mkdir(exist_ok=True)
     if not mount.is_mount():
-        run("mount", "-o", "loop,nodev,nosuid", path, mount)
+        # Propagate ext4 frees through loop as hole punches only on sparse images.
+        opts_mount = "loop,nodev,nosuid"
+        if record.get("sparse"):
+            opts_mount += ",discard"
+        run("mount", "-o", opts_mount, path, mount)
         verify_mount()
     # The parent is 0700 root. Only the dedicated filesystem is mounted by name.
     os.chown(mount, 1000, 1000)
@@ -183,7 +191,22 @@ def handle(request, backend, root, *options):
         stats = shutil.disk_usage(root)
         return {"backend": backend, "total_mib": stats.total >> 20,
                 "used_mib": stats.used >> 20}
+    if action == "usage":
+        ids = request["ids"]
+        require(backend == "docker" and isinstance(ids, list) and len(ids) <= 100)
+        usage = {}
+        for key in ids:
+            require(re.fullmatch("[0-9a-f]{32}", key))
+            image = root / ("opscairn-" + key)
+            try:
+                if image.with_suffix(".json").is_file():
+                    usage[key] = image.lstat().st_blocks * 512
+            except FileNotFoundError:
+                continue  # concurrently retired
+        return {"usage": usage}
     require(action in ("ensure", "delete"))
+    sparse = request.get("sparse", False)
+    require(type(sparse) is bool and (not sparse or backend == "docker"))
     require(re.fullmatch("[0-9a-f]{32}", request["id"]))
     gib = request["gib"]
     require(type(gib) is int and 1 <= gib <= 1024)
@@ -198,7 +221,7 @@ def handle(request, backend, root, *options):
         if path.exists():
             record = json.loads(path.read_text())
             require(record["gib"] == gib and record["backend"] == backend and
-                    record["options"] == list(options))
+                    record["options"] == list(options) and record.get("sparse", False) == sparse)
         elif delete:
             # No journal entry means this helper never provisioned the name.
             return {}
@@ -207,7 +230,7 @@ def handle(request, backend, root, *options):
             if backend == "docker":
                 require(not any((root / (name + suffix)).exists() for suffix in ("", ".mnt", ".new")))
             record = {"backend": backend, "gib": gib, "options": options,
-                      "owner": secrets.token_hex(16)}
+                      "sparse": sparse, "owner": secrets.token_hex(16)}
             store(path, record)
         if backend == "docker":
             docker_volume(name, root, record, delete)
@@ -224,7 +247,7 @@ def handle(request, backend, root, *options):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        result = handle(json.loads(sys.stdin.buffer.readline(256)), sys.argv[1],
+        result = handle(json.loads(sys.stdin.buffer.readline(4096)), sys.argv[1],
                         Path(sys.argv[2]), *sys.argv[3:])
         print(json.dumps({"ok": True, **result}))
     except Exception as err:

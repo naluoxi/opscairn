@@ -1,3 +1,6 @@
+import { isAxiosError } from 'axios'
+import { formError } from '@/utils/forms'
+import { tr } from '@/i18n'
 import type { WorkspaceRegistration } from '@/apis/aiWorkspace'
 import { releaseTag } from '@/utils/agentDownload'
 
@@ -25,4 +28,21 @@ export function workspaceInstallCommand(panelTag: string | undefined, panel: URL
     : 'sudo bash ./dist/sandbox/install-sandbox.sh --dir ./dist/sandbox'
   const mode = upgrade ? '--upgrade' : `--panel '${panel.origin}'`
   return `${script} ${mode}${grpc ? ` --grpc '${grpc}'` : ''} --prompt-token`
+}
+
+export function volumeError(error: unknown, mutation = false) {
+  if (isAxiosError(error)) {
+    switch (error.response?.data?.code) {
+      case 'workspace_changed': return tr('settings.ws.changed')
+      case 'workspace_busy': return tr('settings.ws.busy')
+      case 'workspace_not_text': return tr('settings.ws.noPreview')
+      case 'workspace_release_pending':
+      case 'workspace_cleanup_pending': return tr('settings.ws.pending')
+      case 'workspace_unavailable': return tr('settings.aiWorkspace.unavailable')
+      case 'workspace_timeout':
+      case 'workspace_cancelled':
+      case 'workspace_outcome_unknown': return tr('common.forms.unknownOutcome')
+    }
+  }
+  return formError(error, mutation ? tr('common.forms.unknownOutcome') : undefined)
 }

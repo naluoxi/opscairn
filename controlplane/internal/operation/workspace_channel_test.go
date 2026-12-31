@@ -171,6 +171,106 @@ func TestWorkspaceSharedListener(t *testing.T) {
 	}
 	must(stream.Send(&pb.Event{Id: msg.Id, Body: &pb.Event_ResultJson{ResultJson: []byte(`{"value":{"entries":[]}}`)}}))
 	must(<-done)
+	// Settings can manage the volume without reading another user's files.
+	target := sandboxapi.Management{Instance: fmt.Sprintf("%032x", 1), Revision: fmt.Sprintf("%032x", 2)}
+	_, err = f.db.Exec("UPDATE ai_conversations SET title='private' WHERE id=$1", f.conversation)
+	must(err)
+	for _, owner := range []bool{true, false} {
+		actor, chat := f.actor, f.conversation
+		if !owner {
+			actor, chat = f.admin, 0
+		}
+		go func() {
+			items, err := node.Inventory(ctx, actor, chat)
+			if err == nil && (len(items) != 1 || items[0].Owned != owner || items[0].Conversation != f.conversation ||
+				items[0].WorkspaceID != "" || items[0].Instance != target.Instance ||
+				(owner && items[0].Title != "private") || (!owner && items[0].Title != "")) {
+				err = errors.New("incorrect workspace inventory or exposed private metadata")
+			}
+			done <- err
+		}()
+		req, err := stream.Recv()
+		must(err)
+		var list workspace.Request
+		must(json.Unmarshal(req.GetRequestJson(), &list))
+		if list.Tool != "inventory" || len(list.IDs) != 1 || list.IDs[0] != dispatched.WorkspaceID {
+			t.Fatal("wrong inventory dispatch")
+		}
+		value, err := json.Marshal([]workspace.Volume{{WorkspaceID: list.IDs[0], Instance: target.Instance}})
+		must(err)
+		reply, err := json.Marshal(workspace.Result{Value: value})
+		must(err)
+		must(stream.Send(&pb.Event{Id: req.Id, Body: &pb.Event_ResultJson{ResultJson: reply}}))
+		must(<-done)
+	}
+	for _, action := range []string{"browse", "preview", "download"} {
+		target.Action = action
+		for _, asAdmin := range []bool{true, false} {
+			var export func(context.Context, int64, []byte) error
+			if action == "download" {
+				export = func(context.Context, int64, []byte) error { return nil }
+			}
+			if _, err = node.Manage(ctx, f.admin, f.conversation, asAdmin, target, export); !errors.Is(err, authz.ErrDenied) {
+				t.Fatalf("cross-user %s as admin=%v: %v", action, asAdmin, err)
+			}
+		}
+	}
+	// The guard must survive an uncertain pin and be cleared by a confirmed unpin.
+	manage := func(action, code string) {
+		t.Helper()
+		input := target
+		input.Action = action
+		go func() {
+			result, err := node.Manage(ctx, f.admin, f.conversation, true, input, nil)
+			if err == nil && result.Code != code {
+				err = errors.New("wrong management response")
+			}
+			done <- err
+		}()
+		req, err := stream.Recv()
+		must(err)
+		var command workspace.Request
+		must(json.Unmarshal(req.GetRequestJson(), &command))
+		if command.Tool != action || command.Instance != target.Instance || command.WorkspaceID != dispatched.WorkspaceID {
+			t.Fatal("wrong management dispatch")
+		}
+		reply, err := json.Marshal(workspace.Result{Code: code})
+		must(err)
+		must(stream.Send(&pb.Event{Id: req.Id, Body: &pb.Event_ResultJson{ResultJson: reply}}))
+		must(<-done)
+	}
+	guarded := func() bool {
+		var ok bool
+		must(f.db.QueryRow("SELECT pin_guard<>'' FROM ai_workspace_volumes WHERE workspace_id=$1", dispatched.WorkspaceID).Scan(&ok))
+		return ok
+	}
+	manage("pin", "workspace_changed")
+	if guarded() {
+		t.Fatal("rejected pin changed deletion policy")
+	}
+	manage("pin", "workspace_timeout")
+	if !guarded() {
+		t.Fatal("lost confirmation guard on timeout")
+	}
+	manage("unpin", "")
+	if guarded() {
+		t.Fatal("confirmed unpin retained confirmation guard")
+	}
+	manage("pin", "")
+	manage("remove_pinned", "workspace_storage_unavailable")
+	if !guarded() {
+		t.Fatal("failed deletion journal cleared confirmation guard")
+	}
+	manage("remove_pinned", "workspace_cleanup_pending")
+	if guarded() {
+		t.Fatal("journaled deletion carried the pin over to a future volume")
+	}
+	var pendingDeletions int
+	must(f.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='ai.workspace.remove_pinned'
+ AND detail->>'outcome'='dispatched' AND detail->>'reason_code'='cleanup_pending'`).Scan(&pendingDeletions))
+	if pendingDeletions != 1 {
+		t.Fatal("pending volume deletion was not audited")
+	}
 	// Round-trip real encrypted storage over the shared mTLS channel.
 	// The test peer sends deterministic binary data in bounded frames.
 	f.execution.WithWorkspace(node).WithLibrary(ailibrary.New(f.db, f.ids, f.vault, t.TempDir()))

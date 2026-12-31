@@ -732,6 +732,14 @@ func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, h
 }
 
 func (s *Service) Delete(ctx context.Context, actor *auth.User, conversation idgen.ID) error {
+	return s.DeleteConfirmed(ctx, actor, conversation, "")
+}
+
+type PinnedWorkspace struct{ Guard string }
+
+func (*PinnedWorkspace) Error() string { return "删除会话将同时删除固定工作区" }
+
+func (s *Service) DeleteConfirmed(ctx context.Context, actor *auth.User, conversation idgen.ID, confirmation string) error {
 	if err := s.CheckConversation(ctx, actor, conversation); err != nil {
 		return err
 	}
@@ -752,6 +760,17 @@ OR EXISTS (SELECT 1 FROM ai_execution_notifications WHERE conversation_id=$1 AND
 	}
 	if running {
 		return ErrBusy
+	}
+	var guard string
+	err = tx.QueryRowContext(ctx, "SELECT pin_guard FROM ai_workspace_volumes WHERE conversation_id=$1 FOR UPDATE", conversation).Scan(&guard)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if guard != "" && guard != confirmation {
+		return &PinnedWorkspace{Guard: guard}
+	}
+	if confirmation != "" && guard != confirmation {
+		return ErrChanged
 	}
 	if s.Library != nil {
 		if err := s.Library.UnlinkChat(ctx, tx, actor.ID, conversation); err != nil {

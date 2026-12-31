@@ -28,7 +28,7 @@ When upgrading from database version 022, the Panel applies migration 023 to cre
 
 ## AI Workspace
 
-Migrations 024 through 026 apply on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
+Migrations 024 through 029 apply on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
 
 Migration 026 moves all chat images and Workspace deliveries out of PostgreSQL at startup. Back up the database, volume and original `CREDENTIALS_MASTER_KEY` first. Allow enough disk space for every file plus encryption overhead. The Panel decrypts each file, re-encrypts it, syncs it to disk and verifies it by reading it back before dropping the old tables. Allow startup to finish. On failure, check the original key, directory permissions and free space, then restart. Rollback retains the old tables. Successful migrations do not run again.
 
@@ -104,7 +104,7 @@ The Panel checks GitHub Releases anonymously at startup and roughly every six ho
 
 ### Prepare to test the v0.5.0 RC
 
-Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 through 026 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 4. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
+Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 through 029 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 5. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
 
 ### Upgrade to v0.4.0
 

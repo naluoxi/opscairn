@@ -23,7 +23,7 @@ try {
       max_concurrent: 4, total_disk_gib: 50, retention_days: 0,
     },
     resources: {
-      ready: true, cpu_percent: 20, memory_used_mib: 2048, memory_total_mib: 8192,
+      ready: true, backend: 'docker', cpu_percent: 20, memory_used_mib: 2048, memory_total_mib: 8192,
       disk_used_mib: 10240, disk_total_mib: 65536, running: 1, volumes: 2, reserved_gib: 10, active_tasks: 1,
     },
   }
@@ -92,18 +92,19 @@ try {
   assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture_only')), false)
 
   const identity = 'sandbox:' + '1'.repeat(32)
-  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 4,
+  Object.assign(node, { registered: true, identity, online: true, compatible: true, version: 'v1.0.0', protocol: 5,
     applied_config: node.config, applied_revision: '1' })
   await fields.first().waitFor()
   assert.equal(await fields.count(), 8)
   assert.equal(await panel.locator('pre').count(), 0)
-  assert.deepEqual(await panel.locator('.metrics dt').allTextContents(), ['CPU', '内存', '磁盘', '已分配磁盘', '并发任务', '运行中的容器', '持久化卷'])
+  assert.deepEqual(await panel.locator('.metrics dt').allTextContents(), ['CPU', '内存', '磁盘', '节点可用空间', '已分配磁盘', '并发任务', '运行中的容器', '持久化卷'])
   assert.match(await panel.innerText(), /2.0 GiB \/ 8.0 GiB/)
   assert.equal(await save.isDisabled(), true)
   const fill = async (index, amount) => {
     await fields.nth(index).fill(String(amount))
     await fields.nth(index).blur()
   }
+  await panel.getByText('稀疏文件', { exact: true }).click()
   await fill(5, 4)
   await panel.getByRole('alert').waitFor()
   assert.equal(await save.isDisabled(), true)
@@ -128,7 +129,7 @@ try {
   await panel.getByText('设置已保存，等待节点应用。').waitFor()
   await panel.locator('.pending summary').click()
   assert.match(await panel.locator('.pending').innerText(), /50/)
-  assert.deepEqual(updates, [{ ...previous, total_disk_gib: 20, network: { mode: 'open', rules: [], variables: [] } }])
+  assert.deepEqual(updates, [{ ...previous, sparse: true, total_disk_gib: 20, network: { mode: 'open', rules: [], variables: [] } }])
   await fill(7, 30)
   await save.click()
   await page.getByText(/闲置满 30 天/).waitFor()

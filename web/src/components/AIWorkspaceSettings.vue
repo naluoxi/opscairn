@@ -9,6 +9,7 @@ import { workspaceEndpoint, workspaceInstallCommand } from '@/utils/aiWorkspace'
 import { confirmDialog } from '@/utils/dialogs'
 import { formError } from '@/utils/forms'
 import { useCopyFeedback } from '@/utils/useCopyFeedback'
+import AIWorkspaceManager from './AIWorkspaceManager.vue'
 import CollectionState from './CollectionState.vue'
 
 const route = useRoute()
@@ -51,7 +52,8 @@ function networkOf(config?: WorkspaceConfig): WorkspaceNetwork {
   }
 }
 function matches(config?: WorkspaceConfig) {
-  return limits.every(([key]) => form.value?.[key] === config?.[key])
+  return !!form.value?.sparse === !!config?.sparse
+    && limits.every(([key]) => form.value?.[key] === config?.[key])
     && JSON.stringify(networkOf(form.value)) === JSON.stringify(networkOf(config))
 }
 const network = computed(() => form.value?.network)
@@ -61,6 +63,8 @@ const conflict = computed(() => dirty.value && draftRevision.value !== status.va
 const pending = computed(() => status.value?.registered &&
   (status.value.resources.config_pending || status.value.applied_revision !== status.value.config_revision))
 const appliedNetwork = computed(() => networkOf(status.value?.applied_config))
+const changedAllocation = computed(() => status.value?.applied_config &&
+  !!status.value.applied_config.sparse !== !!status.value.config.sparse)
 const changedNetwork = computed(() => JSON.stringify(appliedNetwork.value) !== JSON.stringify(networkOf(status.value?.config)))
 const changedLimits = computed(() => limits.filter(([key]) =>
   status.value?.applied_config && status.value.applied_config[key] !== status.value.config[key]))
@@ -133,6 +137,7 @@ const metrics = computed(() => {
     ['CPU', percent(r.cpu_percent)],
     [tr('monitoring.workspaceStatus.neiCun'), usage(r.memory_used_mib, r.memory_total_mib)],
     [tr('monitoring.workspaceStatus.ciPan'), usage(r.disk_used_mib, r.disk_total_mib)],
+    [tr('settings.ws.free'), bytes((r.disk_total_mib - r.disk_used_mib) * 1048576)],
     [tr('settings.aiWorkspace.reserved'), `${r.reserved_gib} / ${active.total_disk_gib} GiB`],
     [tr('settings.aiWorkspace.tasks'), `${r.active_tasks} / ${active.max_concurrent}`],
     [tr('settings.aiWorkspace.running'), r.running],
@@ -164,7 +169,7 @@ function workspaceError(cause: unknown, registration = false) {
 
 function resetDraft(next: WorkspaceStatus) {
   draftRevision.value = next.config_revision
-  form.value = next.registered ? { ...next.config, network: networkOf(next.config) } : undefined
+  form.value = next.registered ? { ...next.config, sparse: !!next.config.sparse, network: networkOf(next.config) } : undefined
 }
 
 async function load() {
@@ -290,6 +295,7 @@ watch(() => route.name, (name, _, cleanup) => {
         <span v-if="!status.online && status.last_seen_at">
           {{ tr('monitoring.dashboardView.zuiHouZaiXian', { date: new Date(status.last_seen_at).toLocaleString(locale, { hour12: false }) }) }}
         </span>
+        <AIWorkspaceManager :disabled="!status.online || !status.resources.ready || !status.compatible" @changed="load" />
         <el-button link type="primary" class="push" :disabled="loading || busy" @click="load">{{ tr('assets.agentEnrollment.refreshStatus') }}</el-button>
         <el-button link type="primary" :loading="issuing" :disabled="loading || busy" @click="register(true)">{{ tr('settings.aiWorkspace.reenroll') }}</el-button>
         <el-button link type="danger" :loading="revoking" :disabled="loading || busy || dirty || !status.identity" @click="revoke">{{ tr('settings.aiWorkspace.revoke') }}</el-button>
@@ -327,9 +333,10 @@ watch(() => route.name, (name, _, cleanup) => {
         </dl>
         <div v-if="pending" class="pending" role="status">
           {{ tr('settings.aiWorkspace.pending') }}
-          <details v-if="status.applied_config && (changedLimits.length || changedNetwork)">
+          <details v-if="status.applied_config && (changedLimits.length || changedNetwork || changedAllocation)">
             <summary>{{ tr('settings.aiWorkspace.applied') }}</summary>
             <div v-for="[key, label] in changedLimits" :key="key">{{ tr(label) }} · {{ status.applied_config[key] }}</div>
+            <div v-if="changedAllocation">{{ tr('settings.ws.allocation') }} · {{ tr(status.applied_config.sparse ? 'settings.ws.sparse' : 'settings.ws.full') }}</div>
             <template v-if="changedNetwork">
               <div>{{ tr('settings.aiWorkspace.network') }} · {{ tr(`settings.aiWorkspace.${appliedNetwork.mode}`) }}</div>
               <div v-for="(rule, i) in appliedNetwork.rules" :key="i">{{ rule.ip }} · {{ rule.protocol.toUpperCase() }} · {{ rule.ports }}</div>
@@ -344,6 +351,14 @@ watch(() => route.name, (name, _, cleanup) => {
               <el-form-item v-for="[key, label, min, max] in section" :key="key" :label="tr(label)">
                 <el-input-number v-model="form[key]" :min="min" :max="max" :precision="0" :controls="false" :aria-label="tr(label)" />
               </el-form-item>
+            </div>
+            <div v-if="!index && status.resources.backend === 'docker'" class="allocation">
+              <strong>{{ tr('settings.ws.allocation') }}</strong>
+              <el-radio-group v-model="form.sparse" :aria-label="tr('settings.ws.allocation')">
+                <el-radio-button :value="false">{{ tr('settings.ws.full') }}</el-radio-button>
+                <el-radio-button :value="true">{{ tr('settings.ws.sparse') }}</el-radio-button>
+              </el-radio-group>
+              <span>{{ tr('settings.ws.newOnly') }}</span>
             </div>
           </template>
           <section v-if="network" class="egress">
@@ -466,6 +481,7 @@ h3 {
 @container (max-width: 340px) {
   .fields { grid-template-columns: minmax(0, 1fr); }
 }
+.allocation { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; color: var(--oc-secondary); font-size: 13px; }
 .egress { margin-block: 24px; border-top: 1px solid var(--oc-border); }
 .egress p { color: var(--oc-secondary); font-size: 13px; line-height: 1.65; margin: 8px 0; }
 .egress .risk { border-inline-start: 3px solid var(--oc-warning, #d08417); padding-inline-start: 10px; }

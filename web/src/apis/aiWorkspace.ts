@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 
 export interface WorkspaceConfig {
+  sparse?: boolean
   network?: WorkspaceNetwork
   cpu: number
   memory_mib: number
@@ -21,6 +22,7 @@ export interface WorkspaceStatus {
   protocol: number
   last_seen_at?: string
   resources: {
+    backend?: 'docker' | 'kubernetes'
     ready: boolean
     config_pending?: boolean
     cpu_percent: number
@@ -61,4 +63,55 @@ export interface WorkspaceNetwork {
   mode: 'open' | 'restricted' | 'offline'
   rules: { ip: string, protocol: 'tcp' | 'udp', ports: string, note?: string }[]
   variables: { name: string, value: string }[]
+}
+
+export interface WorkspaceVolume {
+  conversation_id: string
+  title: string
+  username: string
+  owned: boolean
+  archived: boolean
+  instance: string
+  revision: string
+  gib: number
+  allocated?: number
+  sparse: boolean
+  pinned: boolean
+  running: boolean
+  active: number
+  deleting: boolean
+  last_used: string
+  expires?: string
+}
+export interface WorkspaceEntry {
+  name: string
+  directory: boolean
+  file: boolean
+  size: number
+  modified: number
+}
+export type VolumeAction = 'pin' | 'unpin' | 'release' | 'remove' | 'remove_pinned'
+const volumes = url + '/volumes'
+const ownerUrl = (id: string) => `/api/ai/conversations/${encodeURIComponent(id)}/workspace`
+
+function fileRequest<T>(v: WorkspaceVolume, action: string, path: string, signal: AbortSignal, after?: string) {
+  const download = action === 'download'
+  return request<T>({
+    url: ownerUrl(v.conversation_id), method: 'POST', signal, timeout: download ? 3600000 : 245000,
+    data: { instance: v.instance, path, action, after }, responseType: download ? 'blob' : 'json',
+  })
+}
+
+export const workspaceVolumes = {
+  list: (chat?: string, signal?: AbortSignal) =>
+    request<WorkspaceVolume[]>({ url: chat ? ownerUrl(chat) : volumes, signal }),
+  apply: (v: WorkspaceVolume, action: VolumeAction, admin: boolean) =>
+    request<void>({ url: admin ? volumes + '/' + v.conversation_id : ownerUrl(v.conversation_id),
+      method: 'POST', timeout: 245000, data: { action, instance: v.instance, revision: v.revision } }),
+  browse: (v: WorkspaceVolume, path: string, after: string, signal: AbortSignal) =>
+    fileRequest<{ entries: WorkspaceEntry[], after: string }>(v, 'browse', path, signal, after),
+  preview: (v: WorkspaceVolume, path: string, signal: AbortSignal) =>
+    fileRequest<{ content: string, truncated: boolean }>(v, 'preview', path, signal),
+  download: (v: WorkspaceVolume, path: string, signal: AbortSignal) =>
+    fileRequest<Blob>(v, 'download', path, signal),
 }

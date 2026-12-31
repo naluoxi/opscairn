@@ -49,6 +49,7 @@ import AIUserBubble from '@/components/AIUserBubble.vue'
 import AIMessageRail from '@/components/AIMessageRail.vue'
 import { messageAnchorKey } from '@/ai/messageNavigation'
 import { matchingChatCommands, moveCommandSelection } from '@/ai/chatCommands'
+import AIWorkspaceManager from '@/components/AIWorkspaceManager.vue'
 import AIWorkspaceAttachments from '@/components/AIWorkspaceAttachments.vue'
 import { snapshotWorkspaceReferences, type WorkspaceAttachment } from '@/ai/workspaceContext'
 import { conversationWebSources } from '@/ai/webSources'
@@ -1924,7 +1925,19 @@ async function conversationAction(command: string, item: AIConversation) {
   try {
     if (command === 'archive') await aiApi.update(item.id, { archived: true })
     else if (command === 'restore') await aiApi.update(item.id, { archived: false })
-    else if (command === 'delete') await aiApi.remove(item.id)
+    else if (command === 'delete') {
+      try {
+        await aiApi.remove(item.id)
+      } catch (cause) {
+        const data = (cause as { response?: { data?: { code?: string, guard?: string } } }).response?.data
+        if (data?.code !== 'workspace_pinned' || !data.guard) throw cause
+        const agreed = await confirmDialog(tr('settings.ws.deleteChat'), tr('ai.aiChatView.deleteSession'), {
+          tone: 'danger', closeOnClickModal: false, confirmButtonText: tr('ai.aiChatView.delete'),
+        }).then(() => true, () => false)
+        if (!agreed || disposed || actor !== user.value?.id) return
+        await aiApi.remove(item.id, data.guard)
+      }
+    }
     else return
     invalidateHistory()
     conversations.value = conversations.value.filter(
@@ -2422,6 +2435,7 @@ onBeforeUnmount(() => {
             <span v-if="current && current.tool_version < 3">{{ tr('ai.aiChatView.jiuSession') }}</span>
             <span v-if="diagnostic">{{ tr('ai.aiChatView.zhiDuPaiZhang') }}</span>
           </div>
+          <AIWorkspaceManager v-if="current && !diagnostic" :key="current.id" :chat="current.id" :active="active" />
         </div>
       </Teleport>
       <div

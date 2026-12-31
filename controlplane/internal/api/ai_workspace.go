@@ -55,6 +55,8 @@ func (s *Server) registerWorkspaceSettings(settings *gin.RouterGroup) {
 			return
 		}
 	})
+	group.GET("/volumes", s.workspaceInventory(true))
+	group.POST("/volumes/:conversation_id", sameOriginMutation(), s.workspaceAction(true))
 	group.GET("", func(c *gin.Context) {
 		out, err := s.sandbox.Status(c.Request.Context(), actorFrom(c))
 		if err != nil {

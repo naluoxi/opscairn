@@ -72,6 +72,8 @@ If an administrator has [connected a Sandbox node](ai-workspace.md), ask the ass
 
 Each conversation has its own directory. The first Workspace tool starts the container. Only files in `/workspace` persist after idle reclamation, including virtual environments created there. Package downloads depend on the administrator’s network rules. Conversation deletion schedules removal of the volume. Administrators can also set an inactive volume retention period.
 
+Once created, open the [workspace](ai-workspace.md#manage-workspaces) from the chat toolbar to browse and download files, pin a volume, release a container or delete a volume. Pins protect data from automatic and bulk deletion. Deleting a chat with a pinned volume requires a second confirmation.
+
 Approve access before importing a personal space file. You can also import files referenced in this conversation. Export to a new personal space path or deliver to the library. Workspace text tools retain their 2 MiB limit.
 
 ## AI file library

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,6 +70,28 @@ func TestFileProgram(t *testing.T) {
 			_ = req.Export(t.Context(), int64(len(reply.Data)), reply.Data)
 		}
 		return workspace.Result{Value: reply.Value}
+	}
+	for i := range 101 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("page%03d", i)), []byte("hello"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var page struct {
+		Entries []struct {
+			Name string
+			File bool
+			Size int
+		}
+		After string
+	}
+	for _, count := range []int{100, 1} {
+		result := run(workspace.Request{Tool: "browse", After: page.After}, "")
+		if json.Unmarshal(result.Value, &page) != nil || len(page.Entries) != count || !page.Entries[0].File || page.Entries[0].Size != 5 {
+			t.Fatal("bad directory page")
+		}
+	}
+	if page.After != "" || page.Entries[0].Name != "page100" {
+		t.Fatal("bad continuation")
 	}
 	name := "a/b.txt"
 	run(workspace.Request{Tool: "workspace_write_file", Path: name, Content: "foo\nbar\nfoo\n"}, "")

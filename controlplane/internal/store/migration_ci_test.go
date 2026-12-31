@@ -829,12 +829,14 @@ func TestCIMigrationWorkspaceNode(t *testing.T) {
 	ciCount(t, db, `SELECT count(*) FROM ai_workspace_node WHERE identity='sandbox:fixture' AND key_hash='pin'
  AND settings='{"cpu":2}' AND config_revision=1 AND applied_revision IS NULL AND applied_settings IS NULL
  AND trust_revision=0 AND certificate_ca_id IS NULL AND certificate_not_after IS NULL`, 1)
-	ciCount(t, db, `SELECT count(*) FROM ai_workspace_volumes WHERE
+	ciCount(t, db, `SELECT count(*) FROM ai_workspace_volumes WHERE pin_guard='' AND
  ((workspace_id=repeat('a',32) AND conversation_id=11 AND retry_at='2025-01-01 UTC') OR
  (workspace_id=repeat('b',32) AND conversation_id IS NULL AND retry_at='2025-01-02 UTC'))`, 2)
+	ciMustExec(t, db, "UPDATE ai_workspace_volumes SET pin_guard='confirmed' WHERE conversation_id=11")
 	ciMustExec(t, db, "UPDATE ai_workspace_node SET trust_revision=3, applied_revision=1, applied_settings=settings")
 	if len(ciMigrate(t, db, files).Applied) != 0 {
 		t.Fatal("migration repeated on restart")
 	}
 	ciCount(t, db, "SELECT count(*) FROM ai_workspace_node WHERE trust_revision=3 AND applied_revision=1 AND applied_settings=settings", 1)
+	ciCount(t, db, "SELECT count(*) FROM ai_workspace_volumes WHERE conversation_id=11 AND pin_guard='confirmed'", 1)
 }
