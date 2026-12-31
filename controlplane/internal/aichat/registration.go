@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"slices"
-	"strings"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
@@ -24,29 +22,6 @@ func (s *Service) WithRegistration(service *registration.Service) *Service {
 	return s
 }
 
-func (r *Run) prepareRegistration(options *requestOptions) error {
-	if r.service.registration == nil || r.service.execution == nil || r.turn.Source != "user" || r.toolVersion != aitools.LatestExecutionVersion {
-		return nil
-	}
-	admin, err := r.service.access.IsAdmin(r.ctx, r.actor)
-	if err != nil {
-		return err
-	}
-	if admin == r.canRegister {
-		return nil
-	}
-	r.canRegister = admin
-	if admin {
-		r.model.SystemPrompt += "\n\n" + registrationPrompt
-		options.definitions = append(options.definitions, aitools.RegistrationDefinitions()...)
-	} else {
-		// An administrator may be demoted while a long turn is still live.
-		r.model.SystemPrompt = strings.TrimSuffix(r.model.SystemPrompt, "\n\n"+registrationPrompt)
-		options.definitions = slices.DeleteFunc(options.definitions, func(d aitools.Definition) bool { return aitools.IsRegistrationTool(d.Name) })
-	}
-	return nil
-}
-
 // Invalid calls are sensitive too. Reconstruct from the typed public fields
 // instead of copying arbitrary fields into tool cards or provider history.
 func registrationArguments(call aitools.Call) json.RawMessage {
@@ -61,7 +36,11 @@ func registrationArguments(call aitools.Call) json.RawMessage {
 func (r *Run) executeRegistration(ctx context.Context, call aitools.Call, view ToolView, emit func(Event) error) (aitools.Outcome, error) {
 	s := r.service
 	var outcome aitools.Outcome
-	if !r.canRegister || r.turn.Source != "user" || r.toolVersion != aitools.LatestExecutionVersion || s.registration == nil || s.execution == nil {
+	if r.turn.Source != "user" || r.toolVersion != aitools.LatestExecutionVersion || s.registration == nil || s.execution == nil {
+		return outcome, authz.ErrDenied
+	}
+	admin, checkErr := s.access.IsAdmin(ctx, r.actor)
+	if checkErr != nil || !admin {
 		return outcome, authz.ErrDenied
 	}
 	access := registration.Access{Check: r.authorized, CheckTx: func(ctx context.Context, tx *sql.Tx) error {

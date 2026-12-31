@@ -636,5 +636,5 @@ func TestUserShellStopWaitsForNormalProviderRequest(t *testing.T) {
 	}
 	send(other.ID, false)
 	send(f.conversation, true)
-	send(f.conversation, false)
+	send(f.conversation, true) // Same historical observation, never a second injection.
 }

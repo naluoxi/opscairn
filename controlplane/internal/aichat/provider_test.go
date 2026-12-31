@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -387,33 +388,17 @@ func TestHistoricalCheckpointIsDataBeforeTheCurrentQuestion(t *testing.T) {
 	}
 }
 
-func TestBackgroundSnapshotReplacesRequestOnlyData(t *testing.T) {
+func TestBackgroundTransitionsPreservePriorInput(t *testing.T) {
 	for _, protocol := range []string{"responses", "chat-completions", "anthropic"} {
-		t.Run(protocol, func(t *testing.T) {
-			model := Model{Protocol: protocol, Model: "test", MaxOutputTokens: 4096}
-			history := executionFactItems(protocol, "retained native item", nil)
-			options := requestOptions{items: history}
-			options.background = executionFactItems(protocol, "current background", []string{"42", "43"})
-			_, initial, err := buildRequest(model, nil, "new turn", options)
-			if err != nil {
-				t.Fatal(err)
-			}
-			first, _ := json.Marshal(initial)
-			if strings.Count(string(first), "current background") != 1 ||
-				!strings.Contains(string(first), "42") || !strings.Contains(string(first), "43") {
-				t.Fatalf("missing or repeated first-request snapshot: %s", first)
-			}
-			options.background = executionFactItems(protocol, "current background", []string{"43"})
-			_, refreshed, err := buildRequest(model, nil, "new turn", options)
-			if err != nil {
-				t.Fatal(err)
-			}
-			second, _ := json.Marshal(refreshed)
-			if strings.Count(string(second), "current background") != 1 ||
-				strings.Contains(string(second), "42") || !strings.Contains(string(second), "43") ||
-				len(options.items) != 1 || !strings.Contains(string(options.items[0]), "retained native item") {
-				t.Fatalf("prior snapshot accumulated or entered native history: %s", second)
-			}
-		})
+		var options requestOptions
+		running := []operation.BackgroundExecutionSummary{{ExecutionID: 42, Status: "running"}}
+		options.recordBackground(protocol, running)
+		first := string(options.items[0])
+		options.recordBackground(protocol, running)
+		options.recordBackground(protocol, nil)
+		if len(options.items) != 2 || string(options.items[0]) != first || !strings.Contains(first, "42") || strings.Contains(string(options.items[1]), "42") {
+			t.Fatal(protocol)
+		}
 	}
+
 }

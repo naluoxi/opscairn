@@ -47,6 +47,9 @@ try {
   const turns = [{
     id: '3', status: 'completed', input: '帮我备份这个应用的数据。', output: '备份已完成，文件可以下载。',
     reasoning_summary: '', created_at: timestamp, usage: {}, attachments: [files[0]],
+    segments: [{ type: 'web_sources', web_sources: [
+      { id: 'W3.1', origin_id: 'W3.1', url: 'https://example.org/files', title: 'File formats', excerpt: 'Sample' },
+    ] }, { type: 'tool', tool_id: '4' }, { type: 'text', text: '备份已完成，文件可以下载。' }],
     tools: [{ id: '4', name: 'asset_export_file', arguments: { path: '/tmp/backup-2026-12-28.tar.gz', agent_id: '120' },
       status: 'completed', result: { attachment: { id: '31', name: files[1].name }, bytes: files[1].size_bytes } }],
   }]
@@ -60,7 +63,7 @@ try {
     '/api/ai/conversations/1/metadata': conversation,
     '/api/ai/conversations/2/metadata': conversations[1],
     '/api/ai/conversations/1': turns,
-    '/api/ai/conversations/2': [{ ...turns[0], input: '检查访问日志' }],
+    '/api/ai/conversations/2': [{ ...turns[0], segments: [], input: '检查访问日志' }],
     '/api/ai/conversations/1/execution': { mode: 'request', mode_version: '1', operations: [] },
     '/api/ai/conversations/2/execution': { mode: 'request', mode_version: '1', operations: [] },
   }
@@ -101,7 +104,7 @@ try {
       const data = request.postDataJSON()
       sent.push(data)
       const turn = {
-        ...turns[0], id: '5', input: data.content, tools: [], output: '已收到附件。',
+        ...turns[0], id: '5', input: data.content, tools: [], segments: [], output: '已收到附件。 [[web:W3.1,Wfake.1]]',
         attachments: files.filter(file => data.library_ids.includes(file.id)),
       }
       turns.push(turn)
@@ -192,6 +195,7 @@ try {
   assert.deepEqual(uploads.map(item => [item.name, item.buffer.toString()]), [[uploadName, 'first'], ['two.log', 'two'], ['three.bin', 'three']])
   assert.ok(uploads.every(item => item.type === 'application/octet-stream'))
   assert.deepEqual(sent[0].library_ids, ['30', '41', '42', '43'])
+  await page.locator('.assistant-message').last().locator('button[data-web-citation="W3.1"]').waitFor()
   await capture('sent')
   await open()
   await entries.nth(0).locator('input').check()

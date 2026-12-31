@@ -118,8 +118,8 @@ func TestRegistrationUserCatalogAndDeniedDispatch(t *testing.T) {
 	done := make(chan Turn, 1)
 	go func() { done <- run.Execute(func(Event) error { return nil }) }()
 	first := f.next(t)
-	if bytes.Contains(first.body, []byte(aitools.CredentialListTool)) || bytes.Contains(first.body, []byte("Administrator registration")) {
-		t.Fatal("registration visible to regular user")
+	if !bytes.Contains(first.body, []byte(aitools.CredentialListTool)) || !bytes.Contains(first.body, []byte("Administrator registration")) {
+		t.Fatal("registration missing from fixed catalog")
 	}
 	first.reply <- registrationFixture("responses", aitools.CredentialListTool, `{}`)
 	last := f.next(t)
@@ -562,19 +562,10 @@ func TestRegistrationDemotionDuringTurn(t *testing.T) {
 	second.reply <- strings.ReplaceAll(registrationFixture("responses", aitools.CredentialListTool, `{}`), "call1", "call2")
 	last := f.next(t)
 	checkUserRequest := func(raw []byte) {
-		var payload struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-			Instructions string `json:"instructions"`
-		}
-		if json.Unmarshal(raw, &payload) != nil || strings.Contains(payload.Instructions, "Administrator registration") {
-			t.Fatal("stale administrator prompt")
-		}
-		for _, tool := range payload.Tools {
-			if aitools.IsRegistrationTool(tool.Name) {
-				t.Fatal("administrator tool retained after demotion")
-			}
+		t.Helper()
+		var before, after struct{ Tools json.RawMessage }
+		if json.Unmarshal(first.body, &before) != nil || json.Unmarshal(raw, &after) != nil || len(before.Tools) == 0 || !bytes.Equal(before.Tools, after.Tools) {
+			t.Fatal("role change modified the catalog")
 		}
 	}
 	checkUserRequest(last.body)
