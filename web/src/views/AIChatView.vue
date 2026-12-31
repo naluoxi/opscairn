@@ -49,6 +49,7 @@ import { messageAnchorKey } from '@/ai/messageNavigation'
 import { matchingChatCommands, moveCommandSelection } from '@/ai/chatCommands'
 import AIWorkspaceAttachments from '@/components/AIWorkspaceAttachments.vue'
 import { snapshotWorkspaceReferences, type WorkspaceAttachment } from '@/ai/workspaceContext'
+import { conversationWebSources } from '@/ai/webSources'
 import AITurnContent from '@/components/AITurnContent.vue'
 import {
   finishLiveReasoning,
@@ -141,6 +142,7 @@ const showChatHeading = computed(() => conversationTitle.value || current.value?
   (current.value && current.value.tool_version < 3) || diagnostic.value)
 const selectedModel = ref('')
 const turns = ref<AITurn[]>([])
+const webSources = computed(() => conversationWebSources(turns.value))
 const chatThread = ref<HTMLElement>()
 const resourceNames = computed(() => toolResourceNames(turns.value))
 const executionMode = ref<ExecutionMode>('request')
@@ -2481,6 +2483,7 @@ onBeforeUnmount(() => {
               <article class="message assistant-message">
                 <div class="assistant-content">
                   <AITurnContent
+                    :web-sources="webSources.get(turn.id)"
                     :turn="turn"
                     :conversation-id="current?.id"
                     :actor-id="user?.id"
@@ -2512,7 +2515,7 @@ onBeforeUnmount(() => {
                   v-if="turn.status !== 'running' && (turn.output || effectiveShowAIOutputDetails || turn.status === 'cancelled')"
                   class="message-footer"
                 >
-                  <AIWebSources :turn="turn" />
+                  <AIWebSources :turn="turn" :web-sources="webSources.get(turn.id)" />
                   <AIReplyCopy v-if="turn.output" :turn="turn" />
                   <template v-if="effectiveShowAIOutputDetails">
                     <span v-if="turn.status === 'completed' && turnDuration(turn) && !turnTimeline(turn).foldable">{{ tr('ai.aiChatView.yongShi', { turnDuration: turnDuration(turn) }) }}</span>

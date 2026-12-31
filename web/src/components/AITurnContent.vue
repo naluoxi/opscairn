@@ -2,7 +2,7 @@
 import { tr } from '@/i18n'
 import { bytes } from '@/apis/monitoring'
 import { computed, ref } from 'vue'
-import type { AITurn, ExecutionApproval } from '@/apis/ai'
+import type { AIWebSource, AITurn, ExecutionApproval } from '@/apis/ai'
 import { activitySegments, turnDuration, turnTimeline } from '@/ai/activity'
 import { credentialDownloadURL, turnCredentialArtifacts } from '@/ai/credentialArtifact'
 import { turnFileChanges } from '@/ai/fileChanges'
@@ -21,6 +21,7 @@ import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   turn: AITurn
+  webSources?: AIWebSource[]
   resourceNames: Record<string, string>
   executionProgress: ExecutionSnapshots
   toolApprovals?: ExecutionApproval[]
@@ -30,7 +31,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ fileAccessDenied: [cause: unknown, conversation: string] }>()
 const activity = computed(() => activitySegments(props.turn))
-const sources = computed(() => turnWebSources(props.turn))
+const sources = computed(() => props.webSources ?? turnWebSources(props.turn))
 const timeline = computed(() => turnTimeline(props.turn, activity.value))
 const duration = computed(() => turnDuration(props.turn))
 const processOpened = ref(props.turn.status === 'running')

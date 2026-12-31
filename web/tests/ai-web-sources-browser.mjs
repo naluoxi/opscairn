@@ -19,7 +19,7 @@ const fixture = {
       import AIMessage from '/src/components/AIMessage.vue'
       import AIActivity from '/src/components/AIActivity.vue'
       import AIWebSources from '/src/components/AIWebSources.vue'
-      import { renderAnswer } from '/src/ai/webSources.ts'
+      import { conversationWebSources, renderAnswer, webSiteIconURL } from '/src/ai/webSources.ts'
       import '/src/styles/theme.css'
 
       const sources = [
@@ -45,6 +45,21 @@ const fixture = {
         { id: 'Wfixture.9', title: 'PostgreSQL 查询计划', url: 'https://www.postgresql.org/docs/current/using-explain.html' },
         { id: 'Wfixture.10', title: 'SQLite 查询计划', url: 'https://sqlite.org/eqp.html' },
       ]
+      window.testSourceScope = () => {
+        const prior = { id: '1', segments: [{ type: 'web_sources', web_sources: sources.slice(0, 1) }] }
+        const alias = { ...sources[0], id: 'Walias.1', origin_id: sources[0].id }
+        const live = { id: '2', segments: [{ type: 'web_sources', web_sources: [alias] }] }
+        const future = { id: '3', segments: [{ type: 'web_sources', web_sources: sources.slice(1) }] }
+        const index = conversationWebSources([prior, live, future])
+        const text = '[[web:Wfixture.1,Wfixture.2,Wunknown.1]]'
+        return [
+          renderAnswer(text, index.get('2'), true).cited.map(s => s.id),
+          renderAnswer(text, index.get('2')).cited.map(s => s.url),
+          renderAnswer(text, conversationWebSources([future]).get('3')).cited.map(s => s.id),
+          renderAnswer('[[web:Walias.1]]', index.get('1')).cited.length,
+          renderAnswer('[[web:Walias.1,Wfixture.1]]', index.get('2')).cited.map(webSiteIconURL),
+        ]
+      }
       const state = reactive({ content: '', streaming: false })
       const history = reactive({ tools: JSON.parse(sessionStorage.getItem('web-tool-history') || '[]') })
       const toolResults = Array.from({ length: 20 }, (_, index) => ({
@@ -122,6 +137,10 @@ try {
   await page.goto(url)
   await page.waitForFunction(() => typeof window.setAnswer === 'function')
 
+  assert.deepEqual(await page.evaluate(() => window.testSourceScope()), [
+    ['Wfixture.1'], ['https://www.postgresql.org/docs/current/sql-explain.html'], ['Wfixture.2'], 0,
+    ['/api/ai/web-source-icons/Wfixture.1'],
+  ])
   const render = (content, streaming = false) => page.evaluate(
     ({ content, streaming }) => window.setAnswer(content, streaming), { content, streaming },
   )
