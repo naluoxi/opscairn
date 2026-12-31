@@ -827,6 +827,7 @@ export default {
   "ai.aiModelsView.tuiLiQiangDuFormat": "推理强度格式",
   "ai.aiModelsView.dangWeiName": "档位名称",
   "ai.aiModelsView.shuZhi": "数值",
+  "ai.aiModelsView.explicitCacheBreakpoints": "显式缓存断点",
   "ai.aiModelsView.qianZhuiHuanCun": "前缀缓存",
   "ai.aiModelsView.ziDongHuanCun": "自动缓存",
   "ai.aiModelsView.buXianShiEnable": "不显式启用",

@@ -258,7 +258,7 @@ func validateModel(in *ModelInput) error {
 		default:
 			return ErrInvalid
 		}
-		if in.ThinkingBudget != 0 || in.CacheMode != "default" {
+		if in.ThinkingBudget != 0 || (in.CacheMode != "default" && !explicitCacheBreakpoints(in.Protocol, in.CacheMode)) {
 			return ErrInvalid
 		}
 	case "anthropic":

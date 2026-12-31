@@ -112,15 +112,15 @@ func checkpointMessage(protocol string, history []Turn) (json.RawMessage, int) {
 	return message, count
 }
 
-func officialAstra(m Model) bool {
-	return m.Protocol == "responses" && m.BaseURL == "https://api.openai.com/v1" && m.Model == "gpt-6.3-astra"
+func explicitCacheBreakpoints(protocol, mode string) bool {
+	return protocol == "responses" && mode == "responses-explicit"
 }
 
-// Astra allows three explicit writes alongside its implicit tail. Keep the
+// Mark up to three questions alongside implicit caching. Keep the
 // same content representation when a turn ages out of that sliding window.
 func responseContent(model Model, text string, images []Image, refs []WorkspaceReference, mark bool) any {
 	content := userContent(model.Protocol, text, images, refs)
-	if !officialAstra(model) {
+	if !explicitCacheBreakpoints(model.Protocol, model.CacheMode) {
 		return content
 	}
 	blocks, ok := content.([]any)
@@ -194,7 +194,7 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 		items = append(items, user)
 		body["input"] = items
 		body["store"] = false
-		if officialAstra(model) {
+		if explicitCacheBreakpoints(model.Protocol, model.CacheMode) {
 			body["prompt_cache_options"] = map[string]string{"mode": "implicit"}
 		}
 		body["include"] = []string{"reasoning.encrypted_content"}

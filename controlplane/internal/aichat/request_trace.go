@@ -117,24 +117,6 @@ func (w *requestWindow) observe(id idgen.ID, next requestShape) string {
 	return fmt.Sprintf("truncate:%d", next.count+1)
 }
 
-// Standard service tier, implicit/default 30m retention. Do not guess at prices
-// for other endpoints, other models or requests with incomplete counters.
-func standardCost(m Model, u Usage) string {
-	if !officialAstra(m) || !u.Reported || !u.CacheReadReported || !u.CacheWriteReported {
-		return "unknown"
-	}
-	ordinary := u.InputTokens - u.CacheReadTokens - u.CacheWriteTokens
-	if ordinary < 0 {
-		return "unknown"
-	}
-	in, out := int64(1), int64(40)
-	if u.InputTokens > 272000 {
-		in, out = 2, 60
-	}
-	tenths := in*(80*int64(ordinary)+4*int64(u.CacheReadTokens)+100*int64(u.CacheWriteTokens)) + 10*out*int64(u.OutputTokens)
-	return fmt.Sprintf("%.7f", float64(tenths)/1e7)
-}
-
 func (opt requestOptions) startTrace(m Model, payload map[string]any) func(Usage, error) {
 	r := opt.trace
 	if r == nil || r.service == nil {
@@ -153,6 +135,6 @@ func (opt requestOptions) startTrace(m Model, payload map[string]any) func(Usage
 			"settings", fmt.Sprintf("%x", shape.settings), "tools", fmt.Sprintf("%x", shape.tools), "items", shape.count,
 			"breakpoints", shape.marks, "messages", fmt.Sprintf("%x", shape.messages), "first_change", change, "failed", err != nil, "reported", u.Reported,
 			"input", u.InputTokens, "includes_cache", u.InputIncludesCache, "read", u.CacheReadTokens, "write", u.CacheWriteTokens,
-			"read_reported", u.CacheReadReported, "write_reported", u.CacheWriteReported, "output", u.OutputTokens, "estimated_usd", standardCost(m, u))
+			"read_reported", u.CacheReadReported, "write_reported", u.CacheWriteReported, "output", u.OutputTokens, "estimated_usd", "unknown")
 	}
 }

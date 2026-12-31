@@ -170,7 +170,7 @@ CREATE TABLE ai_models (
     supports_images boolean DEFAULT false NOT NULL,
     reasoning_capabilities jsonb,
     encrypted_proxy bytea,
-    CONSTRAINT ai_models_cache_mode_check CHECK ((cache_mode = ANY (ARRAY['default'::text, 'anthropic-auto'::text]))),
+    CONSTRAINT ai_models_cache_mode_check CHECK (((cache_mode = ANY (ARRAY['default'::text, 'anthropic-auto'::text])) OR ((protocol = 'responses'::text) AND (cache_mode = 'responses-explicit'::text)))),
     CONSTRAINT ai_models_chat_token_limit_check CHECK ((chat_token_limit = ANY (ARRAY['max_completion_tokens'::text, 'max_tokens'::text]))),
     CONSTRAINT ai_models_effort_format_check CHECK ((effort_format = ANY (ARRAY['named'::text, 'numeric'::text]))),
     CONSTRAINT ai_models_max_context_tokens_check CHECK ((max_context_tokens >= 0)),

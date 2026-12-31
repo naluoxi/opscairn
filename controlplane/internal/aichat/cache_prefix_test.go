@@ -9,10 +9,10 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
-func TestCatalogAndAstraSlidingBreakpoints(t *testing.T) {
+func TestCatalogAndSlidingBreakpoints(t *testing.T) {
 	for _, protocol := range []string{"responses", "chat-completions", "anthropic"} {
 		t.Run(protocol, func(t *testing.T) {
-			m := Model{Protocol: protocol, Model: "gpt-6.3-astra", BaseURL: "https://api.openai.com/v1", SystemPrompt: "public"}
+			m := Model{Protocol: protocol, Model: "custom", BaseURL: "https://example.org/v1", CacheMode: "responses-explicit", SystemPrompt: "public"}
 			r := Run{turn: Turn{Source: "user", ExecutionMode: operation.RequestApproval}, toolVersion: aitools.LatestExecutionVersion, model: m}
 			r.applyWorkspacePrompt()
 			var prev requestWindow
@@ -44,18 +44,20 @@ func TestCatalogAndAstraSlidingBreakpoints(t *testing.T) {
 						t.Fatalf("history changed at %s", change)
 					}
 				} else if len(shape.marks) > 0 || b["prompt_cache_options"] != nil {
-					t.Fatal("Astra-only directive")
+					t.Fatal("cache directive leaked to a different protocol")
 				}
 				turn := r.turn
 				turn.libraryText += "sample"
 				turn.native, _ = json.Marshal(nativeHistory{Version: 1, Items: []json.RawMessage{json.RawMessage(`{"role":"assistant","content":"done"}`)}})
 				history = append(history, turn)
 			}
-			for _, other := range []Model{{Protocol: protocol, Model: m.Model, BaseURL: "https://example.org/v1"}, {Protocol: protocol, Model: "other", BaseURL: m.BaseURL}} {
+			for _, mode := range []string{"", "default"} {
+				other := m
+				other.CacheMode = mode
 				_, b, _ := buildRequest(other, nil, "sample", r.initialOptions())
 				data, _ := json.Marshal(b)
 				if bytes.Contains(data, []byte("prompt_cache_")) {
-					t.Fatal("unsupported endpoint received cache directive")
+					t.Fatal("cache directive without opt-in")
 				}
 			}
 		})
@@ -81,7 +83,7 @@ func TestInterruptedPrefixOnlyReplaysCompletePairs(t *testing.T) {
 	}
 }
 
-func TestTraceWindowAndCost(t *testing.T) {
+func TestTraceWindow(t *testing.T) {
 	var w requestWindow
 	a := requestShape{items: []digest{{1}}, count: 1}
 	if w.observe(1, a) != "cold" || w.observe(1, a) != "identical" {
@@ -95,15 +97,6 @@ func TestTraceWindowAndCost(t *testing.T) {
 	a.tools[0] = 1
 	if w.observe(1, a) != "tools" {
 		t.Fatal("catalog")
-	}
-	u := Usage{Reported: true, CacheReadReported: true, CacheWriteReported: true, InputTokens: 132143, CacheReadTokens: 13074, CacheWriteTokens: 119066, OutputTokens: 201}
-	m := Model{Protocol: "responses", Model: "gpt-6.3-astra", BaseURL: "https://api.openai.com/v1"}
-	if standardCost(m, u) != "1.2039536" {
-		t.Fatal(standardCost(m, u))
-	}
-	u.CacheWriteReported = false
-	if standardCost(m, u) != "unknown" {
-		t.Fatal("guessed unreported cost")
 	}
 }
 

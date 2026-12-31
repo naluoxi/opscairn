@@ -144,6 +144,11 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 	secret := "provider-secret-test"
 	input := aichat.ModelInput{Name: "test-provider", Protocol: "responses", BaseURL: provider.URL + "/v1", Model: "test-model", SystemPrompt: "stable platform prompt", MaxOutputTokens: 4096, CacheMode: "default", Enabled: true, APIKey: &secret}
 	request(ownerToken, "POST", "/api/ai/models", input, 403)
+	for _, protocol := range []string{"chat-completions", "anthropic"} {
+		incompatible := input
+		incompatible.Protocol, incompatible.CacheMode = protocol, "responses-explicit"
+		request(adminToken, "POST", "/api/ai/models", incompatible, 400)
+	}
 	var created struct {
 		ID idgen.ID `json:"id"`
 	}
@@ -190,7 +195,9 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 	t.Run("manual compaction", func(t *testing.T) {
 		path := fmt.Sprintf("/api/ai/conversations/%d", create(ownerToken))
 		request(ownerToken, "POST", path+"/messages", map[string]string{"content": "test manual compaction"}, 200)
-		<-requested
+		if req := <-requested; req["prompt_cache_options"] != nil || bytes.Contains(req["input"], []byte("prompt_cache_breakpoint")) {
+			t.Fatal("default cache mode sent explicit directives")
+		}
 		before := calls.Load()
 		foreign := httptest.NewRequest("POST", server.URL+path+"/compact", nil)
 		foreign.AddCookie(&http.Cookie{Name: sessionCookie, Value: ownerToken})
@@ -572,6 +579,7 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 	mode.Store(1)
 	response = startWaiting(base)
 	input.APIKey = nil
+	input.CacheMode = "responses-explicit"
 	request(adminToken, "PUT", fmt.Sprintf("/api/ai/models/%d", modelID), input, 200)
 	stopped, _ = io.ReadAll(response.Body)
 	response.Body.Close()
@@ -583,6 +591,16 @@ func TestAIChatPrivacyLifecycleAndPersistence(t *testing.T) {
 	// stops the live request independently of asset/terminal permissions.
 	next := create(ownerToken)
 	nextBase := fmt.Sprintf("/api/ai/conversations/%d", next)
+	var models []aichat.Model
+	if err := json.Unmarshal(request(adminToken, "GET", "/api/ai/models?manage=1", nil, 200), &models); err != nil || len(models) != 1 || models[0].CacheMode != "responses-explicit" {
+		t.Fatal("cache mode did not round trip")
+	}
+	mode.Store(0)
+	request(ownerToken, "POST", nextBase+"/messages", map[string]string{"content": "check cache directives"}, 200)
+	if req := <-requested; string(req["prompt_cache_options"]) != `{"mode":"implicit"}` || !bytes.Contains(req["input"], []byte(`"prompt_cache_breakpoint":{"mode":"explicit"}`)) {
+		t.Fatal("missing opted-in cache directives")
+	}
+	mode.Store(1)
 	response = startWaiting(nextBase)
 	if err := audit.RevokeSession(ctx, ownerToken); err != nil {
 		t.Fatal(err)
