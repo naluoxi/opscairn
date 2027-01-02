@@ -37,7 +37,7 @@ func (s *Service) OpenExecutionSession(ctx context.Context, actor *auth.User, to
 // OpenExecutionSessionAtVersion binds an Operation's saved engine and target to
 // the exact connection version sealed before its open approval/dispatch.
 func (s *Service) OpenExecutionSessionAtVersion(ctx context.Context, actor *auth.User, token string, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
-	return s.openExecutionSession(ctx, actor, token, nil, connection, expectedVersion)
+	return s.openExecutionSession(ctx, actor, token, nil, 0, connection, expectedVersion)
 }
 
 // OpenDirectExecutionSession retains a live grant with the pinned connection.
@@ -46,10 +46,17 @@ func (s *Service) OpenDirectExecutionSession(ctx context.Context, actor *auth.Us
 	if expectedVersion <= 0 {
 		return nil, ErrInvalid
 	}
-	return s.openExecutionSession(ctx, actor, "", &directGrant{check}, connection, expectedVersion)
+	return s.openExecutionSession(ctx, actor, "", &directGrant{check}, 0, connection, expectedVersion)
 }
 
-func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, token string, grant *directGrant, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
+func (s *Service) OpenConversationSession(ctx context.Context, actor *auth.User, token string, conversation, connection idgen.ID, version idgen.Long) (*ExecutionSession, error) {
+	if conversation <= 0 || actor == nil || token == "" || !s.valid(ctx, actor, connection, version, secrets.Hash(token), true) {
+		return nil, authz.ErrDenied
+	}
+	return s.openExecutionSession(ctx, actor, token, nil, conversation, connection, version)
+}
+
+func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, token string, grant *directGrant, conversation, connection idgen.ID, expectedVersion idgen.Long) (*ExecutionSession, error) {
 	// The persistent session can execute writes and own a read-write transaction.
 	// Standalone reads run through QueryReadOnly.
 	c, err := s.connection(ctx, actor, connection, true)
@@ -66,6 +73,7 @@ func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, to
 		return nil, ErrQueryCapability
 	}
 	c.bindExecution(token, grant, true)
+	c.conversation = conversation
 	if !s.validConnection(ctx, actor, c) {
 		return nil, authz.ErrDenied
 	}
@@ -131,7 +139,16 @@ func (s *Service) openExecutionSession(ctx context.Context, actor *auth.User, to
 }
 
 func (s *ExecutionSession) valid(ctx context.Context, actor *auth.User, token string) bool {
-	return s.connection.direct == nil && s.live.Load() && actor != nil && s.actor.ID == actor.ID && secrets.Hash(token) == s.login && s.service.validConnection(ctx, actor, s.connection)
+	c := s.connection
+	if c.direct != nil || !s.live.Load() || actor == nil || s.actor.ID != actor.ID || token == "" {
+		return false
+	}
+	if c.conversation == 0 {
+		return secrets.Hash(token) == s.login && s.service.validConnection(ctx, actor, c)
+	}
+	// Operation holds the conversation-scoped handle. Check the caller's own
+	// login as well as the lifetime of the original physical connection.
+	return s.service.valid(ctx, actor, c.ID, c.Version, secrets.Hash(token), true) && s.service.validConnection(ctx, actor, c)
 }
 
 func (s *ExecutionSession) Snapshot() (uint64, string) {

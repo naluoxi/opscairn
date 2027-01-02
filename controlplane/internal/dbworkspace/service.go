@@ -59,6 +59,7 @@ type Connection struct {
 	credentialID  idgen.ID
 	actor         *auth.User
 	sessionHash   string
+	conversation  idgen.ID
 	direct        *directGrant
 	executeAccess bool
 

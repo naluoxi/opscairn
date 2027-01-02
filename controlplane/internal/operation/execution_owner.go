@@ -53,7 +53,7 @@ func (o executionOwner) conversationID() any {
 }
 
 func (o executionOwner) owns(item *managedExecution) bool {
-	if item == nil || item.owner != o.actor.ID || item.login != o.login() || item.conversation != o.conversation {
+	if item == nil || item.owner != o.actor.ID || item.conversation != o.conversation {
 		return false
 	}
 	if item.direct == nil || o.direct == nil {

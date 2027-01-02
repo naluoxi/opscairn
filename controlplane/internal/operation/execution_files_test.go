@@ -89,11 +89,17 @@ func TestFileEditOptionalPathRetainsOriginalSessionScope(t *testing.T) {
 	f := newExecutionProgressFixture(t)
 	snapshot := seedFileSnapshot(t, f, 43, true)
 	ctx := context.Background()
-	for _, change := range []string{"same-session-after-command", "session", "agent", "instance", "remote-session", "resource", "conversation", "login", "owner"} {
+	_, peer, err := f.audit.Authenticate(ctx, f.actor.Username, f.password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"peer-login", "same-session-after-command", "session", "agent", "instance", "remote-session", "resource", "conversation", "login", "owner"} {
 		t.Run(change, func(t *testing.T) {
 			item := &managedExecution{binding: f.job.item.binding}
 			actor, token, conversation := f.actor, f.token, idgen.ID(8)
 			switch change {
+			case "peer-login":
+				token = peer
 			case "same-session-after-command":
 				item.binding.Revision++
 				item.binding.CWD = "/tmp/another-directory"
@@ -116,7 +122,7 @@ func TestFileEditOptionalPathRetainsOriginalSessionScope(t *testing.T) {
 			}
 			request := ExecutionRequest{SnapshotID: 43, Path: snapshot.Path, Content: "[mysqld]\n"}
 			plan, _, err := f.service.prepareHostManagement(ctx, actor, token, conversation, item, "edit_file", &request, 6, RequestApproval)
-			if change == "same-session-after-command" {
+			if change == "same-session-after-command" || change == "peer-login" {
 				if err != nil || plan == nil || plan.File == nil || plan.File.Path != snapshot.Path {
 					t.Fatalf("intervening command on the same original session invalidated the absolute snapshot: %v", err)
 				}

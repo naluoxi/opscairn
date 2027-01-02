@@ -98,7 +98,7 @@ func (s *ExecutionService) requestPersonalAccess(ctx context.Context, actor *aut
 }
 
 func (s *ExecutionService) pendingPickers(ctx context.Context, actor *auth.User, token string, conversation idgen.ID) ([]ApprovalView, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.tool_id,r.expires_at FROM ai_personal_access_requests r JOIN ai_tool_calls tc ON tc.id=r.tool_id JOIN ai_turns t ON t.id=tc.turn_id WHERE t.conversation_id=$1 AND t.user_id=$2 AND r.session_hash=$3 AND r.decision='pending' AND r.expires_at>now() AND tc.status='running' AND t.status='running'`, conversation, actor.ID, secrets.Hash(token))
+	rows, err := s.db.QueryContext(ctx, `SELECT r.tool_id,r.expires_at FROM ai_personal_access_requests r JOIN ai_tool_calls tc ON tc.id=r.tool_id JOIN ai_turns t ON t.id=tc.turn_id WHERE t.conversation_id=$1 AND t.user_id=$2 AND r.decision='pending' AND r.expires_at>now() AND tc.status='running' AND t.status='running'`, conversation, actor.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func (s *ExecutionService) DecidePersonalAccess(ctx context.Context, actor *auth
 	if allow {
 		decision = "allowed"
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE ai_personal_access_requests SET decision=$3 WHERE tool_id=$1 AND session_hash=$2 AND decision='pending' AND expires_at>now()`, tool, secrets.Hash(token), decision)
+	res, err := tx.ExecContext(ctx, `UPDATE ai_personal_access_requests SET decision=$2 WHERE tool_id=$1 AND decision='pending' AND expires_at>now()`, tool, decision)
 	if err != nil {
 		return err
 	}

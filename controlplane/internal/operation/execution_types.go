@@ -124,6 +124,7 @@ type ExecutionSessionView struct {
 }
 
 type executionBinding struct {
+	IdleExpired bool `json:"idle_expired,omitempty"`
 	ExecutionSessionView
 	AgentID              string                    `json:"agent_id,omitempty"`
 	Instance             string                    `json:"instance,omitempty"`
@@ -187,6 +188,7 @@ type ExecutionService struct {
 	jobs               map[idgen.ID]*shellExecutionJob
 	completionHandler  func(*auth.User, string, idgen.ID, BackgroundExecutionView)
 	pendingCompletions []*shellExecutionJob
+	observers          map[*conversationObserver]struct{}
 	shellMaxDuration   time.Duration
 	ctx                context.Context
 	cancel             context.CancelFunc

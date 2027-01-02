@@ -8,7 +8,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 const (
@@ -78,8 +77,8 @@ func (s *ExecutionService) UserShellStopNotices(ctx context.Context, actor *auth
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id,status,stop_reported_status,encrypted_request
-FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action IN ('execute_shell','workspace_execute_shell')
-AND stop_requested_by='user' AND status<>stop_reported_status ORDER BY id`, conversation, actor.ID, secrets.Hash(token))
+FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND action IN ('execute_shell','workspace_execute_shell')
+AND stop_requested_by='user' AND status<>stop_reported_status ORDER BY id`, conversation, actor.ID)
 	if err != nil {
 		return nil, err
 	}

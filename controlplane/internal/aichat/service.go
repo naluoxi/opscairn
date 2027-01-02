@@ -520,6 +520,26 @@ FROM users u WHERE u.id=$2`, conversation, actor.ID).Scan(&enabled, &owned)
 	return nil
 }
 
+// ConversationHead is a content-free invalidation signal. Message bodies and
+// tool output still go through the normal authorized snapshot and replay paths.
+type ConversationHead struct {
+	TurnID      idgen.ID   `json:"turn_id,omitempty"`
+	Status      string     `json:"status,omitempty"`
+	ModeVersion idgen.Long `json:"mode_version"`
+}
+
+func (s *Service) ConversationHead(ctx context.Context, actor *auth.User, conversation idgen.ID) (ConversationHead, error) {
+	var h ConversationHead
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(t.id,0),COALESCE(t.status,''),c.execution_policy_version
+FROM ai_conversations c LEFT JOIN LATERAL (
+    SELECT id,status FROM ai_turns WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1
+) t ON true WHERE c.id=$1 AND c.user_id=$2 AND NOT c.archived`, conversation, actor.ID).Scan(&h.TurnID, &h.Status, &h.ModeVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, authz.ErrNotFound
+	}
+	return h, err
+}
+
 func (s *Service) Turns(ctx context.Context, actor *auth.User, conversation idgen.ID) ([]Turn, error) {
 	if err := s.CheckConversation(ctx, actor, conversation); err != nil {
 		return nil, err

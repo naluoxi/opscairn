@@ -7,7 +7,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -20,7 +19,7 @@ func (s *ExecutionService) cancelHostManagementFor(ctx context.Context, owner ex
 	var action, status string
 	var encrypted []byte
 	err := s.db.QueryRowContext(ctx, `SELECT action,status,encrypted_request FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4 AND undo_of_operation_id IS NULL`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encrypted)
+WHERE id=$1 AND user_id=$2 AND (conversation_id IS NOT NULL OR session_hash=$3) AND conversation_id IS NOT DISTINCT FROM $4 AND undo_of_operation_id IS NULL`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encrypted)
 	if err != nil || !hostManagementAction(action) {
 		return false, nil
 	}
@@ -47,8 +46,8 @@ WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTIN
 }
 
 func (s *ExecutionService) cancelConversationManagement(ctx context.Context, actor *auth.User, token string, conversation idgen.ID) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM execution_operations WHERE user_id=$1 AND session_hash=$2 AND conversation_id=$3
-AND status IN ('running','unknown') AND action IN ('read_file','edit_file') AND undo_of_operation_id IS NULL`, actor.ID, secrets.Hash(token), conversation)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM execution_operations WHERE user_id=$1 AND conversation_id=$2
+AND status IN ('running','unknown') AND action IN ('read_file','edit_file') AND undo_of_operation_id IS NULL`, actor.ID, conversation)
 	if err != nil {
 		return err
 	}

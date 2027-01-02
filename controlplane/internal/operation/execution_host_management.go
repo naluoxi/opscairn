@@ -59,7 +59,7 @@ func (s *ExecutionService) executeHostManagement(ctx context.Context, actor *aut
 	if first {
 		item, err = s.reserveSession(ctx, actor, token, conversation, target)
 	} else {
-		item, err = s.lockSession(actor, token, conversation, request.SessionID)
+		item, err = s.lockSession(ctx, actor, token, conversation, request.SessionID)
 	}
 	if err != nil {
 		return outcome, err
@@ -177,12 +177,12 @@ func (s *ExecutionService) runHostManagement(ctx context.Context, actor *auth.Us
 func (s *ExecutionService) managementSnapshot(ctx context.Context, actor *auth.User, token string, conversation, id idgen.ID, item *managedExecution, allowEdit bool) (sealedExecution, map[string]json.RawMessage, error) {
 	var sealed sealedExecution
 	var request, result []byte
-	if id <= 0 {
+	if id <= 0 || (item.direct == nil && s.identity(ctx, actor, token) != nil) {
 		return sealed, nil, ErrExecution
 	}
 	owner := executionOwner{actor: actor, token: token, conversation: conversation, direct: item.direct}
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,encrypted_result FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4 AND (action='read_file' OR ($5 AND action='edit_file')) AND status='completed'`, id, actor.ID, owner.login(), owner.conversationID(), allowEdit).Scan(&request, &result)
+WHERE id=$1 AND user_id=$2 AND (conversation_id IS NOT NULL OR session_hash=$3) AND conversation_id IS NOT DISTINCT FROM $4 AND (action='read_file' OR ($5 AND action='edit_file')) AND status='completed'`, id, actor.ID, owner.login(), owner.conversationID(), allowEdit).Scan(&request, &result)
 	if err != nil {
 		return sealed, nil, authz.ErrNotFound
 	}
@@ -225,7 +225,7 @@ func (s *ExecutionService) hostManagementOutputFor(ctx context.Context, owner ex
 	var action, status string
 	var encryptedRequest, encryptedResult []byte
 	err := s.db.QueryRowContext(ctx, `SELECT action,status,encrypted_request,encrypted_result FROM execution_operations
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id IS NOT DISTINCT FROM $4`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encryptedRequest, &encryptedResult)
+WHERE id=$1 AND user_id=$2 AND (conversation_id IS NOT NULL OR session_hash=$3) AND conversation_id IS NOT DISTINCT FROM $4`, id, actor.ID, owner.login(), owner.conversationID()).Scan(&action, &status, &encryptedRequest, &encryptedResult)
 	if err != nil || !hostManagementAction(action) {
 		return outcome, false, nil
 	}

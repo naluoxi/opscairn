@@ -56,6 +56,10 @@ func TestInlineDatabaseSessionBindsFirstOperation(t *testing.T) {
 	}
 
 	session := result("begin_transaction", operation.ExecutionRequest{DatabaseID: f.database})
+	// Continue the same physical transaction from a separate browser login.
+	original := f.token
+	f.token = f.login()
+	result("get_database_session_context", operation.ExecutionRequest{SessionID: session.ID})
 	write := result("execute_sql", operation.ExecutionRequest{SessionID: session.ID, SQL: "UPDATE review_probe SET value=17 WHERE id=1"})
 	if write.ID != session.ID {
 		t.Fatal("SQL changed session")
@@ -63,6 +67,7 @@ func TestInlineDatabaseSessionBindsFirstOperation(t *testing.T) {
 	if err := f.db.QueryRow("SELECT value FROM review_probe WHERE id=1").Scan(&value); err != nil || value != 0 {
 		t.Fatal("SQL escaped original transaction", value, err)
 	}
+	f.token = original
 	result("rollback_transaction", operation.ExecutionRequest{SessionID: session.ID})
 	result("close_execution_session", operation.ExecutionRequest{SessionID: session.ID})
 	if err := f.db.QueryRow("SELECT value FROM review_probe WHERE id=1").Scan(&value); err != nil || value != 0 {

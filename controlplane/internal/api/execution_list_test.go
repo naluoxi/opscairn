@@ -172,7 +172,7 @@ func TestExecutionListThroughChat(t *testing.T) {
 			finish()
 			return
 		}
-		if marker != "LIST_QA_chain" {
+		if marker != "LIST_QA_chain" && marker != "LIST_QA_other_login" {
 			if raw != `{"executions":[]}` {
 				t.Errorf("%s returned nonempty or unstable list: %s", marker, raw)
 			}
@@ -191,6 +191,10 @@ func TestExecutionListThroughChat(t *testing.T) {
 		}
 		if strings.Contains(raw, "list-output-marker") || strings.Contains(raw, "sleep 30") || strings.Contains(raw, "stdout") || strings.Contains(raw, "reason") || strings.Contains(raw, app.directory) {
 			t.Errorf("list disclosed execution output or arguments: %s", raw)
+		}
+		if marker == "LIST_QA_other_login" {
+			finish()
+			return
 		}
 		args := fmt.Sprintf(`{"execution_id":"%d"}`, item.ID)
 		if _, called := outputs[marker+"-cancel"]; !called {

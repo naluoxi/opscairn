@@ -5,7 +5,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 // ReviewTriggerOperation describes the recorded outcome that woke the assistant.
@@ -21,11 +20,11 @@ func (s *ExecutionService) reviewTriggerOperation(ctx context.Context, actor *au
 	var trigger ReviewTriggerOperation
 	err := s.db.QueryRowContext(ctx, `SELECT o.action,o.status,e.resource_kind,e.resource_id,e.transport
 FROM execution_operations o JOIN execution_sessions e
- ON e.id=o.execution_session_id AND e.user_id=o.user_id AND e.session_hash=o.session_hash
+ ON e.id=o.execution_session_id AND e.user_id=o.user_id
  AND e.conversation_id=o.conversation_id
-WHERE o.id=$1 AND o.user_id=$2 AND o.session_hash=$3 AND o.conversation_id=$4
+WHERE o.id=$1 AND o.user_id=$2 AND o.conversation_id=$3
  AND o.decision='allowed' AND o.status IN ('completed','failed','unknown')`,
-		operation, actor.ID, secrets.Hash(token), conversation).Scan(
+		operation, actor.ID, conversation).Scan(
 		&trigger.Action, &trigger.Status, &trigger.Resource.Kind, &trigger.Resource.ID, &trigger.Transport)
 	if err != nil {
 		return nil, err
