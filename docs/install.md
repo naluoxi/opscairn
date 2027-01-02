@@ -16,30 +16,26 @@ Port 8080 serves the console, the API and the Agent public CA over plain HTTP, w
 
 The SSH server is off by default and Compose leaves port `2222` unpublished. To connect from OpenSSH, follow the [SSH setup guide](ssh-gateway.md#enable-the-server).
 
-## 1. Download the Compose file
+## 1. Install and start the Panel
+
+Set `PANEL_IP` to the Panel host's LAN address. Run the entire block from the parent directory where you want to create `opscairn`. If the directory exists or the download, key generation, file writes or configuration check fails, the block stops before starting any containers.
 
 ```sh
-mkdir opscairn && cd opscairn
-curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
-```
-
-The file defines two services: `postgres`, which is PostgreSQL 17 with the pgvector extension available, and `controlplane`, which is the Panel. Both ports are published only on the address you set in the next step.
-
-## 2. Create `.env` and `config.yaml`
-
-Change `PANEL_IP` to the Panel host's LAN address and run the block in the same directory:
-
-```sh
-PANEL_IP=192.168.1.20
 (
-  set -eC   # never overwrite an existing .env or config.yaml
+  set -eC
   umask 077
+  PANEL_IP=192.168.1.20
+  mkdir opscairn
+  cd ./opscairn
+  curl -fsSL https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml > compose.yaml
+
+  db_password=$(openssl rand -hex 32)
+  master_key=$(openssl rand -base64 32)
   cat > .env <<EOF
 OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
-DATABASE_PASSWORD=$(openssl rand -hex 32)
-CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
+DATABASE_PASSWORD=$db_password
+CREDENTIALS_MASTER_KEY=$master_key
 EOF
   cat > config.yaml <<EOF
 agent:
@@ -54,8 +50,21 @@ database:
 personal_space:
   enabled: true  # Optional. Omit this section to leave personal space off.
 EOF
+
+  docker compose config --quiet
+  docker compose up -d
+  curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
+  docker compose logs controlplane | grep -A1 admin
 )
 ```
+
+The health check prints `ok` when the Panel can reach its database. The last command shows the initial `admin` password generated on first startup. Open `http://<PANEL_IP>:8080`, sign in as `admin` and change the password from the account menu in the top-right corner.
+
+The block leaves your shell in the original directory. Enter the new `opscairn` directory before running further Compose commands.
+
+## 2. Check the deployment files
+
+`compose.yaml` defines two services, PostgreSQL 17 with pgvector and the Panel.
 
 `.env` is read by Docker Compose:
 
@@ -73,22 +82,7 @@ EOF
 
 Because of `set -C`, the block stops instead of overwriting existing files, so running it twice cannot replace your keys. The other settings are described in [Configuration](configuration.md).
 
-## 3. Start the Panel
-
-```sh
-docker compose up -d
-curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
-```
-
-`ok` means the Panel is running and can reach its database. On the first start it creates the database schema and an `admin` account, and prints that account's password once:
-
-```sh
-docker compose logs controlplane | grep -A1 admin
-```
-
-Open `http://<PANEL_IP>:8080` and sign in as `admin`. Then change the password from the account menu in the top-right corner.
-
-## 4. Connect your first host
+## 3. Connect your first host
 
 1. Open **Assets**, add a host and go to its **Agent** tab.
 2. Choose the operating system and generate the install command. Run it on the host, as root or with `sudo` on Linux. The installer verifies the package digest and enrolls the Agent over port 9091. The host downloads both the script and package from [GitHub Releases](agents.md#install).
@@ -118,7 +112,7 @@ docker buildx build --load \
   -f deploy/Dockerfile -t opscairn:local .
 ```
 
-Then set `OPSCAIRN_IMAGE=opscairn:local` in `.env`. `SOURCE_REVISION` must be the full commit hash. Without `--build-arg RELEASE_VERSION=vX.Y.Z`, the build gets a development version (`v0.0.1-dev-` followed by the commit), and Agents installed from a development build are never offered in-place updates.
+Run the block in step 1 from the repository root. Replace the download line with `cp ../deploy/compose.yaml ./compose.yaml` and set `OPSCAIRN_IMAGE=opscairn:local` in the block. `SOURCE_REVISION` must be the full commit hash. Without `--build-arg RELEASE_VERSION=vX.Y.Z`, the build gets a development version (`v0.0.1-dev-` followed by the commit), and Agents installed from a development build are never offered in-place updates.
 
 ## Install without internet access
 
@@ -130,4 +124,4 @@ docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
 docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.5.0 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
-Copy `opscairn-images.tar` and `compose.yaml` to the Panel host and run `docker image load -i opscairn-images.tar`. Then follow steps 2 and 3, starting the Panel with `docker compose up -d --pull never`.
+Copy `opscairn-images.tar` and `compose.yaml` into the same directory on the Panel host and run `docker image load -i opscairn-images.tar`. From that directory, run the block in step 1 with two changes. Replace the line that downloads `compose.yaml` with `cp ../compose.yaml ./compose.yaml` and start the Panel with `docker compose up -d --pull never`.

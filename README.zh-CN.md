@@ -49,19 +49,21 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 准备一台安装了 Docker Engine、Docker Compose v2 或更高版本、curl 和 OpenSSL 的 x86-64 或 ARM64 Linux 主机。将下面的 `PANEL_IP` 改为该主机的局域网地址，然后在该主机上执行：
 
 ```sh
-mkdir opscairn && cd opscairn
-curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
-
-PANEL_IP=192.168.1.20
 (
-  set -eC   # 不覆盖已有的 .env 和 config.yaml
+  set -eC
   umask 077
+  PANEL_IP=192.168.1.20
+  mkdir opscairn
+  cd ./opscairn
+  curl -fsSL https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml > compose.yaml
+
+  db_password=$(openssl rand -hex 32)
+  master_key=$(openssl rand -base64 32)
   cat > .env <<EOF
 OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
-DATABASE_PASSWORD=$(openssl rand -hex 32)
-CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
+DATABASE_PASSWORD=$db_password
+CREDENTIALS_MASTER_KEY=$master_key
 EOF
   cat > config.yaml <<EOF
 agent:
@@ -76,11 +78,12 @@ database:
 personal_space:
   enabled: true  # 可选，省略此项时个人空间默认关闭
 EOF
-)
 
-docker compose up -d
-curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
-docker compose logs controlplane | grep -A1 admin
+  docker compose config --quiet
+  docker compose up -d
+  curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
+  docker compose logs controlplane | grep -A1 admin
+)
 ```
 
 最后一条命令输出 `admin` 账号的初始密码。在浏览器中打开 `http://<PANEL_IP>:8080` 并登录，然后：
@@ -89,7 +92,7 @@ docker compose logs controlplane | grep -A1 admin
 2. 在**设置 → AI 模型**中接入模型。
 3. 在 **AI 助手**中询问该主机最近一次上报的时间，展开工具调用查看查询过程。
 
-`CREDENTIALS_MASTER_KEY` 用于解密 Panel 保存的全部凭据，请将 `.env` 另行备份到 Panel 主机以外的位置。各步骤的说明，以及从源码构建和离线安装的方法，见[安装指南](docs/zh-CN/install.md)。
+`CREDENTIALS_MASTER_KEY` 用于解密 Panel 保存的全部凭据，请将 `opscairn/.env` 另行备份到 Panel 主机以外的位置。各步骤的说明，以及从源码构建和离线安装的方法，见[安装指南](docs/zh-CN/install.md)。
 
 Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储数据；Agent 通过双向 TLS 主动连接 Panel，也可以通过 SSH 管理没有 Agent 的主机。Agent 支持 Linux、macOS 和 Windows 共七种平台组合，详见 [Agent 指南](docs/zh-CN/agents.md)。
 
