@@ -413,7 +413,7 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 			result.usage.ContextTokens += result.usage.CacheReadTokens + result.usage.CacheWriteTokens
 		}
 	} else {
-		result.usage.ContextTokens = estimateContext(model, history, input, opt) + (len(result.output)+len(result.reasoning)+result.nativeThinkingBytes+1)/2
+		result.usage.ContextTokens = estimateContext(model, history, input, opt) + (len(result.output)+len(result.reasoning)+result.nativeThinkingBytes+3)/4
 		result.usage.ContextEstimated = true
 	}
 	return result, nil

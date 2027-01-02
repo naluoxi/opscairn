@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 )
@@ -25,7 +24,7 @@ func (r *Run) checkpointHistory(summary Turn, options requestOptions, threshold 
 		if turn.ID > r.summaryThrough {
 			turn = recentHistoryTurn(turn)
 		}
-		cost := (utf8.RuneCount(turn.recentTranscript)+1)/2 + len(turn.Images)*8192 + 8
+		cost := textCost(string(turn.recentTranscript)) + imageCost(r.model, turn.Images) + 8
 		if cost > remaining {
 			break
 		}

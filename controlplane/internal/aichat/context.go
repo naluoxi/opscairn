@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -82,31 +81,29 @@ func compactToolTargets(raw json.RawMessage) map[string]idgen.ID {
 // This is explicitly an estimate, not a substitute for a provider tokenizer.
 // Base64 bytes are not text tokens. Image cost varies by vendor/resolution.
 func estimateContext(model Model, history []Turn, input string, options requestOptions) int {
-	count := utf8.RuneCountInString(model.SystemPrompt) + utf8.RuneCountInString(input) + utf8.RuneCountInString(workspaceReferenceText(options.references))
+	count := textCost(model.SystemPrompt) + textCost(input) + textCost(workspaceReferenceText(options.references))
 	if options.resuming {
-		count += len(compactionResumePrompt)
+		count += textCost(compactionResumePrompt)
 	}
-	images := len(options.images)
+	images := imageCost(model, options.images)
 	for _, turn := range history {
-		images += len(turn.Images)
+		images += imageCost(model, turn.Images)
 		if len(turn.recentTranscript) > 0 {
-			count += utf8.RuneCount(turn.recentTranscript)
+			count += textCost(string(turn.recentTranscript))
 			continue
 		}
 		if turn.ID == 0 && turn.Input == contextSummaryNotice {
-			count += utf8.RuneCountInString(turn.Output)
+			count += textCost(turn.Output)
 		}
 		if model.Protocol == "responses" && turn.ExecutionMode != "" {
-			count += utf8.RuneCountInString(turnPolicyPrompt(turn.ExecutionMode))
+			count += textCost(turnPolicyPrompt(turn.ExecutionMode))
 		}
-		count += utf8.RuneCountInString(historyInput(turn)) + utf8.RuneCountInString(workspaceReferenceText(turn.References)) + utf8.RuneCount(turn.native)
+		count += textCost(historyInput(turn)) + textCost(workspaceReferenceText(turn.References)) + textCost(string(turn.native))
 	}
-	for _, item := range options.items {
-		count += utf8.RuneCount(item)
-	}
+	count += itemCost(options.items)
 	definitions, _ := json.Marshal(options.definitions)
-	count += len(definitions)
-	return (count+1)/2 + images*8192 + 64 + personalMemoryCost(options.personalMemory)
+	count += textCost(string(definitions))
+	return count + images + 64 + textCost(options.personalMemory)
 }
 
 // Through is the last terminal turn read by the summarizer. RecentStart
@@ -270,7 +267,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if !inTurn && len(r.history) > 0 {
 		last := r.history[len(r.history)-1]
 		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version && last.Usage.ContextTokens > 0 {
-			previous := last.Usage.ContextTokens + (utf8.RuneCountInString(historyInput(r.turn))+utf8.RuneCountInString(workspaceReferenceText(options.references))+1)/2 + len(options.images)*8192
+			previous := last.Usage.ContextTokens + textCost(historyInput(r.turn)) + textCost(workspaceReferenceText(options.references)) + imageCost(r.model, options.images)
 			if previous > estimated {
 				estimated = previous
 			}
