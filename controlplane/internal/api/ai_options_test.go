@@ -67,7 +67,7 @@ func TestAIConversationOptionsImagesAndCompaction(t *testing.T) {
 		if summary {
 			text = "summary-recap: retain goal and observed facts; original images omitted"
 			if oversizedSummary.Load() {
-				text = strings.Repeat("Synthetic observation. ", 400)
+				text = strings.Repeat("Synthetic observation. ", 800)
 			}
 			record, _ := json.Marshal(map[string][]string{
 				"decisions": {}, "exact_values": {}, "progress": {text}, "pending": {},
@@ -75,7 +75,12 @@ func TestAIConversationOptionsImagesAndCompaction(t *testing.T) {
 			text = string(record)
 		}
 		if r.URL.Path == "/chat/completions" {
-			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private-chat-thinking\",\"content\":%q},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n", text)
+			// Model B's measured image request must exceed its later 4k window.
+			input := 100
+			if strings.Contains(string(raw), "image_url") {
+				input = 6500
+			}
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private-chat-thinking\",\"content\":%q},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n", text, input)
 		} else {
 			fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"id\":\"r\",\"encrypted_content\":\"must-not-migrate\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"visible-thought\"}]},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}],\"usage\":{\"input_tokens\":100,\"output_tokens\":7}}}\n\n", text, text)
 		}
@@ -100,7 +105,7 @@ func TestAIConversationOptionsImagesAndCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	picture := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	picture := image.NewRGBA(image.Rect(0, 0, 2048, 2048))
 	picture.Set(0, 0, color.RGBA{R: 255, A: 255})
 	var buffer bytes.Buffer
 	png.Encode(&buffer, picture)
@@ -271,7 +276,7 @@ segments=segments || '[{"type":"reasoning","text":"legacy-private"}]'::jsonb WHE
 	// request would still exceed the threshold.
 	summaryFailed.Store(false)
 	oversizedSummary.Store(true)
-	if _, err := db.Exec("UPDATE ai_turns SET input=$2 WHERE id=$1", seeded, strings.Repeat("Historical observation. ", 400)); err != nil {
+	if _, err := db.Exec("UPDATE ai_turns SET input=$2 WHERE id=$1", seeded, strings.Repeat("Historical observation. ", 800)); err != nil {
 		t.Fatal(err)
 	}
 	run, err = service.Start(ctx, owner, token, huge.ID, "next", aichat.SendOptions{ModelID: b})

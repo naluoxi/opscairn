@@ -20,6 +20,34 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/outboundproxy"
 )
 
+var errContextOverflow = fmt.Errorf("%w: context window exceeded", ErrRemote)
+
+// Match structured admission errors only. Do not retry generic 400/413,
+// quota, output-limit, or transport failures.
+func contextOverflow(data []byte) bool {
+	type detail struct{ Code, Type, Message string }
+	var body struct {
+		Error      detail
+		Response   struct{ Error detail }
+		Code, Type string
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return false
+	}
+	for _, e := range []detail{body.Error, body.Response.Error, {Code: body.Code, Type: body.Type}} {
+		for _, code := range []string{e.Code, e.Type} {
+			switch code {
+			case "context_length_exceeded", "context_window_exceeded", "prompt_too_long":
+				return true
+			}
+		}
+		if e.Type == "invalid_request_error" && strings.HasPrefix(strings.ToLower(e.Message), "prompt is too long:") {
+			return true
+		}
+	}
+	return false
+}
+
 var errStreamDone = errors.New("provider stream complete")
 
 // These Claude families document summarized thinking on the official Messages API.
@@ -318,7 +346,12 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 	// summary parameter. Never replay a stream or an ambiguous transport error.
 	if reasoning, ok := payload["reasoning"].(map[string]any); ok && reasoning["summary"] != nil && res.StatusCode == http.StatusBadRequest {
 		var rejection struct{ Error struct{ Param string } }
-		decodeErr := json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&rejection)
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 65536))
+		if contextOverflow(data) {
+			res.Body.Close()
+			return providerResult{}, errContextOverflow
+		}
+		decodeErr := json.Unmarshal(data, &rejection)
 		summaryParameter := rejection.Error.Param == "reasoning.summary" || (rejection.Error.Param == "reasoning" && len(reasoning) == 1)
 		if decodeErr == nil && summaryParameter {
 			res.Body.Close()
@@ -336,6 +369,12 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == 400 || res.StatusCode == 413 || res.StatusCode == 422 {
+			data, _ := io.ReadAll(io.LimitReader(res.Body, 65536))
+			if contextOverflow(data) {
+				return providerResult{}, errContextOverflow
+			}
+		}
 		return providerResult{}, fmt.Errorf("%w（HTTP %d）", ErrRemote, res.StatusCode)
 	}
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
@@ -413,7 +452,7 @@ func callProvider(ctx context.Context, client *http.Client, model Model, history
 			result.usage.ContextTokens += result.usage.CacheReadTokens + result.usage.CacheWriteTokens
 		}
 	} else {
-		result.usage.ContextTokens = estimateContext(model, history, input, opt) + (len(result.output)+len(result.reasoning)+result.nativeThinkingBytes+1)/2
+		result.usage.ContextTokens = estimateContext(model, history, input, opt) + (len(result.output)+len(result.reasoning)+result.nativeThinkingBytes+3)/4
 		result.usage.ContextEstimated = true
 	}
 	return result, nil
@@ -521,23 +560,24 @@ type responseTextPart struct {
 type responseTextParts map[[2]int]*responseTextPart
 
 type streamCollector struct {
-	summaryParts       responseTextParts
-	maxBytes           int
-	protocol           string
-	output             strings.Builder
-	reasoning          strings.Builder
-	blocks             map[int]map[string]json.RawMessage
-	blockCount         int
-	completedReasoning map[int]completedReasoningItem
-	native             json.RawMessage
-	usage              Usage
-	complete           bool
-	stopped            bool
-	finish             string
-	allowTools         bool
-	calls              []aitools.Call
-	chatCalls          map[int]*chatCallDelta
-	emit               func(Event) error
+	responseItemStarted bool
+	summaryParts        responseTextParts
+	maxBytes            int
+	protocol            string
+	output              strings.Builder
+	reasoning           strings.Builder
+	blocks              map[int]map[string]json.RawMessage
+	blockCount          int
+	completedReasoning  map[int]completedReasoningItem
+	native              json.RawMessage
+	usage               Usage
+	complete            bool
+	stopped             bool
+	finish              string
+	allowTools          bool
+	calls               []aitools.Call
+	chatCalls           map[int]*chatCallDelta
+	emit                func(Event) error
 
 	chatReasoning       strings.Builder
 	nativeThinkingBytes int
@@ -745,6 +785,14 @@ func (s *streamCollector) accept(data []byte) error {
 	if json.Unmarshal(data, &event) != nil {
 		return ErrIncomplete
 	}
+	if (event.Type == "response.failed" || event.Type == "error" || (s.protocol == "chat-completions" && len(event.Choices) == 0)) && contextOverflow(data) {
+		// Tool fragments can arrive without a visible delta. Once generation
+		// started, this is no longer an admission failure.
+		if s.responseItemStarted || len(s.chatCalls) > 0 || s.blockCount > 0 || s.finish != "" {
+			return ErrIncomplete
+		}
+		return errContextOverflow
+	}
 	switch s.protocol {
 	case "responses":
 		outputIndex := 0
@@ -752,7 +800,10 @@ func (s *streamCollector) accept(data []byte) error {
 			outputIndex = *event.OutputIndex
 		}
 		switch event.Type {
+		case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+			s.responseItemStarted = true
 		case "response.output_item.added":
+			s.responseItemStarted = true
 			var item struct{ Type string }
 			if json.Unmarshal(event.Item, &item) != nil {
 				return ErrIncomplete
@@ -804,6 +855,7 @@ func (s *streamCollector) accept(data []byte) error {
 				return s.summaryPart(outputIndex, event.SummaryIndex, event.Part.Text, true)
 			}
 		case "response.output_item.done":
+			s.responseItemStarted = true
 			var item struct {
 				Type    string `json:"type"`
 				ID      string `json:"id"`

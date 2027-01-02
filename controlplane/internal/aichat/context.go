@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
@@ -82,31 +82,29 @@ func compactToolTargets(raw json.RawMessage) map[string]idgen.ID {
 // This is explicitly an estimate, not a substitute for a provider tokenizer.
 // Base64 bytes are not text tokens. Image cost varies by vendor/resolution.
 func estimateContext(model Model, history []Turn, input string, options requestOptions) int {
-	count := utf8.RuneCountInString(model.SystemPrompt) + utf8.RuneCountInString(input) + utf8.RuneCountInString(workspaceReferenceText(options.references))
+	count := textCost(model.SystemPrompt) + textCost(input) + textCost(workspaceReferenceText(options.references))
 	if options.resuming {
-		count += len(compactionResumePrompt)
+		count += textCost(compactionResumePrompt)
 	}
-	images := len(options.images)
+	images := imageCost(model, options.images)
 	for _, turn := range history {
-		images += len(turn.Images)
+		images += imageCost(model, turn.Images)
 		if len(turn.recentTranscript) > 0 {
-			count += utf8.RuneCount(turn.recentTranscript)
+			count += textCost(string(turn.recentTranscript))
 			continue
 		}
 		if turn.ID == 0 && turn.Input == contextSummaryNotice {
-			count += utf8.RuneCountInString(turn.Output)
+			count += textCost(turn.Output)
 		}
 		if model.Protocol == "responses" && turn.ExecutionMode != "" {
-			count += utf8.RuneCountInString(turnPolicyPrompt(turn.ExecutionMode))
+			count += textCost(turnPolicyPrompt(turn.ExecutionMode))
 		}
-		count += utf8.RuneCountInString(historyInput(turn)) + utf8.RuneCountInString(workspaceReferenceText(turn.References)) + utf8.RuneCount(turn.native)
+		count += textCost(historyInput(turn)) + textCost(workspaceReferenceText(turn.References)) + textCost(string(turn.native))
 	}
-	for _, item := range options.items {
-		count += utf8.RuneCount(item)
-	}
+	count += itemCost(options.items)
 	definitions, _ := json.Marshal(options.definitions)
-	count += len(definitions)
-	return (count+1)/2 + images*8192 + 64 + personalMemoryCost(options.personalMemory)
+	count += textCost(string(definitions))
+	return count + images + 64 + textCost(options.personalMemory)
 }
 
 // Through is the last terminal turn read by the summarizer. RecentStart
@@ -262,15 +260,18 @@ func (r *Run) recordCompactionBase(options *requestOptions, usage Usage, compact
 
 func (r *Run) compact(options *requestOptions, total *providerResult, emit func(Event) error) error {
 	limit := r.model.MaxContextTokens
-	if limit == 0 && !r.manualCompact {
+	if limit == 0 && !r.manualCompact && !options.overflow {
 		return nil
 	}
-	estimated := estimateContext(r.model, r.history, historyInput(r.turn), *options)
-	inTurn := total.usage.ModelRequests > 0 || options.lastBatch != nil || options.resuming
-	if !inTurn && len(r.history) > 0 {
+	estimated := r.occupancy(*options)
+	inTurn := options.hasResponse || options.lastBatch != nil || options.resuming
+	if !inTurn && options.meter.tokens == 0 && len(r.history) > 0 {
 		last := r.history[len(r.history)-1]
-		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version && last.Usage.ContextTokens > 0 {
-			previous := last.Usage.ContextTokens + (utf8.RuneCountInString(historyInput(r.turn))+utf8.RuneCountInString(workspaceReferenceText(options.references))+1)/2 + len(options.images)*8192
+		// Older releases persisted only the context size. Treat it as a floor
+		// when no identified measurement exists and the model still matches.
+		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version &&
+			last.Usage.ContextReport == nil && !last.Usage.ContextEstimated && last.Usage.ContextTokens > 0 {
+			previous := last.Usage.ContextTokens + textCost(historyInput(r.turn)) + textCost(workspaceReferenceText(options.references)) + imageCost(r.model, options.images)
 			if previous > estimated {
 				estimated = previous
 			}
@@ -278,14 +279,14 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	}
 	// Actual usage from the previous response is a floor for the next request.
 	// New input/tool results are still estimated until the provider reports them.
-	if total.usage.ContextTokens > estimated {
+	if options.meter.tokens == 0 && total.usage.ContextTokens > estimated {
 		estimated = total.usage.ContextTokens
 	}
 	threshold := compactionThreshold(limit, r.model.CompactionPercent)
 	// An early trigger is a target, not a smaller model window. Keep room for
 	// irreducible input and the handoff under the original safety check.
 	safetyLimit := max(threshold, compactionThreshold(limit, 90))
-	if !r.manualCompact && estimated < safetyLimit {
+	if !options.overflow && !r.manualCompact && estimated < safetyLimit {
 		if estimated < threshold || (!inTurn && !r.hasUncompactedHistory()) {
 			return nil
 		}
@@ -299,6 +300,14 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if err := r.authorized(r.ctx); err != nil {
 		return err
 	}
+	reason := "threshold"
+	switch {
+	case r.manualCompact:
+		reason = "manual"
+	case options.overflow:
+		reason = "provider_overflow"
+	}
+	slog.Info("ai.context.compaction", "conversation", r.conversation, "turn", r.turn.ID, "reason", reason, "estimated", estimated, "threshold", threshold, "window", limit, "incremental", options.meter.tokens > 0)
 	if err := emit(Event{Type: "compacting"}); err != nil {
 		return err
 	}
@@ -322,6 +331,12 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 				return err
 			}
 			r.history[i].Tools = turn.Tools
+		}
+		if (options.overflow || limit > 0 && estimated >= limit) && len(turn.Tools) > 0 {
+			turn.Tools = slices.Clone(turn.Tools)
+			for j := range turn.Tools {
+				turn.Tools[j].Result = recentToolResult(turn.Tools[j].Result)
+			}
 		}
 		turn.native = summaryHistoryItems(r.model, turn)
 		turn.Images = nil
@@ -351,7 +366,11 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 				continue
 			}
 			if text := visibleItem(item); text != "" {
-				summaryOptions.items = append(summaryOptions.items, executionFactItems(r.model.Protocol, "Recorded progress in the current turn:", json.RawMessage(text))...)
+				evidence := json.RawMessage(text)
+				if options.overflow {
+					evidence = recentToolResult(evidence)
+				}
+				summaryOptions.items = append(summaryOptions.items, executionFactItems(r.model.Protocol, "Recorded progress in the current turn:", evidence)...)
 			}
 		}
 		if len(recordedTools) > 0 {
@@ -368,8 +387,13 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	checkpoint := contextCheckpoint{Version: 3, Summary: handoff, Through: through}
 	var history []Turn
 	next := *options
+	next.meter = contextMeter{}
+	next.overflow = false
 	if !inTurn {
 		budget := threshold
+		if options.overflow {
+			budget = 0 // Do not replay the rejected history beside the handoff.
+		}
 		if r.manualCompact && (limit == 0 || estimated < budget) {
 			budget = estimated
 		}
@@ -393,7 +417,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			handoff := next.items[0]
 			next.items = append(next.items, batch.compactItems(r.model.Protocol)...)
 			next.items = append(next.items, tail...)
-			if estimateContext(r.model, nil, historyInput(r.turn), next) >= threshold {
+			if options.overflow || estimateContext(r.model, nil, historyInput(r.turn), next) >= threshold {
 				next.items = append([]json.RawMessage{handoff}, tail...)
 			}
 		} else if options.replyEnd > 0 {
@@ -498,7 +522,10 @@ FROM ai_conversations c JOIN ai_models m ON m.id=c.model_id WHERE c.id=$1 AND c.
 		total.usage.ContextTokens = checkpoint.ManualEstimate.ContextTokens
 		total.usage.ContextEstimated = true
 	}
-	return emit(Event{Type: "compacted"})
+	if r.manualCompact {
+		return emit(Event{Type: "compacted"})
+	}
+	return r.publishEstimate(&total.usage, r.occupancy(next), "compacted", emit)
 }
 
 // Reuse ordinary text messages at their original boundaries. For a tool turn

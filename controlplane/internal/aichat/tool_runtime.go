@@ -475,6 +475,8 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		return providerResult{}, err
 	}
 	options.personalMemory = snapshot
+	options.meter = r.previousMeter(options)
+	recovered := false
 
 	total := providerResult{}
 	used := map[string]bool{}
@@ -510,8 +512,31 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		}
 		// Only a prefix actually submitted for inference can be reused on
 		// cancellation. It never contains a call awaiting its result.
-		r.sent = options.items
-		next, err := callProvider(r.ctx, r.service.client, r.model, r.history, historyInput(r.turn), emit, options)
+		var next providerResult
+		for {
+			r.sent = options.items
+			before := r.occupancy(options)
+			if err := r.publishEstimate(&total.usage, before, "context_usage", emit); err != nil {
+				return total, err
+			}
+			var visible bool
+			next, visible, err = r.streamMeasured(options, &total.usage, before, emit)
+			if !errors.Is(err, errContextOverflow) || recovered || visible || len(next.calls) > 0 || (!options.hasResponse && !r.hasUncompactedHistory()) {
+				break
+			}
+			// Admission failed. Only retry inference, never a completed tool or a partial stream.
+			recovered = true
+			if usageErr := r.recordProviderUsage(&total.usage, next.usage, emit); usageErr != nil {
+				return total, usageErr
+			}
+			options.overflow = true
+			if err := r.compact(&options, &total, emit); err != nil {
+				return total, err
+			}
+			if err := r.authorized(r.ctx); err != nil {
+				return total, err
+			}
+		}
 		if err == nil && len(stops) > 0 {
 			err = r.service.execution.AcknowledgeUserShellStopNotices(r.ctx, stops)
 		}
@@ -519,11 +544,18 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		reasoning.WriteString(next.reasoning)
 		total.output, total.reasoning = output.String(), reasoning.String()
 		total.nativeThinkingBytes += next.nativeThinkingBytes
-		if tokens, measured := next.usage.reportedContext(); measured {
+		tokens, measured := next.usage.reportedContext()
+		if measured {
+			r.setReading(&total.usage, tokens, false)
 			total.usage.ContextReport = &ContextReport{
 				RequestIndex: total.usage.ModelRequests + 1, ContextTokens: tokens,
 				ModelID: r.model.ID, ModelVersion: r.model.Version,
 			}
+		}
+		if !measured && err == nil {
+			next.usage.ContextTokens = r.occupancy(options) + itemCost([]json.RawMessage{next.native})
+			next.usage.ContextEstimated = true
+			r.setReading(&total.usage, next.usage.ContextTokens, true)
 		}
 		if usageErr := r.recordProviderUsage(&total.usage, next.usage, emit); usageErr != nil {
 			return total, usageErr
@@ -540,7 +572,15 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 			return total, err
 		}
 		options.items = append(options.items, items...)
-		raw, _ := json.Marshal(nativeHistory{Version: 1, Items: options.items})
+		options.hasResponse = true
+		if measured {
+			options.meter = contextMeter{tokens: tokens, covered: len(options.items)}
+		}
+		history := nativeHistory{Version: 1, Items: options.items, Resumed: options.resuming}
+		if options.meter.tokens > 0 && len(next.calls) == 0 {
+			history.ReplayCost = estimateContext(r.model, r.history, historyInput(r.turn), options)
+		}
+		raw, _ := json.Marshal(history)
 		if len(raw) > outputByteLimit(r.model)*2 {
 			return total, ErrLimit
 		}
@@ -636,8 +676,6 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 			}
 		}
 		options.items = append(options.items, toolResultItems(r.model.Protocol, next.calls, outcomes)...)
-		if r.model.MaxContextTokens > 0 {
-			options.lastBatch = &completedToolBatch{assistant: items, calls: next.calls, outcomes: outcomes, end: len(options.items)}
-		}
+		options.lastBatch = &completedToolBatch{assistant: items, calls: next.calls, outcomes: outcomes, end: len(options.items)}
 	}
 }

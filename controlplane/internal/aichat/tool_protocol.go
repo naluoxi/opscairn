@@ -22,6 +22,9 @@ func (e *toolCallLimitError) Error() string {
 func (e *toolCallLimitError) Unwrap() error { return ErrLimit }
 
 type requestOptions struct {
+	meter          contextMeter
+	overflow       bool
+	hasResponse    bool
 	promptCacheKey string
 	trace          *Run
 	kind           string
@@ -49,8 +52,10 @@ type completedToolBatch struct {
 }
 
 type nativeHistory struct {
-	Version int               `json:"version"`
-	Items   []json.RawMessage `json:"items"`
+	ReplayCost int               `json:"replay_cost,omitempty"`
+	Resumed    bool              `json:"resumed,omitempty"`
+	Version    int               `json:"version"`
+	Items      []json.RawMessage `json:"items"`
 }
 
 func historyItems(protocol string, raw json.RawMessage) ([]json.RawMessage, error) {

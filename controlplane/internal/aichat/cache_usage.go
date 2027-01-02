@@ -20,9 +20,10 @@ type CacheStats struct {
 }
 
 type CacheUpdate struct {
-	Turn          CacheStats     `json:"turn"`
-	Conversation  CacheStats     `json:"conversation"`
-	ContextReport *ContextReport `json:"context_report,omitempty"`
+	Reading       *ContextReading `json:"context_reading,omitempty"`
+	Turn          CacheStats      `json:"turn"`
+	Conversation  CacheStats      `json:"conversation"`
+	ContextReport *ContextReport  `json:"context_report,omitempty"`
 }
 
 func (u Usage) reportedContext() (int, bool) {
@@ -155,5 +156,5 @@ func (r *Run) recordProviderUsage(total *Usage, next Usage, emit func(Event) err
 	if err != nil {
 		return err
 	}
-	return emit(Event{Type: "cache_usage", CacheUsage: &CacheUpdate{Turn: *total.CacheStats, Conversation: conversation, ContextReport: total.ContextReport}})
+	return emit(Event{Type: "cache_usage", CacheUsage: &CacheUpdate{Reading: total.Reading, Turn: *total.CacheStats, Conversation: conversation, ContextReport: total.ContextReport}})
 }

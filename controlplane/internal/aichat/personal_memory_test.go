@@ -65,7 +65,7 @@ func TestPersonalMemorySnapshotBudgetAndRequestPlacement(t *testing.T) {
 				t.Fatalf("%s misplaced %s: %s", protocol, want, messages[i+offset])
 			}
 		}
-		if got := estimateContext(model, history, "CURRENT", options) - estimateContext(model, history, "CURRENT", requestOptions{items: options.items}); got != personalMemoryCost(full) {
+		if got := estimateContext(model, history, "CURRENT", options) - estimateContext(model, history, "CURRENT", requestOptions{items: options.items}); got != textCost(full) {
 			t.Fatalf("%s did not count the snapshot: %d", protocol, got)
 		}
 	}

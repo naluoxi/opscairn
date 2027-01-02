@@ -15,13 +15,14 @@ import (
 // Only presentation deltas enter the journal. Structured tool results, approval
 // payloads and terminal turns are read through the authorized snapshot APIs.
 type TurnDelta struct {
-	CacheUsage   *CacheUpdate `json:"cache_usage,omitempty"`
-	TurnID       idgen.ID     `json:"turn_id"`
-	Sequence     uint64       `json:"sequence"`
-	Type         string       `json:"type"`
-	Phase        string       `json:"phase,omitempty"`
-	Text         string       `json:"text,omitempty"`
-	SummaryState string       `json:"summary_state,omitempty"`
+	Reading      *ContextReading `json:"context_reading,omitempty"`
+	CacheUsage   *CacheUpdate    `json:"cache_usage,omitempty"`
+	TurnID       idgen.ID        `json:"turn_id"`
+	Sequence     uint64          `json:"sequence"`
+	Type         string          `json:"type"`
+	Phase        string          `json:"phase,omitempty"`
+	Text         string          `json:"text,omitempty"`
+	SummaryState string          `json:"summary_state,omitempty"`
 }
 
 const turnJournalSize = 128
@@ -41,8 +42,10 @@ type turnJournal struct {
 func (j *turnJournal) publish(event *Event) {
 	j.sequence++
 	event.Sequence = j.sequence
-	delta := TurnDelta{TurnID: event.TurnID, Sequence: j.sequence, Phase: event.Phase, Type: "sync"}
+	delta := TurnDelta{Reading: event.Reading, TurnID: event.TurnID, Sequence: j.sequence, Phase: event.Phase, Type: "sync"}
 	switch event.Type {
+	case "context_usage":
+		delta.Type = event.Type
 	case "cache_usage":
 		delta.Type, delta.CacheUsage = event.Type, event.CacheUsage
 	case "reasoning", "text", "phase", "summary_done", "thinking", "thinking_done", "compacting", "compacted":

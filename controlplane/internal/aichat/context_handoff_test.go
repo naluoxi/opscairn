@@ -51,7 +51,7 @@ func TestHandoffFormatRepair(t *testing.T) {
 			}
 			previous := f.service.ids.NewID()
 			if _, err := f.db.Exec(`INSERT INTO ai_turns(id,conversation_id,user_id,input,output,status)
-VALUES($1,$2,$3,$4,$5,'interrupted')`, previous, f.conversation, f.actor.ID, strings.Repeat("A previous observation. ", 400), acknowledgement); err != nil {
+VALUES($1,$2,$3,$4,$5,'interrupted')`, previous, f.conversation, f.actor.ID, strings.Repeat("A previous observation. ", 800), acknowledgement); err != nil {
 				t.Fatal(err)
 			}
 			_, done, summary := startMessageRun(t, f)

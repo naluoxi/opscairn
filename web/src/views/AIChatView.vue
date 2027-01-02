@@ -17,6 +17,7 @@ import {
   type AIExecutionEvent,
   type AICacheStats,
   type AIContextReport,
+  type AIContextReading,
   AIStreamError,
   type AIConversation,
   type AIModel,
@@ -31,7 +32,7 @@ import {
 } from '@/apis/ai'
 import AILibrary from '@/components/AILibrary.vue'
 import { aiLibraryApi, type LibraryFile } from '@/apis/aiLibrary'
-import { inlineImage, libraryError, useLibraryDraft } from '@/ai/library'
+import { inlineImage, libraryError, useLibraryDraft, visionEstimate } from '@/ai/library'
 import { bytes } from '@/apis/monitoring'
 import { aiPreferencesApi, type AIAccountPreferences } from '@/apis/preferences'
 import { useAuth } from '@/stores/auth'
@@ -457,6 +458,19 @@ function validContextReport(report: AIContextReport | undefined, turn: AITurn): 
     !!report.model_id && !!report.model_version && (!turn.model_id || turn.model_id === report.model_id)
 }
 
+function validReading(reading: AIContextReading | undefined, turn: AITurn): reading is AIContextReading {
+  return !!reading && reading.model_id === turn.model_id && !!reading.model_version &&
+    Number.isSafeInteger(reading.revision) && reading.revision > 0 &&
+    Number.isSafeInteger(reading.tokens) && reading.tokens > 0 && typeof reading.estimated === 'boolean'
+}
+
+function mergeReading(turn: AITurn, reading?: AIContextReading) {
+  if (!validReading(reading, turn)) return
+  const current = turn.usage.context_reading
+  if (!validReading(current, turn) || (reading.model_version === current.model_version && reading.revision > current.revision))
+    turn.usage.context_reading = reading
+}
+
 const contextReading = computed(() => {
   const model = activeModel.value
   if (!model) return
@@ -468,28 +482,40 @@ const contextReading = computed(() => {
         return { tokens: estimate.context_tokens, estimated: true }
       return
     }
+    const reading = turn.usage?.context_reading
+    if (validReading(reading, turn)) {
+      const changed = reading.model_id !== model.id || reading.model_version !== model.version
+      if (changed && turn.status !== 'completed') return
+      return { tokens: reading.tokens, estimated: changed || reading.estimated }
+    }
     const report = turn.usage?.context_report
     if (validContextReport(report, turn)) {
-      if (report.model_id === model.id && report.model_version === model.version)
-        return { tokens: report.context_tokens, estimated: false }
-      return
+      const changed = report.model_id !== model.id || report.model_version !== model.version
+      if (changed && turn.status !== 'completed') return
+      return { tokens: report.context_tokens, estimated: changed }
     }
-    if (turn.model_id && turn.model_id !== model.id) return
+    if (turn.status !== 'running' && turn.model_id && turn.model_id !== model.id) return
   }
 })
 const legacyContextTokens = computed(() => {
   const turn = [...turns.value].reverse().find(turn => turn.status === 'completed')
-  if (!turn || turn.model_id !== selectedModel.value || turn.manual_compaction || turn.usage?.context_report) return
+  if (!turn || turn.model_id !== selectedModel.value || turn.manual_compaction || turn.usage?.context_reading || turn.usage?.context_report) return
   const tokens = turn.usage?.context_tokens
   if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens > 0) return tokens
 })
 const firstRequest = computed(() => !contextReading.value && !turns.value.some(turn => turn.status === 'completed'))
+const contextEncoder = new TextEncoder()
+function textTokens(text: string) {
+  return Math.ceil(contextEncoder.encode(text).length / 4)
+}
 const draftTokens = computed(() => {
   // Commands don't deliver attachments. An implicit workspace target alone isn't a pending message.
   if (commandMatches.value.length || (contextReading.value && !hasMessageDraft.value)) return 0
-  return Math.ceil(input.value.length / 2) +
-    (workspaceAttachments.value.length ? Math.ceil(JSON.stringify(workspaceAttachments.value).length / 2) : 0) +
-    (activeModel.value?.supports_images ? Math.min(4, pendingFiles.value.filter(file => inlineImage(file.type, file.size)).length) * 8192 : 0)
+  return textTokens(input.value) +
+    (workspaceAttachments.value.length ? textTokens(JSON.stringify(workspaceAttachments.value)) : 0) +
+    (activeModel.value?.supports_images ? pendingFiles.value
+      .filter(file => inlineImage(file.type, file.size)).slice(0, 4)
+      .reduce((sum, file) => sum + visionEstimate(activeModel.value!.protocol, file.width, file.height, activeModel.value!.model), 0) : 0)
 })
 const contextEstimated = computed(() => contextReading.value?.estimated !== false || draftTokens.value > 0)
 const contextTokens = computed(() => {
@@ -503,14 +529,8 @@ const contextTokens = computed(() => {
           .reduce(
             (sum, turn) =>
               sum +
-              Math.ceil(
-                (turn.input.length +
-                  turn.output.length +
-                  turn.reasoning_summary.length +
-                  JSON.stringify(turn.tools ?? []).length) /
-                  2,
-              ) +
-              (turn.images?.length ?? 0) * 8192,
+              textTokens(turn.input + turn.output + turn.reasoning_summary + JSON.stringify(turn.tools ?? [])) +
+              (turn.images?.length ?? 0) * visionEstimate(activeModel.value?.protocol ?? ''),
             0,
           )
   return previous + draftTokens.value
@@ -1333,6 +1353,7 @@ function retainTurnContext(snapshot: AITurn, previous?: AITurn) {
   if (previous?.id !== snapshot.id) return
   if (previous.manual_compaction_activity && snapshot.manual_compaction_activity?.duration_ms === undefined)
     snapshot.manual_compaction_activity = previous.manual_compaction_activity
+  mergeReading(snapshot, previous.usage?.context_reading)
   const report = newestContextReport(snapshot, previous.usage?.context_report, snapshot.usage?.context_report)
   if (report) snapshot.usage.context_report = report
   if (!snapshot.manual_compaction && previous.manual_compaction) snapshot.manual_compaction = previous.manual_compaction
@@ -1362,6 +1383,11 @@ function displayedTurnForEvent(id: string, event: AIEvent) {
 }
 
 function applyDisplayEvent(running: AITurn, event: AIEvent) {
+  if (event.context_reading || event.type === 'context_usage' || event.type === 'cache_usage') {
+    if (event.turn_id && event.turn_id !== running.id) return
+    mergeReading(running, event.context_reading ?? event.cache_usage?.context_reading)
+    if (event.type === 'context_usage') return
+  }
   if (event.type === 'cache_usage' && event.cache_usage) {
     if (event.cache_usage.context_report && (!event.turn_id || event.turn_id === running.id)) {
       const report = newestContextReport(running, running.usage.context_report, event.cache_usage.context_report)
