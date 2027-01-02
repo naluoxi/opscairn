@@ -22,6 +22,7 @@ func (e *toolCallLimitError) Error() string {
 func (e *toolCallLimitError) Unwrap() error { return ErrLimit }
 
 type requestOptions struct {
+	promptCacheKey string
 	trace          *Run
 	kind           string
 	personalMemory string

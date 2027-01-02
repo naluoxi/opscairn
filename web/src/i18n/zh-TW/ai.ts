@@ -490,6 +490,8 @@ export default {
   "ai.aiModelsView.name": "名稱",
   "ai.aiModelsView.notYetConfigModel": "尚未設定模型",
   "ai.aiModelsView.outputShangXianZiDuan": "輸出上限欄位",
+  "ai.aiModelsView.promptCacheKey": "對話快取鍵",
+  "ai.aiModelsView.cacheTTL": "快取有效期",
   "ai.aiModelsView.explicitCacheBreakpoints": "明確快取斷點",
   "ai.aiModelsView.qianZhuiHuanCun": "前綴快取",
   "ai.aiModelsView.refresh": "重新整理",

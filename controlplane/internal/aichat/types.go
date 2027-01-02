@@ -67,6 +67,8 @@ type Model struct {
 	Reasoning             string                 `json:"reasoning"`
 	ThinkingBudget        int                    `json:"thinking_budget"`
 	CacheMode             string                 `json:"cache_mode"`
+	UsePromptCacheKey     bool                   `json:"use_prompt_cache_key"`
+	PromptCacheTTL        string                 `json:"prompt_cache_ttl"`
 	Enabled               bool                   `json:"enabled"`
 	Version               idgen.Long             `json:"version"`
 	HasKey                bool                   `json:"has_key"`
@@ -91,6 +93,8 @@ type ModelInput struct {
 	Reasoning             string          `json:"reasoning"`
 	ThinkingBudget        int             `json:"thinking_budget"`
 	CacheMode             string          `json:"cache_mode"`
+	UsePromptCacheKey     *bool           `json:"use_prompt_cache_key"`
+	PromptCacheTTL        *string         `json:"prompt_cache_ttl"`
 	Enabled               bool            `json:"enabled"`
 	APIKey                *string         `json:"api_key"`
 }

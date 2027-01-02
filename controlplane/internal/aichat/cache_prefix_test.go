@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/naluoxi/opscairn/controlplane/internal/aitools"
+	"github.com/naluoxi/opscairn/controlplane/internal/auth"
+	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
 
@@ -163,5 +165,67 @@ func TestStopDuringProviderWaitReplaysSubmittedPrefix(t *testing.T) {
 	}
 	if !bytes.Contains(after.Input[len(before.Input)], []byte("Historical turn status: cancelled")) || bytes.Count(next.body, []byte("workspace_unavailable")) != 1 {
 		t.Fatal("missing interruption or duplicated result")
+	}
+}
+
+func TestConversationCacheKey(t *testing.T) {
+	key := func(protocol string, enabled bool, user, model, conversation idgen.ID, token string) string {
+		t.Helper()
+		r := Run{actor: &auth.User{ID: user}, token: token, conversation: conversation, model: Model{Protocol: protocol, ID: model, UsePromptCacheKey: enabled}}
+		_, body, err := buildRequest(r.model, nil, "hello", r.initialOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body["prompt_cache_options"] != nil {
+			t.Fatal("key changed retention")
+		}
+		k, _ := body["prompt_cache_key"].(string)
+		return k
+	}
+	for _, p := range []string{"responses", "chat-completions"} {
+		first := key(p, true, 1, 2, 3, "a")
+		if len(first) != 64 || first != key(p, true, 1, 2, 3, "b") {
+			t.Fatal("unstable conversation key", p)
+		}
+		if first == key(p, true, 4, 2, 3, "a") || first == key(p, true, 1, 4, 3, "a") || first == key(p, true, 1, 2, 4, "a") {
+			t.Fatal("key reused across scopes", p)
+		}
+		if key(p, false, 1, 2, 3, "a") != "" || key(p, true, 1, 2, 0, "a") != "" {
+			t.Fatal("unexpected cache key", p)
+		}
+	}
+	if key("anthropic", true, 1, 2, 3, "a") != "" {
+		t.Fatal("Anthropic received a cache key")
+	}
+}
+
+func TestResponsesCacheLifetime(t *testing.T) {
+	for _, ttl := range []string{"30m", "12h"} {
+		for _, mode := range []string{"default", "responses-explicit"} {
+			m := Model{Protocol: "responses", CacheMode: mode, PromptCacheTTL: ttl}
+			_, body, err := buildRequest(m, nil, "question")
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts, _ := body["prompt_cache_options"].(map[string]string)
+			if opts["mode"] != "implicit" || opts["ttl"] != ttl || body["prompt_cache_key"] != nil || (len(shapeOf(body).marks) > 0) != (mode == "responses-explicit") {
+				t.Fatal("lifetime interfered with other options", mode, ttl)
+			}
+		}
+	}
+	for _, p := range []string{"responses", "chat-completions", "anthropic"} {
+		enabled := true
+		in := ModelInput{Name: "test", Model: "test", BaseURL: "https://example.org", MaxOutputTokens: 4096, Protocol: p, CacheMode: "default", UsePromptCacheKey: &enabled}
+		if (validateModel(&in) == nil) != (p != "anthropic") {
+			t.Fatal("key validation", p)
+		}
+		in.UsePromptCacheKey = nil
+		for _, ttl := range []string{"", "30m", "12h", "1h", "24h"} {
+			in.PromptCacheTTL = &ttl
+			want := ttl == "" || p == "responses" && (ttl == "30m" || ttl == "12h")
+			if (validateModel(&in) == nil) != want {
+				t.Fatal("lifetime validation", p, ttl)
+			}
+		}
 	}
 }

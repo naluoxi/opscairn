@@ -28,7 +28,7 @@ When upgrading from database version 022, the Panel applies migration 023 to cre
 
 ## AI Workspace
 
-Migrations 024 through 029 apply on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
+Migrations 024 through 030 apply on upgrade from 023, including installations without a Sandbox. For nodes in use, back up the Connector state and volumes at the same point in time as the Panel. See [migration and recovery](ai-workspace.md#migration-and-recovery) before upgrading or rolling back.
 
 Migration 026 moves all chat images and Workspace deliveries out of PostgreSQL at startup. Back up the database, volume and original `CREDENTIALS_MASTER_KEY` first. Allow enough disk space for every file plus encryption overhead. The Panel decrypts each file, re-encrypts it, syncs it to disk and verifies it by reading it back before dropping the old tables. Allow startup to finish. On failure, check the original key, directory permissions and free space, then restart. Rollback retains the old tables. Successful migrations do not run again.
 
@@ -102,9 +102,35 @@ Only administrators see update indicators. On a stable build, a red dot appears 
 
 The Panel checks GitHub Releases anonymously at startup and roughly every six hours. It uses the network proxy configured for GitHub downloads or the environment proxy, skipping the GHProxy download prefix. If a check fails, the dialog shows unknown versions or marks cached results as stale. The Panel does not upgrade automatically.
 
-### Prepare to test the v0.5.0 RC
+### Upgrade to v0.5.0
 
-Before upgrading from v0.4.0, back up the database, Panel files and keys. Verify that migrations 024 through 029 complete. If you already use AI Workspace, follow [migration and recovery](ai-workspace.md#migration-and-recovery) to back up the node and volumes together and upgrade the Connector separately to protocol 5. Update Agents to enable the new [text save behavior](hosts.md). To roll back, restore the pre-upgrade backup. The old image cannot use the migrated database.
+Keep your existing Compose project, volumes, configuration and `CREDENTIALS_MASTER_KEY`. The v0.4.0 Compose template still works. AI Workspace is optional. The file library and background Shell tasks work without a Sandbox.
+
+| Current version | Migrations at Panel startup | Existing Sandbox node |
+| --- | --- | --- |
+| v0.4.0 | 024–030 | AI Workspace was introduced after this release |
+| v0.5.0-rc.1 | 026–030 | Protocol 2 requires an upgrade |
+| v0.5.0-rc.2 | 027–030 | Protocol 4 requires an upgrade |
+| v0.5.0-rc.3 | 029–030 | Protocol 4 requires an upgrade |
+| v0.5.0-rc.4 | 030 | Protocol 5 remains compatible |
+
+1. Let running tasks finish. [Back up the deployment](#back-up) and save a separate copy of `.env`. If you use a Sandbox, back up the [node state and workspace volumes](ai-workspace.md#migration-and-recovery) at the same point in time as the Panel.
+2. When upgrading from v0.4.0 or rc.1, migration 026 moves chat images and Workspace attachments from PostgreSQL to the [encrypted file library](#ai-workspace). Check that its directory is persistent and has room for all files plus encryption overhead. Let the migration finish on first startup.
+3. In the original deployment directory, edit `.env` and change only the tag in `OPSCAIRN_IMAGE` to `v0.5.0`. Run the following commands.
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull controlplane
+   docker compose stop controlplane
+   docker compose up -d controlplane
+   docker compose logs --tail 100 controlplane
+   ```
+
+4. Check the logs for completed migrations and confirm that `/api/healthz` returns `ok`. Sign in and open an existing conversation to check its images and attachments. Migration 030 adds [conversation cache keys and cache lifetime](ai.md#diagnosing-prompt-cache-use). Existing models keep keys off and use the provider’s default lifetime.
+5. If you use AI Workspace, check the Connector protocol under **Settings → AI Workspace**. For protocols below 5, [upgrade the original node separately](ai-workspace.md#upgrade-the-sandbox-node) and confirm it is online before running workspace tasks.
+6. When upgrading from v0.4.0, update [Agents](agents.md#update) on managed hosts to enable [in-place text editing](hosts.md) in the host workspace.
+
+If a migration fails, the Panel rolls back that step. Resolve the logged error and restart the Panel. Completed migrations are skipped. To roll back, stop the new Panel and [restore the pre-upgrade backup](#restore) with the matching image and master key. Restore the matching Sandbox node and volumes if applicable.
 
 ### Upgrade to v0.4.0
 

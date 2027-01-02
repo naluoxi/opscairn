@@ -84,6 +84,8 @@ func TestAIReasoningCapabilitiesPersistAndGateProvider(t *testing.T) {
 	}
 	config := aichat.ModelInput{Name: "Legacy endpoint", Protocol: "responses", BaseURL: provider.URL,
 		Model: "local-fixture", MaxOutputTokens: 16384, Reasoning: "high", CacheMode: "default", Enabled: true}
+	keyEnabled, ttl := true, "12h"
+	config.UsePromptCacheKey, config.PromptCacheTTL = &keyEnabled, &ttl
 	id, err := service.SaveModel(ctx, admin, 0, config)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +101,7 @@ func TestAIReasoningCapabilitiesPersistAndGateProvider(t *testing.T) {
 	request(adminToken, "PUT", modelPath, config, 200)
 	// An old client editing unrelated fields must not remove the declaration.
 	config.Name, config.ReasoningCapabilities = "Renamed endpoint", nil
+	config.UsePromptCacheKey, config.PromptCacheTTL = nil, nil
 	request(adminToken, "PUT", modelPath, config, 200)
 	var listed []aichat.Model
 	if err := json.Unmarshal(request(ownerToken, "GET", "/api/ai/models", nil, 200), &listed); err != nil {
@@ -129,6 +132,8 @@ func TestAIReasoningCapabilitiesPersistAndGateProvider(t *testing.T) {
 	mu.Lock()
 	if len(requests) != 2 || string(requests[0]["reasoning"]) != `{"effort":"low"}` || requests[1]["reasoning"] != nil {
 		t.Error("named effort/default wire parameters incorrect")
+	} else if key := string(requests[0]["prompt_cache_key"]); key == "" || key != string(requests[1]["prompt_cache_key"]) || string(requests[1]["prompt_cache_options"]) != `{"mode":"implicit","ttl":"12h"}` {
+		t.Error("model update lost the conversation cache key or lifetime")
 	}
 	mu.Unlock()
 	config.EffortFormat = "numeric"

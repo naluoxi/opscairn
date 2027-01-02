@@ -30,14 +30,14 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 
 也可以把 [Codex、Claude Code、Antigravity、OpenCode 或 Cursor](docs/zh-CN/mcp.md) 连接到 OpsCairn，在常用的 AI 客户端里排查告警、查看日志和查询数据库。
 
-## v0.4.0 新功能
+## v0.5.0 新功能
 
-- **从终端连接主机**。启用 [SSH 服务](docs/zh-CN/ssh-gateway.md)后，用 OpenSSH 登录，在菜单中搜索主机，选择 Agent 或已保存的 SSH 连接。使用完整接入编号还可以执行命令、传输文件和转发端口。
-- **让 AI 帮你登记资产**。安装好数据库后，管理员可以请[内置助手](docs/zh-CN/ai.md#管理员添加资产)或 [MCP 客户端](docs/zh-CN/mcp.md#管理员添加资产)添加连接、安装驱动。内置助手会逐项请你确认。
-- **按自己的习惯排列资产**。拖动主机和数据库连接调整顺序。工作区沿用你的顺序，仪表盘将在线主机排在前面。
-- **按操作查看审计记录**。一次操作的相关事件合并为一行。打开[详情](docs/zh-CN/operations.md#操作审计)，可以按时间查看请求、审批与执行结果。
+- **给每个会话一个工作区**。接入可选的 [AI Workspace](docs/zh-CN/ai-workspace.md) 后，助手可以在独立容器中运行脚本、处理文件。释放容器后文件仍在，固定工作区可防止自动清理。
+- **跨会话复用文件**。把资料上传到加密的 [AI 文件库](docs/zh-CN/ai.md#ai-文件库)，在不同会话中引用。无需部署 Sandbox 也能使用文件库。
+- **换台设备继续操作**。在电脑上让[助手](docs/zh-CN/ai.md)把长命令放到后台运行，在手机上用同一账号打开该会话，查看进度、处理审批、接收完成后的分析。
+- **查看网络峰值**。在[主机监控](docs/zh-CN/hosts.md)中选择 6 小时或更长的时间范围，切换平均速率和峰值，查看同一时段的累计流量。
 
-已有部署请先阅读[升级指南](docs/zh-CN/operations.md#升级)。本次升级会重写审计表，并移除 MCP 的联网工具。SSH 服务默认关闭。
+已有部署请先阅读[升级指南](docs/zh-CN/operations.md#升级)。从 v0.4.0 升级时，Panel 会将会话图片迁至文件库。已试用 AI Workspace 的用户请同时核对 Connector 协议版本。
 
 <a id="快速开始"></a>
 
@@ -51,14 +51,14 @@ OpsCairn 是一个集服务器管理、数据库运维与 AI 辅助排障于一�
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.4.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # 不覆盖已有的 .env 和 config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.4.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -119,7 +119,8 @@ Panel 以单个容器运行，提供控制台和 API，使用 PostgreSQL 存储�
 | --- | --- |
 | [安装](docs/zh-CN/install.md) | Docker Compose 部署、接入第一台主机、从源码构建、离线安装 |
 | [Agent](docs/zh-CN/agents.md) | 支持的平台，安装、更新、退役、卸载，文件和日志位置 |
-| [AI 助手](docs/zh-CN/ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
+| [AI 助手](docs/zh-CN/ai.md) | 模型与缓存、文件库、后台任务、审批与记忆 |
+| [AI Workspace](docs/zh-CN/ai-workspace.md) | 可选 Sandbox 节点、Docker 或 Kubernetes、网络隔离与工作区管理 |
 | [外部 AI 客户端](docs/zh-CN/mcp.md) | MCP 接入提示词、OAuth 授权、权限范围与运维 Skill |
 | [主机与远程访问](docs/zh-CN/hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关 |
 | [SSH 接入](docs/zh-CN/ssh-gateway.md) | 交互菜单、登录防护、临时证书、文件传输与端口转发 |

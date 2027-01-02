@@ -28,7 +28,7 @@ Agent 每 3 秒采样，Panel 实时显示、每分钟保存。请用 `docker co
 
 ## AI Workspace
 
-从数据库版本 023 升级时自动执行迁移 024 至 029，包括未部署 Sandbox 的实例。如已接入节点，还需将 Connector 状态与数据卷备份到与 Panel 相同的时间点。升级或回退前请阅读[迁移和恢复](ai-workspace.md#迁移和恢复)。
+从数据库版本 023 升级时自动执行迁移 024 至 030，包括未部署 Sandbox 的实例。如已接入节点，还需将 Connector 状态与数据卷备份到与 Panel 相同的时间点。升级或回退前请阅读[迁移和恢复](ai-workspace.md#迁移和恢复)。
 
 迁移 026 会在启动时将旧会话图片和 Workspace 附件全部迁出数据库。先备份数据库、数据卷和原始 `CREDENTIALS_MASTER_KEY`，并预留足够空间存放全部附件及加密开销。Panel 逐个解密、重新加密、写盘并回读校验，全部成功后才移除旧表。迁移期间应等待 Panel 启动完成。若失败，检查原密钥、目录写权限和剩余空间，修复后重新启动。事务回滚会保留旧表，已成功的迁移不会重复执行。
 
@@ -102,9 +102,35 @@ echo "Backup written to $dir"
 
 Panel 启动时及之后约每 6 小时匿名检查 GitHub Releases。请求使用 GitHub 下载设置中的网络代理或环境代理，跳过 GHProxy 下载前缀。检查失败时，窗口显示未知或标明上次结果已过期。Panel 不会自动升级。
 
-### 准备测试 v0.5.0 RC
+### 升级到 v0.5.0
 
-从 v0.4.0 升级前，先备份数据库、Panel 文件和密钥。升级后检查迁移 024 至 029 是否完成。若已试用 AI Workspace，请按[迁移和恢复](ai-workspace.md#迁移和恢复)同步备份节点和卷，并单独升级 Connector 至协议 5。更新 Agent 后，工作区才会使用新的[文本保存方式](hosts.md)。回退时需恢复升级前的备份，不能直接将旧版镜像连接到已迁移的数据库。
+沿用原 Compose 项目、数据卷、配置文件和 `CREDENTIALS_MASTER_KEY`。v0.4.0 的 Compose 模板可以继续使用。AI Workspace 为可选组件，使用文件库和后台 Shell 任务均无需安装 Sandbox。
+
+| 当前版本 | Panel 启动时执行的迁移 | 已接入的 Sandbox 节点 |
+| --- | --- | --- |
+| v0.4.0 | 024～030 | 此版本尚无 AI Workspace |
+| v0.5.0-rc.1 | 026～030 | 协议 2，需升级 |
+| v0.5.0-rc.2 | 027～030 | 协议 4，需升级 |
+| v0.5.0-rc.3 | 029～030 | 协议 4，需升级 |
+| v0.5.0-rc.4 | 030 | 已使用协议 5，可继续使用 |
+
+1. 等待正在运行的任务完成，再[备份部署](#备份)并单独保存 `.env`。若已接入 Sandbox，请将[节点状态和工作区卷](ai-workspace.md#迁移和恢复)与 Panel 一起备份。
+2. 从 v0.4.0 或 rc.1 升级时，迁移 026 会把会话图片和工作区附件从数据库移到[加密文件库](#ai-workspace)。请确认文件库目录持久化，并为所有附件及加密开销预留空间。首次启动时等待迁移完成。
+3. 在原部署目录的 `.env` 中将 `OPSCAIRN_IMAGE` 的标签改为 `v0.5.0`，保留原镜像仓库。执行以下命令。
+
+   ```sh
+   docker compose config --quiet
+   docker compose pull controlplane
+   docker compose stop controlplane
+   docker compose up -d controlplane
+   docker compose logs --tail 100 controlplane
+   ```
+
+4. 确认日志中迁移已完成，`/api/healthz` 返回 `ok`。登录后打开已有会话，检查图片和附件。迁移 030 为模型增加[会话缓存键和缓存有效期](ai.md#排查提示缓存用量)，已有模型默认关闭缓存键，时长沿用供应商默认值。
+5. 使用 AI Workspace 时，在 **设置 → AI Workspace** 核对 Connector 协议。低于 5 时，在[原节点单独升级](ai-workspace.md#升级-sandbox-节点)，确认节点在线后再运行工作区任务。
+6. 从 v0.4.0 升级后，请为受管主机[更新 Agent](agents.md#更新)，以便在主机工作区[原地保存文本文件](hosts.md)。
+
+迁移失败时，Panel 会回滚失败的步骤。排除日志中的问题后重启，已完成的迁移会跳过。回退时请停止新版 Panel，用原镜像和主密钥[恢复升级前的备份](#恢复)。如使用 Sandbox，同时恢复对应的节点和卷。
 
 ### 升级到 v0.4.0
 

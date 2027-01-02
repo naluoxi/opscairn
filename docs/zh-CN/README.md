@@ -2,7 +2,7 @@
 
 [项目首页](../../README.zh-CN.md) · [English](../README.md)
 
-从 v0.3.0 或 v0.4.0 候选版升级时，请先阅读[升级指南](operations.md#升级)，再更换镜像标签。
+从 v0.4.0 或 v0.5.0 候选版升级时，请先阅读[升级指南](operations.md#升级)，核对文件库所需空间和 Sandbox 节点版本。
 
 初次部署请从[安装](install.md)开始，启动 Panel 并接入第一台主机。你可以为[内置 AI 助手](ai.md)配置模型，也可以通过 MCP [接入外部 AI 客户端](mcp.md)。
 
@@ -10,8 +10,8 @@
 | --- | --- |
 | [安装](install.md) | Docker Compose 部署、接入第一台主机、从源码构建、离线安装 |
 | [Agent](agents.md) | 支持的平台，安装、更新、退役、卸载，文件和日志位置 |
-| [AI 助手](ai.md) | 接入模型、发送给模型服务的数据、执行模式、记忆 |
-| [AI Workspace](ai-workspace.md) | 可选 Sandbox 节点、Docker 或 Kubernetes、存储与隔离 |
+| [AI 助手](ai.md) | 模型与缓存、文件库、后台任务、审批与记忆 |
+| [AI Workspace](ai-workspace.md) | 可选 Sandbox 节点、Docker 或 Kubernetes、网络隔离与工作区管理 |
 | [外部 AI 客户端](mcp.md) | MCP 服务、OAuth 授权、权限范围与撤销 |
 | [主机与远程访问](hosts.md) | 监控、告警、公开监控页、终端、文件、远程桌面、Docker、网关、个人空间 |
 | [SSH 接入](ssh-gateway.md) | 交互菜单、公钥、临时证书、登录防护、远程命令、文件传输与端口转发 |

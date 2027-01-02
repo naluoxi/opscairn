@@ -168,7 +168,19 @@ bash ./install-sandbox.sh \
 
 用 `journalctl -u opscairn-sandbox` 和 `journalctl -u opscairn-opensandbox` 排查连接和启动问题。卷错误可检查 `systemctl status opscairn-sandbox-volume.socket`。遇到归属或存储不匹配，先核对记录再重试，切勿按名称前缀批量删除记录或清空卷。
 
-请在维护时间手动升级。保存新 Release 的 `install-sandbox.sh`，执行 `sudo bash install-sandbox.sh --upgrade`。安装器会校验新包、保留配置和身份、重建本地镜像并重启服务。工作区管理要求 Connector 使用协议 5。请同步升级协议 1 至 4 的旧节点、卷助手及配套的 Egress 镜像。协议不匹配时无法执行工作区任务。在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。外部 OpenSandbox 服务和镜像需单独维护。Panel 的 Compose 升级不会更新节点。
+## 升级 Sandbox 节点
+
+v0.5.0 要求 Connector 使用协议 5。更新 Panel 不会更新节点。rc.4 的节点已兼容，rc.1 至 rc.3 的节点需单独升级。完成[备份](#迁移和恢复)并升级 Panel 后，在原 Sandbox 节点执行以下命令。
+
+```sh
+curl --disable -fsSL --proto '=https' \
+  'https://github.com/naluoxi/opscairn/releases/download/v0.5.0/install-sandbox.sh' | \
+  sudo bash -s -- --upgrade
+```
+
+安装器会校验安装包、保留节点身份、配置和工作区卷，并重启服务。使用内置 Docker 后端时，安装器会在节点上重建镜像，请确认能获取基础镜像和 APT 依赖。使用[外部 OpenSandbox](#接入现有-opensandbox) 时，需自行更新配套的 Egress 镜像和配置。回到 **设置 → AI Workspace**，确认节点在线且协议为 5。
+
+在线节点会自动续签。管理员可在 [设置 → 证书管理](agents.md#ca-轮换) 查看 Connector 的 CA 轮换进度。
 
 ## 吊销 Sandbox
 

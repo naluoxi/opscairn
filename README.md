@@ -30,14 +30,14 @@ The built-in AI assistant works alongside you, using the same host and database 
 
 You can also connect [Codex, Claude Code, Antigravity, OpenCode or Cursor](docs/mcp.md) to OpsCairn to investigate alerts, inspect logs and query databases from your preferred AI client.
 
-## What’s new in v0.4.0
+## What’s new in v0.5.0
 
-- **Connect from your terminal.** Enable the [SSH server](docs/ssh-gateway.md), sign in with OpenSSH and search for a host. Choose its Agent or a saved SSH connection. Use the full login to run commands, transfer files and forward ports.
-- **Register resources with AI.** After setting up a database, administrators can ask the [built-in assistant](docs/ai.md#register-resources-as-an-administrator) or an [MCP client](docs/mcp.md#register-resources-as-an-administrator) to add the connection and install a driver. The built-in assistant asks you to approve each change.
-- **Organize your hosts and databases.** Drag rows in Assets to set your workspace order. The dashboard lists online hosts first and keeps your order within each status.
-- **Follow an operation from request to result.** Related events share one [audit entry](docs/operations.md#audit-log). Open its timeline to review requests, approvals and outcomes.
+- **Give each conversation a workspace.** Connect an optional [AI Workspace](docs/ai-workspace.md) node so the assistant can run scripts and process files in an isolated container. Release the container while keeping the files, or pin the workspace to exclude it from automatic cleanup.
+- **Reuse files across conversations.** Upload reference material to the encrypted [AI file library](docs/ai.md#ai-file-library) and attach it to another conversation. The library works without a Sandbox.
+- **Continue on another device.** From your computer, ask the [assistant](docs/ai.md) to run a long command in the background on a managed host. Open the same conversation on your phone with the same account to check progress, handle approvals and read the follow-up analysis.
+- **Inspect network peaks.** Select six hours or more in [host monitoring](docs/hosts.md) to switch between average and peak rates alongside cumulative traffic.
 
-Already running OpsCairn? Read the [upgrade guide](docs/operations.md#upgrade) first. This release rewrites the audit table and removes the MCP web tools. The SSH server starts disabled.
+Already running OpsCairn? Read the [upgrade guide](docs/operations.md#upgrade) first. Upgrading from v0.4.0 moves chat images into the file library. If you tried AI Workspace during the release candidates, check your Connector protocol version too.
 
 <a id="quick-start"></a>
 
@@ -51,14 +51,14 @@ You need an x86-64 or ARM64 Linux host with Docker Engine, Docker Compose v2 or 
 ```sh
 mkdir opscairn && cd opscairn
 curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.4.0/deploy/compose.yaml
+  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
 
 PANEL_IP=192.168.1.20
 (
   set -eC   # never overwrite an existing .env or config.yaml
   umask 077
   cat > .env <<EOF
-OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.4.0
+OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
 DATABASE_PASSWORD=$(openssl rand -hex 32)
 CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
@@ -119,7 +119,8 @@ More features include alerts, access control and auditing, and nine interface la
 | --- | --- |
 | [Installation](docs/install.md) | Docker Compose setup, the first host, building from source, offline installs |
 | [Agents](docs/agents.md) | Platforms, install, update, retire, uninstall, files and logs |
-| [AI assistant](docs/ai.md) | Models, what the provider receives, execution modes, memory |
+| [AI assistant](docs/ai.md) | Models and caching, file library, background tasks, approvals and memory |
+| [AI Workspace](docs/ai-workspace.md) | Optional Sandbox node, Docker or Kubernetes, network isolation and workspace management |
 | [External AI clients](docs/mcp.md) | MCP setup prompt, OAuth, permissions and the operations Skill |
 | [Hosts and remote access](docs/hosts.md) | Monitoring, alerts, status page, terminals, files, desktops, Docker, gateways |
 | [SSH access](docs/ssh-gateway.md) | OpenSSH menu, login protection, certificates, file transfers and port forwarding |

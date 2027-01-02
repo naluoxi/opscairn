@@ -73,6 +73,8 @@ function defaults(): AIModelInput {
     thinking_budget: 0,
     reasoning_capabilities: emptyCapabilities(),
     cache_mode: 'default',
+    use_prompt_cache_key: false,
+    prompt_cache_ttl: '',
     enabled: true,
   }
 }
@@ -104,6 +106,8 @@ function edit(model?: AIModel) {
 
 function protocolChanged() {
   if (form.protocol === 'anthropic') form.effort_format = 'named'
+  form.use_prompt_cache_key = false
+  form.prompt_cache_ttl = ''
   form.cache_mode = form.protocol === 'anthropic' ? 'anthropic-auto' : 'default'
   if (
     form.base_url === 'https://api.openai.com/v1' &&
@@ -140,6 +144,8 @@ async function save() {
       thinking_budget: form.thinking_budget,
       reasoning_capabilities: form.reasoning_capabilities,
       cache_mode: form.cache_mode,
+      use_prompt_cache_key: form.use_prompt_cache_key,
+      prompt_cache_ttl: form.prompt_cache_ttl,
       enabled: form.enabled,
     }
     if (replaceKey.value) data.api_key = key.value
@@ -203,13 +209,11 @@ onMounted(load)
           <el-table-column class-name="oc-mobile-full" prop="model" :label="tr('ai.aiModelsView.model')" min-width="180" show-overflow-tooltip />
           <el-table-column class-name="oc-mobile-full" :label="tr('ai.aiModelsView.huanCunCeLue')" min-width="140">
             <template #default="{ row }">
-              {{
-                row.cache_mode === 'anthropic-auto'
-                  ? tr('ai.aiModelsView.anthropicQianZhuiHuanCun')
-                  : row.cache_mode === 'responses-explicit'
-                    ? tr('ai.aiModelsView.explicitCacheBreakpoints')
-                    : tr('ai.aiModelsView.gongYingShangDefault')
-              }}
+              <div v-if="row.use_prompt_cache_key">{{ tr('ai.aiModelsView.promptCacheKey') }}</div>
+              <div v-if="row.prompt_cache_ttl">{{ tr('ai.aiModelsView.cacheTTL') }} · {{ row.prompt_cache_ttl }}</div>
+              <div v-if="row.cache_mode === 'anthropic-auto'">{{ tr('ai.aiModelsView.anthropicQianZhuiHuanCun') }}</div>
+              <div v-else-if="row.cache_mode === 'responses-explicit'">{{ tr('ai.aiModelsView.explicitCacheBreakpoints') }}</div>
+              <div v-else-if="!row.use_prompt_cache_key && !row.prompt_cache_ttl">{{ tr('ai.aiModelsView.gongYingShangDefault') }}</div>
             </template>
           </el-table-column>
           <el-table-column :label="tr('ai.aiModelsView.shiJue')" width="90">
@@ -347,6 +351,16 @@ onMounted(load)
                 { value: 'numeric', label: tr('ai.aiModelsView.shuZhi') },
               ]"
             />
+          </el-form-item>
+          <el-form-item v-if="form.protocol !== 'anthropic'" :label="tr('ai.aiModelsView.promptCacheKey')">
+            <el-switch v-model="form.use_prompt_cache_key" :aria-label="tr('ai.aiModelsView.promptCacheKey')" active-text="prompt_cache_key" />
+          </el-form-item>
+          <el-form-item v-if="form.protocol === 'responses'" :label="tr('ai.aiModelsView.cacheTTL')">
+            <ResourceSelect v-model="form.prompt_cache_ttl" :empty-values="[undefined, null]" :aria-label="tr('ai.aiModelsView.cacheTTL')">
+              <el-option value="" :label="tr('ai.aiModelsView.gongYingShangDefault')" />
+              <el-option value="30m" label="30m" />
+              <el-option value="12h" label="12h" />
+            </ResourceSelect>
           </el-form-item>
           <el-form-item v-if="form.protocol === 'responses'" :label="tr('ai.aiModelsView.qianZhuiHuanCun')">
             <el-switch
