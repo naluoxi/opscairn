@@ -16,30 +16,26 @@
 
 SSH 服务默认关闭，Compose 也未映射 `2222` 端口。如需通过 OpenSSH 连接，请按 [SSH 接入指南](ssh-gateway.md#启用服务)配置。
 
-## 1. 下载 Compose 文件
+## 1. 安装并启动 Panel
+
+将 `PANEL_IP` 改为 Panel 主机的局域网地址，在准备存放部署目录的位置执行整个命令块。命令会新建 `opscairn` 目录。如果目录已存在，或下载、密钥生成、配置写入或校验失败，安装会在启动容器前停止。
 
 ```sh
-mkdir opscairn && cd opscairn
-curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
-```
-
-该文件定义了两个服务：`postgres`（包含 pgvector 扩展的 PostgreSQL 17）和 `controlplane`（Panel）。两个端口仅发布在下一步设置的地址上。
-
-## 2. 生成 `.env` 和 `config.yaml`
-
-将 `PANEL_IP` 改为 Panel 主机的局域网地址，在同一目录中执行：
-
-```sh
-PANEL_IP=192.168.1.20
 (
-  set -eC   # 不覆盖已有的 .env 和 config.yaml
+  set -eC
   umask 077
+  PANEL_IP=192.168.1.20
+  mkdir opscairn
+  cd ./opscairn
+  curl -fsSL https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml > compose.yaml
+
+  db_password=$(openssl rand -hex 32)
+  master_key=$(openssl rand -base64 32)
   cat > .env <<EOF
 OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
-DATABASE_PASSWORD=$(openssl rand -hex 32)
-CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
+DATABASE_PASSWORD=$db_password
+CREDENTIALS_MASTER_KEY=$master_key
 EOF
   cat > config.yaml <<EOF
 agent:
@@ -54,8 +50,21 @@ database:
 personal_space:
   enabled: true  # 可选，省略此项时个人空间默认关闭
 EOF
+
+  docker compose config --quiet
+  docker compose up -d
+  curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
+  docker compose logs controlplane | grep -A1 admin
 )
 ```
+
+返回 `ok` 表示 Panel 已启动并能连接数据库。最后一条命令显示首次启动时生成的 `admin` 初始密码。在浏览器中打开 `http://<PANEL_IP>:8080`，以 `admin` 登录，然后在右上角的账号菜单中修改密码。
+
+命令结束后仍在原目录。后续执行 Compose 命令前，请先进入新建的 `opscairn` 目录。
+
+## 2. 检查部署文件
+
+`compose.yaml` 定义了 PostgreSQL 17（含 pgvector）和 Panel 两个服务。
 
 `.env` 由 Docker Compose 读取：
 
@@ -73,22 +82,7 @@ EOF
 
 `set -C` 使命令在文件已存在时终止，不会覆盖已有文件，因此重复执行不会替换已生成的密钥。其他配置项见[配置](configuration.md)。
 
-## 3. 启动 Panel
-
-```sh
-docker compose up -d
-curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
-```
-
-返回 `ok` 表示 Panel 已启动并能连接数据库。首次启动时，Panel 会创建数据库表和 `admin` 账号，并在日志中输出一次该账号的密码：
-
-```sh
-docker compose logs controlplane | grep -A1 admin
-```
-
-在浏览器中打开 `http://<PANEL_IP>:8080`，以 `admin` 登录，然后在右上角的账号菜单中修改密码。
-
-## 4. 接入第一台主机
+## 3. 接入第一台主机
 
 1. 打开**资产管理**，添加主机，进入该主机的 **Agent** 页。
 2. 选择操作系统并生成安装命令，在目标主机上执行（Linux 需要 root 权限或 `sudo`）。脚本校验安装包的 SHA-256，然后通过 9091 端口完成注册。主机从 [GitHub Releases](agents.md#安装) 下载脚本和安装包。
@@ -118,7 +112,7 @@ docker buildx build --load \
   -f deploy/Dockerfile -t opscairn:local .
 ```
 
-然后在 `.env` 中设置 `OPSCAIRN_IMAGE=opscairn:local`。`SOURCE_REVISION` 必须是完整的提交哈希。未指定 `--build-arg RELEASE_VERSION=vX.Y.Z` 时，构建结果为开发版本（`v0.0.1-dev-` 加提交号），通过开发版本安装的 Agent 不会收到原地更新。
+在仓库根目录执行第 1 步的命令块，将下载命令替换为 `cp ../deploy/compose.yaml ./compose.yaml`，并将块内的镜像设置改为 `OPSCAIRN_IMAGE=opscairn:local`。`SOURCE_REVISION` 必须是完整的提交哈希。未指定 `--build-arg RELEASE_VERSION=vX.Y.Z` 时，构建结果为开发版本（`v0.0.1-dev-` 加提交号），通过开发版本安装的 Agent 不会收到原地更新。
 
 ## 离线安装
 
@@ -130,4 +124,4 @@ docker pull --platform linux/amd64 pgvector/pgvector:0.8.7-pg17-bookworm
 docker save -o opscairn-images.tar ghcr.io/naluoxi/opscairn:v0.5.0 pgvector/pgvector:0.8.7-pg17-bookworm
 ```
 
-将 `opscairn-images.tar` 和 `compose.yaml` 复制到 Panel 主机，执行 `docker image load -i opscairn-images.tar`，然后按第 2、3 步操作，启动时使用 `docker compose up -d --pull never`。
+将 `opscairn-images.tar` 和 `compose.yaml` 放在 Panel 主机的同一目录中，执行 `docker image load -i opscairn-images.tar`。在该目录执行第 1 步的命令块，将下载 `compose.yaml` 的那一行替换为 `cp ../compose.yaml ./compose.yaml`，并将启动命令改为 `docker compose up -d --pull never`。

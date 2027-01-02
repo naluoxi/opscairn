@@ -49,19 +49,21 @@ Already running OpsCairn? Read the [upgrade guide](docs/operations.md#upgrade) f
 You need an x86-64 or ARM64 Linux host with Docker Engine, Docker Compose v2 or later, curl and OpenSSL. Run the following on that host, with `PANEL_IP` set to its LAN address:
 
 ```sh
-mkdir opscairn && cd opscairn
-curl -fsSL -o compose.yaml \
-  https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml
-
-PANEL_IP=192.168.1.20
 (
-  set -eC   # never overwrite an existing .env or config.yaml
+  set -eC
   umask 077
+  PANEL_IP=192.168.1.20
+  mkdir opscairn
+  cd ./opscairn
+  curl -fsSL https://raw.githubusercontent.com/naluoxi/opscairn/v0.5.0/deploy/compose.yaml > compose.yaml
+
+  db_password=$(openssl rand -hex 32)
+  master_key=$(openssl rand -base64 32)
   cat > .env <<EOF
 OPSCAIRN_IMAGE=ghcr.io/naluoxi/opscairn:v0.5.0
 OPSCAIRN_LAN_IP=$PANEL_IP
-DATABASE_PASSWORD=$(openssl rand -hex 32)
-CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32)
+DATABASE_PASSWORD=$db_password
+CREDENTIALS_MASTER_KEY=$master_key
 EOF
   cat > config.yaml <<EOF
 agent:
@@ -76,11 +78,12 @@ database:
 personal_space:
   enabled: true  # Optional. Omit this section to leave personal space off.
 EOF
-)
 
-docker compose up -d
-curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
-docker compose logs controlplane | grep -A1 admin
+  docker compose config --quiet
+  docker compose up -d
+  curl -fsS -w '\n' --retry 30 --retry-delay 2 --retry-all-errors "http://$PANEL_IP:8080/api/healthz"
+  docker compose logs controlplane | grep -A1 admin
+)
 ```
 
 The last command prints the initial password for `admin`. Open `http://<PANEL_IP>:8080` and sign in. Then:
@@ -89,7 +92,7 @@ The last command prints the initial password for `admin`. Open `http://<PANEL_IP
 2. Add a model under **Settings → AI model**.
 3. Ask the **AI assistant** when the host last reported, and expand the tool call to see what it checked.
 
-Back up `.env` to a location outside the Panel host. Without the original `CREDENTIALS_MASTER_KEY`, the Panel cannot decrypt the credentials it stores. The [installation guide](docs/install.md) explains each step and covers building from source and offline installation.
+Back up `opscairn/.env` to a location outside the Panel host. Without the original `CREDENTIALS_MASTER_KEY`, the Panel cannot decrypt the credentials it stores. The [installation guide](docs/install.md) explains each step and covers building from source and offline installation.
 
 The Panel runs as a single container, serves the console and API, and stores its data in PostgreSQL. Agents connect out to the Panel over mutual TLS; hosts without an Agent can also be managed over SSH. The [Agent guide](docs/agents.md) covers seven platform combinations across Linux, macOS and Windows.
 
