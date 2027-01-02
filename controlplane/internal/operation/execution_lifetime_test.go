@@ -52,11 +52,11 @@ func TestIdleReviewDiscardsStaleRevocation(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	current, err := s.lockSession(f.actor, f.token, item.conversation, id)
+	current, err := s.lockSession(t.Context(), f.actor, f.token, item.conversation, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.lockSession(f.actor, f.token, item.conversation, id); ExecutionErrorCode(err) != "execution_busy" {
+	if _, err := s.lockSession(t.Context(), f.actor, f.token, item.conversation, id); ExecutionErrorCode(err) != "execution_busy" {
 		t.Fatalf("concurrent session operation: %v", err)
 	}
 	current.binding.Revision++
@@ -69,5 +69,20 @@ func TestIdleReviewDiscardsStaleRevocation(t *testing.T) {
 	s.reviewIdleSession(id, time.Now())
 	if s.sessions[id] != nil {
 		t.Fatal("fresh revocation did not retire the idle session")
+	}
+}
+
+func TestExecutionIdleExpiryIsConversationScoped(t *testing.T) {
+	f := newExecutionProgressFixture(t)
+	item := f.job.item
+	item.job = nil
+	id := item.binding.ID
+	s := &ExecutionService{ctx: t.Context(), db: f.db, audit: f.audit, vault: f.vault, access: f.service.access, hub: f.service.hub, sessions: map[idgen.ID]*managedExecution{id: item}}
+	s.reviewIdleSession(id, item.touched.Add(executionIdleLease))
+	if _, err := s.lockSession(t.Context(), f.actor, f.token, item.conversation, id); ExecutionErrorCode(err) != "execution_session_expired" {
+		t.Fatalf("expiry: %v", err)
+	}
+	if _, err := s.lockSession(t.Context(), f.actor, f.token, item.conversation+1, id); err == nil || ExecutionErrorCode(err) == "execution_session_expired" {
+		t.Fatalf("expiry leaked: %v", err)
 	}
 }

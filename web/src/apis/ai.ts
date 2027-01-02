@@ -261,7 +261,8 @@ export interface AIExecutionProgress {
 }
 
 export interface AIExecutionEvent {
-  type: 'ready' | 'execution' | 'removed' | 'error'
+  type: 'ready' | 'conversation' | 'execution' | 'removed' | 'error'
+  head?: { turn_id?: string; status?: string; mode_version: string }
   execution_id?: string
   execution?: AIExecutionProgress
   error?: string
@@ -620,7 +621,11 @@ async function readAIStream<T>(response: Response, receive: (event: T) => void |
   let pending = ''
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reader.read().catch((cause: unknown) => {
+        if (cause instanceof TypeError || (cause instanceof DOMException && cause.name === 'AbortError'))
+          throw new ChatDisplayError('ai.ai.connectionYiZhongDuanQingChaDongZhongShi')
+        throw cause
+      })
       pending += decoder.decode(value, { stream: !done })
       let boundary: number
       while ((boundary = pending.indexOf('\n\n')) >= 0) {

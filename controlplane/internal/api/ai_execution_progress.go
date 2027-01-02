@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naluoxi/opscairn/controlplane/internal/aichat"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
 	"github.com/naluoxi/opscairn/controlplane/internal/operation"
 )
@@ -19,6 +20,7 @@ const maxExecutionProgressItems = 64
 var errExecutionProgressLimit = errors.New("执行状态数量过多")
 
 type executionProgressEvent struct {
+	Head        *aichat.ConversationHead         `json:"head,omitempty"`
 	ExecutionID idgen.ID                         `json:"execution_id,omitempty"`
 	Type        string                           `json:"type"`
 	Execution   *operation.ExecutionProgressView `json:"execution,omitempty"`
@@ -43,6 +45,7 @@ func (s *Server) handleAIExecutionProgress(c *gin.Context) {
 	}
 	token, _ := c.Cookie(sessionCookie)
 	actor := actorFrom(c)
+	var head aichat.ConversationHead
 	load := func() ([]operation.ExecutionProgressView, error) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		defer cancel()
@@ -56,10 +59,8 @@ func (s *Server) handleAIExecutionProgress(c *gin.Context) {
 		if len(items) > maxExecutionProgressItems {
 			return nil, errExecutionProgressLimit
 		}
-		if err := s.ai.CheckConversation(ctx, actor, id); err != nil {
-			return nil, err
-		}
-		return items, nil
+		head, err = s.ai.ConversationHead(ctx, actor, id)
+		return items, err
 	}
 	items, err := load()
 	if err != nil {
@@ -83,7 +84,10 @@ func (s *Server) handleAIExecutionProgress(c *gin.Context) {
 		}
 		return controller.Flush() == nil
 	}
-	if !write(executionProgressEvent{Type: "ready"}) {
+	unregister := s.ai.Execution().ObserveConversation(actor, id, token)
+	defer unregister()
+	sent := head
+	if !write(executionProgressEvent{Type: "ready", Head: &head}) {
 		return
 	}
 	previous := make(map[idgen.ID][32]byte)
@@ -129,6 +133,12 @@ func (s *Server) handleAIExecutionProgress(c *gin.Context) {
 					write(executionProgressEvent{Type: "error", Error: message, Code: code, Status: status})
 				}
 				return
+			}
+			if head != sent {
+				if !write(executionProgressEvent{Type: "conversation", Head: &head}) {
+					return
+				}
+				sent = head
 			}
 			if !changed(items) {
 				return

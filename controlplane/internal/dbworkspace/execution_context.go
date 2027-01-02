@@ -37,8 +37,15 @@ func (s *Service) GetExecutionSessionContext(ctx context.Context, actor *auth.Us
 	s.mu.Lock()
 	item := s.executionSessions[id]
 	s.mu.Unlock()
-	if item == nil || item.connection.direct != nil || item.actor.ID != actor.ID || item.login != secrets.Hash(token) {
+	if item == nil || item.connection.conversation != 0 || item.connection.direct != nil || item.actor.ID != actor.ID || item.login != secrets.Hash(token) {
 		return unknown, authz.ErrNotFound
+	}
+	return item.observeContext(ctx, actor)
+}
+
+func (item *ExecutionSession) ConversationContext(ctx context.Context, actor *auth.User, token string, conversation idgen.ID) (ExecutionSessionContext, error) {
+	if conversation == 0 || item.connection.conversation != conversation || !item.valid(ctx, actor, token) {
+		return unknownExecutionSessionContext(), authz.ErrDenied
 	}
 	return item.observeContext(ctx, actor)
 }

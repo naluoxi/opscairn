@@ -102,7 +102,7 @@ JOIN ai_tool_calls tc ON tc.id=o.tool_id WHERE tc.turn_id=$1 AND o.action='perso
 	} else {
 		var revision idgen.Long
 		if err := tx.QueryRowContext(ctx, `SELECT revision FROM execution_sessions
-WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND conversation_id=$4 FOR UPDATE`, sealed.Binding.ID, actor.ID, secrets.Hash(token), conversation).Scan(&revision); err != nil || revision != sealed.Binding.Revision {
+WHERE id=$1 AND user_id=$2 AND conversation_id=$3 FOR UPDATE`, sealed.Binding.ID, actor.ID, conversation).Scan(&revision); err != nil || revision != sealed.Binding.Revision {
 			return view, ErrExecution
 		}
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/authz"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 	"github.com/naluoxi/opscairn/proto/execution"
 )
 
@@ -110,7 +109,13 @@ func (s *ExecutionService) deliverCompletion(handler func(*auth.User, string, id
 		suppressed := job.suppressCompletion
 		job.mu.Unlock()
 		if !suppressed {
-			handler(&job.actor, job.token, job.conversation, view)
+			token := job.token
+			if !job.request.PrivateOutput {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				token = s.jobLogin(ctx, panelOwner(&job.actor, token, job.conversation))
+				cancel()
+			}
+			handler(&job.actor, token, job.conversation, view)
 		}
 	}()
 }
@@ -195,6 +200,9 @@ func (s *ExecutionService) runShellExecution(job *shellExecutionJob) {
 			s.finishShellExecution(job, execution.Result{Sequence: job.binding.Sequence, OutcomeKnown: true, ExitCode: -1}, false, err)
 			return
 		}
+	}
+	if job.request.PrivateOutput {
+		owner.conversation = 0
 	}
 	go s.watchOwner(job.ctx, job.cancel, owner, job.binding)
 	var result execution.Result
@@ -497,7 +505,7 @@ func (s *ExecutionService) backgroundExecutions(ctx context.Context, owner execu
 	s.mu.Lock()
 	jobs := make([]*shellExecutionJob, 0, len(s.jobs))
 	for _, job := range s.jobs {
-		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation && (owner.direct == nil || owner.owns(job.item)) {
+		if job.actor.ID == actor.ID && job.conversation == conversation && (owner.direct == nil || owner.owns(job.item)) {
 			jobs = append(jobs, job)
 		}
 	}
@@ -542,7 +550,7 @@ func (s *ExecutionService) CancelBackgroundShell(ctx context.Context, actor *aut
 	s.mu.Lock()
 	job := s.jobs[id]
 	s.mu.Unlock()
-	if job == nil || job.actor.ID != actor.ID || job.token != token || job.conversation != conversation {
+	if job == nil || job.actor.ID != actor.ID || job.conversation != conversation {
 		return authz.ErrNotFound
 	}
 	job.mu.Lock()
@@ -567,13 +575,13 @@ func (s *ExecutionService) CancelConversationExecutions(ctx context.Context, act
 	s.mu.Lock()
 	var jobs []*shellExecutionJob
 	for _, job := range s.jobs {
-		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation {
+		if job.actor.ID == actor.ID && job.conversation == conversation {
 			jobs = append(jobs, job)
 		}
 	}
 	pending := s.pendingCompletions[:0]
 	for _, job := range s.pendingCompletions {
-		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation {
+		if job.actor.ID == actor.ID && job.conversation == conversation {
 			job.mu.Lock()
 			job.suppressCompletion = true
 			job.mu.Unlock()
@@ -595,7 +603,7 @@ func (s *ExecutionService) CancelConversationExecutions(ctx context.Context, act
 	return errors.Join(stopErr, s.cancelConversationManagement(ctx, actor, token, conversation))
 }
 
-// CheckBackgroundExecution authorizes the original login and the exact Shell
+// CheckBackgroundExecution authorizes the current login and the exact Shell
 // operation that supplied a completion notification, independent of chat history.
 func (s *ExecutionService) CheckBackgroundExecution(ctx context.Context, actor *auth.User, token string, conversation, executionID idgen.ID) error {
 	if _, _, err := s.mode(ctx, actor, token, conversation); err != nil {
@@ -603,8 +611,8 @@ func (s *ExecutionService) CheckBackgroundExecution(ctx context.Context, actor *
 	}
 	var encrypted []byte
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell') AND decision='allowed'`,
-		executionID, conversation, actor.ID, secrets.Hash(token)).Scan(&encrypted)
+WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND action IN ('execute_shell','workspace_execute_shell') AND decision='allowed'`,
+		executionID, conversation, actor.ID).Scan(&encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authz.ErrNotFound
 	}
@@ -653,7 +661,7 @@ func (s *ExecutionService) executionOutputFor(ctx context.Context, owner executi
 		}
 	}()
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&encrypted, &result, &status, &stopSource)
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND (conversation_id IS NOT NULL OR session_hash=$4) AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&encrypted, &result, &status, &stopSource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ExecutionOutcome{}, authz.ErrNotFound
 	}
@@ -689,6 +697,8 @@ WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND sessi
 			}
 			requested = err == nil
 			view = job.snapshot()
+		} else if request.Wait != nil && !*request.Wait {
+			view = job.snapshot()
 		} else {
 			wait := shellForegroundWait
 			if owner.direct != nil {
@@ -712,7 +722,7 @@ WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND sessi
 		// Completion may have committed and removed the job after the first
 		// ledger read. Return that final fact instead of a stale running result.
 		if err := s.db.QueryRowContext(ctx, `SELECT encrypted_result,status,stop_requested_by FROM execution_operations
-WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND session_hash=$4 AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&result, &status, &stopSource); err != nil {
+WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND (conversation_id IS NOT NULL OR session_hash=$4) AND action IN ('execute_shell','workspace_execute_shell')`, request.ExecutionID, owner.conversationID(), actor.ID, owner.login()).Scan(&result, &status, &stopSource); err != nil {
 			return ExecutionOutcome{}, err
 		}
 	}

@@ -14,6 +14,7 @@ import {
   sendAIMessage,
   observeAITurn,
   type AIEvent,
+  type AIExecutionEvent,
   type AICacheStats,
   type AIContextReport,
   AIStreamError,
@@ -201,11 +202,29 @@ function observeExecution() {
   const observer = new AbortController()
   executionObserver = observer
   const request = selection
+  let syncTimer: ReturnType<typeof setTimeout> | undefined
+  const syncHead = (head: NonNullable<AIExecutionEvent['head']>) => {
+    clearTimeout(syncTimer)
+    if (disposed || observer.signal.aborted || request !== selection) return
+    const tail = latestTurn.value
+    if (head.turn_id === tail?.id && head.status === tail?.status) return
+    // The active stream owns its turn. A peer may already have started the next one.
+    if (turnObserver || sending.value || stopping.value || loading.value) {
+      syncTimer = setTimeout(() => syncHead(head), 500)
+      return
+    }
+    void reloadTurns()
+  }
+  observer.signal.addEventListener('abort', () => clearTimeout(syncTimer), { once: true })
   let receivedReady = false
   void aiApi.executionEvents(id, observer.signal, (event) => {
     if (disposed || observer.signal.aborted || request !== selection) return
     executionError.value = ''
     executionReconnecting.value = false
+    if (event.head) {
+      if (event.head.mode_version !== modeVersion.value && !modeChanging.value) void refreshExecution()
+      syncHead(event.head)
+    }
     if (event.type === 'ready' && !receivedReady) {
       receivedReady = true
       executionProgress.value = {}
@@ -626,6 +645,15 @@ const inputUncertain = ref(false)
 const canFoldDecisionInput = computed(() => !!currentDecision.value && !inputUncertain.value && !hasMessageDraft.value)
 const decisionInputFolded = computed(() => canFoldDecisionInput.value && !expandComposer.value)
 const inputError = ref('')
+let inputReadFailed = false
+let snapshotReadFailed = false
+
+function retryableRead(cause: unknown) {
+  if (!isAxiosError(cause)) return false
+  const status = cause.response?.status
+  return !status || status >= 500 || status === 408 || status === 429
+}
+
 const cancellingInput = ref('')
 let inputModeChosen = false
 let pendingInputAttempt: { conversationID: string; data: AIRunningInput; attachments: readonly WorkspaceAttachment[] } | undefined
@@ -764,6 +792,8 @@ function chooseSetting(value: ReasoningSetting) {
 }
 
 function resetInputObservation() {
+  inputReadFailed = false
+  snapshotReadFailed = false
   clearTimeout(inputPoll)
   inputRequest++
   inputController.abort()
@@ -802,12 +832,21 @@ async function refreshInputs() {
   try {
     const messages = await aiApi.inputs(id, inputController.signal)
     if (disposed || selected !== selection || request !== inputRequest) return
+    inputReadFailed = false
+    if (inputError.value === tr('ai.aiChatView.yunXingZhongXiaoXiStatusSessionHeShi')) inputError.value = ''
     for (const message of messages) mergeUserMessage(message)
     if (missingQueuedTurn.value && !sending.value && !poll) schedulePoll()
     scheduleInputs()
   } catch (cause) {
     if (disposed || selected !== selection || request !== inputRequest || isCancel(cause)) return
-    if (!clearUnreadableConversation(cause, id, 'conversation')) inputError.value = tr('ai.aiChatView.yunXingZhongXiaoXiStatusSessionHeShi')
+    if (clearUnreadableConversation(cause, id, 'conversation')) return
+    const retry = retryableRead(cause)
+    if ((!retry || inputReadFailed) && !inputError.value)
+      inputError.value = tr('ai.aiChatView.yunXingZhongXiaoXiStatusSessionHeShi')
+    if (retry) {
+      inputReadFailed = true
+      inputPoll = setTimeout(refreshInputs, 1500)
+    }
   }
 }
 
@@ -1300,6 +1339,7 @@ function retainTurnContext(snapshot: AITurn, previous?: AITurn) {
 }
 
 function replaceTurns(snapshot: AITurn[]) {
+  snapshotReadFailed = false
   const oldTail = latestTurn.value
   const previous = new Map(turns.value.map(turn => [turn.id, turn]))
   for (const turn of snapshot) retainTurnContext(turn, previous.get(turn.id))
@@ -1471,10 +1511,10 @@ function schedulePoll(retrySnapshot = false) {
     return
   }
   if (retrySnapshot || active.value || backgroundPending.value || missingQueuedTurn.value)
-    poll = setTimeout(() => reloadTurns(retrySnapshot), 2000)
+    poll = setTimeout(() => reloadTurns(), 2000)
 }
 
-async function reloadTurns(retryOnFailure = false) {
+async function reloadTurns() {
   const id = current.value?.id
   if (!id || disposed || sending.value || stopping.value || conversationFailed.value || turnObserver) return
   clearTimeout(poll)
@@ -1487,14 +1527,24 @@ async function reloadTurns(retryOnFailure = false) {
   try {
     const result = await aiApi.turns(id)
     if (!isCurrent()) return
+    const changedTurn = latestTurn.value?.id !== result[result.length - 1]?.id
     replaceTurns(result)
+    if (changedTurn) {
+      void refreshExecution()
+      void refreshConversations().catch(() => {})
+    }
     void refreshInputs()
     void scrollToEnd(false)
     schedulePoll()
   } catch (cause) {
     if (!isCurrent() || clearUnreadableConversation(cause, id, 'conversation')) return
-    if (retryOnFailure || compacting.value || runningTurn.value?.sequence !== undefined) schedulePoll(true)
-    error.value = tr('ai.aiChatView.cannotRefreshYunXingStatusQingAgainOpenSession')
+    const retry = retryableRead(cause)
+    if ((!retry || snapshotReadFailed) && !error.value)
+      error.value = tr('ai.aiChatView.cannotRefreshYunXingStatusQingAgainOpenSession')
+    if (retry) {
+      snapshotReadFailed = true
+      schedulePoll(true)
+    }
   }
 }
 
@@ -1577,7 +1627,7 @@ async function compactConversation() {
       : tr('ai.command.compactionUnconfirmed')
   } finally {
     if (isCurrent()) {
-      await reloadTurns(true)
+      await reloadTurns()
       if (isCurrent()) {
         submittingCompaction.value = false
         if (nothingToCompact) {
@@ -1687,6 +1737,7 @@ async function send() {
   const controller = new AbortController()
   stream = controller
   let started = false
+  let retrySnapshot = false
   let running: AITurn | undefined
   try {
     if (attachments.some(item => !item.id)) {
@@ -1797,7 +1848,11 @@ async function send() {
     const response = isAxiosError(cause) ? cause.response : undefined
     const code = cause instanceof AIStreamError ? cause.reasonCode ?? cause.code : response?.data?.code
     const status = cause instanceof AIStreamError ? cause.status : response?.status
-    errorNotice.value = { key: cause instanceof ChatDisplayError ? cause.key : chatErrorKey(code, status), status }
+    // After start the server owns this turn. Recover it with GET, never resend the message.
+    const interrupted = started && cause instanceof ChatDisplayError &&
+      cause.key === 'ai.ai.connectionYiZhongDuanQingChaDongZhongShi'
+    if (!interrupted)
+      errorNotice.value = { key: cause instanceof ChatDisplayError ? cause.key : chatErrorKey(code, status), status }
     if (cause instanceof AIStreamError && current.value)
       clearUnreadableConversation(cause, current.value.id, 'action')
     if (!started && !conversationFailed.value) {
@@ -1811,14 +1866,19 @@ async function send() {
         const result = await aiApi.turns(id)
         if (current.value?.id === id && !conversationFailed.value) replaceTurns(result)
       } catch (cause) {
-        clearUnreadableConversation(cause, id, 'conversation')
+        if (!clearUnreadableConversation(cause, id, 'conversation') && interrupted &&
+          selected === selection && current.value?.id === id && !disposed) {
+          retrySnapshot = retryableRead(cause)
+          snapshotReadFailed = retrySnapshot
+          if (!retrySnapshot) error.value = tr('ai.aiChatView.cannotRefreshYunXingStatusQingAgainOpenSession')
+        }
       }
     }
   } finally {
     sending.value = false
     stream = undefined
     if (!disposed) {
-      if (!stopping.value) schedulePoll(controller.signal.reason === stopObservation)
+      if (!stopping.value) schedulePoll(retrySnapshot || controller.signal.reason === stopObservation)
       void refreshInputs()
       void refreshExecution()
       try {

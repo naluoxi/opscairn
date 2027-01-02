@@ -95,7 +95,9 @@ Retention defaults to 0 days, meaning no expiration. Enabling expiration starts 
 
 On phones, use the menu button at the top left for the main navigation. Tap **Chats** beside it to switch conversations. You can also swipe right in the chat to open the conversation list and swipe right again in the list to open the main navigation.
 
-- **Long commands.** The assistant waits up to five minutes for a command. After that the command keeps running in the background, for up to 24 hours by default, and the assistant can check its output or cancel it.
+- **Across devices.** Open the same conversation on your phone and computer with the same account. Messages, replies, approvals and background tasks sync automatically. Drafts stay local. Either device can approve, inspect output or stop a task. Each action checks the current login and resource permissions.
+- **Long commands.** The assistant can start builds and monitoring jobs in the background immediately. By default, foreground commands move to the background after five minutes and have a 24-hour execution limit. The assistant can check available output without waiting and resume analysis when the job finishes.
+- **Switching devices.** The same conversation retains its Agent Shell and database connection. After ten idle minutes the Shell expires. Verify the directory and environment on a new connection. Shell variables are lost. Check uncertain outcomes before repeating any operation.
 - **Messages during a turn.** While the assistant works, **Guide** delivers your message after the current tool call and **Queue** sends it when the turn ends.
 - **File edits.** The assistant can read and edit files through Linux Agents, which run as root. Each edited file appears in the turn with a diff and an **Undo** button.
 - **Long conversations.** In **Settings → AI Models**, set a maximum context size and an automatic compaction threshold (1–99%, default 90%). For example, 65% of 128,000 tokens triggers compaction at 83,200 tokens. With a maximum of zero, only manual compaction is available. Type `/compact` to compact a conversation yourself.

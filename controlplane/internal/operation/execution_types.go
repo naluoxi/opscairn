@@ -43,6 +43,8 @@ type ExecutionRequest struct {
 	ConnectionID   idgen.ID                     `json:"connection_id,omitempty"`
 	DatabaseID     idgen.ID                     `json:"database_id,omitempty"`
 	CWD            string                       `json:"cwd,omitempty"`
+	Background     bool                         `json:"background,omitempty"`
+	Wait           *bool                        `json:"wait,omitempty"`
 	Command        string                       `json:"command,omitempty"`
 	SQL            string                       `json:"sql,omitempty"`
 	Description    string                       `json:"description,omitempty"`
@@ -122,6 +124,7 @@ type ExecutionSessionView struct {
 }
 
 type executionBinding struct {
+	IdleExpired bool `json:"idle_expired,omitempty"`
 	ExecutionSessionView
 	AgentID              string                    `json:"agent_id,omitempty"`
 	Instance             string                    `json:"instance,omitempty"`
@@ -185,6 +188,7 @@ type ExecutionService struct {
 	jobs               map[idgen.ID]*shellExecutionJob
 	completionHandler  func(*auth.User, string, idgen.ID, BackgroundExecutionView)
 	pendingCompletions []*shellExecutionJob
+	observers          map[*conversationObserver]struct{}
 	shellMaxDuration   time.Duration
 	ctx                context.Context
 	cancel             context.CancelFunc

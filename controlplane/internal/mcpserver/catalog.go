@@ -113,7 +113,7 @@ func catalog() ([]tool, error) {
 		}
 		// Approval prompts belong to the client. Private channels are specific
 		// to the built-in assistant and have no MCP representation.
-		for _, key := range []string{"description", "reason", "private_output", "private_input_ref", "input_purpose", "credential_ref"} {
+		for _, key := range []string{"background", "wait", "description", "reason", "private_output", "private_input_ref", "input_purpose", "credential_ref"} {
 			if key == "description" && def.Name == aitools.AssetCreateTool {
 				continue // This describes the host, not an approval prompt.
 			}

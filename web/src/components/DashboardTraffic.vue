@@ -43,6 +43,7 @@ const status = computed(() => props.failed
       :start="start"
       :end="end"
       :wide-plot-height="210"
+      fixed-height
       match-tooltip-markers
       show-time-ticks
     >
@@ -118,11 +119,28 @@ const status = computed(() => props.failed
 }
 
 .dashboard-network :deep(.metric-chart) {
+  /* Let a wrapping legend use plot space without moving the panels below. */
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(180px, 1fr);
   padding: 16px var(--section-inset) 10px;
+}
+
+.dashboard-network :deep(.chart-plot > svg) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .dashboard-network :deep(.chart-header) {
   margin-bottom: 0;
+}
+
+.dashboard-network :deep(.chart-title) {
+  /* Match the loading title even when the taller mean/peak control appears. */
+  align-self: flex-start;
 }
 
 .traffic-empty {

@@ -73,7 +73,7 @@ func (s *ExecutionService) reviewIdleSession(id idgen.ID, now time.Time) {
 		if item.direct != nil {
 			valid = s.checkOwner(check, executionOwner{actor: item.direct.Actor, direct: item.direct}, binding) == nil
 		} else {
-			valid = s.validIdleSession(check, item.owner, item.login, binding)
+			valid = s.validIdleSession(check, item.owner, item.conversation, binding)
 		}
 		cancel()
 		if valid {
@@ -95,13 +95,18 @@ func (s *ExecutionService) reviewIdleSession(id idgen.ID, now time.Time) {
 	}
 	s.mu.Unlock()
 	defer item.op.Unlock()
+	if now.Sub(touched) >= executionIdleLease {
+		item.binding.IdleExpired = true
+		s.retire(item, "idle_expired")
+		return
+	}
 	s.retire(item, "expired_or_revoked")
 }
 
-func (s *ExecutionService) validIdleSession(ctx context.Context, owner idgen.ID, login string, binding executionBinding) bool {
+func (s *ExecutionService) validIdleSession(ctx context.Context, owner, conversation idgen.ID, binding executionBinding) bool {
 	var valid bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
-WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.enabled)`, login, owner).Scan(&valid); err != nil || !valid {
+JOIN ai_conversations c ON c.user_id=u.id WHERE c.id=$1 AND NOT c.archived AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.enabled)`, conversation, owner).Scan(&valid); err != nil || !valid {
 		return false
 	}
 	actor := &auth.User{ID: owner}

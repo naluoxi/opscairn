@@ -11,7 +11,6 @@ import (
 
 	"github.com/naluoxi/opscairn/controlplane/internal/auth"
 	"github.com/naluoxi/opscairn/controlplane/internal/idgen"
-	"github.com/naluoxi/opscairn/controlplane/internal/secrets"
 )
 
 type ExecutionProgressView struct {
@@ -51,25 +50,19 @@ func (s *ExecutionService) ExecutionProgress(ctx context.Context, actor *auth.Us
 	s.mu.Lock()
 	jobs := make([]*shellExecutionJob, 0, len(s.jobs))
 	for _, job := range s.jobs {
-		if job.actor.ID == actor.ID && job.token == token && job.conversation == conversation {
+		if job.actor.ID == actor.ID && job.conversation == conversation {
 			jobs = append(jobs, job)
 		}
 	}
 	s.mu.Unlock()
 	views := make(map[idgen.ID]ExecutionProgressView, len(jobs))
-	targets := make(map[idgen.ID]ResourceRef, len(jobs))
-	backgroundBindings := make(map[idgen.ID]executionBinding)
+	targets := make(map[idgen.ID]executionBinding, len(jobs))
 	for _, job := range jobs {
-		if allowed, err := s.canAccessResource(ctx, actor, job.binding.Resource); err != nil {
-			return nil, err
-		} else if !allowed {
-			continue
-		}
 		job.mu.Lock()
 		view := job.snapshotLocked()
 		background := job.active && job.background
 		job.mu.Unlock()
-		targets[view.ExecutionID] = job.binding.Resource
+		targets[view.ExecutionID] = job.binding
 		progress := ExecutionProgressView{
 			ExecutionID: view.ExecutionID, ToolID: job.toolID, SessionID: view.SessionID,
 			Status: view.Status, Description: view.Description, Reason: view.Reason, Result: view.Result,
@@ -81,13 +74,12 @@ func (s *ExecutionService) ExecutionProgress(ctx context.Context, actor *auth.Us
 				DeadlineReached: errors.Is(job.ctx.Err(), context.DeadlineExceeded),
 			}
 			progress.BackgroundTask = &task
-			backgroundBindings[view.ExecutionID] = job.binding
 		}
 		views[view.ExecutionID] = progress
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id,COALESCE(tool_id,0),COALESCE(execution_session_id,0),encrypted_request,encrypted_result,status
-FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND session_hash=$3 AND action IN ('execute_shell','workspace_execute_shell')
-AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancelled') ORDER BY id DESC LIMIT 20`, conversation, actor.ID, secrets.Hash(token))
+FROM execution_operations WHERE conversation_id=$1 AND user_id=$2 AND action IN ('execute_shell','workspace_execute_shell')
+AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancelled') ORDER BY id DESC LIMIT 20`, conversation, actor.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -108,12 +100,8 @@ AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancel
 		if err != nil {
 			return nil, err
 		}
-		if allowed, err := s.canAccessResource(ctx, actor, sealed.Binding.Resource); err != nil {
-			return nil, err
-		} else if !allowed {
-			continue
-		}
-		targets[view.ExecutionID] = sealed.Binding.Resource
+
+		targets[view.ExecutionID] = sealed.Binding
 		view.Description, view.Reason = sealed.Request.Description, sealed.Request.Reason
 		if len(result) > 0 {
 			plain, err = s.vault.Open("execution-result:"+fmt.Sprint(view.ExecutionID), result)
@@ -133,28 +121,13 @@ AND started_at IS NOT NULL AND status IN ('completed','failed','unknown','cancel
 	if _, _, err := s.mode(ctx, actor, token, conversation); err != nil {
 		return nil, err
 	}
-	allowedTargets := make(map[ResourceRef]bool)
 	result := make([]ExecutionProgressView, 0, len(views))
 	for id, view := range views {
-		target := targets[id]
-		allowed, checked := allowedTargets[target]
-		if !checked {
-			allowed, err = s.canAccessResource(ctx, actor, target)
-			if err != nil {
-				return nil, err
-			}
-			allowedTargets[target] = allowed
+		allowed, err := s.canAccessBinding(ctx, actor, targets[id])
+		if err != nil {
+			return nil, err
 		}
 		if allowed {
-			if view.BackgroundTask != nil {
-				canObserve, err := s.canAccessBinding(ctx, actor, backgroundBindings[id])
-				if err != nil {
-					return nil, err
-				}
-				if !canObserve {
-					view.BackgroundTask = nil
-				}
-			}
 			result = append(result, view)
 		}
 	}

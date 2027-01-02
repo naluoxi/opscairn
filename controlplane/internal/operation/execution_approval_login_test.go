@@ -13,7 +13,7 @@ import (
 
 // This exercises the login binding with real PostgreSQL and authentication.
 // The prepared ledger belongs to the fixture; no remote command is dispatched.
-func TestExecutionApprovalRemainsBoundToOriginalLogin(t *testing.T) {
+func TestExecutionApprovalSharedButDispatchBoundToOriginalRequest(t *testing.T) {
 	f := newExecutionProgressFixture(t)
 	ctx := context.Background()
 	_, otherToken, err := f.audit.Authenticate(ctx, f.actor.Username, f.password)
@@ -29,8 +29,7 @@ session_revision=3,started_at=NULL,finished_at=NULL
 WHERE id=41`); err != nil {
 		t.Fatal(err)
 	}
-	// This receipt has no durable terminal time, so it must not become historical
-	// access for another login even if its status alone says completed.
+	// Visibility no longer depends on a receipt having a terminal timestamp.
 	if _, err := f.db.Exec("UPDATE execution_operations SET finished_at=NULL WHERE id=42"); err != nil {
 		t.Fatal(err)
 	}
@@ -39,20 +38,23 @@ WHERE id=41`); err != nil {
 	if err != nil || len(views) != 2 || views[1].ID != 41 || views[1].Decision != "pending" {
 		t.Fatal("original login lost its pending approval", views, err)
 	}
-	if views, err := f.service.Approvals(ctx, f.actor, otherToken, 8); err != nil || len(views) != 0 {
-		t.Fatal("another login could display the original approval", views, err)
+	if views, err := f.service.Approvals(ctx, f.actor, otherToken, 8); err != nil || len(views) != 2 || views[1].Decision != "pending" {
+		t.Fatal("second login missing pending approval", views, err)
 	}
 	for _, approve := range []bool{false, true} {
-		if err := f.service.Decide(ctx, f.actor, otherToken, 8, 41, "progress-fixture", approve); err == nil {
-			t.Fatal("another login could decide the original approval", approve)
+		if err := f.service.Decide(ctx, f.actor, otherToken, 8, 41, "wrong-digest", approve); err == nil {
+			t.Fatal("wrong digest could decide the approval", approve)
 		}
 	}
 	var decision, status string
 	if err := f.db.QueryRow("SELECT decision,status FROM execution_operations WHERE id=41").Scan(&decision, &status); err != nil || decision != "pending" || status != "prepared" {
 		t.Fatal("failed foreign decisions changed the original request", decision, status, err)
 	}
-	if err := f.service.Decide(ctx, f.actor, f.token, 8, 41, "progress-fixture", true); err != nil {
-		t.Fatal("original login could not approve its request", err)
+	if err := f.service.Decide(ctx, f.actor, otherToken, 8, 41, "progress-fixture", true); err != nil {
+		t.Fatal("second login could not approve", err)
+	}
+	if err := f.service.Decide(ctx, f.actor, f.token, 8, 41, "progress-fixture", false); err == nil {
+		t.Fatal("duplicate decision accepted")
 	}
 	if err := f.service.consume(ctx, f.actor, otherToken, 8, 41, f.job.binding, 1, nil); err == nil {
 		t.Fatal("another login consumed the original approval")
@@ -132,7 +134,7 @@ func TestExecutionTerminalApprovalHistorySurvivesOwnerLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			views, err := f.service.Approvals(ctx, f.actor, currentToken, 8)
-			if err != nil || len(views) != 1 || views[0].ID != 42 || views[0].Status != status {
+			if err != nil || len(views) != 2 || views[0].ID != 42 || views[0].Status != status {
 				t.Fatalf("current owner lost terminal history: %+v %v", views, err)
 			}
 			view := views[0]
@@ -158,8 +160,8 @@ func TestExecutionTerminalApprovalHistorySurvivesOwnerLogin(t *testing.T) {
 		if _, err := f.db.Exec("UPDATE execution_operations SET status=$1,finished_at=NULL WHERE id=42", status); err != nil {
 			t.Fatal(err)
 		}
-		if views, err := f.service.Approvals(ctx, f.actor, currentToken, 8); err != nil || len(views) != 0 {
-			t.Fatalf("unfinished %s receipt escaped its original login: %+v %v", status, views, err)
+		if views, err := f.service.Approvals(ctx, f.actor, currentToken, 8); err != nil || len(views) != 2 {
+			t.Fatalf("second login missing %s receipt: %+v %v", status, views, err)
 		}
 	}
 }
@@ -202,7 +204,7 @@ func TestExecutionTerminalApprovalHistoryRequiresCurrentOwnerAndResourceGrant(t 
 	if _, err := f.db.Exec("INSERT INTO host_grants(host_id,user_id,agent_terminal) VALUES(7,$1,true)", f.actor.ID); err != nil {
 		t.Fatal(err)
 	}
-	if views, err := f.service.Approvals(ctx, f.actor, currentToken, 8); err != nil || len(views) != 1 {
+	if views, err := f.service.Approvals(ctx, f.actor, currentToken, 8); err != nil || len(views) != 2 {
 		t.Fatal("restored current resource grant did not restore terminal history", views, err)
 	}
 	if err := f.audit.RevokeSession(ctx, currentToken); err != nil {

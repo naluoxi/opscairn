@@ -146,8 +146,29 @@ func shellDirectoryAbsolute(shell, cwd string) bool {
 	return drive >= 'a' && drive <= 'z'
 }
 
-func (s *ExecutionService) lockSession(actor *auth.User, token string, conversation, id idgen.ID) (*managedExecution, error) {
-	return s.lockSessionFor(panelOwner(actor, token, conversation), id)
+func (s *ExecutionService) lockSession(ctx context.Context, actor *auth.User, token string, conversation, id idgen.ID) (*managedExecution, error) {
+	item, err := s.lockSessionFor(panelOwner(actor, token, conversation), id)
+	if !errors.Is(err, authz.ErrNotFound) {
+		return item, err
+	}
+	// A missing in-memory session alone proves neither ownership nor expiry.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var encrypted []byte
+	if s.db.QueryRowContext(ctx, `SELECT encrypted_binding FROM execution_sessions
+WHERE id=$1 AND user_id=$2 AND conversation_id=$3 AND transport IN ('agent','ssh') AND state IN ('closed','lost')`, id, actor.ID, conversation).Scan(&encrypted) != nil {
+		return nil, err
+	}
+	plain, openErr := s.vault.Open("execution-session:"+fmt.Sprint(id), encrypted)
+	if openErr != nil {
+		return nil, openErr
+	}
+	defer clear(plain)
+	var b executionBinding
+	if json.Unmarshal(plain, &b) != nil || !b.IdleExpired || s.resource(ctx, actor, token, b) != nil {
+		return nil, err
+	}
+	return nil, executionFailure("execution_session_expired", "Shell 已因空闲超时关闭，本次请求未执行。请重新建立连接并确认目录和环境。")
 }
 
 func (s *ExecutionService) lockSessionFor(owner executionOwner, id idgen.ID) (*managedExecution, error) {
@@ -293,6 +314,10 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		if err != nil {
 			return outcome, err
 		}
+		if (action != "execute_shell" && (request.Background || executionHasFields(raw, "background"))) ||
+			(action != "get_execution_output" && (request.Wait != nil || executionHasFields(raw, "wait"))) {
+			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
+		}
 		if request.InputRef != 0 || request.InputPurpose != "" || executionHasFields(raw, "private_input_ref", "input_purpose") {
 			if action != "execute_shell" || request.InputRef <= 0 || request.InputPurpose == "" || !request.PrivateOutput || request.CredentialRef != 0 {
 				return outcome, errPrivateInputInvalid
@@ -373,7 +398,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 	} else if newSession {
 		item, err = s.reserveSession(ctx, actor, token, conversation, request)
 	} else {
-		item, err = s.lockSession(actor, token, conversation, request.SessionID)
+		item, err = s.lockSession(ctx, actor, token, conversation, request.SessionID)
 	}
 	if err != nil {
 		return outcome, err
@@ -569,7 +594,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 		item.op.Unlock()
 		locked = false
-		if workspace && request.Background {
+		if request.Background {
 			return s.waitShellExecutionFor(ctx, job, 0)
 		}
 		return s.waitShellExecution(ctx, job)
@@ -675,6 +700,9 @@ func (s *ExecutionService) watchOwner(ctx context.Context, cancel context.Cancel
 			return
 		case <-ticker.C:
 			check, stop := context.WithTimeout(ctx, 3*time.Second)
+			if owner.direct == nil && owner.conversation != 0 {
+				owner.token = s.jobLogin(check, owner)
+			}
 			err := s.checkOwner(check, owner, binding)
 			if owner.direct == nil && err == nil && binding.Transport == "ssh" {
 				target, targetErr := s.ssh.ExecutionTarget(check, owner.actor, binding.Resource.ID, binding.SSH.ID)
@@ -876,7 +904,7 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 				if item.direct != nil {
 					contextView, err = item.database.DirectContext(ctx)
 				} else {
-					contextView, err = s.databases.GetExecutionSessionContext(ctx, actor, token, item.database.ID)
+					contextView, err = item.database.ConversationContext(ctx, actor, token, item.conversation)
 				}
 				if errors.Is(err, authz.ErrNotFound) {
 					err = nil
@@ -901,7 +929,7 @@ func (s *ExecutionService) dispatch(ctx context.Context, actor *auth.User, token
 			if item.direct != nil {
 				handle, err = s.databases.OpenDirectExecutionSession(ctx, actor, item.direct.databaseCheck(b.Resource), b.Resource.ID, b.DatabaseVersion)
 			} else {
-				handle, err = s.databases.OpenExecutionSessionAtVersion(ctx, actor, token, b.Resource.ID, b.DatabaseVersion)
+				handle, err = s.databases.OpenConversationSession(ctx, actor, token, item.conversation, b.Resource.ID, b.DatabaseVersion)
 			}
 			if err != nil {
 				return nil, false, err

@@ -186,7 +186,7 @@ func executionAppProvider(t *testing.T, host, otherHost, database, connection id
 			var role, kind string
 			_ = json.Unmarshal(item["role"], &role)
 			_ = json.Unmarshal(item["type"], &kind)
-			if role == "user" {
+			if role == "user" && !strings.Contains(string(item["content"]), "Platform execution ") {
 				text = string(item["content"])
 				outputs = nil
 			}
@@ -216,7 +216,23 @@ func executionAppProvider(t *testing.T, host, otherHost, database, connection id
 		var plan []planned
 		summary := ""
 		reasonScenario := strings.Contains(text, "理由验收")
+		w.Header().Set("Content-Type", "text/event-stream")
 		switch {
+		case strings.Contains(text, "Platform completion notification"):
+			summary = "跨端任务已结束"
+		case strings.Contains(text, "跨端等待"):
+			plan = []planned{{"execute_shell", operation.ExecutionRequest{Background: true, Command: "printf sync-ready; sleep 60"}}}
+			summary = "跨端任务已启动"
+		case strings.Contains(text, "跨端回复"):
+			summary = "正在跨端同步，跨端同步成功"
+			fmt.Fprint(w, `data: {"type":"response.output_text.delta","delta":"正在跨端同步，"}`+"\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(4 * time.Second):
+			}
+			fmt.Fprint(w, `data: {"type":"response.output_text.delta","delta":"跨端同步成功"}`+"\n\n")
 		case reasonScenario:
 			if len(outputs) == 0 {
 				checkShellReasonProviderRequest(t, body.Tools, fullAccess)
@@ -293,7 +309,6 @@ func executionAppProvider(t *testing.T, host, otherHost, database, connection id
 				break
 			}
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
 		var output []any
 		if len(outputs) < len(plan) {
 			next := plan[len(outputs)]

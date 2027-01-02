@@ -238,8 +238,8 @@ func TestExecutionProgressAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if views, err := f.service.ExecutionProgress(ctx, f.actor, newToken, 8); err == nil && len(views) != 0 {
-		t.Fatal("another login inherited the original login's execution output")
+	if views, err := f.service.ExecutionProgress(ctx, f.actor, newToken, 8); err != nil || len(views) != 2 {
+		t.Fatal("second login did not receive both executions")
 	}
 	if views, err := f.service.ExecutionProgress(ctx, f.actor, f.token, 9); err == nil && len(views) != 0 {
 		t.Fatal("another conversation inherited execution output")
@@ -247,8 +247,8 @@ func TestExecutionProgressAuthorization(t *testing.T) {
 	if err := f.service.CheckBackgroundExecution(ctx, f.actor, f.token, 8, 42); err != nil {
 		t.Fatal("authorized completion was rejected", err)
 	}
-	if err := f.service.CheckBackgroundExecution(ctx, f.actor, newToken, 8, 42); err == nil {
-		t.Fatal("another login inherited the completion")
+	if err := f.service.CheckBackgroundExecution(ctx, f.actor, newToken, 8, 42); err != nil {
+		t.Fatal("second login could not read the completion")
 	}
 	if err := f.service.CheckBackgroundExecution(ctx, f.actor, f.token, 9, 42); err == nil {
 		t.Fatal("another conversation inherited the completion")
@@ -355,19 +355,11 @@ func TestCancelBackgroundShellScopesSignalAndProgress(t *testing.T) {
 		current[0].Description != active.Summary {
 		t.Fatal("current model snapshot must contain exactly the authorized jobs", err)
 	}
-	for _, scope := range []struct {
-		token        string
-		conversation idgen.ID
-	}{
-		{otherLogin, 8},
-		{f.token, 9},
-	} {
-		if views, err := f.service.BackgroundExecutions(ctx, f.actor, scope.token, scope.conversation); err != nil || len(views) != 0 {
-			t.Fatal("model snapshot crossed its login or conversation scope", err)
-		}
+	if views, err := f.service.BackgroundExecutions(ctx, f.actor, otherLogin, 8); err != nil || len(views) != 2 {
+		t.Fatal("second login did not see both jobs", err)
 	}
-	if err := f.service.CancelBackgroundShell(ctx, f.actor, otherLogin, 8, f.job.id); err == nil {
-		t.Fatal("different login was allowed to stop the task")
+	if views, err := f.service.BackgroundExecutions(ctx, f.actor, f.token, 9); err != nil || len(views) != 0 {
+		t.Fatal("model snapshot crossed conversation scope", err)
 	}
 	if err := f.service.CancelBackgroundShell(ctx, f.actor, f.token, 9, f.job.id); err == nil {
 		t.Fatal("different conversation was allowed to stop the task")
@@ -376,7 +368,7 @@ func TestCancelBackgroundShellScopesSignalAndProgress(t *testing.T) {
 		t.Fatal("denied requests stopped a job")
 	}
 
-	if err := f.service.CancelBackgroundShell(ctx, f.actor, f.token, 8, f.job.id); err != nil {
+	if err := f.service.CancelBackgroundShell(ctx, f.actor, otherLogin, 8, f.job.id); err != nil {
 		t.Fatal(err)
 	}
 	if f.job.ctx.Err() == nil || other.ctx.Err() != nil || f.job.snapshot().Status != "running" {

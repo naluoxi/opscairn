@@ -19,7 +19,6 @@ import (
 )
 
 type WorkspaceArguments struct {
-	Background   bool     `json:"background,omitempty"`
 	StartLine    int      `json:"start_line,omitempty"`
 	EndLine      int      `json:"end_line,omitempty"`
 	Query        string   `json:"query,omitempty"`

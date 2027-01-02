@@ -207,8 +207,7 @@ func (s *ExecutionService) Approvals(ctx context.Context, actor *auth.User, toke
 	rows, err := s.db.QueryContext(ctx, `SELECT o.id,COALESCE(o.tool_id,0),COALESCE(o.execution_session_id,0),o.action,o.request_sha256,o.mode,o.mandatory,o.decision,o.status,o.expires_at,o.encrypted_request,o.reason,COALESCE(r.status,''),COALESCE(r.model_id,0),COALESCE(r.model_version,0),r.encrypted_result,r.finished_at
 FROM execution_operations o LEFT JOIN execution_reviews r ON r.operation_id=o.id
 WHERE o.conversation_id=$1 AND o.user_id=$2 AND o.undo_of_operation_id IS NULL
-AND (o.session_hash=$3 OR (o.status IN ('completed','failed','unknown','cancelled') AND o.finished_at IS NOT NULL))
-ORDER BY o.id DESC LIMIT 100`, conversation, actor.ID, secrets.Hash(token))
+ORDER BY o.id DESC LIMIT 100`, conversation, actor.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,12 +239,7 @@ ORDER BY o.id DESC LIMIT 100`, conversation, actor.ID, secrets.Hash(token))
 				item.Code = "user_denied"
 			}
 		}
-		var allowed bool
-		if sealed.Binding.DatabaseWrite {
-			allowed, err = s.access.CanAccessDatabase(ctx, actor, sealed.Binding.Resource.ID, true)
-		} else {
-			allowed, err = s.canAccessResource(ctx, actor, sealed.Binding.Resource)
-		}
+		allowed, err := s.canAccessBinding(ctx, actor, sealed.Binding)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +299,7 @@ func (s *ExecutionService) DecideWithPassword(ctx context.Context, actor *auth.U
 	var tool idgen.ID
 	var storedVersion idgen.Long
 	err := s.db.QueryRowContext(ctx, `SELECT encrypted_request,policy_version,COALESCE(tool_id,0) FROM execution_operations
-WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND session_hash=$4 AND request_sha256=$5 AND decision='pending' AND status='prepared' AND expires_at>now()`, operation, conversation, actor.ID, secrets.Hash(token), digest).Scan(&ciphertext, &storedVersion, &tool)
+WHERE id=$1 AND conversation_id=$2 AND user_id=$3 AND request_sha256=$4 AND decision='pending' AND status='prepared' AND expires_at>now()`, operation, conversation, actor.ID, digest).Scan(&ciphertext, &storedVersion, &tool)
 	if err != nil {
 		return ErrExecution
 	}
@@ -364,6 +358,8 @@ AND policy_version=$3`, operation, decision, version)
 		return ErrExecution
 	}
 	detail := BindExecutionAudit(auth.UserAudit(actor.ID, decisionOutcome(decision), ""), operation, tool)
+	// Record an opaque correlation ID, never a login token or its database key.
+	detail.SessionID = secrets.Hash("approval-login:" + secrets.Hash(token))[:16]
 	if err := s.audit.AuditEventInTx(ctx, tx, actor.Username, "execution.approval."+decision, fmt.Sprint(operation), detail); err != nil {
 		return err
 	}

@@ -161,7 +161,8 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       @click="open ? close(true) : open = true"
     >
-      <span v-if="active.length" class="execution-spinner" aria-hidden="true" />
+      <!-- Restart only the ring when the dialog uncovers it, preserving button focus. -->
+      <span v-if="active.length" :key="open ? 'open' : 'closed'" class="execution-spinner" aria-hidden="true" />
       {{ tr('ai.backgroundTasks.count', { count: active.length }) }}
     </button>
   </div>
