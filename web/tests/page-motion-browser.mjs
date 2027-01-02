@@ -25,8 +25,13 @@ const fixtures = {
     personal_space: { state: 'ready', used_bytes: '4096', capacity_bytes: '1048576' },
   },
   '/api/dashboard/traffic': {
-    start: '2026-01-01T00:00:00Z', end: '2026-01-01T00:05:00Z',
-    points: [{ at: '2026-01-01T00:05:00Z', resolution: 300, values: { net_uplink_send: 10, net_uplink_recv: 20 } }],
+    start: '2025-12-31T00:05:00Z', end: '2026-01-01T00:05:00Z',
+    points: [{
+      at: '2026-01-01T00:05:00Z', resolution: 300,
+      values: { net_uplink_send: 10, net_uplink_recv: 20 },
+      maximum: { net_uplink_send: 30, net_uplink_recv: 60 },
+      network_bytes: { sent: '3000', received: '6000', complete: true, interval_start: '2026-01-01T00:00:00Z' },
+    }],
     ranking: [{ host_id: '1', sent: '3000', received: '6000' }],
   },
   '/api/alerts/events': { items: [] },
@@ -145,7 +150,7 @@ async function verify(browser, width, reduced) {
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(observeMotion)
   const dashboard = Promise.withResolvers()
-  let hosts
+  let hosts = Promise.withResolvers()
   await page.routeWebSocket('**/api/**', () => {})
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
@@ -166,14 +171,26 @@ async function verify(browser, width, reduced) {
     const origin = server.resolvedUrls.local[0]
     await page.goto(new URL('/dashboard', origin).href)
     const card = page.locator('.monitor-card')
+    await page.locator('.asset-status-message').waitFor()
+    const positions = () => page.evaluate(() => {
+      const top = selector => document.querySelector(selector).getBoundingClientRect().top
+      return {
+        network: top('#dashboard-network-title'),
+        ranking: top('#dashboard-ranking-title'),
+        alerts: top('#dashboard-alerts-title'),
+        assets: top('.dashboard-toolbar'),
+      }
+    })
+    const beforeData = await positions()
+    hosts.resolve()
     await card.waitFor()
     await expectMotion(page, { reduced, initial: true })
-    const toolbar = page.locator('.dashboard-toolbar')
-    const beforeData = await toolbar.boundingBox()
+    assert.deepEqual(await positions(), beforeData, 'asset status labels must have room before counts arrive')
     dashboard.resolve()
     await page.locator('.storage-row').nth(1).waitFor()
-    await page.locator('.dashboard-network .metric-chart').waitFor()
-    assert.equal((await toolbar.boundingBox()).y, beforeData.y, 'dashboard data must not push monitored assets down')
+    await page.locator('.dashboard-network .network-mode').waitFor()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.deepEqual(await positions(), beforeData, 'dashboard titles and lower panels must stay in place')
     hosts = Promise.withResolvers()
     await card.click()
     const mask = page.locator('.monitor-detail > .el-loading-mask')

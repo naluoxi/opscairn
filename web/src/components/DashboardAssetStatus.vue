@@ -22,15 +22,20 @@ const ring = computed(() => {
 <template>
   <section class="dashboard-asset-status" aria-labelledby="dashboard-asset-status-title">
     <h2 id="dashboard-asset-status-title">{{ tr('monitoring.dashboardView.assetStatus') }}</h2>
-    <div v-if="counts && total" class="asset-status-summary">
-      <div class="asset-status-ring">
+    <div class="asset-status-summary">
+      <div v-if="counts && total" class="asset-status-ring">
         <div class="asset-status-arc oc-chart-sweep" :style="{ background: ring }" aria-hidden="true" />
         <strong>
           <span aria-hidden="true">{{ total }}</span>
           <span class="oc-visually-hidden">{{ tr('monitoring.dashboardView.deployedCount', { count: total }) }}</span>
         </strong>
       </div>
-      <ul class="asset-status-counts">
+      <p v-else class="asset-status-message" role="status">{{
+        tr(counts ? 'monitoring.dashboardView.noDeployedAgents'
+          : failed ? 'monitoring.dashboardView.zanUnavailable' : 'common.collectionState.loading')
+      }}</p>
+      <!-- Reserve the actual wrapped label heights even on narrow screens. -->
+      <ul class="asset-status-counts" :inert="!total">
         <li v-for="(label, state) in assetStatusLabels" :key="state">
           <button
             type="button"
@@ -39,15 +44,11 @@ const ring = computed(() => {
             @click="$emit('select', state)"
           >
             <span>{{ tr(label) }}</span>
-            <strong>{{ counts[state] }}</strong>
+            <strong>{{ counts?.[state] ?? 0 }}</strong>
           </button>
         </li>
       </ul>
     </div>
-    <p v-else class="asset-status-message" role="status">{{
-      tr(counts ? 'monitoring.dashboardView.noDeployedAgents'
-        : failed ? 'monitoring.dashboardView.zanUnavailable' : 'common.collectionState.loading')
-    }}</p>
   </section>
 </template>
 
@@ -95,11 +96,16 @@ h2 {
 }
 
 .asset-status-counts {
+  grid-area: 1 / 2;
   margin: 0;
   padding: 0;
   list-style: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.asset-status-counts[inert] {
+  visibility: hidden;
 }
 
 .asset-status-filter {
@@ -176,11 +182,8 @@ h2 {
 }
 
 .asset-status-message {
-  /* Match the three status filters before the host counts arrive. */
-  display: flex;
-  align-items: center;
-  min-height: 72px;
-  margin: 7px 0 0;
+  grid-area: 1 / 1 / 2 / -1;
+  margin: 0;
   color: var(--oc-muted);
   font-size: 12px;
 }
@@ -201,18 +204,13 @@ h2 {
 }
 
 @media (min-width: 761px) and (pointer: fine) {
-  .asset-status-summary,
-  .asset-status-message {
+  .asset-status-summary {
     align-self: center;
     margin-top: 0;
   }
 
   .asset-status-summary {
     grid-template-columns: 60px minmax(0, 1fr);
-  }
-
-  .asset-status-message {
-    min-height: 60px;
   }
 
   .asset-status-ring strong {

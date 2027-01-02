@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
 const fixturePath = '/ai-reconnect-fixture.js'
+const checkSpinner = process.argv.includes('--task-spinner')
 const checkBusyCommands = process.argv.includes('--busy-compact')
 const title = '执行连接验收'
 const reply = '已检查服务状态。当前实例运行正常。'
@@ -21,6 +22,7 @@ const responses = new Map([
   ['/api/ai/conversations/1/execution', { mode: 'request', mode_version: '1', operations: [] }],
   ['/api/ai/conversations/1/execution/private-inputs', []],
   ['/api/ai/conversations/1/inputs', []],
+  ['/api/ai/conversations/1/workspace', null],
 ])
 
 const fixture = {
@@ -116,6 +118,36 @@ async function verifyDesktopDraft(page, composer) {
   assert.equal(await draft.inputValue(), '')
   assert.equal((await draft.boundingBox()).height, empty.height)
   await draft.blur()
+}
+
+async function verifyInterruptedReply(page, composer, failures) {
+  const path = '/api/ai/conversations/1'
+  const draft = composer.locator('textarea')
+  const banner = page.locator('.composer-area > .el-alert')
+  const turn = { ...responses.get(path)[0], id: '3', status: 'running', input: '测试断线', output: '' }
+  let sends = 0
+  let reads = 0
+  await page.route('**' + path + '/messages', route => {
+    sends++
+    return route.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ type: 'start', turn }) + '\n\n' })
+  })
+  await page.route('**' + path, async route => {
+    reads++
+    if (reads <= failures) return route.fulfill({ status: 503, json: {} })
+    return route.fulfill({ json: [...responses.get(path), { ...turn, status: 'completed', output: '恢复后的完整回复' }] })
+  })
+  await draft.fill(turn.input)
+  const firstRead = page.waitForResponse('**' + path)
+  await draft.press('Control+Enter')
+  await firstRead
+  assert.equal(await banner.count(), 0, 'first interruption should recover silently')
+  if (failures === 2) await banner.filter({ hasText: '无法更新进度' }).waitFor()
+  await page.getByText('恢复后的完整回复', { exact: true }).waitFor()
+  await banner.waitFor({ state: 'hidden' })
+  assert.equal(sends, 1)
+  assert.equal(reads, failures + 1)
+  await page.unroute('**' + path)
+  await page.unroute('**' + path + '/messages')
 }
 
 async function verifyPendingImage(page, composer, mobile) {
@@ -345,7 +377,7 @@ let browser
 try {
   await server.listen()
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-  browser = useWebKit ? await webkit.launch() : await chromium.launch({ executablePath: process.env.OPSCAIRN_CHROMIUM })
+  browser = useWebKit ? await webkit.launch({ executablePath: process.env.OPSCAIRN_WEBKIT }) : await chromium.launch({ executablePath: process.env.OPSCAIRN_CHROMIUM })
   const evidenceDir = process.env.OPSCAIRN_RECONNECT_EVIDENCE_DIR
   function receive(stream, event) {
     stream.write('data: ' + JSON.stringify(event) + '\n\n')
@@ -421,6 +453,46 @@ try {
     const first = await streamAt(firstIndex)
     receive(first, { type: 'ready' })
 
+    if (checkSpinner) {
+      receive(first, { type: 'execution', execution: {
+        execution_id: '14', status: 'running', tool_id: '23',
+        background_task: { started_at: new Date().toISOString(), asset: 'test', summary: 'wait' },
+      } })
+      const trigger = page.locator('.task-trigger')
+      const spinner = trigger.locator('.execution-spinner')
+      const panel = page.locator('.background-task-card')
+      await spinner.waitFor()
+      async function verifyMotion(stage) {
+        // Compare the painted ring itself. A running CSS timeline may still render a static image.
+        await delay(350)
+        const box = await spinner.boundingBox()
+        const clip = { x: Math.round(box.x + box.width / 2) - 6, y: Math.round(box.y + box.height / 2) - 6, width: 12, height: 12 }
+        const frame = await page.screenshot({ clip })
+        for (const ms of [160, 220, 290]) {
+          await delay(ms)
+          if (!frame.equals(await page.screenshot({ clip }))) return
+        }
+        assert.fail(view + ' spinner frozen ' + stage)
+      }
+      await verifyMotion('before opening')
+      for (const method of ['close button', 'outside', 'Escape']) {
+        await trigger.click({ timeout: 3000 })
+        await panel.waitFor()
+        // Simulate an animation that stalled while the list covered the trigger.
+        if (method === 'close button') await spinner.evaluate(el => el.getAnimations()[0].pause())
+        if (method === 'Escape') await page.keyboard.press('Escape')
+        else if (method === 'outside') await page.getByText(reply, { exact: true }).click({ timeout: 3000 })
+        else await panel.locator('header button').click()
+        await panel.waitFor({ state: 'hidden', timeout: 3000 })
+        await verifyMotion('after ' + method)
+      }
+      assert.deepEqual(pageErrors, [])
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0)
+      console.log(view + ' task spinner passed')
+      await page.close()
+      continue
+    }
     if (checkBusyCommands) {
       await verifyBusyCompactCommand(page)
       assert.deepEqual(pageErrors, [])
@@ -471,6 +543,7 @@ try {
     assert.deepEqual(await geometry(), before, view + ' recovered layout changed')
     if (!copilot) await verifyPendingImage(page, composer, mobile)
     if (!mobile && !copilot) await verifyDesktopDraft(page, composer)
+    if (!copilot) await verifyInterruptedReply(page, composer, mobile ? 1 : 2)
     receive(recovered, { type: 'error', error: '执行状态读取失败', status: 422 })
     recovered.end()
     await page.getByRole('alert').filter({ hasText: '执行状态读取失败' }).waitFor()
@@ -478,7 +551,7 @@ try {
     assert.deepEqual(pageErrors, [])
     await page.close()
   }
-  console.log(checkBusyCommands ? 'Busy /compact commands passed on desktop and Copilot.'
+  if (!checkSpinner) console.log(checkBusyCommands ? 'Busy /compact commands passed on desktop and Copilot.'
     : 'Execution reconnect and draft sizing passed on mobile, desktop and Copilot.')
 } finally {
   for (const stream of streams) stream.end()

@@ -514,8 +514,8 @@ onUnmounted(() => {
 }
 
 .dashboard-traffic {
-  /* Chart with axes and legend, or five ranked hosts. */
-  grid-auto-rows: minmax(328px, auto);
+  /* Reserve the wide chart, including the mean/peak selector. */
+  grid-auto-rows: minmax(336px, auto);
 }
 
 .dashboard-alerts {
@@ -885,8 +885,8 @@ onUnmounted(() => {
 
 @media (max-width: 600px) {
   .dashboard-traffic {
-    /* The ranking uses larger touch targets on narrow screens. */
-    grid-template-rows: minmax(328px, auto) minmax(360px, auto);
+    /* The chart legend wraps below the touch controls on narrow screens. */
+    grid-template-rows: minmax(356px, auto) minmax(360px, auto);
   }
 
   .overview-stats {
