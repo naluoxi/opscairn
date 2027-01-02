@@ -8,7 +8,7 @@ Bug reports, fixes and documentation improvements are welcome.
 
 Please include:
 
-- the Panel image tag (for example `v0.4.0`) and the Agent version shown on the host's **Agent** tab;
+- the Panel image tag (for example `v0.5.0`) and the Agent version shown on the host's **Agent** tab;
 - the host's operating system and how it is connected (Agent or SSH);
 - what you did, what you expected and what happened instead;
 - the relevant lines from the log or tool call, with passwords, tokens and internal addresses removed.
@@ -94,7 +94,7 @@ scripts/ci/with-postgres.sh make ci-verify
 Build from a clean checkout of the release tag. Supply its full commit and exact version when pushing the multi-platform Panel image. For example, with GHCR authentication and a builder configured for both architectures, run
 
 ```sh
-tag=v0.4.0
+tag=v0.5.0
 git switch --detach "$tag"
 docker buildx build --platform linux/amd64,linux/arm64 --push \
   --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" --build-arg RELEASE_VERSION="$tag" \

@@ -6,7 +6,7 @@ OpsCairn can authorize a public MCP client to act on your behalf. Each app recei
 
 ## Enable access
 
-This guide covers v0.4.0. If you already use MCP on v0.3.0, see the [upgrade guide](operations.md#upgrade) for changes to tools and authorizations.
+This guide covers v0.5.0. If you already use MCP on v0.3.0, see the [upgrade guide](operations.md#upgrade-to-v040) for changes to tools and authorizations.
 
 An administrator opens **Settings → MCP server**, enters the public Panel origin (for example, `https://panel.example.com`) and enables the service. It starts off disabled. Use HTTPS with no path, credentials, query or fragment. HTTP is accepted on loopback for local development. Include a non-default port. Use the same address for the console, discovery and OAuth. See [reverse proxies](reverse-proxy.md) for split deployments.
 

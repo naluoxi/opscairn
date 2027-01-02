@@ -168,7 +168,19 @@ Settings saved offline stay pending. Expand the message to see the last values c
 
 Use `journalctl -u opscairn-sandbox` and `journalctl -u opscairn-opensandbox` to investigate connection or startup failures. Check `systemctl status opscairn-sandbox-volume.socket` for volume errors. Resolve ownership or storage mismatches before retrying. Never prune volumes or remove records by name prefix.
 
-Upgrade manually in a maintenance window. Save the new Release's `install-sandbox.sh`, then run `sudo bash install-sandbox.sh --upgrade`. The installer checks the new package, preserves settings and identity, rebuilds the local image and restarts services. Workspace management requires Connector protocol 5. Upgrade nodes using protocols 1 through 4 and update the volume helper and Egress image at the same time. Workspace tasks stay unavailable until the protocols match. Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation). An external OpenSandbox installation and its image are managed separately. Panel Compose upgrades do not update the node.
+## Upgrade the Sandbox node
+
+v0.5.0 requires Connector protocol 5. Updating the Panel leaves the node unchanged. Nodes running rc.4 are compatible. Upgrade rc.1 through rc.3 nodes separately. After [backing up](#migration-and-recovery) and upgrading the Panel, run this command on the original Sandbox node.
+
+```sh
+curl --disable -fsSL --proto '=https' \
+  'https://github.com/naluoxi/opscairn/releases/download/v0.5.0/install-sandbox.sh' | \
+  sudo bash -s -- --upgrade
+```
+
+The installer verifies the package, preserves the node identity, settings and workspace volumes, and restarts services. With the built-in Docker backend it rebuilds images on the node, so make sure the builder can fetch base images and APT dependencies. For an [external OpenSandbox installation](#existing-opensandbox-installation), update the matching Egress image and configuration separately. Confirm the node is online with protocol 5 under **Settings → AI Workspace**.
+
+Online nodes renew certificates automatically. Administrators can track the Connector’s CA rotation progress under [Settings → Certificate management](agents.md#ca-rotation).
 
 ## Revoke a Sandbox
 
