@@ -689,6 +689,8 @@ WHERE id=$1 AND conversation_id IS NOT DISTINCT FROM $2 AND user_id=$3 AND sessi
 			}
 			requested = err == nil
 			view = job.snapshot()
+		} else if request.Wait != nil && !*request.Wait {
+			view = job.snapshot()
 		} else {
 			wait := shellForegroundWait
 			if owner.direct != nil {

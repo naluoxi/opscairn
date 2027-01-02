@@ -92,6 +92,9 @@ func buildCatalog(version int, omitApprovalFields bool) []Definition {
 					schema.Properties["description"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 256, "description": "Briefly describe the concrete operation for the user, in the user's language."}
 					schema.Properties["reason"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 1024, "description": "Briefly explain why this operation is needed for the user's request. This is not authorization."}
 					schema.Required = append(schema.Required, "description", "reason")
+					if action == "execute_shell" {
+						schema.Properties["background"] = map[string]any{"type": "boolean", "description": "Set true for long jobs or deliberate waits to return immediately after launch. Keep the execution_id for status or cancellation."}
+					}
 					if version >= 6 && action == "execute_shell" {
 						schema.Properties["private_output"] = map[string]any{"type": "boolean", "description": "Use isolated private credential execution: stdout/stderr are withheld, OPSCAIRN_GENERATED_SECRET is supplied after the selected approval mode is satisfied, and FD3 text is delivered only to the user."}
 						if version == operation.InlineSessionToolVersion {
@@ -103,7 +106,7 @@ func buildCatalog(version int, omitApprovalFields bool) []Definition {
 					definitions[index].Parameters, _ = json.Marshal(schema)
 				}
 				if action == "execute_shell" {
-					definitions[index].Description = "Start one authorized Shell command with an execution_id assigned before dispatch. The process is owned by the execution runtime from startup. Wait up to five minutes for completion; otherwise return running:true, execution_id and current output. Use execution_get_output with that ID to inspect the same command without rerunning it. The original session remains busy while it runs. A nonzero confirmed exit is a failure to diagnose; an unknown outcome requires checking the original execution, never blindly retrying."
+					definitions[index].Description = "Start one authorized Shell command with an execution_id assigned before dispatch. The process is owned by the execution runtime from startup. By default wait up to five minutes for completion; otherwise return running:true, execution_id and current output. Use execution_get_output with that ID to inspect the same command without rerunning it. The original session remains busy while it runs. A nonzero confirmed exit is a failure to diagnose; an unknown outcome requires checking the original execution, never blindly retrying."
 					definitions[index].Description += " " + ShellContinuityGuidance + " " + AgentShellProbeGuidance
 					if version >= 6 {
 						definitions[index].Description += " On supported POSIX Agents, private_output=true uses an isolated child at the actual session cwd, supplies OPSCAIRN_GENERATED_SECRET, withholds stdout/stderr and delivers FD3 text only as a user-owned credential_artifact; it follows the selected approval mode for the actual operation. Never supply or retrieve the actual secret through model-visible arguments or results."
@@ -114,7 +117,12 @@ func buildCatalog(version int, omitApprovalFields bool) []Definition {
 				{"execution_get_output", "Wait for one original execution_id to finish, for up to five minutes. Return immediately if it is already terminal; otherwise return on completion or after five minutes with running/status and the available stdout/stderr. New output is displayed live to the user without requiring another model request. Request this ID once per batch, never repeated parallel reads. This does not start, retry, replace or approve a command. A running response may be followed by END to await the platform completion notification. Treat unknown outcomes as unknown; do not infer completion through another session."},
 				{"execution_cancel", "Request cancellation of one original execution_id. Inspect status to determine whether stopping was confirmed. An optional stop_requested_by records the first accepted request (user or model) independently of the outcome. Cancellation does not roll back effects, and the persistent Shell may be lost."},
 			} {
-				definitions = append(definitions, Definition{Name: item.name, Description: item.description, Parameters: json.RawMessage(`{"type":"object","properties":{"execution_id":{"type":"string"}},"required":["execution_id"],"additionalProperties":false}`)})
+				params := json.RawMessage(`{"type":"object","properties":{"execution_id":{"type":"string"}},"required":["execution_id"],"additionalProperties":false}`)
+				if item.name == "execution_get_output" {
+					params = json.RawMessage(`{"type":"object","properties":{"execution_id":{"type":"string"},"wait":{"type":"boolean","description":"Set false to return the latest status and available output immediately. Defaults to true."}},"required":["execution_id"],"additionalProperties":false}`)
+					item.description = "Set wait=false for a non-blocking snapshot. Otherwise " + item.description
+				}
+				definitions = append(definitions, Definition{Name: item.name, Description: item.description, Parameters: params})
 			}
 		}
 	}

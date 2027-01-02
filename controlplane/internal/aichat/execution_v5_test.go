@@ -32,7 +32,14 @@ func TestV5ExecutionDescriptionsAndIdentityTools(t *testing.T) {
 				t.Fatalf("%s lacks sealed purpose fields", definition.Name)
 			}
 		case "execution_get_output", "execution_cancel":
-			if len(schema.Properties) != 1 || schema.Properties["execution_id"] == nil || !reflect.DeepEqual(schema.Required, []string{"execution_id"}) {
+			count := 1
+			if definition.Name == "execution_get_output" {
+				count++
+				if schema.Properties["wait"] == nil {
+					t.Fatal("missing wait flag")
+				}
+			}
+			if len(schema.Properties) != count || schema.Properties["execution_id"] == nil || !reflect.DeepEqual(schema.Required, []string{"execution_id"}) {
 				t.Fatalf("%s is not bound to an exact execution ID", definition.Name)
 			}
 			if _, ok := aitools.BackendAction(aitools.NamespacedVersion, definition.Name); ok {

@@ -293,6 +293,10 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		if err != nil {
 			return outcome, err
 		}
+		if (action != "execute_shell" && (request.Background || executionHasFields(raw, "background"))) ||
+			(action != "get_execution_output" && (request.Wait != nil || executionHasFields(raw, "wait"))) {
+			return outcome, executionFailure("invalid_execution_arguments", "执行参数无效")
+		}
 		if request.InputRef != 0 || request.InputPurpose != "" || executionHasFields(raw, "private_input_ref", "input_purpose") {
 			if action != "execute_shell" || request.InputRef <= 0 || request.InputPurpose == "" || !request.PrivateOutput || request.CredentialRef != 0 {
 				return outcome, errPrivateInputInvalid
@@ -569,7 +573,7 @@ func (s *ExecutionService) Execute(ctx context.Context, actor *auth.User, token 
 		}
 		item.op.Unlock()
 		locked = false
-		if workspace && request.Background {
+		if request.Background {
 			return s.waitShellExecutionFor(ctx, job, 0)
 		}
 		return s.waitShellExecution(ctx, job)

@@ -43,6 +43,8 @@ type ExecutionRequest struct {
 	ConnectionID   idgen.ID                     `json:"connection_id,omitempty"`
 	DatabaseID     idgen.ID                     `json:"database_id,omitempty"`
 	CWD            string                       `json:"cwd,omitempty"`
+	Background     bool                         `json:"background,omitempty"`
+	Wait           *bool                        `json:"wait,omitempty"`
 	Command        string                       `json:"command,omitempty"`
 	SQL            string                       `json:"sql,omitempty"`
 	Description    string                       `json:"description,omitempty"`
