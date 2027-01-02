@@ -23,6 +23,7 @@ func (e *toolCallLimitError) Unwrap() error { return ErrLimit }
 
 type requestOptions struct {
 	meter          contextMeter
+	overflow       bool
 	hasResponse    bool
 	promptCacheKey string
 	trace          *Run

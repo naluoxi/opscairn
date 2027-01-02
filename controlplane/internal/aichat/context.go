@@ -260,7 +260,7 @@ func (r *Run) recordCompactionBase(options *requestOptions, usage Usage, compact
 
 func (r *Run) compact(options *requestOptions, total *providerResult, emit func(Event) error) error {
 	limit := r.model.MaxContextTokens
-	if limit == 0 && !r.manualCompact {
+	if limit == 0 && !r.manualCompact && !options.overflow {
 		return nil
 	}
 	estimated := r.occupancy(*options)
@@ -286,7 +286,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	// An early trigger is a target, not a smaller model window. Keep room for
 	// irreducible input and the handoff under the original safety check.
 	safetyLimit := max(threshold, compactionThreshold(limit, 90))
-	if !r.manualCompact && estimated < safetyLimit {
+	if !options.overflow && !r.manualCompact && estimated < safetyLimit {
 		if estimated < threshold || (!inTurn && !r.hasUncompactedHistory()) {
 			return nil
 		}
@@ -301,8 +301,11 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 		return err
 	}
 	reason := "threshold"
-	if r.manualCompact {
+	switch {
+	case r.manualCompact:
 		reason = "manual"
+	case options.overflow:
+		reason = "provider_overflow"
 	}
 	slog.Info("ai.context.compaction", "conversation", r.conversation, "turn", r.turn.ID, "reason", reason, "estimated", estimated, "threshold", threshold, "window", limit, "incremental", options.meter.tokens > 0)
 	if err := emit(Event{Type: "compacting"}); err != nil {
@@ -329,7 +332,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			}
 			r.history[i].Tools = turn.Tools
 		}
-		if limit > 0 && estimated >= limit && len(turn.Tools) > 0 {
+		if (options.overflow || limit > 0 && estimated >= limit) && len(turn.Tools) > 0 {
 			turn.Tools = slices.Clone(turn.Tools)
 			for j := range turn.Tools {
 				turn.Tools[j].Result = recentToolResult(turn.Tools[j].Result)
@@ -364,6 +367,9 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			}
 			if text := visibleItem(item); text != "" {
 				evidence := json.RawMessage(text)
+				if options.overflow {
+					evidence = recentToolResult(evidence)
+				}
 				summaryOptions.items = append(summaryOptions.items, executionFactItems(r.model.Protocol, "Recorded progress in the current turn:", evidence)...)
 			}
 		}
@@ -382,8 +388,12 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	var history []Turn
 	next := *options
 	next.meter = contextMeter{}
+	next.overflow = false
 	if !inTurn {
 		budget := threshold
+		if options.overflow {
+			budget = 0 // Do not replay the rejected history beside the handoff.
+		}
 		if r.manualCompact && (limit == 0 || estimated < budget) {
 			budget = estimated
 		}
@@ -407,7 +417,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 			handoff := next.items[0]
 			next.items = append(next.items, batch.compactItems(r.model.Protocol)...)
 			next.items = append(next.items, tail...)
-			if estimateContext(r.model, nil, historyInput(r.turn), next) >= threshold {
+			if options.overflow || estimateContext(r.model, nil, historyInput(r.turn), next) >= threshold {
 				next.items = append([]json.RawMessage{handoff}, tail...)
 			}
 		} else if options.replyEnd > 0 {

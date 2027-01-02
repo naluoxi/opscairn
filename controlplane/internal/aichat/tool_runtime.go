@@ -476,6 +476,7 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 	}
 	options.personalMemory = snapshot
 	options.meter = r.previousMeter(options)
+	recovered := false
 
 	total := providerResult{}
 	used := map[string]bool{}
@@ -511,12 +512,31 @@ func (r *Run) generate(emit func(Event) error) (providerResult, error) {
 		}
 		// Only a prefix actually submitted for inference can be reused on
 		// cancellation. It never contains a call awaiting its result.
-		r.sent = options.items
-		before := r.occupancy(options)
-		if err := r.publishEstimate(&total.usage, before, "context_usage", emit); err != nil {
-			return total, err
+		var next providerResult
+		for {
+			r.sent = options.items
+			before := r.occupancy(options)
+			if err := r.publishEstimate(&total.usage, before, "context_usage", emit); err != nil {
+				return total, err
+			}
+			var visible bool
+			next, visible, err = r.streamMeasured(options, &total.usage, before, emit)
+			if !errors.Is(err, errContextOverflow) || recovered || visible || len(next.calls) > 0 || (!options.hasResponse && !r.hasUncompactedHistory()) {
+				break
+			}
+			// Admission failed. Only retry inference, never a completed tool or a partial stream.
+			recovered = true
+			if usageErr := r.recordProviderUsage(&total.usage, next.usage, emit); usageErr != nil {
+				return total, usageErr
+			}
+			options.overflow = true
+			if err := r.compact(&options, &total, emit); err != nil {
+				return total, err
+			}
+			if err := r.authorized(r.ctx); err != nil {
+				return total, err
+			}
 		}
-		next, _, err := r.streamMeasured(options, &total.usage, before, emit)
 		if err == nil && len(stops) > 0 {
 			err = r.service.execution.AcknowledgeUserShellStopNotices(r.ctx, stops)
 		}
