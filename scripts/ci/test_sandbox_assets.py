@@ -73,6 +73,31 @@ class SandboxPackageTest(unittest.TestCase):
                                  (PROJECT / "deploy/sandbox/Dockerfile").read_bytes())
                 self.assertEqual(archive.getmember("opscairn-sandbox").mode, 0o755)
 
+    def test_workspace_base_pull(self):
+        base = (PROJECT / "deploy/sandbox/Dockerfile").read_text().splitlines()[0].split()[1]
+        script = (PROJECT / "deploy/install-sandbox.sh").read_text()
+        start = script.index('if [[ -f $tmp/server.cred ]]; then')
+        prebuild = script[start:script.index('    mkdir "$tmp/egress"', start)] + "fi"
+        harness = r"""
+set -eu
+tmp=$PWD
+docker() {
+    case "$1" in
+        image) [[ "$3" != "$base" || "$state" == cached ]] ;;
+        pull) echo "$2"; [[ "$state" != failed ]] ;;
+        *) exit 2 ;;
+    esac
+}
+"""
+        for state in ("external", "cached", "missing", "failed"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                if state != "external":
+                    (Path(tmp) / "server.cred").touch()
+                result = subprocess.run(["bash", "-c", harness + prebuild], cwd=tmp,
+                                        env={"base": base, "state": state}, text=True, capture_output=True)
+                self.assertEqual(result.returncode, int(state == "failed"), result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [base] if state in ("missing", "failed") else [])
+
     def test_build_mirror_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -228,8 +228,8 @@ else
 fi
 
 if [[ -f $tmp/server.cred ]]; then
-    for component in server execd egress; do
-        ref=opensandbox/$component:release-1.3.1
+    # Pull missing bases through the daemon before BuildKit resolves FROM.
+    for ref in debian:trixie-slim opensandbox/{server,execd,egress}:release-1.3.1; do
         docker image inspect "$ref" >/dev/null 2>&1 || docker pull "$ref"
     done
     mkdir "$tmp/egress"
