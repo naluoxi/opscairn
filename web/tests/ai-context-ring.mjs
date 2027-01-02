@@ -104,7 +104,9 @@ export async function verifyContextRing({ fixture, turn, aiApi }) {
     await fresh.openConversation(item)
     expectRing(fresh, 700, false)
     fresh.input.value = 'abcd'
-    expectRing(fresh, 702, true)
+    expectRing(fresh, 701, true)
+    fresh.input.value = '你好呀'
+    expectRing(fresh, 703, true)
     fresh.input.value = '/com'
     expectRing(fresh, 700, false)
     fresh.input.value = ''
@@ -117,6 +119,14 @@ export async function verifyContextRing({ fixture, turn, aiApi }) {
     assert.notEqual(fresh.contextTokens.value, 700)
     assert.notEqual(fresh.contextTokens.value, 2200)
     fresh.models.value[0].version = '3'
+    expectRing(fresh, 700, false)
+
+    fresh.replaceTurns([{ ...running, status: 'completed', usage: { context_report: report(4, 700) } }])
+    fresh.selectedModel.value = 'other-model'
+    expectRing(fresh, 700, true)
+    fresh.models.value[1].max_context_tokens = 640
+    assert.equal(fresh.contextPercent.value, 100)
+    fresh.selectedModel.value = model.id
     expectRing(fresh, 700, false)
 
     const reconnectTurn = { ...running, sequence: 10, usage: { context_report: report(1, 950) } }
@@ -146,10 +156,26 @@ export async function verifyContextRing({ fixture, turn, aiApi }) {
     assert.equal(original.usage.context_report.context_tokens, 830)
     await events.frame({ ...cacheEvent(3, report(3, 710)), sequence: 14 })
     expectRing(fresh, 635, false)
-    await events.frame({ type: 'sync', sequence: 15, turn_id: 'live' })
+    const reading = (revision, tokens, estimated = true) => ({
+      revision, tokens, estimated, model_id: model.id, model_version: model.version,
+    })
+    await events.frame({ type: 'compacting', sequence: 15, turn_id: 'live' })
+    await events.frame({ type: 'context_usage', sequence: 16, turn_id: 'live', context_reading: reading(2, 635, false) })
+    await events.frame({ type: 'compacted', sequence: 17, turn_id: 'live', context_reading: reading(3, 220) })
+    expectRing(fresh, 220, true)
+    fresh.replaceTurns([{ ...structuredClone(running), sequence: 17, usage: { context_reading: reading(2, 635, false) } }])
+    expectRing(fresh, 220, true)
+    await events.frame({ type: 'text', sequence: 18, text: 'new', turn_id: 'live', context_reading: reading(4, 232) })
+    expectRing(fresh, 232, true)
+    const measured = cacheEvent(5, report(5, 201))
+    measured.cache_usage.context_reading = reading(5, 201, false)
+    await events.frame({ ...measured, sequence: 19 })
+    expectRing(fresh, 201, false)
+    aiApi.turns = async () => [{ ...running, status: 'completed', usage: { context_reading: reading(5, 201, false) } }]
+    await events.frame({ type: 'sync', sequence: 20, turn_id: 'live' })
     events.close()
     await observer
-    expectRing(fresh, 635, false)
+    expectRing(fresh, 201, false)
     aiApi.turns = async () => []
     await fresh.openConversation({ ...item, id: 'another-conversation' })
     assert.equal(fresh.contextTokens.value, 0)

@@ -83,7 +83,16 @@ export interface AIContextReport {
   context_tokens: number
 }
 
+export interface AIContextReading {
+  model_id: string
+  model_version: string
+  revision: number
+  tokens: number
+  estimated: boolean
+}
+
 export interface AIUsage {
+  context_reading?: AIContextReading
   context_report?: AIContextReport
   cache_stats?: AICacheStats
   model_duration_ms?: string | number
@@ -377,7 +386,8 @@ export interface ExecutionApproval {
 }
 
 export interface AIEvent {
-  cache_usage?: { turn: AICacheStats; conversation: AICacheStats; context_report?: AIContextReport }
+  context_reading?: AIContextReading
+  cache_usage?: { context_reading?: AIContextReading; turn: AICacheStats; conversation: AICacheStats; context_report?: AIContextReport }
   web_sources?: AIWebSource[]
   sequence?: number
   summary_state?: AISummaryState
@@ -398,6 +408,7 @@ export interface AIEvent {
     | 'compacted'
     | 'user_message'
     | 'web_sources'
+    | 'context_usage'
     | 'cache_usage'
   text?: string
   turn?: AITurn

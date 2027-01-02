@@ -18,7 +18,18 @@ export function inlineImage(type: string, size: number) {
   return ['image/png', 'image/jpeg', 'image/webp'].includes(type) && size <= 10 * 1024 * 1024
 }
 
+// Mirrors the server fallback until the next provider measurement.
+export function visionEstimate(protocol: string, width = 0, height = 0, model = '') {
+  if (!width || !height) return 2048
+  if (protocol === 'anthropic') return Math.min(4096, Math.ceil(width * height / 750) + 16)
+  const patches = Math.ceil(width / 32) * Math.ceil(height / 32)
+  if (model.startsWith('gpt-6') && model.endsWith('-astra')) return 14 + Math.ceil(patches * 1.2)
+  return 64 + Math.min(8192, Math.ceil(patches * 1.5))
+}
+
 interface DraftAttachment {
+  width?: number
+  height?: number
   name: string
   size: number
   type: string
@@ -43,6 +54,15 @@ export function useLibraryDraft() {
         name: file.name, size: file.size, type: file.type, local: file,
         preview: inlineImage(file.type, file.size) ? URL.createObjectURL(file) : undefined,
       })
+      const item = files.value[files.value.length - 1]!
+      if (item.preview && typeof Image !== 'undefined') {
+        const image = new Image()
+        image.onload = () => {
+          item.width = image.naturalWidth
+          item.height = image.naturalHeight
+        }
+        image.src = item.preview
+      }
     }
     for (const file of fresh) files.value.push({
       name: file.name, size: file.size_bytes, type: file.media_type, id: file.id,
