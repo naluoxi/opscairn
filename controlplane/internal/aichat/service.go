@@ -708,6 +708,24 @@ func (s *Service) loadTurns(ctx context.Context, query turnQuerier, conversation
 	return items, rows.Err()
 }
 
+// An in-turn handoff replaces the earlier input only in this native replay.
+// Keep the original rows for display and portable history on model switches.
+func replaySuffix(history []Turn, model Model) []Turn {
+	for i := len(history) - 1; i >= 0; i-- {
+		t := history[i]
+		if !t.Usage.Compacted || t.Status != "completed" || t.ModelID != model.ID || t.ModelVersion != model.Version {
+			continue
+		}
+		var meta struct {
+			Resumed bool `json:"resumed"`
+		}
+		if json.Unmarshal(t.native, &meta) == nil && meta.Resumed {
+			return history[i:]
+		}
+	}
+	return history
+}
+
 // Prepare original roles, steering and tool records for replay or summarization.
 func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, history []Turn, checkpoint contextCheckpoint, imageData bool) ([]Turn, error) {
 	var err error
@@ -719,6 +737,17 @@ func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, h
 	files, err := s.Library.Groups(ctx, tx, ids)
 	if err != nil {
 		return nil, err
+	}
+	// Portable conversion replaces native items. Retain only the scalar
+	// cost from the original encrypted envelope, never its private content.
+	if len(history) > 0 {
+		last := &history[len(history)-1]
+		var meta struct {
+			ReplayCost int `json:"replay_cost"`
+		}
+		if json.Unmarshal(last.native, &meta) == nil {
+			last.replayCost = meta.ReplayCost
+		}
 	}
 	for i := range history {
 		if err = s.prepareFiles(&history[i], files[history[i].ID], model.SupportsImages, imageData); err != nil {
@@ -757,7 +786,7 @@ func (s *Service) prepareHistory(ctx context.Context, tx *sql.Tx, model Model, h
 		}
 		history = append([]Turn{checkpoint.turn()}, history...)
 	}
-	return history, nil
+	return replaySuffix(history, model), nil
 }
 
 func (s *Service) Delete(ctx context.Context, actor *auth.User, conversation idgen.ID) error {
@@ -1125,11 +1154,19 @@ func (r *Run) execute(emit func(Event) error) {
 	updateDisplay := func(event *Event) (bool, error) {
 		display.mu.Lock()
 		defer display.mu.Unlock()
-		if event.Type == "cache_usage" {
-			display.cache = event.CacheUsage
+		if event.Type == "cache_usage" || event.Type == "context_usage" {
+			if event.CacheUsage != nil {
+				display.cache = event.CacheUsage
+				display.reading = event.CacheUsage.Reading
+			} else {
+				display.reading = event.Reading
+			}
 			event.Phase, event.TurnID = display.phase, r.turn.ID
 			display.journal.publish(event)
 			return true, nil
+		}
+		if event.Reading != nil {
+			display.reading = event.Reading
 		}
 		phase := event.Phase
 		switch event.Type {

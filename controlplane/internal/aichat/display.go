@@ -45,6 +45,7 @@ func finishReasoning(segments []Segment, now time.Time) {
 // The active display contains only presentation data. Each history read replaces
 // the browser's turn from one snapshot; it never appends replayed deltas.
 type liveDisplay struct {
+	reading    *ContextReading
 	cache      *CacheUpdate
 	runDone    <-chan struct{}
 	compacting bool
@@ -94,6 +95,9 @@ func (d *liveDisplay) cancelled() bool {
 
 func (d *liveDisplay) snapshot(turn *Turn) {
 	d.mu.Lock()
+	if d.reading != nil && (turn.Usage.Reading == nil || d.reading.Revision > turn.Usage.Reading.Revision) {
+		turn.Usage.Reading = d.reading
+	}
 	if d.cache != nil {
 		turn.Usage.CacheStats = &d.cache.Turn
 		turn.ConversationCache = &d.cache.Conversation

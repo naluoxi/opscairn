@@ -129,7 +129,8 @@ type Conversation struct {
 }
 
 type Usage struct {
-	ContextReport *ContextReport `json:"context_report,omitempty"`
+	Reading       *ContextReading `json:"context_reading,omitempty"`
+	ContextReport *ContextReport  `json:"context_report,omitempty"`
 
 	CacheStats        *CacheStats `json:"cache_stats,omitempty"`
 	ContextTokens     int         `json:"context_tokens,omitempty"`
@@ -221,9 +222,11 @@ type Turn struct {
 	UserMessages       []UserMessage                   `json:"user_messages,omitempty"`
 	native             json.RawMessage
 	recentTranscript   json.RawMessage
+	replayCost         int
 }
 
 type Event struct {
+	Reading      *ContextReading         `json:"context_reading,omitempty"`
 	CacheUsage   *CacheUpdate            `json:"cache_usage,omitempty"`
 	WebSources   []WebSource             `json:"web_sources,omitempty"`
 	Sequence     uint64                  `json:"sequence,omitempty"`

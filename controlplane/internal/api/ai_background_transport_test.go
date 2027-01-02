@@ -315,7 +315,7 @@ func TestAITurnObservationIsReadOnlyAndScoped(t *testing.T) {
 			}
 			for k := range e {
 				switch k {
-				case "turn_id", "sequence", "type", "text", "phase", "summary_state", "cache_usage", "error", "code", "status":
+				case "turn_id", "sequence", "type", "text", "phase", "summary_state", "context_reading", "cache_usage", "error", "code", "status":
 				default:
 					t.Fatalf("unexpected observation field %s", k)
 				}

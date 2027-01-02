@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -262,11 +263,14 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if limit == 0 && !r.manualCompact {
 		return nil
 	}
-	estimated := estimateContext(r.model, r.history, historyInput(r.turn), *options)
-	inTurn := total.usage.ModelRequests > 0 || options.lastBatch != nil || options.resuming
-	if !inTurn && len(r.history) > 0 {
+	estimated := r.occupancy(*options)
+	inTurn := options.hasResponse || options.lastBatch != nil || options.resuming
+	if !inTurn && options.meter.tokens == 0 && len(r.history) > 0 {
 		last := r.history[len(r.history)-1]
-		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version && last.Usage.ContextTokens > 0 {
+		// Older releases persisted only the context size. Treat it as a floor
+		// when no identified measurement exists and the model still matches.
+		if last.ID > r.summaryThrough && last.ModelID == r.model.ID && last.ModelVersion == r.model.Version &&
+			last.Usage.ContextReport == nil && !last.Usage.ContextEstimated && last.Usage.ContextTokens > 0 {
 			previous := last.Usage.ContextTokens + textCost(historyInput(r.turn)) + textCost(workspaceReferenceText(options.references)) + imageCost(r.model, options.images)
 			if previous > estimated {
 				estimated = previous
@@ -275,7 +279,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	}
 	// Actual usage from the previous response is a floor for the next request.
 	// New input/tool results are still estimated until the provider reports them.
-	if total.usage.ContextTokens > estimated {
+	if options.meter.tokens == 0 && total.usage.ContextTokens > estimated {
 		estimated = total.usage.ContextTokens
 	}
 	threshold := compactionThreshold(limit, r.model.CompactionPercent)
@@ -296,6 +300,11 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	if err := r.authorized(r.ctx); err != nil {
 		return err
 	}
+	reason := "threshold"
+	if r.manualCompact {
+		reason = "manual"
+	}
+	slog.Info("ai.context.compaction", "conversation", r.conversation, "turn", r.turn.ID, "reason", reason, "estimated", estimated, "threshold", threshold, "window", limit, "incremental", options.meter.tokens > 0)
 	if err := emit(Event{Type: "compacting"}); err != nil {
 		return err
 	}
@@ -319,6 +328,12 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 				return err
 			}
 			r.history[i].Tools = turn.Tools
+		}
+		if limit > 0 && estimated >= limit && len(turn.Tools) > 0 {
+			turn.Tools = slices.Clone(turn.Tools)
+			for j := range turn.Tools {
+				turn.Tools[j].Result = recentToolResult(turn.Tools[j].Result)
+			}
 		}
 		turn.native = summaryHistoryItems(r.model, turn)
 		turn.Images = nil
@@ -348,7 +363,8 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 				continue
 			}
 			if text := visibleItem(item); text != "" {
-				summaryOptions.items = append(summaryOptions.items, executionFactItems(r.model.Protocol, "Recorded progress in the current turn:", json.RawMessage(text))...)
+				evidence := json.RawMessage(text)
+				summaryOptions.items = append(summaryOptions.items, executionFactItems(r.model.Protocol, "Recorded progress in the current turn:", evidence)...)
 			}
 		}
 		if len(recordedTools) > 0 {
@@ -365,6 +381,7 @@ func (r *Run) compact(options *requestOptions, total *providerResult, emit func(
 	checkpoint := contextCheckpoint{Version: 3, Summary: handoff, Through: through}
 	var history []Turn
 	next := *options
+	next.meter = contextMeter{}
 	if !inTurn {
 		budget := threshold
 		if r.manualCompact && (limit == 0 || estimated < budget) {
@@ -495,7 +512,10 @@ FROM ai_conversations c JOIN ai_models m ON m.id=c.model_id WHERE c.id=$1 AND c.
 		total.usage.ContextTokens = checkpoint.ManualEstimate.ContextTokens
 		total.usage.ContextEstimated = true
 	}
-	return emit(Event{Type: "compacted"})
+	if r.manualCompact {
+		return emit(Event{Type: "compacted"})
+	}
+	return r.publishEstimate(&total.usage, r.occupancy(next), "compacted", emit)
 }
 
 // Reuse ordinary text messages at their original boundaries. For a tool turn
