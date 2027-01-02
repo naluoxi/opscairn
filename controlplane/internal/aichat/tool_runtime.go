@@ -2,6 +2,7 @@ package aichat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -428,6 +429,13 @@ func addUsage(total *Usage, next Usage) {
 
 func (r *Run) initialOptions() requestOptions {
 	options := requestOptions{trace: r, kind: "turn", images: append(r.turn.Images, r.turn.libraryImages...), references: r.turn.References, visibleSummary: true, executionMode: r.turn.ExecutionMode}
+
+	// Scope the provider key to a configured model and conversation, independent
+	// of the current login, turn and process-local tracing key.
+	if r.model.UsePromptCacheKey && r.actor != nil && r.actor.ID > 0 && r.conversation > 0 && r.model.ID > 0 {
+		scope := fmt.Sprintf("opscairn:prompt:v1:%d:%d:%d", r.actor.ID, r.model.ID, r.conversation)
+		options.promptCacheKey = fmt.Sprintf("%x", sha256.Sum256([]byte(scope)))
+	}
 	if r.toolVersion > 0 {
 		options.definitions = aitools.Definitions()
 	}

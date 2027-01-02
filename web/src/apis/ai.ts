@@ -37,6 +37,8 @@ export interface AIModel {
   reasoning: string
   thinking_budget: number
   reasoning_capabilities?: ReasoningCapabilities | null
+  use_prompt_cache_key: boolean
+  prompt_cache_ttl: '' | '30m' | '12h'
   cache_mode: 'default' | 'anthropic-auto' | 'responses-explicit'
   enabled: boolean
   version: string

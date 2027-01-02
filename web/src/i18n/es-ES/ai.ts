@@ -490,6 +490,8 @@ export default {
   "ai.aiModelsView.name": "Nombre",
   "ai.aiModelsView.notYetConfigModel": "Aún no hay modelos configurados",
   "ai.aiModelsView.outputShangXianZiDuan": "Campo de límite de salida",
+  "ai.aiModelsView.promptCacheKey": "Clave de caché por conversación",
+  "ai.aiModelsView.cacheTTL": "Duración de la caché",
   "ai.aiModelsView.explicitCacheBreakpoints": "Puntos de interrupción explícitos de caché",
   "ai.aiModelsView.qianZhuiHuanCun": "Caché de prefijo",
   "ai.aiModelsView.refresh": "Actualizar",

@@ -830,6 +830,8 @@ export default {
   "ai.aiModelsView.tuiLiQiangDuFormat": "Reasoning effort format",
   "ai.aiModelsView.dangWeiName": "Tier name",
   "ai.aiModelsView.shuZhi": "Value",
+  "ai.aiModelsView.promptCacheKey": "Conversation cache key",
+  "ai.aiModelsView.cacheTTL": "Cache lifetime",
   "ai.aiModelsView.explicitCacheBreakpoints": "Explicit cache breakpoints",
   "ai.aiModelsView.qianZhuiHuanCun": "Prefix cache",
   "ai.aiModelsView.ziDongHuanCun": "Automatic cache",

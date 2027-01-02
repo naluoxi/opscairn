@@ -151,6 +151,9 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 	if len(options) > 0 {
 		opt = options[0]
 	}
+	if opt.promptCacheKey != "" && (model.Protocol == "responses" || model.Protocol == "chat-completions") {
+		body["prompt_cache_key"] = opt.promptCacheKey
+	}
 	var checkpoint []json.RawMessage
 	var personalMemory []json.RawMessage
 	if opt.personalMemory != "" {
@@ -194,8 +197,12 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 		items = append(items, user)
 		body["input"] = items
 		body["store"] = false
-		if explicitCacheBreakpoints(model.Protocol, model.CacheMode) {
-			body["prompt_cache_options"] = map[string]string{"mode": "implicit"}
+		if explicitCacheBreakpoints(model.Protocol, model.CacheMode) || model.PromptCacheTTL != "" {
+			opts := map[string]string{"mode": "implicit"}
+			if model.PromptCacheTTL != "" {
+				opts["ttl"] = model.PromptCacheTTL
+			}
+			body["prompt_cache_options"] = opts
 		}
 		body["include"] = []string{"reasoning.encrypted_content"}
 		body["max_output_tokens"] = model.MaxOutputTokens
@@ -209,8 +216,6 @@ func buildRequest(model Model, history []Turn, input string, options ...requestO
 		if len(reasoning) > 0 {
 			body["reasoning"] = reasoning
 		}
-		// No model-specific cache flags are forced on compatible endpoints.
-		// Native implicit caching can reuse the unchanged prefix.
 		return "/responses", body, nil
 	case "chat-completions":
 		messages := []json.RawMessage{}

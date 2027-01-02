@@ -28,7 +28,11 @@ AI 助手页面的桌面端输入框会随内容增高，最多显示三行，�
 
 ### 排查提示缓存用量
 
-在**模型管理**中编辑 Responses 模型，仅当服务端同时支持 `prompt_cache_options` 和 `prompt_cache_breakpoint` 时开启**显式缓存断点**。新模型和已有模型默认关闭。开启后（`cache_mode: responses-explicit`），Panel 保留隐式缓存，为最近最多三轮的用户文本设置显式断点，沿用服务商默认缓存时长。其他协议的缓存行为保持不变。
+在**模型管理**中，Responses 和 Chat Completions 可开启**会话缓存键**，默认关闭。开启后，Panel 按账号、模型配置 ID 和会话生成稳定的 `prompt_cache_key`，同一会话切换设备或重启 Panel 后继续使用同一个键。若中转站在重复请求中无法命中缓存，可开启后对比后续轮次的缓存读取量。
+
+Responses 的**缓存有效期**默认跟随供应商。若服务端支持 `prompt_cache_options.ttl`，可选择 `30m` 或 `12h`。较长的有效期可能增加写入费用。有效期、会话缓存键和显式断点可独立设置。
+
+仅当服务端同时支持 `prompt_cache_options` 和 `prompt_cache_breakpoint` 时开启**显式缓存断点**。新模型和已有模型默认关闭。开启后（`cache_mode: responses-explicit`），Panel 保留隐式缓存，为最近最多三轮的用户文本设置显式断点。
 
 Panel 为聊天和压缩的每次模型请求记录一条 `ai.provider.request` 日志。可按会话、轮次和请求序号对比带密钥的摘要、断点位置、`first_change` 及实际返回的 Token 数。位置从 1 开始，忽略缓存标记移动，只反映本地请求差异，无法直接观察服务端命中过程。内存最多保留 128 个会话各自上一次请求的前 2,048 项摘要。重启后清空比较记录并更换摘要密钥。日志按部署环境的策略保留，不含消息正文、文件内容、调用参数或凭据。Panel 没有配置模型单价，`estimated_usd` 显示为 `unknown`，实际费用以服务商账单为准。
 

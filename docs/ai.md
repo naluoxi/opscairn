@@ -28,7 +28,11 @@ Web results stay in the original tool history. Answers may cite an earlier sourc
 
 ### Diagnosing prompt cache use
 
-In **AI Models**, edit a Responses model and turn on **Explicit cache breakpoints** only if its endpoint supports both `prompt_cache_options` and `prompt_cache_breakpoint`. The setting is off by default for new and existing models. When enabled (`cache_mode: responses-explicit`), Panel keeps implicit caching and marks user text in up to three recent turns. Retention stays at the provider default. Other protocols keep their existing cache behavior.
+In **AI Models**, enable **Conversation cache key** for Responses or Chat Completions if your provider needs a stable `prompt_cache_key` to reuse a prefix. The setting is off by default. Each account, configured model ID and conversation gets a distinct key that stays the same across devices and Panel restarts. Compare cache reads on subsequent turns to check the effect.
+
+For Responses, **Cache lifetime** uses the provider default unless you select `30m` or `12h`. Choose a duration only if the endpoint supports `prompt_cache_options.ttl`. Longer lifetimes may increase cache write charges. Lifetime, keys and breakpoints are independent settings.
+
+For Responses, turn on **Explicit cache breakpoints** only if its endpoint supports both `prompt_cache_options` and `prompt_cache_breakpoint`. The setting is off by default for new and existing models. When enabled (`cache_mode: responses-explicit`), Panel keeps implicit caching and marks user text in up to three recent turns.
 
 Panel logs one `ai.provider.request` event per chat or compaction attempt. Compare the conversation, turn, request number, keyed fingerprints, breakpoint positions and `first_change` with the reported token counts. Positions start at one and ignore moving cache annotations. These are local comparisons, not provider hit traces. Panel keeps up to 2,048 item fingerprints for the latest request in each of up to 128 conversations in memory. Restarting clears comparisons and rotates the fingerprint key. Log retention follows the deployment's log policy. The event excludes message content, file contents, arguments and credentials. Panel has no configured model prices, so `estimated_usd` is `unknown`. Use provider bills for actual charges.
 
